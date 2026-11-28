@@ -127,7 +127,7 @@ def rows_by_doc(conn, table: str, branchcode: str, doccode: str, docnumber) -> l
         return []
     # the table name comes from sysobjects and passes _ident (letters, digits, underscore only);
     # values are bound parameters
-    sql = 'SELECT * FROM ' + _ident(table) + ' WHERE branchcode = ? AND doccode = ? AND docnumber = ?'
+    sql = 'SELECT * FROM ' + _ident(table) + ' WHERE branchcode = ? AND doccode = ? AND docnumber = ?'  # nosec B608 — table name from sysobjects, validated by _ident (letters/digits/_ only); values are bound; read-only guard
     return select_rows(conn, sql, [str(branchcode), str(doccode), Decimal(str(docnumber))])
 
 
