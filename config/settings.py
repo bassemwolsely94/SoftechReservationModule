@@ -659,6 +659,14 @@ MARKETPLACE_ALLOW_FAKE_ADAPTER = DEBUG or _RUNNING_TESTS
 # HR Attendance stage 1 (apps/hr/attendance): fingerprint punch collection by the office agent. OFF =
 # the agent endpoints answer 503 and no collection is accepted. Read-only; never writes SOFTECH.
 HR_ATTENDANCE_ENABLED = config('HR_ATTENDANCE_ENABLED', default=False, cast=bool)
+# Linked Gates (legacy HR portal, SQL Server) as a second READ-ONLY punch source, and which source
+# the day figures use ('linkedgates' | 'sessions'; anything else = 'linkedgates' + a warning); a session ends after this many hours' gap.
+HR_ATTENDANCE_LINKEDGATES_ENABLED = config('HR_ATTENDANCE_LINKEDGATES_ENABLED', default=False, cast=bool)
+HR_ATTENDANCE_DAY_SOURCE = config('HR_ATTENDANCE_DAY_SOURCE', default='linkedgates')
+HR_ATTENDANCE_SESSION_GAP_HOURS = config('HR_ATTENDANCE_SESSION_GAP_HOURS', default=6, cast=int)
+HR_ATTENDANCE_MAX_SHIFT_HOURS = config('HR_ATTENDANCE_MAX_SHIFT_HOURS', default=16, cast=int)
+# A single in->out pair longer than this is flagged for review in session mode (a missed punch).
+HR_ATTENDANCE_LONG_PAIR_HOURS = config('HR_ATTENDANCE_LONG_PAIR_HOURS', default=12, cast=int)
 POS_WRITER_PROFILE = config('POS_WRITER_PROFILE', default='test')   # test|prod
 # Wave 3 inc3: batch-write OUR POS item-selection telemetry into SOFTECH pos_cancel (the
 # «المبيعات غير المخزنة» activity log — NOT a transactional/financial table). OFF until the
@@ -1038,6 +1046,10 @@ GAMIFICATION_BRANCH_OF_MONTH_MIN_PLAYERS = config('GAMIFICATION_BRANCH_OF_MONTH_
 # pic_capture_day, and the minimum invoices that day for it to count.
 GAMIFICATION_PIC_CAPTURE_PCT = config('GAMIFICATION_PIC_CAPTURE_PCT', default=70, cast=int)
 GAMIFICATION_PIC_CAPTURE_MIN_INVOICES = config('GAMIFICATION_PIC_CAPTURE_MIN_INVOICES', default=10, cast=int)
+# Attendance points (owner decision 2026-11-22): minutes of grace on shift start / end, and how
+# many closed days are re-checked on every run while attendance machines upload late.
+GAMIFICATION_ATTENDANCE_GRACE_MINUTES = config('GAMIFICATION_ATTENDANCE_GRACE_MINUTES', default=10, cast=int)
+GAMIFICATION_ATTENDANCE_LOOKBACK_DAYS = config('GAMIFICATION_ATTENDANCE_LOOKBACK_DAYS', default=3, cast=int)
 GAMIFICATION_CHAMPION_EXCLUDED_ROLES = config('GAMIFICATION_CHAMPION_EXCLUDED_ROLES', default='admin,viewer',
                                               cast=lambda v: [r.strip() for r in v.split(',') if r.strip()])
 CUSTOMER_MERGE_ROLES         = ['admin', 'supervisor', 'call_center']
@@ -1074,6 +1086,8 @@ WHATSAPP_API_VERSION     = config('WHATSAPP_API_VERSION', default='v19.0')
 # P-05: campaigns go out only with a Meta-approved template (free text is delivered only inside a customer's
 # 24-hour window). On by default; campaign free text outside the window is skipped, never retried.
 CAMPAIGN_TEMPLATES_ONLY  = config('CAMPAIGN_TEMPLATES_ONLY', default=True, cast=bool)
+# Delivery checker (apps/whatsapp/delivery.py): daily read-only report of OTPs / portal links that did not arrive.
+MESSAGE_DELIVERY_CHECK_ENABLED = config('MESSAGE_DELIVERY_CHECK_ENABLED', default=True, cast=bool)
 
 # ── SMS (core/sms.py) — off until an SMS company is chosen; 'http' = any HTTP gateway ─────────
 SMS_PROVIDER          = config('SMS_PROVIDER', default='')
