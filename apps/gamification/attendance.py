@@ -10,10 +10,12 @@ A person's day is judged only when ALL hold:
   • a ShiftAssignment covers that date (valid range + days_of_week, shift active) — no shift,
     no verdict;
   • a machine of their branch reported data THROUGH the next day (a successful CollectionRun with
-    newest_date > day), so an upload that has not happened yet is never an absence;
+    newest_date > day) and, while Linked Gates is a punch source, Linked Gates data reaches past
+    the day too — so an upload or sync that has not happened yet is never an absence;
   • no approved leave that day (an approved permit skips late / early / missing-punch checks).
-Day rows come from apps.hr.attendance.days.build_days (work-day boundary, 2-minute duplicate
-merge, single punch = needs review); approved leave / permits from days.leave_info.
+Day rows come from apps.hr.attendance.days.month_rows — the same figures as the HR month screen
+and export (sources merged, work sessions or a fixed cut-off, one lead day, single stamp = needs
+review, approved leave / permits in row.info).
 
   attendance_on_time       first in ≤ start + grace and last out ≥ end − grace
   attendance_late          first in > start + grace
@@ -88,11 +90,27 @@ def verdict(row, start, end, info):
     return out or ['attendance_on_time']
 
 
+def linked_gates_covered(day):
+    """While Linked Gates is a punch source, its data must also reach past `day` (it is read in
+    check order, so a stored check from the next day or later means `day` is complete). Without
+    this a person who punched only on a Linked Gates device could look absent or late before
+    the Linked Gates sync caught up."""
+    from apps.hr.attendance.days import default_sources
+    if 'lg' not in default_sources():
+        return True
+    from apps.hr.models import LinkedGatesPunch
+    tz = timezone.get_current_timezone()
+    next_day = timezone.make_aware(datetime.datetime.combine(day + datetime.timedelta(days=1),
+                                                             datetime.time.min), tz)
+    return LinkedGatesPunch.objects.filter(superseded_at__isnull=True,
+                                           check_time__gte=next_day).exists()
+
+
 def judge_day(sc, day, judged=None):
     """Award / deduct attendance points for `day` (idempotent: source key per person and day).
     Adds (staff_id, day) to `judged` for every new event, so the caller can refresh DailyScore."""
     judged = set() if judged is None else judged
-    from apps.hr.attendance.days import build_days, leave_info, punches_for_month
+    from apps.hr.attendance.days import month_rows
     from apps.hr.models import CollectionRun, Employee, ShiftAssignment
     from .engine import _at
 
@@ -117,16 +135,16 @@ def judge_day(sc, day, judged=None):
                                                device__is_active=True)
                   .values_list('device__branch_id', flat=True))
     employees = [e for e in employees if (e.branch_id or e.staff.branch_id) in covered]
-    if not employees:
+    if not employees or not linked_gates_covered(day):
         return 0
-    punches = punches_for_month([e.id for e in employees], day.year, day.month)
-    leave = leave_info(employees, day.year, day.month)
     n = 0
-    for e in employees:
-        rows = build_days(punches.get(e.id, []), e.day_boundary, e.daily_hours, day.year, day.month)
+    # HR's own month view: punches merged across sources (machine + Linked Gates when on), one
+    # lead day so a night session that began the evening before the 1st is not a lone stamp,
+    # work sessions or a fixed cut-off per employee, approved leave / permits in row.info.
+    for e, rows, _totals in month_rows(employees, day.year, day.month, with_leave=True):
         row = rows[day.day - 1]
         start, end = shift_window(shifts[e.staff_id], day)
-        for rule in verdict(row, start, end, leave.get(e.id, {}).get(day, [])):
+        for rule in verdict(row, start, end, row.info):
             meta = {'shift_start': start.strftime('%H:%M'), 'shift_end': end.strftime('%H:%M')}
             if row.first_in:
                 meta['first_in'] = row.first_in.strftime('%H:%M')

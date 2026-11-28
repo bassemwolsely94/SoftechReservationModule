@@ -170,3 +170,63 @@ class AttendancePointsTests(TestCase):
         res = ch.results.get(branch=self.b)
         self.assertEqual(res.value, Decimal('50.00'))
         self.assertTrue(res.achieved)
+
+
+@override_settings(GAMIFICATION_ATTENDANCE_GRACE_MINUTES=10)
+class AttendanceAcrossSourcesAndMonthsTests(TestCase):
+    """HR changes after phase 6: work sessions are the default (hr 0015) and Linked Gates can be a
+    second punch source. Gamification must read days exactly as HR's month view does."""
+
+    @classmethod
+    def setUpTestData(cls):
+        ensure_defaults()
+        cls.b = make_branch()
+        cls.device = AttendanceDevice.objects.create(serial='GAM2', name='جهاز', branch=cls.b)
+        cls.night = ShiftTemplate.objects.create(name='Night', name_ar='ليلي', branch=cls.b,
+                                                 start_time=dt.time(22, 0), end_time=dt.time(6, 0),
+                                                 days_of_week=','.join(A.WEEKDAYS))
+
+    def _person(self, name):
+        _, staff, _ = make_user(name, role='pharmacist', branch=self.b)
+        emp = Employee.objects.create(hr_number=f'HR-{name}', name_ar=name, branch=self.b, staff=staff,
+                                      day_boundary=None)               # work sessions (hr 0015)
+        ShiftAssignment.objects.create(staff=staff, shift=self.night, valid_from=dt.date(2026, 9, 1))
+        return staff, emp
+
+    def _punch(self, emp, day, hh, mm):
+        STAMP[0] += 1
+        AttendancePunch.objects.create(device=self.device, user_code=emp.hr_number, raw_stamp=STAMP[0],
+                                       punch_date=day, punch_time=dt.time(hh, mm), employee=emp)
+
+    def test_night_shift_on_the_first_of_the_month(self):
+        # The session that began on 31 Oct ends at 05:58 on 1 Nov. Without HR's lead day the
+        # 05:58 stamp looked like a lone punch on the 1st.
+        s, e = self._person('att_month_edge')
+        oct31, nov1, nov2 = dt.date(2026, 10, 31), dt.date(2026, 11, 1), dt.date(2026, 11, 2)
+        self._punch(e, oct31, 22, 5)
+        self._punch(e, nov1, 5, 58)
+        self._punch(e, nov1, 22, 2)
+        self._punch(e, nov2, 6, 1)
+        CollectionRun.objects.create(device=self.device, started_at=timezone.now(), status='success',
+                                     finished_at=timezone.now(), newest_date=dt.date(2026, 11, 3))
+        A.judge_day(engine.Scorer(), nov1)
+        self.assertEqual(_rules(s), ['attendance_on_time'])
+
+    def test_linked_gates_must_have_caught_up(self):
+        from apps.hr.models import LinkedGatesPunch
+        s, e = self._person('att_lg')
+        day = dt.date(2026, 11, 10)
+        CollectionRun.objects.create(device=self.device, started_at=timezone.now(), status='success',
+                                     finished_at=timezone.now(), newest_date=day + dt.timedelta(days=2))
+        with self.settings(HR_ATTENDANCE_LINKEDGATES_ENABLED=True):
+            A.judge_day(engine.Scorer(), day)                 # machines reported, Linked Gates not yet
+            self.assertEqual(_rules(s), [])
+            tz = timezone.get_current_timezone()
+            LinkedGatesPunch.objects.create(
+                lg_check_id=9001, enroll_no=1,
+                check_time=timezone.make_aware(dt.datetime.combine(day + dt.timedelta(days=1), dt.time(8)), tz))
+            A.judge_day(engine.Scorer(), day)                 # both caught up → judged (no punches)
+            self.assertEqual(_rules(s), ['attendance_absent'])
+        PointEvent.objects.filter(staff=s).delete()
+        A.judge_day(engine.Scorer(), day)                     # switch off: machines alone decide
+        self.assertEqual(_rules(s), ['attendance_absent'])
