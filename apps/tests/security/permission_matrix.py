@@ -85,6 +85,7 @@ BRANCH_SCOPE = {
     'dispatch':        'own — same as delivery (parent)',
     'rider':           'own — rider acts only on orders assigned to them (as delivery)',
     'reconciliation':  'own — same as finance (parent): consolidated = all-branch roles (B-1)',
+    'bi':              'all — company-level by design (R7 / B-1): owners + accountant, role lock AND a named grant (apps/bi/access.py), never branch-scoped',
     'access_control':  'all — company-level: network zones and device gating (admin only)',
     'code_maps':       'all — company-level reference tables (admin, purchasing, supervisor)',
 }

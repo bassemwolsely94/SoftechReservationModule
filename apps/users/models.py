@@ -72,6 +72,7 @@ MODULE_CHOICES = [
     ('reconciliation', 'المطابقة المالية'),
     ('access_control', 'الشبكات والأجهزة'),
     ('code_maps',    'جداول الأكواد'),
+    ('bi',           'ذكاء الأعمال للملاك'),
 ]
 
 ACTION_CHOICES = [

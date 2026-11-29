@@ -71,6 +71,7 @@ All-branch roles: admin, call_center, purchasing, supervisor, quality_manager, a
 | `reconciliation` | all | — | — | — | VCEAXF | — | — | V | V | VX | own — same as finance (parent): consolidated = all-branch roles (B-1) |
 | `access_control` | all | — | — | — | — | — | — | — | — | — | all — company-level: network zones and device gating (admin only) |
 | `code_maps` | all | — | — | — | V | — | — | V | — | — | all — company-level reference tables (admin, purchasing, supervisor) |
+| `bi` | all | — | — | — | — | — | — | — | — | VCEDAXSF | all — company-level by design (R7 / B-1): owners + accountant, role lock AND a named grant (apps/bi/access.py), never branch-scoped |
 
 ## Record-state and separation-of-duty rules enforced on the server
 
