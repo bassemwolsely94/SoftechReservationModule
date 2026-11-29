@@ -99,10 +99,6 @@ def table_triggers(conn, table: str) -> list[dict]:
     return [{'name': n, 'text': t} for n, t in out.items()]
 
 
-def _doc_header_sql():
-    return "SELECT * FROM stktransm WHERE branchcode = ? AND doccode = ?"
-
-
 def recent_docs(conn, branchcode: str, doccode: str = DOC_ISSUE, limit: int = 5) -> list[dict]:
     """The newest native documents of a kind at a branch (full stktransm rows)."""
     cur = conn.cursor()
@@ -111,8 +107,8 @@ def recent_docs(conn, branchcode: str, doccode: str = DOC_ISSUE, limit: int = 5)
     finally:
         cur.close()
     try:
-        return select_rows(conn, _doc_header_sql() + " ORDER BY docdate DESC, docnumber DESC",
-                           [str(branchcode), str(doccode)])
+        return select_rows(conn, "SELECT * FROM stktransm WHERE branchcode = ? AND doccode = ? "
+                                 "ORDER BY docdate DESC, docnumber DESC", [str(branchcode), str(doccode)])
     finally:
         cur = conn.cursor()
         try:
@@ -122,7 +118,7 @@ def recent_docs(conn, branchcode: str, doccode: str = DOC_ISSUE, limit: int = 5)
 
 
 def doc_header(conn, branchcode: str, doccode: str, docnumber) -> list[dict]:
-    return select_rows(conn, _doc_header_sql() + " AND docnumber = ?",
+    return select_rows(conn, "SELECT * FROM stktransm WHERE branchcode = ? AND doccode = ? AND docnumber = ?",
                        [str(branchcode), str(doccode), Decimal(str(docnumber))])
 
 
@@ -132,15 +128,14 @@ def doc_lines(conn, branchcode: str, doccode: str, docnumber) -> list[dict]:
                        [str(branchcode), str(doccode), Decimal(str(docnumber))])
 
 
-def rows_by_doc(conn, table: str, branchcode: str, doccode: str, docnumber) -> list[dict]:
-    """Rows of any table keyed by (branchcode, doccode, docnumber); [] when it has no such columns."""
-    names = {c[0].lower() for c in table_columns(conn, table)}
-    if not {'branchcode', 'doccode', 'docnumber'} <= names:
-        return []
-    # the table name comes from sysobjects and passes _ident (letters, digits, underscore only);
-    # values are bound parameters
-    sql = 'SELECT * FROM ' + _ident(table) + ' WHERE branchcode = ? AND doccode = ? AND docnumber = ?'  # nosec B608 — table name from sysobjects, validated by _ident (letters/digits/_ only); values are bound; read-only guard
-    return select_rows(conn, sql, [str(branchcode), str(doccode), Decimal(str(docnumber))])
+def lot_balances(conn, storecode: str, itemcodes) -> dict:
+    """{itemcode: [stkbalexpiry rows]} — the current balance per lot of each item at a store (doc 42 §3:
+    no lot table is keyed by the document; the lot is the line's itemexpirydate)."""
+    out = {}
+    for code in dict.fromkeys(str(c).strip() for c in itemcodes if str(c).strip()):
+        out[code] = select_rows(conn, "SELECT * FROM stkbalexpiry WHERE storecode = ? AND itemcode = ? "
+                                      "ORDER BY itemexpirydate", [str(storecode), code])
+    return out
 
 
 def receipt_for(conn, issuing_branch: str, docnumber) -> list[dict]:

@@ -9,11 +9,13 @@ against native 125 #26122 @150 (apps/tests/test_transfer_125_builder.py). No con
 The insert itself (S0 task 4, rollback probe only) and the live writer (S2, switch
 TRANSFER_125_WRITER_ENABLED default OFF) come later and use these rows.
 """
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from decimal import ROUND_HALF_UP, Decimal
 
 DOC_ISSUE = '125'
+WRITER_FLAG = 'TRANSFER_125_WRITER_ENABLED'     # config/writers.py — default OFF, writer instance only
 NEVER_STORES = {'110'}            # closed branch — never issue from or to it (project rule)
 Q5 = Decimal('0.00001')           # SOFTECH keeps qty to 5 decimals (strips = pack fractions)
 Q4 = Decimal('0.0001')
@@ -141,3 +143,138 @@ def build_rows(plan: Doc125Plan, *, docnumber: int) -> dict:
         'origdoc': None, 'refdoctorcode': None, 'docpaydue': None, 'vf1': None, 'vf2': None,
     }
     return {'stktransm': [header], 'stktrans': lines}
+
+
+# ── S0 task 4: the insert, as ONE unchained batch (doc 42 §4–§5) ─────────────────────────────────
+# The native client runs unchained with explicit begin/commit tran; jConnect setAutoCommit(False)
+# (chained) makes sp_expirytrans (called by the hidden tr_stktrans) fail with err 2732. So, like the
+# invoice writer, the whole document is ONE batch: set chained off · begin tran · counter holdlock ·
+# inserts · verify · commit/rollback tran. The rollback probe captures stock / lots / the counter
+# before and after the inserts INSIDE the transaction, so the hidden triggers' effects can be seen.
+
+class WriterDisabled(RuntimeError):
+    """A real (committing) doc-125 write while TRANSFER_125_WRITER_ENABLED is off."""
+
+
+_CODE = re.compile(r'^[A-Za-z0-9]{1,12}$')
+CAPTURE_SETS = ('stkbal_before', 'expiry_before', 'counter_before', 'counter_after_insert',
+                'header', 'lines', 'stkbal_after', 'expiry_after', 'counter_after')
+
+
+def _code(v) -> str:
+    s = str(v or '').strip()
+    if not _CODE.match(s):
+        raise ValueError(f'not a plain SOFTECH code: {v!r}')
+    return s
+
+
+def _sql_rows(plan: Doc125Plan):
+    """build_rows with the write-time values as SQL: docnumber = @dn, docdate = today, trans_time = now."""
+    from apps.invoices.writer import _NOW, _Raw, _TODAY_MIDNIGHT
+    swap = {id(TODAY): _TODAY_MIDNIGHT, id(NOW): _NOW}
+    rows = build_rows(plan, docnumber=0)
+    for table_rows in rows.values():
+        for r in table_rows:
+            r['docnumber'] = _Raw('@dn')
+            for k, v in r.items():
+                if isinstance(v, _Marker):
+                    r[k] = swap[id(v)]
+    return rows
+
+
+def batch_sql(plan: Doc125Plan, *, commit: bool) -> str:
+    """The one unchained batch for this document. commit=False → it can only roll back (the probe).
+    commit=True needs TRANSFER_125_WRITER_ENABLED on the writer instance (and S2's guards around it)."""
+    from apps.invoices.writer import _insert_sql
+    from config.writers import writer_allowed
+    if commit and not writer_allowed(WRITER_FLAG):
+        raise WriterDisabled(f'{WRITER_FLAG} is off — refusing a real doc-125 write.')
+    bc, st = "'" + _code(plan.branchcode) + "'", "'" + _code(plan.storecode) + "'"
+    _code(plan.to_branchcode), _code(plan.to_storecode)
+    codes = sorted({_code(l.itemcode) for l in plan.lines})
+    rows = _sql_rows(plan)
+    n = len(rows['stktrans'])
+    inn = ', '.join("'" + c + "'" for c in codes)
+    doc = "branchcode = " + bc + " and doccode = '" + DOC_ISSUE + "' and docnumber = @dn"
+    stkbal = ("select itemcode, nowqty, nowcostprice, modif_lastupdate from stkbal where branchcode = " + bc +
+              " and storecode = " + st + " and itemcode in (" + inn + ") order by itemcode")
+    lots = ("select storecode, itemcode, itemexpirydate, itemqty, batchno from stkbalexpiry where storecode = " + st +
+            " and itemcode in (" + inn + ") order by itemcode, itemexpirydate")
+    counter = "select lastdocnumberout from lastdocnumbers where branchcode = " + bc
+    final = 'commit tran' if commit else 'rollback tran'
+    ok = "@hdr = 1 and @lines = " + str(n)
+    # values are rendered by the invoice writer's _sql_literal (quotes escaped); every code above passed _code
+    stmts = [
+        'set chained off',
+        'declare @dn numeric(9,0), @lines int, @hdr int, @err int',
+        'begin tran',
+        "select @dn = lastdocnumberout + 1 from lastdocnumbers holdlock where branchcode = " + bc,
+        stkbal, lots, counter,
+        _insert_sql('stktransm', rows['stktransm'][0]),
+        *[_insert_sql('stktrans', r) for r in rows['stktrans']],
+        'select @err = @@error',
+        counter,
+        "update lastdocnumbers set lastdocnumberout = @dn where branchcode = " + bc,
+        "select @hdr = count(*) from stktransm where " + doc,
+        "select @lines = count(*) from stktrans where " + doc,
+        "select * from stktransm where " + doc,
+        "select * from stktrans where " + doc + " order by dblitemflag",
+        stkbal, lots, counter,
+        "if " + ok + " " + final,
+        'else rollback tran',
+        "select @dn as docnumber, @hdr as hdr, @lines as lines, isnull(@err, 0) as err, "
+        "case when " + ok + " then 1 else 0 end as verified",
+    ]
+    return '\n'.join(stmts)
+
+
+def _run_sets(conn, sql: str) -> list:
+    """Run the batch on the raw java Statement; every result set as {'cols', 'rows'} (invoice writer engine)."""
+    from apps.invoices.writer import _run_batch_sets
+    from config.sybase import apply_write_batch_timeout
+    jst = conn._conn.createStatement()
+    apply_write_batch_timeout(jst)
+    try:
+        return _run_batch_sets(jst, sql)
+    finally:
+        try:
+            jst.close()
+        except Exception:
+            pass
+
+
+def _safety_rollback(conn) -> None:
+    """Whatever happened in the batch, leave no open transaction on this connection."""
+    try:
+        jst = conn._conn.createStatement()
+        try:
+            jst.execute('if @@trancount > 0 rollback tran')
+        finally:
+            jst.close()
+    except Exception:
+        pass
+
+
+def _write_tx(conn, plan: Doc125Plan, *, commit: bool) -> dict:
+    """Run the document batch. The S0 rollback probe calls it with commit=False (always rolls back);
+    S2's live writer calls it with commit=True behind its lock, status claim and reference check.
+    Returns {docnumber, hdr, lines, err, verified, committed, capture: {set name: [row dicts]}}."""
+    sql = batch_sql(plan, commit=commit)
+    try:
+        sets = _run_sets(conn, sql)
+    finally:
+        _safety_rollback(conn)
+
+    def _i(v, d=0):
+        try:
+            return int(float(str(v)))
+        except Exception:
+            return d
+    status = sets[-1]['rows'][0] if sets and sets[-1]['rows'] else []
+    docnumber, hdr, lines, err, verified = (_i(status[i]) if len(status) > i else 0 for i in range(5))
+    capture = {}
+    if len(sets) - 1 == len(CAPTURE_SETS):
+        for name, s in zip(CAPTURE_SETS, sets[:-1]):
+            capture[name] = [dict(zip([str(c).lower() for c in s['cols']], r)) for r in s['rows']]
+    return {'docnumber': docnumber, 'hdr': hdr, 'lines': lines, 'err': err, 'verified': verified == 1,
+            'committed': bool(commit and verified == 1), 'capture': capture, 'sql_statements': len(sql.splitlines())}

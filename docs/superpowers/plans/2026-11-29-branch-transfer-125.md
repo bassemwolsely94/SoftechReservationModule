@@ -24,8 +24,10 @@ two-person «تجهيز التحويل» screen, a direct doc-125 writer, the sc
 - Probe runs need `SOFTECH_PROBES_ENABLED=True` (`core.softech_switches.command_require_probes`), switched
   on deliberately, run, and switched off. A live write also needs `TRANSFER_125_WRITER_ENABLED`, default
   **OFF** (`config/writers.py`), which is not used in S0.
-- Write register: `apps/tests/security/softech_write_manifest.py` gets the `_write_tx` entry. Editing
-  `apps/tests/security` needs the owner's yes (given with this plan's approval).
+- Write register: `apps/tests/security/softech_write_manifest.py` gets the
+  `apps/transfers/writer_125.py::batch_sql` entry (the static scanner finds the write SQL in the function
+  that builds the batch; `_write_tx` runs it). Editing `apps/tests/security` needs the owner's yes (given
+  with this plan's approval).
 - ASE: no `TOP n` (use `SET ROWCOUNT n` … `SET ROWCOUNT 0`); never call `getColumnTypeName`; docnumbers are
   per (branch, doctype), so never query a docnumber without its branch and doccode.
 - Never touch store 110. Never write br100 rates. The root folder stays on main; work in worktree
@@ -210,7 +212,7 @@ two-person «تجهيز التحويل» screen, a direct doc-125 writer, the sc
     `HOLDLOCK` and filters branch + doccode.
   - `test_command_refuses_without_probe_switch`: `SOFTECH_PROBES_ENABLED=False` → CommandError, no
     connection opened.
-  - `test_manifest_registers_write_tx`: `'apps/transfers/writer_125.py::_write_tx' in WRITE_SITES` with
+  - `test_manifest_registers_the_write_site`: `'apps/transfers/writer_125.py::batch_sql' in WRITE_SITES` with
     `flag == 'TRANSFER_125_WRITER_ENABLED'` and `dry_run_default is True`.
 - [ ] **Step 2: Run, expect FAIL.** `python manage.py test apps.tests.test_transfer_125_write_probe --noinput`
 - [ ] **Step 3: Implement** `_write_tx`, the command, the switch, the env line and the manifest entry:

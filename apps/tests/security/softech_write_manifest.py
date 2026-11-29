@@ -278,6 +278,16 @@ WRITE_SITES = {
         audit='IsrPush + AuditLog softech_isr_pushed (who, push reason) — P-16 (+ forced duplicate, params.push_review)',
         trigger='POST purchasing isr/pushes/<pk>/push/ (can_supply_write); cmd generate_isr --auto-approve; '
                 'probe → SOFTECH_PROBES_ENABLED', kind='sql-builder'),
+    # Branch transfers (spec 2026-11-29, doc 42): ONE unchained batch for a doc 125 «إذن صرف لفرع».
+    # S0: only the rollback probe runs it (commit=False → the batch ends in rollback tran; a real write
+    # raises WriterDisabled while the switch is off). S2 adds the live writer's guards.
+    'apps/transfers/writer_125.py::batch_sql': WriteSite(
+        tables=('stktransm', 'stktrans', 'lastdocnumbers'), flag='TRANSFER_125_WRITER_ENABLED', dry_run_default=True,
+        idempotency='S0: rollback only (commit=False ends in rollback tran; _safety_rollback after every batch). '
+                    'S2: pg lock per transfer + status claim packed→writing + reference read-back before any retry; '
+                    'counter lastdocnumberout holdlock in the same tran',
+        audit='S0: JSON report media/reports/softech_125/probe_*.json; S2: audit_softech_write',
+        trigger='cmd probe_transfer_125_write --confirm (SOFTECH_PROBES_ENABLED, rollback only)'),
     'apps/purchasing/isr_writer.py::approve_isr': WriteSite(
         tables=('stockisrm',), flag='ISR_WRITER_ENABLED', dry_run_default=False,
         idempotency='fixed target israpp=1 (re-stamps user/time)', audit='AuditLog softech_isr_approved — P-16',

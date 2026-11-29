@@ -30,15 +30,16 @@ def _connect(branchcode: str):
 
 def snapshot(conn, branchcode: str, docnumber, receiver_conn=None) -> dict:
     """Everything the anatomy needs about one native 125 (read-only)."""
-    lot_tables = [t for t in S.find_tables(conn, '%expir%')]
-    lot_rows = {t: S.rows_by_doc(conn, t, branchcode, S.DOC_ISSUE, docnumber) for t in lot_tables}
-    lot_rows = {t: rows for t, rows in lot_rows.items() if rows}
-    tables = ['stktransm', 'stktrans', *lot_rows]
+    lot_tables = S.find_tables(conn, '%expir%')
+    header = S.doc_header(conn, branchcode, S.DOC_ISSUE, docnumber)
+    lines = S.doc_lines(conn, branchcode, S.DOC_ISSUE, docnumber)
+    store = str((header[0] if header else {}).get('storecode') or branchcode).strip()
+    tables = ['stktransm', 'stktrans', 'stkbalexpiry']
     return {
         'branchcode': str(branchcode), 'docnumber': docnumber,
-        'header': S.doc_header(conn, branchcode, S.DOC_ISSUE, docnumber),
-        'lines': S.doc_lines(conn, branchcode, S.DOC_ISSUE, docnumber),
-        'lot_rows': lot_rows,
+        'header': header,
+        'lines': lines,
+        'lot_rows': S.lot_balances(conn, store, [l.get('itemcode') for l in lines]),
         'lot_tables_seen': lot_tables,
         'triggers': {t: S.table_triggers(conn, t) for t in tables},
         'columns': {t: S.table_columns(conn, t) for t in tables},
@@ -82,7 +83,7 @@ class Command(BaseCommand):
                 path.write_text(json.dumps(S.to_jsonable(snap), ensure_ascii=False, indent=1), encoding='utf-8')
                 self.stdout.write(
                     f'125 #{dn} @ {branch}: {len(snap["header"])} header · {len(snap["lines"])} lines · '
-                    f'lot tables {list(snap["lot_rows"])} · triggers '
+                    f'lots {sum(len(v) for v in snap["lot_rows"].values())} rows · triggers '
                     f'{ {t: [x["name"] for x in v] for t, v in snap["triggers"].items()} } · '
                     f'receipt rows {len(snap["receipt"])} · max 125 docnumber {snap["max_docnumber"]} → {path}')
         finally:
