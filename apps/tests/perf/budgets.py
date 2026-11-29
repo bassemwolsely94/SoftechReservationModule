@@ -61,6 +61,12 @@ BUDGETS: dict[str, Budget] = {
     'finance/gl/exceptions/mixed-patterns': Budget('list', 9, 'measured 7 on 2026-11-20'),
     'hr-attendance-lg-devices': Budget('list', 5, 'HR Linked Gates task 7, 2026-11-20: measured 3 (access + one joined '
                                                   'device query); CI confirms'),
+    'transfers/{id}/prepare': Budget('list', 22, 'Branch transfer S1, 2026-11-29: measured 19 (engine config pre-seeded); '
+                                                 'transfer + lines (lots prefetched) + one stock-expiry lot query + '
+                                                 'receive stock + rates + in-transit + route (+ auth + scope); live '
+                                                 'SOFTECH stock is patched out, so no per-line SOFTECH query'),
+    'transfers/routes': Budget('list', 8, 'Branch transfer S1, 2026-11-29: measured 5; retail '
+                                          'branches + all saved routes, pair matrix built in memory (+ auth)'),
     # ── reports on screen ────────────────────────────────────────────────────────
     'hr-attendance-month': Budget('report', 16, 'HR Linked Gates final review, 2026-11-21: not measured yet '
                                                 '(test slot closed); access + employees + LG month totals + '

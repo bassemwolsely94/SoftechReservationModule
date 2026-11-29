@@ -803,3 +803,12 @@ viewer GET /api/qa/fridge-readings/
 viewer GET /api/qa/fridges/
 viewer GET /api/qa/fridges/987654321/
 viewer GET /api/qa/fridges/987654321/month/
+
+# reason: branch transfer S1 (2026-11-29, design docs/superpowers/specs 2026-11-29 branch-transfer) — approving a
+#   transfer is the supplying branch manager's job only (ERP group 11 «مدير صيدلية», never the preparer), so the
+#   matrix's transfers-edit role (pharmacist / supervisor / salesperson) is refused by design; and the route table
+#   (direct / via HQ) is edited by admin / purchasing only (roles.TRANSFER_ROUTE_EDITOR_ROLES). Owner-decided.
+pharmacist POST /api/transfers/987654321/approve/
+pharmacist PUT /api/transfers/routes/
+salesperson POST /api/transfers/987654321/approve/
+supervisor POST /api/transfers/987654321/approve/
