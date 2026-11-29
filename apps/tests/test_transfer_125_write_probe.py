@@ -46,6 +46,8 @@ class BatchSqlTests(SimpleTestCase):
         self.assertLess(lock, first_insert)
         self.assertIn("select @dn = lastdocnumberout + 1 from lastdocnumbers holdlock where branchcode = '150'", low)
         self.assertIn("update lastdocnumbers set lastdocnumberout = @dn where branchcode = '150'", low)
+        # tr_stktransm checks the OUT serial: the counter is updated BEFORE the header insert (probe 2026-11-29)
+        self.assertLess(low.index('update lastdocnumbers set lastdocnumberout'), first_insert)
 
     def test_inserts_use_the_allocated_number_and_native_columns(self):
         low = W.batch_sql(_plan(), commit=False).lower()

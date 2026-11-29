@@ -101,8 +101,10 @@ Direct branch → branch 125s are common already. Last 30 days (transits mirror)
 - Doc 125 at a branch is counted by **`lastdocnumbers.lastdocnumberout`** (branch 150: 26161 = the newest
   125). Doc 25 (receipts) uses `lastdocnumberin` (29005, while the newest 25 is 29001, so other inward
   documents share that counter).
-- The writer takes `lastdocnumberout + 1` **holdlock** and updates the counter in the same batch, exactly
-  like the invoice writer's counter columns.
+- The writer takes `lastdocnumberout + 1` **holdlock** and updates the counter in the same batch.
+- **The hidden `tr_stktransm` checks the outgoing serial («Error On OUT S/No»), and its rule is not yet
+  known** (§9). Neither «insert #counter+1, then update the counter» nor «update the counter, then insert»
+  passes it.
 - Whether any other outgoing document shares `lastdocnumberout` is a probe check (§8).
 
 ## 6. Link to the receipt (doc 25)
@@ -133,6 +135,38 @@ Direct branch → branch 125s are common already. Last 30 days (transits mirror)
    to the native screen's logic.
 7. After ROLLBACK: 0 rows, stock and counters unchanged.
 
-## 9. Probe result
+## 9. Probe result (2026-11-29, owner-approved, branch 150)
 
-*(not run yet)*
+Run: `probe_transfer_125_write --branch 150 --like-doc 26122 --lines 2 --confirm`. `SOFTECH_PROBES_ENABLED`
+was on in the worktree settings only, for each run.
+- The plan copied two of #26122's lines (items 130983 and 88792, 1 pack each, live lots), receiver 170.
+
+| Attempt | Batch order | Result |
+|---|---|---|
+| 1 | holdlock read `lastdocnumberout` (26161) → insert header #26162 + lines → update counter to 26162 | refused by the trigger: **«Error On OUT S/No»** |
+| 2 | holdlock read → **update counter to 26162 first** → insert header #26162 + lines | refused, **same message** |
+
+**After each attempt** (read-only check): counter still 26161, no #26162 / #26163, stock of both items
+unchanged (`modif_lastupdate` still 2026-11-26 10:03:24), `@@trancount` 0. **Nothing was left.**
+
+What we learned:
+- The rule is neither «number = counter + 1, counter updated afterwards» nor «counter = number when the
+  header goes in».
+- The trigger text is hidden, as is `sp_expirytrans`'s (syscomments status 7). The server is **ASE 12.5.2
+  (2004)**, which has no monitoring tables (`monSysSQLText` absent), so the native screen's own SQL cannot
+  be captured there.
+- The visible sibling trigger `tr_stktransm5` (POS table) shows SOFTECH's pattern. **The trigger itself
+  writes the counter** (`update lastdocnumbers set lastdocnumberout = @docnumber from lastdocnumbers,
+  inserted where …`), choosing the counter by doccode (< 99 → `lastdocnumberin`, else
+  `lastdocnumberout`) and, for that table, the `'000'` row.
+- `lastdocnumbers_date`, `lastdocnumberstt` and `lastdocnumbers_inv` hold no rows for branch 150. Node 150's
+  `lastdocnumbers` has two rows: `'000'` (lastdocnumberout 5) and `'150'` (26161).
+
+**Status: the direct doc-125 writer is BLOCKED until the trigger's serial rule is known.** Ways to learn it:
+1. Ask SOFTECH for the rule behind «Error On OUT S/No» (they hold the trigger source).
+2. Targeted rollback experiments with the owner's yes, one hypothesis per run:
+   - set the header's `table_dumped` like the native rows (= trans_time; we inserted NULL);
+   - leave the counter alone (if the trigger writes it, as the sibling does);
+   - check against the `'000'` row.
+
+The robot path (screen-typed 125) is not affected.

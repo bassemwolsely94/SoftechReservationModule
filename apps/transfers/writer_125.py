@@ -210,11 +210,13 @@ def batch_sql(plan: Doc125Plan, *, commit: bool) -> str:
         'begin tran',
         "select @dn = lastdocnumberout + 1 from lastdocnumbers holdlock where branchcode = " + bc,
         stkbal, lots, counter,
+        # the counter must ALREADY hold the new number when the header goes in: tr_stktransm raises
+        # «Error On OUT S/No» otherwise (live rollback probe 2026-11-29, doc 42 §5 / §9)
+        "update lastdocnumbers set lastdocnumberout = @dn where branchcode = " + bc,
         _insert_sql('stktransm', rows['stktransm'][0]),
         *[_insert_sql('stktrans', r) for r in rows['stktrans']],
         'select @err = @@error',
         counter,
-        "update lastdocnumbers set lastdocnumberout = @dn where branchcode = " + bc,
         "select @hdr = count(*) from stktransm where " + doc,
         "select @lines = count(*) from stktrans where " + doc,
         "select * from stktransm where " + doc,
