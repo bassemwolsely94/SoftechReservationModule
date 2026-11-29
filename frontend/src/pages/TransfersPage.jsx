@@ -23,6 +23,9 @@ const STATUS = {
   approved:       { label: 'معتمد',               dot: '#3b82f6', bg: '#eff6ff', text: '#1e40af',  icon: '✅' },
   rejected:       { label: 'مرفوض',               dot: '#ef4444', bg: '#fef2f2', text: '#991b1b',  icon: '❌' },
   needs_revision: { label: 'يحتاج تعديل',         dot: '#f59e0b', bg: '#fefce8', text: '#713f12',  icon: '✏️' },
+  packed:         { label: 'تم التجهيز',          dot: '#14b8a6', bg: '#f0fdfa', text: '#115e59',  icon: '📦' },
+  writing:        { label: 'جارٍ الإدخال في سوفتك', dot: '#f59e0b', bg: '#fffbeb', text: '#92400e',  icon: '⏳' },
+  write_failed:   { label: 'تعذّر الإدخال',        dot: '#ef4444', bg: '#fef2f2', text: '#991b1b',  icon: '⚠️' },
   sent_to_erp:    { label: 'تم الإرسال للـ ERP',  dot: '#8b5cf6', bg: '#f5f3ff', text: '#5b21b6',  icon: '📤' },
   completed:      { label: 'مكتمل',               dot: '#10b981', bg: '#f0fdf4', text: '#166534',  icon: '🎉' },
   cancelled:      { label: 'ملغي',                dot: '#d1d5db', bg: '#f9fafb', text: '#9ca3af',  icon: '🚫' },
@@ -276,6 +279,9 @@ export default function TransfersPage() {
               }`}>⬛ كانبان</button>
           </div>
 
+          <button onClick={() => navigate('/transfers/routes')} className="btn-secondary text-sm">
+            🛣 مسارات التحويل
+          </button>
           <CanDo module="transfers" action="create">
             <button onClick={() => navigate('/transfers/new')} className="btn-primary text-sm" data-tour="transfers-list-new">
               + طلب تحويل جديد

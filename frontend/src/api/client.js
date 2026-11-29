@@ -761,6 +761,13 @@ export const transfersApi = {
   complete:   (id, data)   => api.post(`/transfers/${id}/complete/`, data || {}),
   cancel:     (id)         => api.post(`/transfers/${id}/cancel/`),
 
+  // «تجهيز التحويل»: live stock + lots, save lots, pack, and the branch-pair route table
+  prepare:    (id)         => api.get(`/transfers/${id}/prepare/`),
+  saveLots:   (id, data)   => api.put(`/transfers/${id}/lots/`, data),
+  pack:       (id, data)   => api.post(`/transfers/${id}/pack/`, data),
+  routes:     ()           => api.get('/transfers/routes/'),
+  saveRoutes: (data)       => api.put('/transfers/routes/', data),
+
   // Item management
   addItem:    (id, data)   => api.post(`/transfers/${id}/items/`, data),
   removeItem: (id, itemId) => api.delete(`/transfers/${id}/items/${itemId}/`),
