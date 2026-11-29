@@ -175,12 +175,14 @@ def committed_flows(codes, dests):
     # dispatched one is already counted above as in transit
     from apps.supply.engine.commitments import OPEN_TRANSFER_STATUSES
     from apps.transfers.models import TransferRequestItem
-    for code, dest, q, aq, req in (TransferRequestItem.objects.filter(
+    for code, dest, q, aq, pq, req in (TransferRequestItem.objects.filter(
             request__status__in=OPEN_TRANSFER_STATUSES, request__dispatched_at__isnull=True,
             request__requesting_branch__softech_branch_id__in=dests, item__softech_id__in=codes)
             .values_list('item__softech_id', 'request__requesting_branch__softech_branch_id',
-                         'quantity', 'approved_quantity', 'request_id')):
-        _add(flows, str(code), str(dest), 'transfer', f'طلب تحويل #{req}', req, float(aq if aq is not None else q or 0))
+                         'quantity', 'approved_quantity', 'packed_quantity', 'request_id')):
+        # same figure as TransferRequestItem.effective_qty / commitments._line_qty: packed, else approved, else requested
+        eff = pq if pq is not None else aq if aq is not None else q
+        _add(flows, str(code), str(dest), 'transfer', f'طلب تحويل #{req}', req, float(eff or 0))
     return flows, notes
 
 

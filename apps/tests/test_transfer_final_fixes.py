@@ -93,6 +93,28 @@ class SeededMatrixTests(WorkflowBase):
                                _approve_body('3', '2', ids=(self.i1.id, self.i2.id)), format='json')
         self.assertEqual(r.status_code, 403)
 
+    def _salesperson_manager(self, name, erp_branch, home):
+        from apps.users.models import ERPUser
+        _, prof, c = make_user(name, role='salesperson', branch=home)
+        ERPUser.objects.create(username=name, user_group='11', branch_code=erp_branch, is_active=True)
+        return prof, c
+
+    def test_salesperson_group11_manager_of_the_sending_branch_approves(self):     # owner decision D5
+        tr = self.pending()
+        _, c = self._salesperson_manager('wf_sales_mgr', '170', self.b170)
+        with mock.patch(LIVE, return_value=_live()):
+            r = c.post(_url(tr.id, 'approve'), _approve_body('3', '2', ids=(self.i1.id, self.i2.id)),
+                       format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+
+    def test_plain_salesperson_is_refused_by_approval_py(self):
+        tr = self.pending()
+        with mock.patch(LIVE, return_value=_live()):
+            r = self.sales_c.post(_url(tr.id, 'approve'), _approve_body('3', '2', ids=(self.i1.id, self.i2.id)),
+                                  format='json')
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(r.json()['detail'], approval.REASON_NOT_MANAGER)
+
     def test_middleware_maps_put_lots_to_the_preparer_grants(self):
         from core.middleware import module_access
         self.assertEqual(module_access.required('/api/transfers/5/lots/', 'PUT'),

@@ -90,10 +90,11 @@ export default function MobileTransferDetailPage() {
   if (t.can_send_to_erp)      available.push('sendToERP')
   if (t.can_dispatch)         available.push('dispatch')
   if (t.can_complete)         available.push('complete')
-  if (t.can_cancel)           available.push('cancel')
-  // Approve needs the prepare grid (an approved figure per line) and packing needs the packed figures:
+  if (t.can_cancel && t.status !== 'packed') available.push('cancel')   // packed needs a reason: desktop
+  // Approve needs the prepare grid (an approved figure per line), packing the packed figures and cancelling a
+  // packed transfer a written reason:
   // neither exists on the phone, so say where to do them instead of offering a button that would 400.
-  const desktopOnly = !!(t.can_approve || t.can_pack)
+  const desktopOnly = !!(t.can_approve || t.can_pack || (t.can_cancel && t.status === 'packed'))
 
   return (
     <div className="p-3 space-y-3">
@@ -137,7 +138,7 @@ export default function MobileTransferDetailPage() {
       {desktopOnly && (
         <div data-tour="transfers-detail-desktop-note"
           className="bg-amber-50 border border-amber-200 text-amber-800 text-xs rounded-2xl p-3">
-          الاعتماد والتجهيز من شاشة الكمبيوتر
+          الاعتماد والتجهيز وإلغاء التحويل المجهّز من شاشة الكمبيوتر
         </div>
       )}
 

@@ -127,11 +127,12 @@ from core.permissions import RouteModuleDeletePermission  # round 2, owner answe
 # removing an item needs edit. The supply / request side checks and branch scoping below stay.
 # PUT lots/ is the preparer's save, not an «edit» of someone else's request: a salesperson (create) and a
 # supervisor (approve, no edit) prepare too, so it needs any of create / edit / approve (the view's
-# approval.can_prepare role check stays the narrower gate). approve/ needs the approve grant itself
-# (the quality manager holds it) and approval.approve_refusal stays the narrower gate there.
+# approval.can_prepare role check stays the narrower gate). approve/ is open to the same grants as any POST: the SOFTECH group-11 «مدير صيدلية» holds the app role salesperson
+# (view + create, owner decision D5), so approval.approve_refusal is the real gate there.
 TRANSFERS = matrix_permission('transfers', post=('create', 'edit', 'approve', 'finalize'),
                               delete=('edit', 'delete'),
-                              actions={'lots': ('create', 'edit', 'approve'), 'approve': ('approve',)})
+                              actions={'lots': ('create', 'edit', 'approve'),
+                                       'approve': ('create', 'edit', 'approve', 'finalize')})
 
 
 class TransferRequestViewSet(viewsets.ModelViewSet):
