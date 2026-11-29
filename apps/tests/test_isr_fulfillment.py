@@ -117,8 +117,9 @@ class ComputeTests(TestCase):   # the workbook reads «بيانات الصنف»
         ws = F.build_workbook(s, 1.5)['ISR 261609']
         heads = [ws.cell(5, c).value for c in range(1, ws.max_column + 1)]
         self.assertIn('الرئيسي يغطي الطلب؟', heads)
-        donor_col = heads.index('من فرع 150') + 1
-        self.assertTrue(str(ws.cell(6, donor_col).value).startswith('=IF('))
+        self.assertFalse([h for h in heads if str(h).startswith('من فرع')])   # per-donor detail lives in «تجميعي»
+        hf = heads.index('الرئيسي يغطي الطلب؟') + 1
+        self.assertTrue(str(ws.cell(6, hf).value).startswith('=IF('))
 
     def test_higher_coverage_donors_keep_more(self):
         b = F.compute(_snap(), 3)['isrs'][0]['lines'][1]
@@ -153,8 +154,8 @@ class WorkbookTests(TestCase):   # the workbook reads «بيانات الصنف�
         self.assertTrue(str(groups[1]).startswith('الفرع الطالب 160'))
         self.assertLess(at('130'), at('140'))
         self.assertLess(at('140'), at('150'))
-        # …while the draw order stays «most excess first» and is written on the sheet
-        self.assertIn('150 ← 130 ← 140', ws.cell(2, 1).value)
+        # the donor draw order lives in «تجميعي» now; the ISR sheet says where its plan comes from
+        self.assertIn(F.COMPILED_TITLE, ws.cell(2, 1).value)
         formulas = [ws.cell(6, c).value for c in range(1, ws.max_column + 1)]
         self.assertTrue(any(isinstance(v, str) and F.COV_REF in v for v in formulas))
         self.assertTrue(wb.calculation.fullCalcOnLoad)
@@ -757,6 +758,37 @@ class CompiledTests(TestCase):   # the workbook reads «بيانات الصنف�
         # the summary carries the de-duplicated totals
         summary_text = [wb['ملخص'].cell(r, 1).value for r in range(1, 40)]
         self.assertTrue(any(isinstance(t, str) and 'بعد التجميع' in t for t in summary_text))
+
+    def test_isr_sheet_plan_cells_reference_compiled(self):
+        wb = F.build_workbook(_multi_snap(), 1, 1.5, 'requested')
+        ws = wb['ISR 2616021']
+        heads = {ws.cell(5, c).value: c for c in range(1, ws.max_column + 1)}
+        for h in (F.plan_label_formula(), 'إجمالي من الفروع', 'من الرئيسي', 'نقص (شراء)'):
+            for row in (6, 7):
+                v = ws.cell(row, heads[h]).value
+                self.assertTrue(isinstance(v, str) and v.startswith('=') and f"'{F.COMPILED_TITLE}'!" in v, (h, row, v))
+
+    def test_isr_sheet_has_no_per_donor_columns(self):
+        wb = F.build_workbook(_multi_snap(), 1, 1.5, 'requested')
+        for title in ('ISR 2616021', 'ISR 2616022', 'ISR 2613010'):
+            ws = wb[title]
+            heads = [str(ws.cell(5, c).value) for c in range(1, ws.max_column + 1)]
+            self.assertEqual([h for h in heads if h.startswith('من فرع')], [], title)
+
+    def test_summary_has_network_buy_line(self):
+        wb = F.build_workbook(_multi_snap(), 1, 1.5, 'requested')
+        s = wb['ملخص']
+        rows = {s.cell(r, 1).value: s.cell(r, 3).value for r in range(1, 60) if s.cell(r, 1).value}
+        for label in ('إجمالي الشراء (الشبكة)', 'احتياج الفروع غير الطالبة', 'إجمالي الكمية الموزعة'):
+            self.assertIn(label, rows)
+            self.assertIn(f"'{F.COMPILED_TITLE}'!", str(rows[label]), label)
+
+    def test_notes_describe_roles(self):
+        wb = F.build_workbook(_multi_snap(), 1, 1.5, 'requested')
+        text = ' '.join(str(wb['الشرح'].cell(r, 1).value) for r in range(1, wb['الشرح'].max_row + 1))
+        self.assertIn('محتاج', text)
+        self.assertIn('مستبعد', text)
+        self.assertNotIn('عند اختيار طلبين أو أكثر', text)
 
     def test_compiled_sheet_built_for_one_request(self):
         self.assertIn(F.COMPILED_TITLE, F.build_workbook(_snap(), 1.5).sheetnames)

@@ -1112,7 +1112,7 @@ def build_workbook(snap, months, fill=None, basis='requested'):
     sheets = []
     for r in snap['isrs']:
         ws = wb.create_sheet(r['isr'] if r.get('kind') == 'whatsapp' else f'ISR {r["isr"]}')
-        sheets.append((r, ws.title, _isr_sheet(ws, r, snap, months)))
+        sheets.append((r, ws.title, _isr_sheet(ws, r, snap, months, compiled)))
     _summary_sheet(summary, sheets, months, snap['run_id'], taken_at, notices(snap), fill, basis,
                    compiled=compiled)
     _notes_sheet(wb.create_sheet('الشرح'), snap['run_id'], taken_at, notices(snap), months, fill, basis)
@@ -1124,7 +1124,11 @@ def workbook_filename(snap):
     return f'isr_fulfillment_{"_".join(snap["isr_numbers"])}_{snap["taken_at"][:10]}.xlsx'
 
 
-def _isr_sheet(ws, r, snap, months):
+def _isr_sheet(ws, r, snap, months, compiled):
+    """One request's sheet. Descriptive columns stay; the plan columns are a SLICE of «تجميعي»
+    (its branch quantity split oldest ISR first — same rule as network_plan._split_by_isr), so
+    two requests can never be promised the same stock."""
+    from apps.purchasing.network_plan import _request_isrs
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.utils import get_column_letter as L
     from openpyxl.formatting.rule import CellIsRule
@@ -1183,8 +1187,10 @@ def _isr_sheet(ws, r, snap, months):
     c_nm = add('إجمالي الفروع', 'شهور التغطية')
     c_nn = add('إجمالي الفروع', 'احتياج الفروع')
     c_nx = add('إجمالي الفروع', 'فائض الفروع الأخرى')
+    c_old = add('حصة الطلب من «تجميعي»', 'مطلوب في طلبات أقدم (نفس الفرع والصنف)', 'in', 14)
+    c_own = add('حصة الطلب من «تجميعي»', 'مطلوب في هذا الطلب (كل أسطر الصنف)', 'in', 14)
+    c_pre = add('حصة الطلب من «تجميعي»', 'محجوز للطلبات الأقدم', 'fx', 12)
     c_hf = add('خطة التوريد', 'الرئيسي يغطي الطلب؟', 'fx', 11)   # → HQ fills, no branch transfer
-    acol = {b: add('خطة التوريد', f'من فرع {BL(b)}', 'fx', 14) for b in shown}
     c_ab = add('خطة التوريد', 'إجمالي من الفروع')
     c_ah = add('خطة التوريد', 'من الرئيسي')
     c_sh = add('خطة التوريد', 'نقص (شراء)')
@@ -1205,7 +1211,8 @@ def _isr_sheet(ws, r, snap, months):
     ws.cell(2, 1, f'تاريخ الطلب {r["date"]} · {status} · '
                   f'{len(r["lines"])} صنف · قيمة الطلب {r["value"]:,.0f} ج · المستخدم '
                   f'{user_label(r["user"], {r["user"]: r.get("user_name", "")})}'
-                  + (f' · ترتيب السحب من الفروع (الأكثر فائضاً أولاً): {" ← ".join(donors)}' if donors else '')).font = Font(
+                  + f' · الخطة حصة هذا الطلب من ورقة «{COMPILED_TITLE}» (الأقدم أولاً داخل الفرع) — '
+                    'تفصيل المانحين هناك').font = Font(
         name=FONT, size=10, color='555555')
     if copy:                                             # the warning travels with every sheet
         ws.merge_cells(start_row=3, start_column=1, end_row=3, end_column=ncol)
@@ -1243,9 +1250,20 @@ def _isr_sheet(ws, r, snap, months):
 
     n = len(r['lines'])
     live = IC.load_items(codes=[ln['code'] for ln in r['lines']])
+    q_ = f"'{COMPILED_TITLE}'!"
+    seen = set()
     for k, ln in enumerate(r['lines']):
         row = R0 + k
         code = ln['code']
+        # this request's place among the branch's requests for the item (oldest first)
+        isr_list = _request_isrs(snap, code, req)
+        pos = next(i for i, (_d, num, _q) in enumerate(isr_list) if num == r['isr'])
+        older = sum(q for _d, _n, q in isr_list[:pos])
+        own = isr_list[pos][2]
+        is_last, repeat = pos == len(isr_list) - 1, code in seen
+        seen.add(code)
+        crow, ccol = compiled['row_of'][code], compiled['cols'][req]
+        CQ, CB, CH, CS = (f'{q_}{L(ccol[key])}{crow}' for key in ('q', 'fb', 'fh', 'sh'))
         rate_r, gap_r = _rate_gap(snap, code, req)
         vals = {c_code: code, c_name: snap['names'].get(code, ''), c_cost: round(ln['cost'], 2),
                 c_req: ln['qty'], c_pp: float(ln.get('price') or 0),
@@ -1273,10 +1291,18 @@ def _isr_sheet(ws, r, snap, months):
                             f'IF({A(c_nw, row)}>0,MAX(0,ROUNDUP({FILL_REF}*{A(c_nw, row)}-{have},0)),'
                             f'MAX(0,ROUNDUP(IF({A(c_pp, row)}>={SEED_HIGH_PRICE:g},1,2)-{have},0)))))')
         ws.cell(row, c_rv, f'=IF({A(c_rr, row)}>0,"",IF({A(c_nw, row)}>0,"بدون مبيعات — حسب الشبكة","بدون مبيعات — بذرة"))')
-        ws.cell(row, c_pl, f'=IF({BASIS_REF}="{BASIS["requested"]}",{A(c_req, row)},'
-                           f'IF({BASIS_REF}="{BASIS["recommended"]}",{A(c_rec, row)},'
-                           f'MIN({A(c_req, row)},{A(c_rec, row)})))')
-        P = A(c_pl, row)                  # every allocation below works on the PLAN qty
+        ws.cell(row, c_old, older)
+        ws.cell(row, c_own, own)
+        ws.cell(row, c_pre, f'=MIN({CQ},{A(c_old, row)})')
+        PRE = A(c_pre, row)
+        left = f'MAX(0,{CQ}-{PRE})'
+        if repeat:                        # the same item twice in one request: the first line holds the share
+            ws.cell(row, c_pl, f'=0*{CQ}')
+        elif is_last:                     # the last request takes what is left
+            ws.cell(row, c_pl, f'={left}')
+        else:
+            ws.cell(row, c_pl, f'=MIN({A(c_own, row)},{left})')
+        P = A(c_pl, row)                  # every allocation below is this request's slice of «تجميعي»
         ws.cell(row, c_ra, f'={A(c_rs, row)}+{A(c_rt, row)}+{P}')
         ws.cell(row, c_rx, f'=IF(AND({P}>0,{A(c_rc, row)}>0,{A(c_ra, row)}>{A(c_rc, row)}),"نعم","")')
         for b in donors:
@@ -1292,18 +1318,11 @@ def _isr_sheet(ws, r, snap, months):
         ws.cell(row, c_nn, '=' + '+'.join([f'MAX(0,{A(c_rg, row)})'] +
                                           [f'MAX(0,{A(dcol[b]["g"], row)})' for b in donors]))
         ws.cell(row, c_nx, ('=' + '+'.join(A(dcol[b]['x'], row) for b in donors)) if donors else 0)
-        # HQ covers the whole request → it fills it alone (owner rule 2026-10-04)
-        ws.cell(row, c_hf, f'=IF(AND({P}>0,ROUNDDOWN(MAX(0,{A(c_hq, row)}),0)>={P}),"نعم","")')
-        prev = []
-        for b in donors:                  # else cascade: each donor gives up to its excess
-            left = P + ''.join(f'-{p}' for p in prev)
-            ws.cell(row, acol[b], f'=IF({A(c_hf, row)}="نعم",0,MAX(0,MIN({A(dcol[b]["x"], row)},{left})))')
-            prev.append(A(acol[b], row))
-        ws.cell(row, c_ab, ('=' + '+'.join(prev)) if prev else 0)
-        # HQ-first: HQ hands over the whole plan qty (fractional strips too) — same as compute()
-        ws.cell(row, c_ah, f'=IF({A(c_hf, row)}="نعم",{P},'
-                           f'MAX(0,MIN(ROUNDDOWN(MAX(0,{A(c_hq, row)}),0),{P}-{A(c_ab, row)})))')
-        ws.cell(row, c_sh, f'=MAX(0,{P}-{A(c_ab, row)}-{A(c_ah, row)})')
+        # consumed oldest request first: the branch's from-branches, then HQ, then shortage (as the engine)
+        ws.cell(row, c_ab, f'=MAX(0,MIN({CB},{PRE}+{P})-MIN({CB},{PRE}))')
+        ws.cell(row, c_ah, f'=MAX(0,MIN({CB}+{CH},{PRE}+{P})-MIN({CB}+{CH},{PRE}))-{A(c_ab, row)}')
+        ws.cell(row, c_sh, f'=MAX(0,MIN({CB}+{CH}+{CS},{PRE}+{P})-MIN({CB}+{CH}+{CS},{PRE})-{A(c_ab, row)}-{A(c_ah, row)})')
+        ws.cell(row, c_hf, f'=IF(AND({P}>0,{A(c_ah, row)}>={P}),"نعم","")')   # HQ alone fills this request
         ws.cell(row, c_fb, f'=IF(AND({P}>0,{A(c_ab, row)}>={P}),"نعم","لا")')
         ws.cell(row, c_fa, f'=IF({A(c_sh, row)}<=0,"نعم","لا")')
         ws.cell(row, c_vb, f'={A(c_cost, row)}*{A(c_ab, row)}')
@@ -1327,7 +1346,7 @@ def _isr_sheet(ws, r, snap, months):
     tot = last + 1
     ws.cell(tot, c_name, 'الإجمالي').font = Font(name=FONT, size=10, bold=True)
     sum_cols = [c_req, c_rec, c_pl, c_rs, c_rt, c_hq, c_ns, c_nt, c_nh, c_nr, c_nn, c_nx, c_ab, c_ah, c_sh, c_vb, c_vs] + \
-               list(acol.values()) + [dcol[b]['s'] for b in donors] + [dcol[b]['t'] for b in donors] + \
+               [dcol[b]['s'] for b in donors] + [dcol[b]['t'] for b in donors] + \
                [dcol[b]['x'] for b in donors]
     for col in sum_cols:
         cell = ws.cell(tot, col, f'=SUM({A(col, R0)}:{A(col, last)})')
@@ -1365,7 +1384,7 @@ def _isr_sheet(ws, r, snap, months):
     return {'first': R0, 'last': last, 'total': tot, 'n': n, 'req': c_req, 'rec': c_rec, 'pl': c_pl,
             'ab': c_ab,
             'ah': c_ah, 'sh': c_sh, 'fb': c_fb, 'fa': c_fa, 'vb': c_vb, 'vs': c_vs, 'rx': c_rx,
-            'donors': donors, 'acol': acol}
+            'donors': donors}
 
 
 def _summary_sheet(ws, sheets, months, run_id, taken_at, down, fill=None, basis='requested', compiled=None):
@@ -1459,7 +1478,8 @@ def _summary_sheet(ws, sheets, months, run_id, taken_at, down, fill=None, basis=
                 ('إجمالي الكمية الموزعة', f'={q}{L(compiled["tp"])}{t}', '#,##0.0;-#,##0.0;-'),
                 ('من فائض الفروع', f'={q}{L(compiled["tb"])}{t}', '#,##0.0;-#,##0.0;-'),
                 ('من الرئيسي', f'={q}{L(compiled["th"])}{t}', '#,##0.0;-#,##0.0;-'),
-                ('نقص (شراء)', f'={q}{L(compiled["ts"])}{t}', '#,##0.0;-#,##0.0;-'),
+                ('احتياج الفروع غير الطالبة', f'={q}{L(compiled["nu"])}{t}', '#,##0.0;-#,##0.0;-'),
+                ('إجمالي الشراء (الشبكة)', f'={q}{L(compiled["ts"])}{t}', '#,##0.0;-#,##0.0;-'),
                 ('أصناف المخزون فيها لا يكفي كل الفروع', f'=COUNTIF({q}{L(compiled["ct"])}{compiled["first"]}:{L(compiled["ct"])}{compiled["last"]},"نعم")', 'General'),
                 ('قيمة المنقول من الفروع', f'={q}{L(compiled["vb"])}{t}', '#,##0;-#,##0;-'),
                 ('قيمة النقص', f'={q}{L(compiled["vs"])}{t}', '#,##0;-#,##0;-')]
@@ -1493,9 +1513,9 @@ def _notes_sheet(ws, run_id, taken_at, down, months, fill=None, basis='requested
         (f'• بالطريق = تحويلات بين الفروع (125) صُرفت ولم تُستلم بعد في الفرع المستلم، الصادرة خلال آخر {_transit_days_text()} يوماً — نفس قاعدة محرك الاحتياج (الأقدم مستندات غير مُسوّاة لا تُحتسب). تُحسب مع الرصيد في الاحتياج والكمية الموصى بها والرصيد بعد التوريد حتى لا يُشترى أو يُحوَّل نفس الصنف مرتين؛ أما الفائض القابل للنقل فمن الرصيد الفعلي فقط.', False),
         ('• الفائض القابل للنقل = الرصيد − الحد الأقصى، بعبوات كاملة فقط (تقريب لأسفل). الفرع المانح يحتفظ دائماً بحده الأقصى.', False),
         ('• صنف بلا مبيعات في فرع مانح: كل رصيده يعتبر فائضاً — راجع الأصناف الجديدة قيد التجربة قبل نقلها.', False),
-        ('• خطة التوريد: إذا كان رصيد الرئيسي (عبوات كاملة) يغطي الكمية المطلوبة بالكامل، يُصرف الطلب كله من الرئيسي — شحنة واحدة بلا تحويل من الفروع («الرئيسي يغطي الطلب؟» = نعم). وإلا تُسحب الكمية أولاً من فائض الفروع الأخرى — الأكثر فائضاً أولاً (الترتيب مكتوب في السطر الثاني من كل ورقة) — ثم من الرئيسي، والباقي = نقص يحتاج شراء. أعمدة الفروع معروضة دائماً: الفرع الطالب أولاً ثم بقية الفروع بالكود (130، 140، 150، 160، 170).', False),
+        ('• خطة التوريد في أوراق الطلبات (ISR …): ليست حساباً مستقلاً — كل ورقة حصة طلبها من ورقة «تجميعي»؛ كمية الفرع لكل صنف تُقسَّم على طلباته الأقدم أولاً (حصة الطلب = الأقل من مطلوبه والمتبقي، والأخير يأخذ الباقي)، ثم يُصرف لها من فائض الفروع ثم الرئيسي ثم النقص بنفس الترتيب. لذلك لا يَعِد طلبان بنفس المخزون. تفصيل المانحين («يعطي للطالبين / للمحتاجين») في «تجميعي» فقط.', False),
         ('• الحد الأقصى للفرع الطالب = معدل بيعه × شهور تغطيته (خانة C5). «يتجاوز الحد الأقصى؟» = نعم فقط إذا كان هناك توريد فعلي، وكان الرصيد الحالي + بالطريق + الكمية الموردة أكبر من هذا الحد.', False),
-        ('• ورقة «تجميعي» (عند اختيار طلبين أو أكثر): كل صنف مرة واحدة والفروع بالترتيب 130، 140، 150، 160، 170. طلبات الفرع الواحد تُجمع كمياتها ويُحسب احتياجه مرة واحدة. رصيد الرئيسي وفائض الفروع غير الطالبة للصنف «مخزون مشترك» يُوزَّع مرة واحدة: الفرع الطالب الأقل شهور تغطية (الرصيد + بالطريق ÷ معدل البيع) أولاً — ثم الأقدم طلباً — («أولوية الصرف»)؛ لكل فرع بالدور: إذا كان المتبقي في الرئيسي يغطي كميته بالكامل يُصرف من الرئيسي وحده، وإلا من المتبقي من فائض الفروع ثم الرئيسي، والباقي نقص. الفرع الذي يطلب الصنف لا يُعطي منه. الصنف المطلوب من أكثر من فرع مظلل بالبرتقالي، وخلايا الفروع الطالبة بالأزرق. أرقام أوراق الطلبات المنفردة تحسب كل طلب وحده، لذلك قد تَعِد بنفس المخزون لفرعين — اعتمد على «تجميعي» عند التنفيذ.', False),
+        ('• ورقة «تجميعي» (في كل تقرير، حتى لطلب واحد) هي الورقة التي يُنفَّذ منها: كل صنف مرة واحدة، والفروع 130 ← 170. لكل فرع «دور» محسوب من المعادلات: طالب (طلب الصنف)؛ محتاج (لم يطلب، له مبيعات، وتغطيته أقل من الهدف T فيُملأ حتى T)؛ مانح (لم يطلب وليس محتاجاً وفوق حد C4 فيعطي الفائض بعبوات كاملة)؛ — (لا يعطي ولا يأخذ)؛ «رصيد غير متاح — مستبعد» (لم يُقرأ رصيده ولا نسخة له عند الرئيسي: لا يستلم ولا يعطي). هدف واحد T (خانة C5) لكل فرع محتاج أو طالب، والمانح يحتفظ بـ D (خانة C4) ولا يُسحب منه ما يُسقطه تحت D. الطالب والمحتاج لا يعطيان أبداً. الترتيب: الطالبون أولاً ثم المحتاجون، الأقل شهور تغطية (الرصيد + بالطريق ÷ معدل البيع) أولاً — ثم الأقدم طلباً (للطالبين) — («أولوية الصرف»). لكل فرع بدوره: إذا كان المتبقي في الرئيسي (عبوات كاملة) يغطي كميته بالكامل يُصرف من الرئيسي وحده، وإلا من المتبقي من فائض المانحين (الأكثر فائضاً أولاً: للطالبين ثم للمحتاجين) ثم الرئيسي، والباقي = نقص (شراء). طلبات الفرع الواحد تُجمع كمياتها ويُحسب احتياجه مرة واحدة. فرع بلا مبيعات لم يطلب لا يستلم شيئاً. الشراء («إجمالي الشراء (الشبكة)») يشمل احتياج المحتاجين غير الطالبين وهو قبل خصم أوامر الشراء المفتوحة — اخصمها قبل أن تشتري. الصنف المطلوب من أكثر من فرع مظلل بالبرتقالي، والفرع الطالب بالأزرق، والمحتاج بالأصفر، والمستبعد بالرمادي.', False),
         ('• القيم بسعر التكلفة المسجل في طلب التوريد (في «تجميعي»: سعر أحدث طلب للصنف). الأرقام الزرقاء مدخلات من SOFTECH/المحرك، والسوداء معادلات تُحسب تلقائياً.', False),
         (IC.ITEM_NOTE + ' «التكلفة / عبوة» و«سعر الجمهور» بجانبها هي أسعار الخطة نفسها (تعتمد عليها المعادلات).', False),
         ('• هذا التقرير للقراءة فقط — لا يكتب شيئاً في SOFTECH.', False),
