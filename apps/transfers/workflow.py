@@ -64,14 +64,20 @@ def _saved_lots_hold(send, line):
 
 def fill_missing_lots(tr):
     """Nearest-expiry lots for every line that has none. Raises WorkflowError naming the item that
-    the sending branch's lots cannot cover. Caller runs this inside a transaction."""
+    the sending branch's lots cannot cover. Caller runs this inside a transaction.
+
+    Returns the lines whose saved lots were STALE and got replaced, as
+    ``[{'item_id', 'name', 'before', 'after'}]`` (lot snapshots) so the caller can audit the change."""
     send = tr.supplying_branch
     if send is None:
         raise WorkflowError('لا يوجد فرع مصدر للطلب')
+    replaced = []
     for line in tr.items.select_related('item').order_by('id'):
+        stale_before = None
         if line.lots.exists():
             if _saved_lots_hold(send, line):
                 continue
+            stale_before = lot_snapshot(line)
             line.lots.all().delete()          # stale (quantity edited / stock gone): re-suggest below
         try:
             lots = stock_view.suggest_lots(send.softech_branch_id, '', _code(line), line.quantity)
@@ -80,6 +86,10 @@ def fill_missing_lots(tr):
         TransferLot.objects.bulk_create([
             TransferLot(line=line, expiry=lt['expiry'], storecode=lt['storecode'], batch=lt['batch'],
                         qty=lt['qty'], unit='pack') for lt in lots])
+        if stale_before is not None:
+            replaced.append({'item_id': line.item_id, 'name': line.item.name,
+                             'before': stale_before, 'after': lot_snapshot(line)})
+    return replaced
 
 
 def save_lots(tr, lines_data):

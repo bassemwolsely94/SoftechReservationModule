@@ -58,8 +58,16 @@ class BatchSqlTests(SimpleTestCase):
         self.assertIn('convert(datetime, convert(char(8), getdate(), 112))', low)       # docdate today midnight
 
     @override_settings(WRITER_INSTANCE=True, TRANSFER_125_WRITER_ENABLED=True)
+    def test_commit_refused_even_with_switch_on_until_s2_guards(self):
+        with self.assertRaises(W.WriterDisabled) as cm:
+            W.batch_sql(_plan(2), commit=True)
+        self.assertIn('S2 guards not built yet', str(cm.exception))
+        W.batch_sql(_plan(2), commit=False)          # the probe still builds
+
+    @override_settings(WRITER_INSTANCE=True, TRANSFER_125_WRITER_ENABLED=True)
     def test_commit_only_when_counts_match(self):
-        low = W.batch_sql(_plan(2), commit=True).lower()
+        with mock.patch.object(W, 'S2_GUARDS_BUILT', True):      # the SQL shape, as S2 will use it
+            low = W.batch_sql(_plan(2), commit=True).lower()
         self.assertIn('if @hdr = 1 and @lines = 2 commit tran', low)
         self.assertIn('else rollback tran', low)
 
@@ -125,6 +133,7 @@ class WriteTxTests(SimpleTestCase):
     @override_settings(WRITER_INSTANCE=True, TRANSFER_125_WRITER_ENABLED=True)
     def test_commit_true_with_count_mismatch_is_not_committed(self):
         with mock.patch.object(W, '_run_sets', return_value=_status_sets(n_lines=1, verified=0)), \
+                mock.patch.object(W, 'S2_GUARDS_BUILT', True), \
                 mock.patch.object(W, '_safety_rollback'):
             res = W._write_tx(object(), _plan(2), commit=True)
         self.assertFalse(res['committed'])

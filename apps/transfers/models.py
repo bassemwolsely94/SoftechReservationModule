@@ -97,6 +97,10 @@ class TransferRequest(models.Model):
         verbose_name='جهّز الشحنة',
     )
     packed_at = models.DateTimeField(null=True, blank=True)
+    # Two-person rule: staff-profile ids that saved lots (PUT lots/) or submitted in the CURRENT prepare
+    # cycle. Cleared when a revision is requested (a new cycle starts). None = a request submitted before
+    # this field existed: approval.py falls back to prepared_by.
+    preparer_ids = models.JSONField(null=True, blank=True, default=None, verbose_name='من شارك في التجهيز')
 
     # ── Route (how the stock gets into SOFTECH) and origin ────────────────────
     VEHICLE_CHOICES = [
@@ -325,7 +329,8 @@ class TransferRequest(models.Model):
 
     @property
     def can_cancel(self):
-        return self.status in ('draft', 'pending', 'needs_revision')
+        # packed: only an approver, with a reason (views.cancel / serializer decide who; owner M5)
+        return self.status in ('draft', 'pending', 'needs_revision', 'packed')
 
     @property
     def status_color(self):
@@ -406,6 +411,14 @@ class TransferRequestItem(models.Model):
         return f'{self.item.name} × {self.quantity}'
 
     @property
+    def effective_qty(self):
+        """What actually moves for this line: packed, else approved, else requested."""
+        for v in (self.packed_quantity, self.approved_quantity):
+            if v is not None:
+                return v
+        return self.quantity
+
+    @property
     def available_stock_at_destination(self):
         """Live stock at the destination branch for this item."""
         from apps.catalog.models import ItemStock
@@ -434,9 +447,12 @@ class TransferLot(models.Model):
     unit = models.CharField(
         max_length=6, choices=UNIT_CHOICES, default='pack', verbose_name='الوحدة',
     )
+    # Always in PACKS (علبة), whatever `unit` the lot was entered in: scale_lots converts qty to packs
+    # before it fills this, and the SOFTECH writer reads it as packs.
     packed_qty = models.DecimalField(
         max_digits=12, decimal_places=5, null=True, blank=True,
         verbose_name='الكمية المجهّزة',
+        help_text='دائماً بالعلبة (packs) مهما كانت وحدة التشغيلة المُدخلة',
     )
 
     class Meta:

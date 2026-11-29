@@ -172,7 +172,8 @@ class TransferStateMachineTests(TestCase):
         tr.save(update_fields=['status'])
         live = ({'SM02': {self.item.softech_id: 100.0}}, [], {})
         with mock.patch('apps.purchasing.isr_fulfillment._live_stock', return_value=live):
-            r = self.admin_client.post(_tr_url(tr.id, 'approve'), {'vehicle': 'manual'}, format='json')
+            r = self.admin_client.post(_tr_url(tr.id, 'approve'), {
+                'vehicle': 'manual', 'items': [{'item_id': self.item.id, 'approved_quantity': '1'}]}, format='json')
         self.assertEqual(r.status_code, status.HTTP_200_OK, r.content)
         tr.refresh_from_db()
         self.assertEqual(tr.status, 'approved')

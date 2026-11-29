@@ -187,6 +187,10 @@ COUNTER_MODES = ('before', 'after', 'none')   # update lastdocnumberout before /
 # header insert (26161 → 26162 in the transaction); updating it ourselves makes it refuse «Error On OUT S/No».
 DEFAULT_COUNTER_MODE = 'none'
 
+# Flipped to True by S2, in the same change that adds the transfer lock, the status claim and the write_key
+# idempotency guard around batch_sql(commit=True). Until then a real write cannot happen even if the switch is ON.
+S2_GUARDS_BUILT = False
+
 
 def batch_sql(plan: Doc125Plan, *, commit: bool, counter_mode: str = DEFAULT_COUNTER_MODE,
               table_dumped_now: bool = False, markers: bool = False) -> str:
@@ -201,6 +205,9 @@ def batch_sql(plan: Doc125Plan, *, commit: bool, counter_mode: str = DEFAULT_COU
     from config.writers import writer_allowed
     if commit and not writer_allowed(WRITER_FLAG):
         raise WriterDisabled(f'{WRITER_FLAG} is off — refusing a real doc-125 write.')
+    if commit and not S2_GUARDS_BUILT:
+        # even with the switch ON: no lock / status claim / write_key guard exists around this batch yet
+        raise WriterDisabled('S2 guards not built yet — refusing a real doc-125 write.')
     if counter_mode not in COUNTER_MODES:
         raise ValueError(f'counter_mode must be one of {COUNTER_MODES}')
     bc, st = "'" + _code(plan.branchcode) + "'", "'" + _code(plan.storecode) + "'"

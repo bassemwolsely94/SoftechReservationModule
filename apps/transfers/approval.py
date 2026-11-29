@@ -15,7 +15,7 @@ from apps.users import roles
 REASON_NOT_MANAGER = 'ليس ضمن مديري الصيدليات'
 REASON_NO_HOME = 'لا يوجد فرع أساسي في النظام'
 REASON_NO_ERP_BRANCH = 'فرع سوفتك غير محدد (−1)'
-REASON_PREPARER = 'من جهّز الطلب لا يعتمده'
+REASON_PREPARER = 'شارك في تجهيز هذا التحويل — لا يمكنه اعتماده'
 REASON_OWN_BRANCH_ONLY = 'يعتمد مدير الصيدلية تحويلات فرعه الخارجة فقط'
 
 
@@ -63,14 +63,42 @@ def can_prepare(profile) -> bool:
     return bool(profile and getattr(profile, 'role', None) in roles.TRANSFER_PREPARER_ROLES)
 
 
-def approve_refusal(user, tr):
-    """None when `user` may approve transfer request `tr`, else the Arabic reason."""
-    profile = getattr(user, 'staff_profile', None)
+def preparer_ids(tr) -> set:
+    """Everyone who took part in preparing `tr` in its CURRENT cycle (since it last entered draft /
+    needs_revision): whoever saved lots, whoever submitted. `preparer_ids` is reset when a revision is
+    requested; the submitter (`prepared_by`, overwritten at every submit) is always counted."""
+    ids = {int(i) for i in (getattr(tr, 'preparer_ids', None) or [])}
     prepared_by_id = getattr(tr, 'prepared_by_id', None)
     if prepared_by_id is None and getattr(tr, 'prepared_by', None) is not None:
         prepared_by_id = tr.prepared_by.pk
-    if profile is not None and prepared_by_id is not None and prepared_by_id == profile.pk:
+    if prepared_by_id is not None:
+        ids.add(prepared_by_id)
+    return ids
+
+
+def note_preparer(tr, profile) -> None:
+    """Record that `profile` worked on the lots / submitted `tr` in this cycle (saves the field)."""
+    if profile is None:
+        return
+    ids = [int(i) for i in (tr.preparer_ids or [])]
+    if profile.pk not in ids:
+        ids.append(profile.pk)
+    tr.preparer_ids = ids
+    tr.save(update_fields=['preparer_ids'])
+
+
+def approve_refusal(user, tr):
+    """None when `user` may approve transfer request `tr`, else the Arabic reason."""
+    profile = getattr(user, 'staff_profile', None)
+    if profile is not None and profile.pk in preparer_ids(tr):
         return REASON_PREPARER
+    return approver_refusal(user, tr)
+
+
+def approver_refusal(user, tr):
+    """The approver half of approve_refusal (role / sending-branch manager), WITHOUT the two-person rule:
+    who may also cancel a packed transfer (owner decision M5 2026-11-29)."""
+    profile = getattr(user, 'staff_profile', None)
     if profile is not None and profile.role in roles.TRANSFER_APPROVER_ROLES:
         return None
     code, reason = manager_branch(user)

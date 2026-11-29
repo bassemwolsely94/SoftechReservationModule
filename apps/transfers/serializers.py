@@ -331,6 +331,10 @@ class TransferRequestDetailSerializer(PhoneAlertStatusMixin, serializers.ModelSe
         return obj.can_dispatch and self._is_supplying_side(self._profile(), obj)
 
     def get_can_cancel(self, obj):
+        if obj.status == 'packed':
+            from . import approval
+            request = self.context.get('request')
+            return bool(request) and approval.approver_refusal(request.user, obj) is None
         return obj.can_cancel and self._is_requesting_side(self._profile(), obj)
 
     def get_can_complete(self, obj):

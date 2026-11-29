@@ -55,6 +55,11 @@ class WorkflowBase(TestCase):
         TransferRequestItem.objects.create(request=tr, item=self.i2, quantity=Decimal(qty2))
         return tr
 
+    def all_lines(self, a='3', b='2'):
+        """The approve body: every line must be listed (final-fix I8)."""
+        return {'vehicle': 'manual', 'items': [{'item_id': self.i1.id, 'approved_quantity': a},
+                                               {'item_id': self.i2.id, 'approved_quantity': b}]}
+
     def pending(self, **kw):
         tr = self.draft(**kw)
         r = self.sup_c.post(_url(tr.id, 'submit'))
@@ -65,7 +70,7 @@ class WorkflowBase(TestCase):
     def approved(self):
         tr = self.pending()
         with mock.patch(LIVE, return_value=_live()):
-            r = self.mgr_c.post(_url(tr.id, 'approve'), {'vehicle': 'manual'}, format='json')
+            r = self.mgr_c.post(_url(tr.id, 'approve'), self.all_lines(), format='json')
         self.assertEqual(r.status_code, 200, r.content)
         tr.refresh_from_db()
         return tr
@@ -100,14 +105,14 @@ class WorkflowTests(WorkflowBase):
         tr.prepared_by = self.adm
         tr.save(update_fields=['prepared_by'])
         with mock.patch(LIVE, return_value=_live()):
-            r = self.adm_c.post(_url(tr.id, 'approve'), {'vehicle': 'manual'}, format='json')
+            r = self.adm_c.post(_url(tr.id, 'approve'), self.all_lines(), format='json')
         self.assertEqual(r.status_code, 403)
-        self.assertIn('من جهّز الطلب لا يعتمده', r.json()['detail'])
+        self.assertIn('شارك في تجهيز هذا التحويل', r.json()['detail'])
 
     def test_pharmacist_approve_now_forbidden(self):
         tr = self.pending()
         with mock.patch(LIVE, return_value=_live()):
-            r = self.pk_c.post(_url(tr.id, 'approve'), {'vehicle': 'manual'}, format='json')
+            r = self.pk_c.post(_url(tr.id, 'approve'), self.all_lines(), format='json')
         self.assertEqual(r.status_code, 403)
         tr.refresh_from_db()
         self.assertEqual(tr.status, 'pending')
@@ -125,7 +130,7 @@ class WorkflowTests(WorkflowBase):
     def test_approve_refused_when_live_stock_dropped(self):
         tr = self.pending()
         with mock.patch(LIVE, return_value=_live(a=1.0)):
-            r = self.mgr_c.post(_url(tr.id, 'approve'), {'vehicle': 'manual'}, format='json')
+            r = self.mgr_c.post(_url(tr.id, 'approve'), self.all_lines(), format='json')
         self.assertEqual(r.status_code, 400)
         self.assertIn('صنف أول', r.json()['detail'])
         tr.refresh_from_db()
@@ -186,7 +191,7 @@ class WorkflowTests(WorkflowBase):
         c = APIClient()
         c.force_authenticate(user=get_user_model().objects.get(username='wf_mgr2'))
         with mock.patch(LIVE, return_value=_live()):
-            r = c.post(_url(tr.id, 'approve'), {'vehicle': 'manual'}, format='json')
+            r = c.post(_url(tr.id, 'approve'), self.all_lines(), format='json')
         self.assertEqual(r.status_code, 403)
         self.assertIn('فرعه الخارجة', r.json()['detail'])
 

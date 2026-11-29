@@ -76,7 +76,7 @@ class TransferApprovalTests(TestCase):
         a, pa, _ = make_user('adm_a', role='admin', branch=self.b150)
         b, pb, _ = make_user('adm_b', role='admin', branch=self.b150)
         tr = _tr(self.b170, prepared_by=pa)
-        self.assertIn('من جهّز الطلب لا يعتمده', approval.approve_refusal(a, tr))
+        self.assertIn('شارك في تجهيز هذا التحويل', approval.approve_refusal(a, tr))
         self.assertIsNone(approval.approve_refusal(b, tr))
         tr.created_by = pb
         self.assertIsNone(approval.approve_refusal(b, tr))

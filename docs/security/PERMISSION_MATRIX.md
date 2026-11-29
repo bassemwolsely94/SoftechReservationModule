@@ -17,7 +17,7 @@ All-branch roles: admin, call_center, purchasing, supervisor, quality_manager, a
 | `pos` | all | VC | VC | VC | — | — | — | VCE | — | — | own — orders, actions, queue, exceptions, flush, referral stats |
 | `reservations` | all | VCEXS | VCEAF | VCE | — | — | V | VCEAXS | VX | — | own — list, detail, activity, merge target, dashboard, analytics |
 | `demand` | all | VCEXS | VCE | VCE | — | — | V | VCEAXS | VX | — | own — list, detail, actions, create (branch_scope); analytics pages network-wide (open) |
-| `transfers` | all | V | VCEAF | VC | VCEDAXF | — | V | VAX | VX | — | own side — requesting OR supplying (decision 3) via branch_scope; workflow sides stay home-branch / HQ lists; create + edit own requesting side |
+| `transfers` | all | V | VCEAF | VC | VCEDAXF | — | V | VAX | VAX | — | own side — requesting OR supplying (decision 3) via branch_scope; workflow sides stay home-branch / HQ lists; create + edit own requesting side |
 | `followups` | all | VCEXS | VCEA | VCE | — | — | V | VCEDAXSF | VX | — | own — tasks, dashboard (?branch narrows), generate, reminders (branch_scope) |
 | `delivery` | all | VCS | VCEAF | VC | VX | VE | V | VCEAXS | VX | — | own (+ rider: orders assigned to them) |
 | `customers` | all | VE | VE | V | VX | V | V | VEX | VX | — | find any by full phone (masked), browse / name-search / edit / churn list own (B-2) |
