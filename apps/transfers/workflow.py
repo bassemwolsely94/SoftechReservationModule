@@ -30,6 +30,38 @@ def lot_snapshot(line):
             for lt in line.lots.all().order_by('expiry', 'id')]
 
 
+def _check_balance(send, line, per_key):
+    """Every (store, expiry, batch) -> packs must be covered by the current lot balance of the sending
+    branch. A quarantine store counts when the lot names it explicitly; closed stores never."""
+    from apps.batches.models import StockExpiryBalance
+    for (store, expiry, batch), packs in per_key.items():
+        have = (StockExpiryBalance.objects
+                .filter(branch_code=str(send.softech_branch_id), item_code=_code(line), store_code=store,
+                        expiry_date=expiry, batch_no=batch, qty__gt=0)
+                .exclude(store_role='closed')
+                .values_list('qty', flat=True))
+        if sum(have, Decimal('0')) < packs:
+            raise WorkflowError(f'رصيد التشغيلة ({batch or "—"}) في المخزن {store} لا يكفي للصنف «{line.item.name}»')
+
+
+def _saved_lots_hold(send, line):
+    """True when the lots already saved on `line` still add up to its quantity and are still in stock."""
+    packs_per = stock_view.pack_units(line.item)
+    total, per_key = Decimal('0'), {}
+    for lt in line.lots.all():
+        packs = stock_view.to_packs(lt.qty, lt.unit, packs_per)
+        total += packs
+        key = (lt.storecode, lt.expiry, lt.batch or '')
+        per_key[key] = per_key.get(key, Decimal('0')) + packs
+    if abs(total - line.quantity) > _TOLERANCE:
+        return False
+    try:
+        _check_balance(send, line, per_key)
+    except WorkflowError:
+        return False
+    return True
+
+
 def fill_missing_lots(tr):
     """Nearest-expiry lots for every line that has none. Raises WorkflowError naming the item that
     the sending branch's lots cannot cover. Caller runs this inside a transaction."""
@@ -38,7 +70,9 @@ def fill_missing_lots(tr):
         raise WorkflowError('لا يوجد فرع مصدر للطلب')
     for line in tr.items.select_related('item').order_by('id'):
         if line.lots.exists():
-            continue
+            if _saved_lots_hold(send, line):
+                continue
+            line.lots.all().delete()          # stale (quantity edited / stock gone): re-suggest below
         try:
             lots = stock_view.suggest_lots(send.softech_branch_id, '', _code(line), line.quantity)
         except ValueError:
@@ -52,7 +86,6 @@ def save_lots(tr, lines_data):
     """Validate and replace the lots of the given lines. Returns (before, after) per item id.
     Each line's lots must add up to its requested quantity in packs, store 110 is refused, and every
     lot is re-checked against the current lot balance of the sending branch."""
-    from apps.batches.models import StockExpiryBalance
     send = tr.supplying_branch
     if send is None:
         raise WorkflowError('لا يوجد فرع مصدر للطلب')
@@ -75,14 +108,7 @@ def save_lots(tr, lines_data):
                                     qty=lot['qty'], unit=lot['unit']))
         if abs(total - line.quantity) > _TOLERANCE:
             raise WorkflowError(f'مجموع تشغيلات «{line.item.name}» ({total}) لا يساوي الكمية المطلوبة ({line.quantity})')
-        for (store, expiry, batch), packs in per_key.items():
-            have = (StockExpiryBalance.objects
-                    .filter(branch_code=str(send.softech_branch_id), item_code=_code(line), store_code=store,
-                            expiry_date=expiry, batch_no=batch, qty__gt=0, is_quarantine=False)
-                    .exclude(store_role='closed')
-                    .values_list('qty', flat=True))
-            if sum(have, Decimal('0')) < packs:
-                raise WorkflowError(f'رصيد التشغيلة ({batch or "—"}) في المخزن {store} لا يكفي للصنف «{line.item.name}»')
+        _check_balance(send, line, per_key)
         plan.append((line, rows))
     before, after = {}, {}
     for line, rows in plan:

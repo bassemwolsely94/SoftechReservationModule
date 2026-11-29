@@ -118,7 +118,7 @@ class WorkflowTests(WorkflowBase):
             with mock.patch(LIVE, return_value=_live()):
                 r = self.mgr_c.post(_url(tr.id, 'approve'), {'vehicle': v}, format='json')
             self.assertEqual(r.status_code, 400)
-            self.assertIn('غير متاح بعد', json.dumps(r.json(), ensure_ascii=False))
+            self.assertEqual(r.json()['detail'], 'غير متاح بعد — يأتي في المرحلة التالية')
         tr.refresh_from_db()
         self.assertEqual(tr.status, 'pending')
 
@@ -176,6 +176,57 @@ class WorkflowTests(WorkflowBase):
         r = self.sup_c.post(f'{URL}?submit=1', body, format='json')
         self.assertEqual(r.status_code, 400)
         self.assertEqual(TransferRequest.objects.count(), 1)       # nothing saved on refusal
+
+    def test_manager_of_another_branch_refused(self):
+        tr = self.pending()
+        make_user('wf_mgr2', role='pharmacist', branch=self.b150)
+        ERPUser.objects.create(username='wf_mgr2', user_group='11', branch_code='150', is_active=True)
+        from django.contrib.auth import get_user_model
+        from rest_framework.test import APIClient
+        c = APIClient()
+        c.force_authenticate(user=get_user_model().objects.get(username='wf_mgr2'))
+        with mock.patch(LIVE, return_value=_live()):
+            r = c.post(_url(tr.id, 'approve'), {'vehicle': 'manual'}, format='json')
+        self.assertEqual(r.status_code, 403)
+        self.assertIn('فرعه الخارجة', r.json()['detail'])
+
+    def test_receiving_branch_pharmacist_cannot_pack(self):
+        tr = self.approved()
+        r = self.req_c.post(_url(tr.id, 'pack'), {'lines': [
+            {'item_id': self.i1.id, 'packed_quantity': '1'},
+            {'item_id': self.i2.id, 'packed_quantity': '1'}]}, format='json')
+        self.assertEqual(r.status_code, 403)
+        tr.refresh_from_db()
+        self.assertEqual(tr.status, 'approved')
+
+    def test_resubmit_after_quantity_edit_refills_stale_lots(self):
+        tr = self.pending()
+        tr.status = 'needs_revision'
+        tr.save(update_fields=['status'])
+        line = tr.items.get(item=self.i1)
+        self.assertEqual(sum(lt.qty for lt in line.lots.all()), Decimal('3'))
+        line.quantity = Decimal('4')
+        line.save()
+        r = self.sup_c.post(_url(tr.id, 'submit'))
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(sum(lt.qty for lt in line.lots.all()), Decimal('4'))
+        # and when stock cannot cover the new quantity the resubmit is refused, naming the item
+        tr.status = 'needs_revision'
+        tr.save(update_fields=['status'])
+        line.quantity = Decimal('50')
+        line.save()
+        r = self.sup_c.post(_url(tr.id, 'submit'))
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('صنف أول', r.json()['detail'])
+
+    def test_failed_submit_leaves_prepared_by_null(self):
+        tr = self.draft(qty1='50')
+        self.assertEqual(self.sup_c.post(_url(tr.id, 'submit')).status_code, 400)
+        tr.refresh_from_db()
+        self.assertIsNone(tr.prepared_by_id)
+        self.assertIsNone(tr.prepared_at)
+        self.assertEqual(tr.status, 'draft')
+        self.assertFalse(TransferLot.objects.filter(line__request=tr).exists())
 
     def test_pack_by_other_branch_forbidden(self):
         tr = self.approved()
@@ -282,6 +333,25 @@ class LotsTests(WorkflowBase):
         tr2 = self.draft()
         _, _, viewer_c = make_user('wf_view2', role='viewer', branch=self.b150)
         self.assertEqual(viewer_c.put(_url(tr2.id, 'lots'), self._body(lot), format='json').status_code, 403)
+
+    def test_quarantine_store_allowed_when_named_but_never_suggested(self):
+        _lot('IT001', '5', D(2026, 6, 30), store='105')
+        StockExpiryBalance.objects.filter(store_code='105').update(is_quarantine=True)
+        tr = self.draft()
+        lot = [{'expiry': '2026-06-30', 'storecode': '105', 'batch': 'B2026-06-30', 'qty': '3', 'unit': 'pack'}]
+        r = self.sup_c.put(_url(tr.id, 'lots'), self._body(lot), format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        tr2 = self.draft()
+        self.assertEqual(self.sup_c.post(_url(tr2.id, 'submit')).status_code, 200)
+        self.assertFalse(TransferLot.objects.filter(line__request=tr2, storecode='105').exists())
+
+    def test_lots_also_logged_in_chatter(self):
+        from apps.transfers.models import TransferRequestMessage
+        tr = self.draft()
+        lot = [{'expiry': '2027-01-31', 'storecode': '170', 'batch': 'B2027-01-31', 'qty': '3', 'unit': 'pack'}]
+        self.sup_c.put(_url(tr.id, 'lots'), self._body(lot), format='json')
+        self.assertTrue(TransferRequestMessage.objects.filter(
+            request=tr, message_type='system', message__contains='تشغيلات').exists())
 
     def test_lots_audited(self):
         tr = self.draft()

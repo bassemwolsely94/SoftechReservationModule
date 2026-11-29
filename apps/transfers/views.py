@@ -241,27 +241,27 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
         return None
 
     def _prepare_and_submit(self, profile, tr):
-        """The ONE submit path (submit/ and create?submit=1): preparer role, missing lots filled with
-        nearest-expiry lots, prepared_by = the submitter, then pending. None, or (status, detail)."""
+        """The ONE submit path (submit/ and create?submit=1): preparer role, then — in ONE locked
+        transaction — stale lots re-checked, missing lots filled with nearest-expiry lots,
+        prepared_by = the submitter and status pending. None, or (status, detail)."""
         if not approval.can_prepare(profile):
             return status.HTTP_403_FORBIDDEN, 'دورك لا يسمح بتجهيز التحويلات'
         from django.db import transaction
         try:
             with transaction.atomic():
-                workflow.fill_missing_lots(tr)
+                locked = TransferRequest.objects.select_for_update().get(pk=tr.pk)
+                if not locked.can_submit:
+                    return status.HTTP_400_BAD_REQUEST, 'لا يمكن تقديم هذا الطلب — تأكد من إضافة أصناف وأن الحالة صحيحة'
+                workflow.fill_missing_lots(locked)
+                now = timezone.now()
+                locked.prepared_by, locked.prepared_at = profile, now
+                locked.status, locked.submitted_at = 'pending', now
+                locked.save(update_fields=['prepared_by', 'prepared_at', 'status', 'submitted_at', 'updated_at'])
         except workflow.WorkflowError as exc:
             return status.HTTP_400_BAD_REQUEST, str(exc)
-        tr.prepared_by = profile
-        tr.prepared_at = timezone.now()
-        tr.save(update_fields=['prepared_by', 'prepared_at', 'updated_at'])
-        self._mark_submitted(profile, tr)
-        return None
-
-    def _mark_submitted(self, profile, tr):
-        tr.status = 'pending'
-        tr.submitted_at = timezone.now()
-        tr.save(update_fields=['status', 'submitted_at', 'updated_at'])
+        tr.refresh_from_db()
         _system_log(tr, f'تم تقديم الطلب بواسطة {profile.full_name}')
+        return None
 
     def _announce_submitted(self, profile, tr):
         phone_alert_hooks.on_transfer_submitted(tr, profile)
@@ -340,11 +340,15 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
         from django.db import transaction
         try:
             with transaction.atomic():
-                before, after = workflow.save_lots(tr, serializer.validated_data['lines'])
+                locked = TransferRequest.objects.select_for_update().get(pk=tr.pk)
+                if not locked.is_editable:
+                    raise workflow.WorkflowError('لا يمكن تعديل التشغيلات في الحالة الحالية')
+                before, after = workflow.save_lots(locked, serializer.validated_data['lines'])
+                AuditLog.log('transfer_lots_saved', user=profile, obj=locked, old_data={'lots': before},
+                             new_data={'lots': after}, note='حفظ تشغيلات التحويل', request=request)
+                _system_log(locked, f'تم تعديل تشغيلات {len(after)} صنف بواسطة {profile.full_name}')
         except workflow.WorkflowError as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-        AuditLog.log('transfer_lots_saved', user=profile, obj=tr, old_data={'lots': before},
-                     new_data={'lots': after}, note='حفظ تشغيلات التحويل', request=request)
         return Response({'lines': [{'item_id': int(i), 'lots': lots} for i, lots in after.items()]})
 
     # ── Approve ───────────────────────────────────────────────────────────────
@@ -368,7 +372,7 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
         serializer = ApproveSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         if serializer.validated_data['vehicle'] != 'manual':
-            return Response({'detail': 'الخيار غير متاح بعد — اختر «يدوي»'},
+            return Response({'detail': 'غير متاح بعد — يأتي في المرحلة التالية'},
                             status=status.HTTP_400_BAD_REQUEST)
         items_data = {
             i['item_id']: i['approved_quantity']
