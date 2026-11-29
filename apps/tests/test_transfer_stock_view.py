@@ -78,7 +78,7 @@ class TransferViewTests(TestCase):
         line = view['lines'][0]
         self.assertEqual(line['send_stock'], 7.0)
         self.assertEqual(line['unit_options'], ['pack'])
-        self.assertEqual([lot['qty'] for lot in line['lots']], ['2', '1'])
+        self.assertEqual([Decimal(lot['qty']) for lot in line['lots']], [Decimal('2'), Decimal('1')])
         self.assertEqual(line['receive_stock'], 0)
         self.assertEqual(line['receive_rate'], 0)
 
