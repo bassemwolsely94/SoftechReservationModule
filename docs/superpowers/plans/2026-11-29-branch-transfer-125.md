@@ -141,12 +141,13 @@ two-person «تجهيز التحويل» screen, a direct doc-125 writer, the sc
 **Interfaces:**
 - Consumes: doc 42 mapping; fixture `softech_125_native.json`.
 - Produces:
-  - `@dataclass Doc125Line: itemcode: str; qty: Decimal; unit: str ('pack'|'strip'); packqty: int | None;
-    expiry: date | None; batch: str; storecode: str; cost: Decimal; price: Decimal` — fields beyond these
-    only if doc 42 shows SOFTECH needs them.
-  - `@dataclass Doc125Plan: branchcode: str; storecode: str; to_branchcode: str; usercode: str;
-    lines: list[Doc125Line]; reference: str` — `reference` is the write attempt key, placed in the column
-    doc 42 identifies as free text.
+  - `@dataclass Doc125Line: itemcode: str; qty: Decimal; unit: str ('pack'|'strip'); packqty: int;
+    expiry: date; stock_before: Decimal; cost: Decimal; saleprice: Decimal; saletax: Decimal;
+    listcost: Decimal; batch: str = ''`. Per doc 42 §2: cost = `stkbal.nowcostprice` now; stock_before =
+    `stkbal.nowqty` now; saleprice / saletax / listcost = `items.itemsaleprice / itemsalestax / itemcostprice`.
+  - `@dataclass Doc125Plan: branchcode: str; storecode: str; to_branchcode: str; to_storecode: str;
+    usercode: str; lines: list[Doc125Line]; reference: str = ''`. `reference` is the write attempt key;
+    its column is decided by the probe (doc 42 §8.6).
   - `transqty(line: Doc125Line) -> Decimal` — packs as is; strips → `round(strips / packqty, 5)` half-up.
   - `build_rows(plan: Doc125Plan, *, docnumber: int) -> dict[str, list[dict]]` — `{table_name: [row, …]}`
     for every table doc 42 says the client writes (header first). Pure; no connection.
@@ -180,11 +181,16 @@ two-person «تجهيز التحويل» screen, a direct doc-125 writer, the sc
 - Produces: `_write_tx(conn, plan: Doc125Plan, *, commit: bool) -> dict` →
   `{'docnumber', 'rows_written': {table: n}, 'readback': {table: [rows]}, 'stock_before': {...},
   'stock_after': {...}, 'committed': bool}`.
-  - One transaction (`setAutoCommit(False)`, or whatever doc 42 says the triggers need).
-  - Allocate the docnumber under HOLDLOCK, insert in `build_rows` order, read back every table and the
-    stock / lot balances of the touched items before and after.
-  - `commit` only when `commit=True` **and** every count matches; otherwise rollback.
-  - `finally`: rollback if not committed, restore autocommit.
+  - **Doc 42 §4–§5 decided this:** ONE unchained batch (`set chained off … begin tran … commit/rollback
+    tran`), never `setAutoCommit(False)`, because chained mode breaks `sp_expirytrans` with err 2732.
+    Reuse `apps/invoices/writer.py::_insert_sql / _sql_literal / _run_batch_sets` and
+    `config.sybase.apply_write_batch_timeout`.
+  - Docnumber = `lastdocnumberout + 1` from `lastdocnumbers holdlock` at the issuing branch; the counter
+    is updated in the same batch.
+  - Read back the inserted rows, `stkbal` and the `stkbalexpiry` lots of the touched items before and
+    after the inserts, inside the batch.
+  - The batch ends `commit tran` only when `commit=True` **and** header = 1 and lines = n; else
+    `rollback tran`.
 - Command: `manage.py probe_transfer_125_write --branch 150 --like-doc N --lines 2 --confirm`.
   - Calls `command_require_probes('probe_transfer_125_write')` first.
   - Builds a plan copying native doc N's first `--lines` lines with qty 1.
