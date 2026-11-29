@@ -973,7 +973,8 @@ def _compiled_sheet(ws, snap, months, fill=None, basis='requested'):
                     ws.cell(row, cc[key], 0)
                 continue
             ws.cell(row, cc['g'], f'=MAX(0,ROUNDUP({FILL_REF}*{R}-{S}-{T},0))')
-            ws.cell(row, cc['c'], cap(R, COV_REF))
+            # a requester's maximum is its target T (as compute() / _isr_sheet); everyone else's is D
+            ws.cell(row, cc['c'], cap(R, FILL_REF if b in reqs else COV_REF))
             if b in reqs:
                 ws.cell(row, cc['role'], ROLE_LABELS['requester'])
                 net_cells = [A(bc[o]['r'], row) for o in branches if o != b]

@@ -784,6 +784,47 @@ class CompiledTests(TestCase):   # the workbook reads «بيانات الصنف�
         self.assertEqual(set(m) >= {'row_of', 'cols', 'nu', 'hl', 'first', 'last', 'total', 'n', 'tr', 'tp', 'tb',
                                     'th', 'ts', 'vb', 'vs', 'fa', 'ct', 'nb'}, True)
 
+    def test_requester_max_uses_T_others_use_D(self):
+        ws, m = self._cataflam_sheet()
+        row = m['row_of']['CAT']
+        self.assertIn(F.FILL_REF, ws.cell(row, m['cols']['170']['c']).value)
+        self.assertIn(F.COV_REF, ws.cell(row, m['cols']['130']['c']).value)
+        self.assertNotIn(F.FILL_REF, ws.cell(row, m['cols']['130']['c']).value)
+
+    def test_excess_gated_by_need_and_pool_only_non_requesters(self):
+        from openpyxl.utils import get_column_letter as L
+        ws = None
+        from openpyxl import Workbook
+        wb = Workbook()
+        wb.create_sheet('ملخص')
+        ws = wb.create_sheet(F.COMPILED_TITLE)
+        m = F._compiled_sheet(ws, _multi_snap(), 1, 1.5, 'requested')
+        row, cols = m['row_of']['X'], m['cols']
+        xf = ws.cell(row, cols['140']['x']).value                # donor-or-needy branch
+        self.assertIn(f'{L(cols["140"]["g"])}{row}>0', xf)       # gated by its own need cell
+        pool = ws.cell(row, [c for c in range(1, ws.max_column + 1) if ws.cell(5, c).value == 'فائض الفروع المانحة'][0]).value
+        for b in ('130', '160', '170'):                          # requesters + excluded
+            self.assertNotIn(f'{L(cols[b]["x"])}{row}', pool)
+        for b in ('140', '150'):
+            self.assertIn(f'{L(cols[b]["x"])}{row}', pool)
+
+    def test_donor_give_chain_follows_build_time_excess_order(self):
+        from openpyxl import Workbook
+        from openpyxl.utils import get_column_letter as L
+        wb = Workbook()
+        wb.create_sheet('ملخص')
+        ws = wb.create_sheet(F.COMPILED_TITLE)
+        m = F._compiled_sheet(ws, _multi_snap(), 1, 1.5, 'requested')
+        row, cols = m['row_of']['X'], m['cols']
+        for b in ('140', '150'):
+            for k in ('gr', 'gn'):
+                v = ws.cell(row, cols[b][k]).value
+                self.assertTrue(isinstance(v, str) and v.startswith('='), (b, k, v))
+        # build-time excess: 150 gives 7, 140 gives 3 → 150 is first in the chain, 140 subtracts it
+        self.assertNotIn(f'{L(cols["150"]["gr"])}{row}', ws.cell(row, cols['150']['gr']).value)
+        self.assertIn(f'-{L(cols["150"]["gr"])}{row}', ws.cell(row, cols['140']['gr']).value)
+        self.assertIn(f'-{L(cols["150"]["gn"])}{row}', ws.cell(row, cols['140']['gn']).value)
+
     def test_compiled_buy_header_and_new_totals(self):
         ws, _m = self._cataflam_sheet()
         heads = [str(ws.cell(5, c).value) for c in range(1, ws.max_column + 1)]
