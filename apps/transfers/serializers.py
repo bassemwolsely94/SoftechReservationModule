@@ -1,12 +1,18 @@
 from decimal import Decimal
 from rest_framework import serializers
 from apps.notifications.phone_alerts.hooks import RECORD_EVENTS, PhoneAlertStatusMixin, PhoneAlertWriteMixin
-from .models import TransferRequest, TransferRequestItem, TransferRequestMessage
+from .models import TransferLot, TransferRequest, TransferRequestItem, TransferRequestMessage
 from apps.catalog.models import ItemStock
 from apps.data_lifecycle.display import RetentionNoteMixin
 
 
 # ── Item line serializers ─────────────────────────────────────────────────────
+
+class TransferLotSerializer(serializers.ModelSerializer):
+    class Meta:
+        model  = TransferLot
+        fields = ['id', 'expiry', 'storecode', 'batch', 'qty', 'unit', 'packed_qty']
+
 
 class TransferRequestItemSerializer(serializers.ModelSerializer):
     item_name       = serializers.CharField(source='item.name',             read_only=True)
@@ -18,13 +24,14 @@ class TransferRequestItemSerializer(serializers.ModelSerializer):
     available_stock = serializers.FloatField(
         source='available_stock_at_destination', read_only=True
     )
+    lots = TransferLotSerializer(many=True, read_only=True)
 
     class Meta:
         model  = TransferRequestItem
         fields = [
             'id', 'item', 'item_name', 'item_softech_id', 'item_scientific',
             'item_sale_price', 'quantity', 'approved_quantity', 'received_quantity',
-            'notes', 'available_stock',
+            'notes', 'available_stock', 'lots',
         ]
 
 
@@ -239,6 +246,7 @@ class TransferRequestDetailSerializer(PhoneAlertStatusMixin, serializers.ModelSe
     can_dispatch         = serializers.SerializerMethodField()
     can_cancel           = serializers.SerializerMethodField()
     can_complete         = serializers.SerializerMethodField()
+    can_pack             = serializers.BooleanField(read_only=True)
 
     def _profile(self):
         # Cache so we don't traverse the request → user → staff_profile chain
@@ -380,8 +388,13 @@ class TransferRequestDetailSerializer(PhoneAlertStatusMixin, serializers.ModelSe
             'erp_match_store_code', 'erp_matched_items', 'erp_last_checked',
             'erp_check_attempts', 'erp_match_detail', 'can_check_erp_match',
             'phone_alert', 'phone_alert_status', 'phone_alert_remark',
+            # Prepare / pack route
+            'prepared_by', 'prepared_at', 'packed_by', 'packed_at',
+            'vehicle', 'source_kind', 'source_ref', 'can_pack',
         ]
         read_only_fields = [
+            'prepared_by', 'prepared_at', 'packed_by', 'packed_at',
+            'vehicle', 'source_kind', 'source_ref', 'can_pack',
             'phone_alert', 'request_number', 'created_by', 'reviewed_by',
             'submitted_at', 'reviewed_at', 'sent_to_erp_at', 'completed_at',
             'dispatched_at', 'dispatched_by',

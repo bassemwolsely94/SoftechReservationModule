@@ -91,3 +91,12 @@ class TransferApprovalTests(TestCase):
         with override_settings(TRANSFER_APPROVER_ERP_GROUPS='11,12'):
             self.assertEqual(approval.approver_groups(), {'11', '12'})
         self.assertEqual(approval.approver_groups(), {'11'})
+
+    def test_preparer_refused_on_real_transfer_request(self):
+        from apps.transfers.models import TransferRequest
+        preparer, prof, _ = make_user('adm_real_a', role='admin', branch=self.b150)
+        other, _, _ = make_user('adm_real_b', role='admin', branch=self.b150)
+        tr = TransferRequest.objects.create(
+            requesting_branch=self.b140, supplying_branch=self.b170, prepared_by=prof)
+        self.assertIsNotNone(approval.approve_refusal(preparer, tr))
+        self.assertIsNone(approval.approve_refusal(other, tr))

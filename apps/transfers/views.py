@@ -166,6 +166,7 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
             'created_by__user', 'reviewed_by__user',
         ).prefetch_related(
             'items__item',
+            'items__lots',
             'messages__created_by__user',
         )
 
