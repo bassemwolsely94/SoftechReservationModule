@@ -3,8 +3,10 @@ lot suggestions and the per-line payload. Read-only — SOFTECH is reached only 
 isr_fulfillment._live_stock (config/sybase.py)."""
 from decimal import ROUND_HALF_UP, Decimal
 
-from django.db.models import Sum
+from django.db.models import Prefetch, Sum
 from django.utils import timezone
+
+from apps.transfers.models import TransferLot
 
 CLOSED_STORE = '110'
 _Q5 = Decimal('0.00001')
@@ -24,20 +26,27 @@ def to_packs(qty, unit, packs_per) -> Decimal:
     return (qty / Decimal(int(packs_per or 1))).quantize(_Q5, rounding=ROUND_HALF_UP)
 
 
-def suggest_lots(branch_code, storecode, itemcode, qty_packs, *, allow_quarantine=False):
-    """Nearest-expiry lots covering qty_packs, split across lots. `storecode` '' = every store of
-    the branch. Store 110 (closed) is never used; quarantine stores only with allow_quarantine."""
+def _lot_rows(branch_code, codes, storecode='', allow_quarantine=False):
+    """{itemcode: [StockExpiryBalance, ...]} nearest expiry first, ONE query for all codes."""
     from apps.batches.models import StockExpiryBalance
-    qty_packs = Decimal(str(qty_packs))
     rows = (StockExpiryBalance.objects
-            .filter(branch_code=str(branch_code), item_code=str(itemcode).strip(), qty__gt=0)
+            .filter(branch_code=str(branch_code), qty__gt=0,
+                    item_code__in=[str(c).strip() for c in codes])
             .exclude(store_code=CLOSED_STORE).exclude(store_role='closed'))
     if storecode:
         rows = rows.filter(store_code=str(storecode))
     if not allow_quarantine:
         rows = rows.exclude(is_quarantine=True)
-    out, left = [], qty_packs
+    out = {}
     for r in rows.order_by('expiry_date', 'id'):
+        out.setdefault(r.item_code, []).append(r)
+    return out
+
+
+def _split(rows, qty_packs):
+    """Take qty_packs from `rows` (already nearest-expiry first), splitting across lots."""
+    out, left = [], Decimal(str(qty_packs))
+    for r in rows:
         if left <= 0:
             break
         take = min(left, r.qty)
@@ -47,6 +56,14 @@ def suggest_lots(branch_code, storecode, itemcode, qty_packs, *, allow_quarantin
     if left > 0:
         raise ValueError(_NOT_ENOUGH)
     return out
+
+
+def suggest_lots(branch_code, storecode, itemcode, qty_packs, *, allow_quarantine=False):
+    """Nearest-expiry lots covering qty_packs, split across lots. `storecode` '' = every store of
+    the branch. Store 110 (closed) is never used; quarantine stores only with allow_quarantine."""
+    code = str(itemcode).strip()
+    rows = _lot_rows(branch_code, [code], storecode, allow_quarantine)
+    return _split(rows.get(code, []), qty_packs)
 
 
 def _receive_rates(branch, codes):
@@ -66,7 +83,8 @@ def transfer_view(tr) -> dict:
     from apps.purchasing import isr_fulfillment
     from apps.purchasing.in_transit import by_branch_code
 
-    lines = list(tr.items.select_related('item').order_by('id'))
+    lines = list(tr.items.select_related('item').order_by('id').prefetch_related(
+        Prefetch('lots', queryset=TransferLot.objects.order_by('expiry', 'id'))))
     codes = sorted({str(ln.item.softech_id).strip() for ln in lines})
     send, recv = tr.supplying_branch, tr.requesting_branch
     notes, as_of = [], timezone.localtime().strftime('%Y-%m-%d %H:%M')
@@ -83,17 +101,18 @@ def transfer_view(tr) -> dict:
     rates = _receive_rates(recv, codes)
     transit = by_branch_code(codes)[0].get(recv.softech_branch_id, {})
 
+    suggestions = _lot_rows(send.softech_branch_id, codes) if send is not None and codes else {}
     out = []
     for ln in lines:
         code = str(ln.item.softech_id).strip()
         want = ln.approved_quantity if ln.approved_quantity is not None else ln.quantity
-        saved = list(ln.lots.order_by('expiry', 'id'))
+        saved = list(ln.lots.all())   # prefetched, ordered (expiry, id)
         if saved:
             lots = [{'expiry': lt.expiry, 'storecode': lt.storecode, 'batch': lt.batch,
                      'qty': lt.qty, 'unit': lt.unit} for lt in saved]
         else:
             try:
-                lots = suggest_lots(send.softech_branch_id, '', code, want) if send else []
+                lots = _split(suggestions.get(code, []), want) if send else []
             except ValueError:
                 lots = []
         out.append({
