@@ -79,6 +79,7 @@ function ActionButtons({ tr, onAction, loading }) {
   const [showErpForm, setShowErpForm] = useState(false)
   const [showDispatchForm, setShowDispatchForm] = useState(false)
   const [showCompleteForm, setShowCompleteForm] = useState(false)
+  const [cancelReason, setCancelReason] = useState('')
   const [rejectionReason, setRejectionReason] = useState('')
   const [revisionNotes, setRevisionNotes] = useState('')
   const [erpRef, setErpRef] = useState('')
@@ -90,7 +91,7 @@ function ActionButtons({ tr, onAction, loading }) {
   function openCompleteForm() {
     const init = {}
     ;(tr.items || []).forEach(l => {
-      init[l.id] = String(l.approved_quantity ?? l.quantity)
+      init[l.id] = String(l.packed_quantity ?? l.approved_quantity ?? l.quantity)
     })
     setCompleteQtys(init)
     setShowCompleteForm(true)
@@ -99,7 +100,7 @@ function ActionButtons({ tr, onAction, loading }) {
   function submitComplete() {
     const items = (tr.items || []).map(l => ({
       item_id: l.item,
-      received_quantity: Number(completeQtys[l.id] ?? l.approved_quantity ?? l.quantity),
+      received_quantity: Number(completeQtys[l.id] ?? l.packed_quantity ?? l.approved_quantity ?? l.quantity),
     }))
     onAction('complete', { items })
     setShowCompleteForm(false)
@@ -116,7 +117,7 @@ function ActionButtons({ tr, onAction, loading }) {
           <div className="text-xs text-gray-500 mb-4">أدخل الكمية المستلمة فعلياً لكل صنف</div>
           <div className="space-y-2 mb-5 max-h-64 overflow-y-auto">
             {(tr.items || []).map(line => {
-              const expected = line.approved_quantity ?? line.quantity
+              const expected = line.packed_quantity ?? line.approved_quantity ?? line.quantity
               return (
                 <div key={line.id} className="flex items-center gap-3 bg-green-50 rounded-xl px-3 py-2.5">
                   <div className="flex-1 min-w-0">
@@ -297,8 +298,22 @@ function ActionButtons({ tr, onAction, loading }) {
         </button>
       )}
 
+      {/* Cancel a PACKED transfer: approvers only, the reason is required (owner M5) */}
+      {tr.can_cancel && tr.status === 'packed' && (
+        <div className="flex items-center gap-2 flex-wrap" data-tour="transfers-detail-cancel-packed">
+          <input value={cancelReason} onChange={e => setCancelReason(e.target.value)}
+            className="input-field text-xs w-56" placeholder="سبب الإلغاء (مطلوب)" aria-label="سبب الإلغاء" />
+          <ConfirmButton onConfirm={() => onAction('cancel', { reason: cancelReason.trim() })}
+            disabled={!cancelReason.trim() || loading} confirmLabel="تأكيد إلغاء التحويل؟"
+            armedClassName="btn-ghost text-sm font-bold bg-red-600 text-white rounded-lg"
+            className="btn-ghost text-sm text-gray-500 hover:text-red-500">
+            إلغاء التحويل
+          </ConfirmButton>
+        </div>
+      )}
+
       {/* Cancel */}
-      {tr.can_cancel && (
+      {tr.can_cancel && tr.status !== 'packed' && (
         <ConfirmButton data-tour="transfers-detail-cancel" onConfirm={() => onAction('cancel')}
           confirmLabel="تأكيد إلغاء الطلب؟"
           armedClassName="btn-ghost text-sm font-bold bg-red-600 text-white rounded-lg"
@@ -812,9 +827,9 @@ function ItemsTab({ tr, onRefresh }) {
                   </td>
                   <td className="py-3 px-2 tabular-nums">
                     {line.received_quantity != null ? (
-                      <span className={`font-bold ${Number(line.received_quantity) < Number(line.approved_quantity ?? line.quantity) ? 'text-red-600' : 'text-green-700'}`}>
+                      <span className={`font-bold ${Number(line.received_quantity) < Number(line.packed_quantity ?? line.approved_quantity ?? line.quantity) ? 'text-red-600' : 'text-green-700'}`}>
                         {line.received_quantity}
-                        {Number(line.received_quantity) < Number(line.approved_quantity ?? line.quantity) && (
+                        {Number(line.received_quantity) < Number(line.packed_quantity ?? line.approved_quantity ?? line.quantity) && (
                           <span className="text-[10px] text-red-400 mr-1">نقص</span>
                         )}
                       </span>
@@ -1222,13 +1237,12 @@ export default function TransferDetailPage() {
     try {
       const actionMap = {
         'submit':       () => transfersApi.submit(id),
-        'approve':      () => transfersApi.approve(id, payload),
         'reject':       () => transfersApi.reject(id, payload),
         'revision':     () => transfersApi.revision(id, payload),
         'send-to-erp':  () => transfersApi.sendToERP(id, payload),
         'dispatch':     () => transfersApi.dispatch(id, payload),
         'complete':     () => transfersApi.complete(id, payload),
-        'cancel':       () => transfersApi.cancel(id),
+        'cancel':       () => transfersApi.cancel(id, payload),
       }
       await actionMap[actionName]?.()
       invalidate()

@@ -11,7 +11,7 @@ import { transfersApi } from '../../api/client'
 import SortTh from '../SortTh'
 import useSortableRows from '../../hooks/useSortableRows'
 import useGridKeyboard from '../../hooks/useGridKeyboard'
-import { errText } from './transferUi'
+import { errText, qtyOk } from './transferUi'
 
 const getValue = (r, k) => r[k]
 
@@ -37,7 +37,12 @@ export default function PackPanel({ tr, onChanged }) {
   const qtyOf = r => qtys[r.id] ?? String(r.approved)
   const th = 'text-right pb-2 px-2 text-xs font-semibold text-gray-400'
 
+  // Pack sends every line: a cleared / invalid input is NOT 0 (that would close the line as «nothing sent»)
+  const badQty = rows.some(r => !qtyOk(qtyOf(r)))
+  const blocked = busy || rows.length === 0 || badQty
+
   async function done() {
+    if (blocked) return
     setBusy(true); setError('')
     try {
       await transfersApi.pack(tr.id, {
@@ -79,6 +84,7 @@ export default function PackPanel({ tr, onChanged }) {
                       onChange={e => setQtys(p => ({ ...p, [r.id]: e.target.value }))}
                       className={`w-24 border rounded-lg px-2 py-1 text-center font-bold text-sm ${lowered ? 'border-orange-400 text-orange-700' : 'border-gray-300'}`}
                       aria-label={`الكمية المُجهَّزة — ${r.name}`} />
+                    {!qtyOk(qtyOf(r)) && <div role="alert" className="text-[11px] text-red-600 mt-0.5">أدخل الكمية</div>}
                   </td>
                 </tr>
               )
@@ -89,7 +95,7 @@ export default function PackPanel({ tr, onChanged }) {
       <div className="text-[11px] text-gray-400 mt-1">⌨ ↑↓ تنقل · Enter يعيد الكمية للمعتمد</div>
       {error && <div role="alert" className="mt-3 text-xs bg-red-50 border border-red-200 text-red-700 rounded-lg px-3 py-2">{error}</div>}
       <div className="mt-4">
-        <button type="button" data-tour="transfers-pack-done" onClick={done} disabled={busy}
+        <button type="button" data-tour="transfers-pack-done" onClick={done} disabled={blocked}
           className="text-sm px-4 py-2 rounded-lg font-semibold bg-teal-600 hover:bg-teal-700 text-white disabled:opacity-50">
           ✓ تم التجهيز
         </button>

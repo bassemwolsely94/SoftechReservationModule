@@ -19,4 +19,7 @@ export function errText(e, fallback = 'حدث خطأ') {
   return fallback
 }
 
+/** A quantity the user typed is usable only when it is a finite number >= 0. A CLEARED input is not 0. */
+export const qtyOk = v => String(v ?? '').trim() !== '' && Number.isFinite(Number(v)) && Number(v) >= 0
+
 export const num = v => (v == null || v === '' ? null : Number(v))

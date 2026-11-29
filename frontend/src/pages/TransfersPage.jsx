@@ -31,7 +31,7 @@ const STATUS = {
   cancelled:      { label: 'ملغي',                dot: '#d1d5db', bg: '#f9fafb', text: '#9ca3af',  icon: '🚫' },
 }
 
-const KANBAN_COLS = ['draft','pending','needs_revision','approved','sent_to_erp','completed']
+const KANBAN_COLS = ['draft','pending','needs_revision','approved','packed','writing','write_failed','sent_to_erp','completed']
 
 function timeAgo(dt) {
   if (!dt) return '—'
@@ -279,7 +279,7 @@ export default function TransfersPage() {
               }`}>⬛ كانبان</button>
           </div>
 
-          <button onClick={() => navigate('/transfers/routes')} className="btn-secondary text-sm">
+          <button onClick={() => navigate('/transfers/routes')} className="btn-secondary text-sm" data-tour="transfers-list-routes">
             🛣 مسارات التحويل
           </button>
           <CanDo module="transfers" action="create">

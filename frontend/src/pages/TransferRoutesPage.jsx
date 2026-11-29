@@ -1,6 +1,6 @@
 /**
  * TransferRoutesPage — the route table (spec §6.4): for each sending → receiving branch pair,
- * «مباشر» (one transfer branch → branch) or «عبر المخزن الرئيسي» (branch → HQ, then HQ → branch).
+ * «مباشر» (one transfer branch → branch) or «عبر المركز الرئيسي» (branch → HQ, then HQ → branch).
  * An unset pair behaves as via-HQ and is flagged «لم يُحدَّد المسار».
  *
  * The server owns who may edit: the GET carries `can_edit`; the controls show only when it is true,
@@ -17,7 +17,7 @@ import { errText } from '../components/transfers/transferUi'
 
 const MODES = [
   { value: 'direct', label: 'مباشر' },
-  { value: 'via_hq', label: 'عبر المخزن الرئيسي' },
+  { value: 'via_hq', label: 'عبر المركز الرئيسي' },
 ]
 const key = p => `${p.from}>${p.to}`
 const getValue = (r, k) => r[k]
@@ -67,7 +67,7 @@ export default function TransferRoutesPage() {
         <button onClick={() => navigate('/transfers')}
           className="text-gray-400 hover:text-gray-700 p-1 rounded-lg hover:bg-gray-100" aria-label="رجوع">←</button>
         <h1 className="text-xl font-black text-gray-900">مسارات التحويل بين الفروع</h1>
-        {unset > 0 && <span className="text-xs text-amber-600">{unset} مسار لم يُحدَّد — يُعامل «عبر المخزن الرئيسي»</span>}
+        {unset > 0 && <span className="text-xs text-amber-600">{unset} مسار لم يُحدَّد — يُعامل «عبر المركز الرئيسي»</span>}
       </div>
 
       <div className="card">

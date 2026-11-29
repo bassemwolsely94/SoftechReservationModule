@@ -14,7 +14,7 @@ import { transfersApi } from '../../api/client'
 import SortTh from '../SortTh'
 import useSortableRows from '../../hooks/useSortableRows'
 import useGridKeyboard from '../../hooks/useGridKeyboard'
-import { fmtExpiry, errText, num } from './transferUi'
+import { fmtExpiry, errText, num, qtyOk } from './transferUi'
 
 const LOT_EDIT_STATUSES = ['draft', 'needs_revision']
 const UNIT_AR = { pack: 'علبة', strip: 'شريط' }
@@ -121,7 +121,13 @@ export default function PreparePanel({ tr, onChanged }) {
     if (ok) { setLotEdits({}); await view.refetch(); onChanged?.() }
   }
 
+  // Approve sends every line's figure: never before the grid has loaded, never a cleared / invalid input
+  const gridReady = !!view.data && !view.isError && rows.length > 0
+  const badQty = rows.some(r => !qtyOk(qtyOf(r)))
+  const approveBlocked = !canApprove || !gridReady || badQty || busy === 'approve'
+
   async function approve() {
+    if (approveBlocked) return
     const items = rows.map(r => ({ item_id: r.item_id, approved_quantity: Number(qtyOf(r)) }))
     const ok = await run('approve', () => transfersApi.approve(tr.id, { vehicle: 'manual', items }))
     if (ok) onChanged?.()
@@ -136,7 +142,7 @@ export default function PreparePanel({ tr, onChanged }) {
         <h2 className="font-bold text-gray-800 text-sm">🧰 تجهيز التحويل</h2>
         {view.data?.route && (
           <span className="text-xs text-gray-500">
-            المسار: {view.data.route.mode === 'direct' ? 'مباشر' : 'عبر المخزن الرئيسي'}
+            المسار: {view.data.route.mode === 'direct' ? 'مباشر' : 'عبر المركز الرئيسي'}
             {!view.data.route.is_set && <span className="text-amber-600"> · لم يُحدَّد المسار</span>}
           </span>
         )}
@@ -182,10 +188,13 @@ export default function PreparePanel({ tr, onChanged }) {
                         {canApprove ? (
                           <input type="number" min="0" step="0.001" value={qtyOf(r)}
                             onChange={e => setQtyEdits(p => ({ ...p, [r.id]: e.target.value }))}
-                            className="w-20 border border-blue-300 rounded-lg px-2 py-1 text-center font-bold text-sm"
+                            className={`w-20 border rounded-lg px-2 py-1 text-center font-bold text-sm ${qtyOk(qtyOf(r)) ? 'border-blue-300' : 'border-red-400'}`}
                             aria-label={`الكمية المعتمدة — ${r.name}`} />
                         ) : (
                           <span className="font-bold">{r.qty ?? '—'}</span>
+                        )}
+                        {canApprove && !qtyOk(qtyOf(r)) && (
+                          <div role="alert" className="text-[11px] text-red-600 mt-0.5">أدخل الكمية</div>
                         )}
                       </td>
                       <td className="py-2 px-2">
@@ -231,7 +240,7 @@ export default function PreparePanel({ tr, onChanged }) {
         {tr.status === 'pending' && (
           <>
             <button type="button" data-tour="transfers-prepare-approve" onClick={approve}
-              disabled={!canApprove || busy === 'approve'}
+              disabled={approveBlocked}
               className="text-sm px-4 py-2 rounded-lg font-semibold bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-40">
               اعتماد ← إدخال يدوي
             </button>

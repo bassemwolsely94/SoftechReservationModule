@@ -103,10 +103,10 @@ TR_MORE_DACTIONS = T(
 TR_MORE_APPROVE = T(
     'زر «اعتماد ← إدخال يدوي» في لوحة «تجهيز التحويل» تحت الأصناف. في خانة الكمية تكتب المعتمد لكل صنف (ممكن أقل من المطلوب).\n'
     '• بيحوّل الطلب لـ «معتمد» — ومش بيحجز ولا يحرّك مخزون. لو مش مسموح لك بيظهر السبب تحت اللوحة.\n'
-    '• من جهّز الطلب مايعتمدهوش. بعد الاعتماد الفرع المصدر يجهّز الشحنة (✓ تم التجهيز) ثم تصدر التحويل في SOFTECH.',
+    '• كل من حفظ تشغيلات الطلب أو قدّمه مايعتمدهوش. والمعتمِد يقدر يلغي تحويل «تم التجهيز» بسبب مكتوب (زر «إلغاء التحويل»). بعد الاعتماد الفرع المصدر يجهّز الشحنة (✓ تم التجهيز) ثم تصدر التحويل في SOFTECH.',
     'The "Approve → manual entry" button in the "Transfer preparation" panel under the items. In each quantity box type the approved figure (may be lower than requested).\n'
     '• It moves the request to "Approved" — it does not reserve or move stock. If you are not allowed, the reason shows under the panel.\n'
-    '• Whoever prepared the request cannot approve it. After approval the supplying branch packs the shipment (✓ Packed), then you issue the transfer in SOFTECH.')
+    '• Anyone who saved lots or submitted the request cannot approve it; an approver may cancel a Packed transfer with a written reason ("Cancel transfer"). After approval the supplying branch packs the shipment (✓ Packed), then you issue the transfer in SOFTECH.')
 TR_MORE_CHATTER = T(
     'محادثة بين الفرعين على نفس الطلب: رسائل، ومرفقات، ورسائل صوتية.\n'
     '• استخدمها بدل التليفون عشان كل حاجة تفضل متسجّلة على الطلب.',
@@ -620,12 +620,19 @@ SCREENS = [
               'If your branch is the supplier: check "Waiting for approval" first — other branches are waiting on you.'),
             T('«طلب تحويل جديد» لإنشاء طلب.', '"New transfer request" to create one.'),
             T('اضغط رقم الطلب لفتح تفاصيله واتخاذ الإجراء.', 'Click a request number to open it and act.'),
+            T('«تم التجهيز» = الفرع المصدر جهّز الشحنة وتنتظر الإدخال في SOFTECH؛ وزر «🛣 مسارات التحويل» يفتح جدول مسار كل زوج فروع.',
+              '"Packed" = the supplying branch has packed the shipment and it waits for entry in SOFTECH; the "🛣 Transfer routes" button opens the route table for each branch pair.'),
         ],
         'tips': [T('الفرع بيشوف التحويل لو هو الطالب أو المورّد. المشرف ومدير الجودة بيشوفوا كل التحويلات، لكن الموافقة والإرسال والاستلام بتفضل لموظفي الفرعين والإدارة. تعديل أو حذف الطلب للفرع الطالب بس.', "A branch sees a transfer when it is the requesting or the supplying side. Supervisors and the quality manager see every transfer, but approving, sending and receiving stay with the two branches' staff and HQ. Only the requesting branch edits or deletes the request."),
             T('الطلب لا يؤثر على المخزون حتى يُصدر فعلاً في SOFTECH.', 'A request does not affect stock until it is actually issued in SOFTECH.'),
         ],
         'related': ['transfers.new', 'transfers.detail', 'transfers.transits'],
         'tour': [
+            {'target': 'transfers-list-routes', 'label': T('🛣 مسارات التحويل', '🛣 Transfer routes'),
+             'text': T('يفتح جدول المسارات: لكل زوج فروع «مباشر» أو «عبر المركز الرئيسي».',
+                       'Opens the routes table: "Direct" or "Via HQ" for each branch pair.'),
+             'when': T('لما تحب تعرف أو تغيّر مسار التحويل بين فرعين.', 'When you want to see or change the route between two branches.'),
+             'open_hint': T('الجدول يظهر للجميع؛ التعديل للإدارة والمشتريات فقط.', 'Everyone sees the table; only admin and purchasing edit.')},
             {'target': 'transfers-list-module-tabs', 'label': T('🔀 طلبات التحويل · 🚛 قيد النقل', '🔀 Transfer requests · 🚛 In transit'),
              'text': T('ينقلك بين نصفي التحويل: الطلبات والموافقات هنا، والشحنات اللي صدرت فعلاً من SOFTECH في «قيد النقل».',
                        'Switches between the two halves: requests and approvals here, shipments actually issued in SOFTECH under "In transit".'),
@@ -682,8 +689,8 @@ SCREENS = [
              'when': T('لما الشريط يقول إن البيانات قديمة وإنت محتاج أرقام دلوقتي.', 'When the bar says the data is old and you need current figures.'),
              'open_hint': T('للمدير ومسؤول النظام بس.', 'Admins and system staff only.')},
         ],
-        'updated': '2026-11-01',
-        'change_note': T('شرح أوضح لكل زر في جولة «اعرض لي»', 'Clearer explanation of every button in the "Show me" tour'),
+        'updated': '2026-11-29',
+        'change_note': T('حالة «تم التجهيز» وزر مسارات التحويل', 'The "Packed" status and the transfer routes button'),
     },
     {
         'key': 'transfers.new',
@@ -1278,6 +1285,8 @@ SCREENS = [
         'steps': [
             T('اضغط طلباً لعرضه والقيام بالإجراء المتاح لك (تقديم، اعتماد، رفض، استلام…).', 'Tap a request to view it and take the action available to you (submit, approve, reject, receive…).'),
             T('زر «+» لطلب تحويل جديد.', 'The "+" button creates a new transfer request.'),
+            T('الاعتماد والتجهيز (حالة «تم التجهيز») من شاشة الكمبيوتر فقط — على الموبايل تظهر ملاحظة بدل الزر.',
+              'Approving and packing (the "Packed" status) are done on the desktop screen only — the phone shows a note instead of a button.'),
         ],
         'related': ['transfers.new', 'transfers.detail'],
         'tour': [
@@ -1319,20 +1328,20 @@ SCREENS = [
                  'بيفتح «طلب تحويل جديد» على الموبايل: الفرعين، الأصناف بالكميات، والملاحظات.\n• في الآخر تختار «حفظ كمسودة» أو «✅ حفظ وتقديم».',
                  'Opens "New transfer request" on the phone: both branches, items with quantities, and notes.\n• At the end choose "Save as draft" or "✅ Save & submit".')},
         ],
-        'updated': '2026-10-26',
-        'change_note': T('شرح أوضح لكل زر في جولة «اعرض لي»', 'Clearer explanation of every button in the "Show me" tour'),
+        'updated': '2026-11-29',
+        'change_note': T('حالة «تم التجهيز» والاعتماد من الكمبيوتر فقط', 'The "Packed" status; approving is desktop-only'),
     },
     {
         'key': 'transfers.routes',
         'routes': ['/transfers/routes'],
         'title': T('مسارات التحويل بين الفروع', 'Transfer routes'),
-        'summary': T('جدول يحدد لكل زوج فروع (من ← إلى) هل التحويل «مباشر» من الفرع المصدر للفرع الطالب أم «عبر المخزن الرئيسي». المسار غير المحدد يُعامل «عبر المخزن الرئيسي» ويظهر «لم يُحدَّد المسار».',
+        'summary': T('جدول يحدد لكل زوج فروع (من ← إلى) هل التحويل «مباشر» من الفرع المصدر للفرع الطالب أم «عبر المركز الرئيسي». المسار غير المحدد يُعامل «عبر المركز الرئيسي» ويظهر «لم يُحدَّد المسار».',
                      'A table that sets, for each branch pair (from → to), whether the transfer goes "direct" from the supplying to the requesting branch or "via HQ". An unset pair behaves as "via HQ" and shows "Route not set".'),
         'audience': T('الإدارة والمشتريات (التعديل)، والباقي يطّلع.', 'Admin and purchasing (editing); everyone else reads.'),
         'steps': [
             T('رتّب الجدول بأي عمود، أو تنقّل بين الصفوف بالأسهم ↑↓.', 'Sort the table by any column, or move between rows with ↑↓.'),
             T('غيّر المسار في القائمة المنسدلة لأي صف — يظهر «غير محفوظ» حتى تحفظ.', 'Change the route in any row dropdown — it shows "Unsaved" until you save.'),
-            T('اضغط «حفظ المسارات» — يُحفظ المتغيّر فقط. لو دورك لا يسمح يظهر السبب تحت الجدول.', 'Press "Save routes" — only the changed pairs are saved. If your role may not edit, the reason shows under the table.'),
+            T('اضغط «حفظ المسارات» — يُحفظ المتغيّر فقط. لو دورك لا يسمح تختفي القوائم وزر الحفظ ويبقى الجدول للقراءة.', 'Press "Save routes" — only the changed pairs are saved. If your role may not edit, the dropdowns and the save button are hidden and the table is read-only.'),
         ],
         'tips': [
             T('الخادم هو من يحدد من يعدّل — لو دورك لا يسمح تشوف الجدول للقراءة بدون قوائم أو زر حفظ.', 'The server decides who may edit — if your role may not, you see the table read-only, without dropdowns or a save button.'),
@@ -1343,10 +1352,10 @@ SCREENS = [
             {'target': 'transfers-routes-grid', 'label': T('جدول المسارات', 'Routes table'),
              'text': T('كل صف زوج فروع: من ← إلى، والمسار الحالي، وهل هو محدد.', 'Each row is a branch pair: from → to, the current route and whether it is set.'),
              'when': T('لما تحب تعرف أي أزواج لسه «لم يُحدَّد المسار».', 'When you want to see which pairs are still "Route not set".'),
-             'more': T('«مباشر»: تحويل واحد من المصدر للطالب.\n• «عبر المخزن الرئيسي»: تحويل للمخزن الرئيسي ثم من المخزن للفرع الطالب.\n• غير المحدد يُعامل عبر المخزن الرئيسي.',
+             'more': T('«مباشر»: تحويل واحد من المصدر للطالب.\n• «عبر المركز الرئيسي»: تحويل للمخزن الرئيسي ثم من المخزن للفرع الطالب.\n• غير المحدد يُعامل عبر المركز الرئيسي.',
                        '"Direct": one transfer from the supplier to the requester.\n• "Via HQ": a transfer to HQ, then from HQ to the requesting branch.\n• An unset pair behaves as via HQ.')},
             {'target': 'transfers-routes-mode', 'label': T('المسار', 'Route'),
-             'text': T('اختر «مباشر» أو «عبر المخزن الرئيسي» لهذا الزوج.', 'Pick "Direct" or "Via HQ" for this pair.'),
+             'text': T('اختر «مباشر» أو «عبر المركز الرئيسي» لهذا الزوج.', 'Pick "Direct" or "Via HQ" for this pair.'),
              'open_hint': T('في أي صف من الجدول.', 'In any table row.')},
             {'target': 'transfers-routes-save', 'label': T('حفظ المسارات', 'Save routes'),
              'text': T('يحفظ الأزواج اللي غيّرتها فقط.', 'Saves only the pairs you changed.'),
