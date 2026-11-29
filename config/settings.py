@@ -725,6 +725,9 @@ COVERAGE_AUTO_TOPUP_ENABLED = config('COVERAGE_AUTO_TOPUP_ENABLED', default=Fals
 # apps/purchasing/access.py. Default: 10 Administrator, 19 مخزن, 21 كارت صنف,
 # 27 Internal Auditor (owner, 2026-10-02).
 SUPPLY_ERP_GROUPS = config('SUPPLY_ERP_GROUPS', default='10,19,21,27')
+# SOFTECH user groups whose members approve their own branch's outgoing branch transfers
+# (apps/transfers/approval.py). 11 = «مدير صيدلية».
+TRANSFER_APPROVER_ERP_GROUPS = config('TRANSFER_APPROVER_ERP_GROUPS', default='11')
 # Automatic demand-engine runs (owner, 2026-10-02: Sunday + Wednesday nights, Cairo).
 # The rates it produces still need a human to approve/execute in /supply; coverage is
 # topped up automatically afterwards. OFF by default.
