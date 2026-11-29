@@ -31,9 +31,14 @@ from .serializers import (
     RejectSerializer,
     RevisionSerializer,
     SendToERPSerializer,
-    ApproveWithQuantitiesSerializer,
+    ApproveSerializer,
     CompleteWithReceiptSerializer,
+    LotsBodySerializer,
+    PackSerializer,
 )
+from . import approval, stock_view, workflow
+from apps.audit.models import AuditLog
+from apps.users import roles
 
 
 def _profile(request):
@@ -288,6 +293,19 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
             code, detail = refusal
             return Response({'detail': detail}, status=code)
 
+        if not approval.can_prepare(profile):
+            return Response({'detail': 'دورك لا يسمح بتجهيز التحويلات'}, status=status.HTTP_403_FORBIDDEN)
+
+        from django.db import transaction
+        try:
+            with transaction.atomic():
+                workflow.fill_missing_lots(tr)
+        except workflow.WorkflowError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        tr.prepared_by = profile
+        tr.prepared_at = timezone.now()
+        tr.save(update_fields=['prepared_by', 'prepared_at', 'updated_at'])
         self._mark_submitted(profile, tr)
         self._announce_submitted(profile, tr)
 
@@ -295,49 +313,101 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
             TransferRequestDetailSerializer(tr, context={'request': request}).data
         )
 
+    # ── Prepare (lots) ────────────────────────────────────────────────────────
+
+    @action(detail=True, methods=['get'], url_path='prepare')
+    def prepare(self, request, pk=None):
+        """GET /transfers/{id}/prepare/ — live stock, lots (saved or nearest-expiry suggestion) per line."""
+        return Response(stock_view.transfer_view(self.get_object()))
+
+    @action(detail=True, methods=['put'], url_path='lots')
+    def lots(self, request, pk=None):
+        """PUT /transfers/{id}/lots/ — save the lots of the lines sent (preparer, editable request)."""
+        tr = self.get_object()
+        profile = _profile(request)
+        if not approval.can_prepare(profile):
+            return Response({'detail': 'دورك لا يسمح بتجهيز التحويلات'}, status=status.HTTP_403_FORBIDDEN)
+        if not tr.is_editable:
+            return Response({'detail': 'لا يمكن تعديل التشغيلات في الحالة الحالية'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        serializer = LotsBodySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        from django.db import transaction
+        try:
+            with transaction.atomic():
+                before, after = workflow.save_lots(tr, serializer.validated_data['lines'])
+        except workflow.WorkflowError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        AuditLog.log('transfer_lots_saved', user=profile, obj=tr, old_data={'lots': before},
+                     new_data={'lots': after}, note='حفظ تشغيلات التحويل', request=request)
+        return Response({'lines': [{'item_id': int(i), 'lots': lots} for i, lots in after.items()]})
+
     # ── Approve ───────────────────────────────────────────────────────────────
 
     @action(detail=True, methods=['post'])
     def approve(self, request, pk=None):
+        """Approve with the route. Two people: the approver is never the preparer, and only an approver
+        role or the group-11 manager of the SENDING branch may approve (approval.approve_refusal)."""
         tr = self.get_object()
         profile = _profile(request)
 
-        if not _can_supply_side(profile, tr):
-            return Response(
-                {'detail': 'فقط موظفو الفرع المصدر أو المشرفون يمكنهم اعتماد الطلب'},
-                status=status.HTTP_403_FORBIDDEN,
-            )
+        refusal = approval.approve_refusal(request.user, tr)
+        if refusal:
+            return Response({'detail': refusal}, status=status.HTTP_403_FORBIDDEN)
         if not tr.can_approve:
             return Response(
                 {'detail': 'هذا الطلب لا يمكن اعتماده في حالته الحالية'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        serializer = ApproveWithQuantitiesSerializer(data=request.data)
+        serializer = ApproveSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        if serializer.validated_data['vehicle'] != 'manual':
+            return Response({'detail': 'الخيار غير متاح بعد — اختر «يدوي»'},
+                            status=status.HTTP_400_BAD_REQUEST)
         items_data = {
             i['item_id']: i['approved_quantity']
             for i in serializer.validated_data.get('items', [])
         }
 
-        tr.status = 'approved'
-        tr.reviewed_by = profile
-        tr.reviewed_at = timezone.now()
-        tr.save(update_fields=['status', 'reviewed_by', 'reviewed_at', 'updated_at'])
+        from django.db import transaction
+        try:
+            with transaction.atomic():
+                tr = TransferRequest.objects.select_for_update().get(pk=tr.pk)
+                if not tr.can_approve:
+                    raise workflow.WorkflowError('هذا الطلب لا يمكن اعتماده في حالته الحالية')
+                lines = list(tr.items.select_related('item'))
+                if set(items_data) - {ln.item_id for ln in lines}:
+                    raise workflow.WorkflowError('صنف غير موجود في الطلب')
+                wanted = {ln.item_id: items_data.get(
+                    ln.item_id, ln.approved_quantity if ln.approved_quantity is not None else ln.quantity)
+                    for ln in lines}
+                workflow.check_live_stock(tr, wanted)
 
-        # Persist per-item approved quantities when supplied
-        if items_data:
-            for line in tr.items.all():
-                if line.item_id in items_data:
-                    line.approved_quantity = items_data[line.item_id]
-                    line.save(update_fields=['approved_quantity'])
+                before = {'status': tr.status, 'vehicle': tr.vehicle,
+                          'approved': {str(ln.item_id): str(ln.approved_quantity) for ln in lines}}
+                tr.status = 'approved'
+                tr.vehicle = 'manual'
+                tr.reviewed_by = profile
+                tr.reviewed_at = timezone.now()
+                tr.save(update_fields=['status', 'vehicle', 'reviewed_by', 'reviewed_at', 'updated_at'])
+                for line in lines:
+                    if line.item_id in items_data:
+                        line.approved_quantity = items_data[line.item_id]
+                        line.save(update_fields=['approved_quantity'])
+                after = {'status': tr.status, 'vehicle': tr.vehicle,
+                         'approved': {str(ln.item_id): str(ln.approved_quantity) for ln in lines}}
+                AuditLog.log('transfer_approved', user=profile, obj=tr, old_data=before, new_data=after,
+                             note='اعتماد تحويل بين الفروع (يدوي)', request=request)
+        except workflow.WorkflowError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
         _system_log(tr, f'تم اعتماد الطلب بواسطة {profile.full_name}')
         phone_alert_hooks.on_transfer_status(tr, profile)
         _notify(
             tr,
             f'تم اعتماد طلبك — {tr.request_number}',
-            f'تمت الموافقة على طلب التحويل. يمكنك الآن إرساله للـ ERP.',
+            'تمت الموافقة على طلب التحويل وهو الآن قيد التجهيز.',
             'transfer_response',
             branch=tr.requesting_branch,  # notify the requesting branch, not the supplying one
         )
@@ -345,6 +415,71 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
         return Response(
             TransferRequestDetailSerializer(tr, context={'request': request}).data
         )
+
+    # ── Pack ──────────────────────────────────────────────────────────────────
+
+    @action(detail=True, methods=['post'], url_path='pack')
+    def pack(self, request, pk=None):
+        """Pack an approved transfer: quantities may only go DOWN. All zero closes the request."""
+        tr = self.get_object()
+        profile = _profile(request)
+        if not profile or not (profile.role in roles.TRANSFER_PACK_HQ_ROLES
+                               or (profile.branch_id and profile.branch_id == tr.supplying_branch_id)):
+            return Response({'detail': 'التجهيز للفرع المصدر أو الإدارة فقط'},
+                            status=status.HTTP_403_FORBIDDEN)
+        if not tr.can_pack:
+            return Response({'detail': 'لا يمكن تجهيز هذا الطلب في حالته الحالية'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        serializer = PackSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        packed_in = {ln['item_id']: ln['packed_quantity'] for ln in serializer.validated_data['lines']}
+
+        from django.db import transaction
+        try:
+            with transaction.atomic():
+                tr = TransferRequest.objects.select_for_update().get(pk=tr.pk)
+                if not tr.can_pack:
+                    raise workflow.WorkflowError('لا يمكن تجهيز هذا الطلب في حالته الحالية')
+                lines = list(tr.items.select_related('item'))
+                if set(packed_in) - {ln.item_id for ln in lines}:
+                    raise workflow.WorkflowError('صنف غير موجود في الطلب')
+                before, after, final = {}, {}, {}
+                for ln in lines:
+                    approved = ln.approved_quantity if ln.approved_quantity is not None else ln.quantity
+                    qty = packed_in.get(ln.item_id, approved)       # a line left out is packed in full
+                    if qty > approved or qty < 0:
+                        raise workflow.WorkflowError(
+                            f'لا يمكن زيادة الكمية عند التجهيز («{ln.item.name}»: المعتمد {approved})')
+                    final[ln.item_id] = qty
+                    before[str(ln.item_id)] = {'approved': str(approved), 'lots': workflow.lot_snapshot(ln)}
+                for ln in lines:
+                    ln.approved_quantity = final[ln.item_id]      # what leaves the branch
+                    ln.save(update_fields=['approved_quantity'])
+                    workflow.scale_lots(ln, final[ln.item_id])
+                    after[str(ln.item_id)] = {'approved': str(final[ln.item_id]),
+                                              'lots': workflow.lot_snapshot(ln)}
+                old_status = tr.status
+                tr.packed_by = profile
+                tr.packed_at = timezone.now()
+                update = ['packed_by', 'packed_at', 'status', 'updated_at']
+                if all(q == 0 for q in final.values()):
+                    tr.status = 'cancelled'
+                    tr.notes = ((tr.notes + '\n') if tr.notes else '') + 'لم يُرسل شيء — أُغلق عند التجهيز'
+                    update.append('notes')
+                else:
+                    tr.status = 'packed'
+                tr.save(update_fields=update)
+                AuditLog.log('transfer_packed', user=profile, obj=tr,
+                             old_data={'status': old_status, 'lines': before},
+                             new_data={'status': tr.status, 'lines': after},
+                             note='تجهيز تحويل بين الفروع', request=request)
+        except workflow.WorkflowError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        _system_log(tr, f'تم تجهيز الطلب بواسطة {profile.full_name}' if tr.status == 'packed'
+                    else f'أُغلق الطلب عند التجهيز بواسطة {profile.full_name} — لم يُرسل شيء')
+        phone_alert_hooks.on_transfer_status(tr, profile)
+        return Response(TransferRequestDetailSerializer(tr, context={'request': request}).data)
 
     # ── Reject ────────────────────────────────────────────────────────────────
 

@@ -37,6 +37,8 @@ class AuditLog(models.Model):
         ('transfer_approved',          'تحويل — اعتماد'),
         ('transfer_rejected',          'تحويل — رفض'),
         ('transfer_sent_to_erp',       'تحويل — إرسال للـ ERP'),
+        ('transfer_lots_saved',        'تحويل — حفظ التشغيلات'),
+        ('transfer_packed',            'تحويل — تجهيز'),
         ('transfer_erp_validated',     'تحويل — تحقق ERP'),
 
         # Customer

@@ -138,14 +138,26 @@ class TransferTransitionTests(_Api):
         return self.api.post(f'{self.BASE}{t.pk}/{action}/', body or {}, format='json')
 
     def test_the_happy_path_moves_one_step_at_a_time(self):
+        """draft -> pending (prepared) -> approved (a SECOND person, route chosen) -> packed -> sent -> completed."""
+        from unittest import mock
+        from apps.batches.models import StockExpiryBalance
+        StockExpiryBalance.objects.create(
+            branch_code=self.b1.softech_branch_id, store_code=self.b1.softech_branch_id, item_code='R2T1',
+            batch_no='B1', expiry_date=datetime.date(2028, 1, 31), qty=D('50'), store_role='live')
+        _, _, approver = make_user('r2_stock_approver', role='admin', branch=self.b1, access_all=True)
         t = self.tr()
-        steps = [('submit', {}, 'pending'),
-                 ('approve', {'items': [{'item_id': self.item.pk, 'approved_quantity': '5.000'}]}, 'approved'),
-                 ('send-to-erp', {'erp_reference': '125-1'}, 'sent_to_erp'),
-                 ('complete', {'items': [{'item_id': self.item.pk, 'received_quantity': '5.000'}]}, 'completed')]
-        for action, body, want in steps:
-            with self.subTest(action):
-                r = self.act(t, action, body)
+        live = ({self.b1.softech_branch_id: {'R2T1': 100.0}}, [], {})
+        steps = [(self.api, 'submit', {}, 'pending'),
+                 (approver, 'approve', {'vehicle': 'manual',
+                                        'items': [{'item_id': self.item.pk, 'approved_quantity': '5.000'}]},
+                  'approved'),
+                 (self.api, 'pack', {'lines': [{'item_id': self.item.pk, 'packed_quantity': '5.000'}]}, 'packed'),
+                 (self.api, 'send-to-erp', {'erp_reference': '125-1'}, 'sent_to_erp'),
+                 (self.api, 'complete', {'items': [{'item_id': self.item.pk, 'received_quantity': '5.000'}]},
+                  'completed')]
+        for client, action, body, want in steps:
+            with self.subTest(action), mock.patch('apps.purchasing.isr_fulfillment._live_stock', return_value=live):
+                r = client.post(f'{self.BASE}{t.pk}/{action}/', body, format='json')
                 self.assertEqual(r.status_code, 200, r.content)
                 t.refresh_from_db()
                 self.assertEqual(t.status, want)

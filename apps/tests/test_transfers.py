@@ -23,6 +23,10 @@ Tests covering:
   - Print receipt: returns receipt structure
   - Anonymous access rejected on all endpoints
 """
+import datetime
+from decimal import Decimal
+from unittest import mock
+
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -139,6 +143,11 @@ class TransferStateMachineTests(TestCase):
         _, self.req_prof, self.req_client = make_pharmacist('tr_req_sm', branch=self.branch1)
         _, self.sup_prof, self.sup_client = make_pharmacist('tr_sup_sm', branch=self.branch2)
         _, _, self.admin_client           = make_admin('tr_admin_sm')
+        # the sending branch holds lots, so a submitted request can be prepared (nearest-expiry lots)
+        from apps.batches.models import StockExpiryBalance
+        StockExpiryBalance.objects.create(
+            branch_code='SM02', store_code='SM02', item_code=self.item.softech_id, batch_no='B1',
+            expiry_date=datetime.date(2028, 1, 31), qty=Decimal('50'), store_role='live')
 
     def _fresh_draft(self):
         tr = _make_transfer(self.branch1, self.branch2, self.req_prof)
@@ -157,14 +166,26 @@ class TransferStateMachineTests(TestCase):
         r  = self.sup_client.post(_tr_url(tr.id, 'submit'))
         self.assertEqual(r.status_code, status.HTTP_403_FORBIDDEN)
 
-    def test_approve_by_supplying_branch(self):
+    def test_approve_by_approver_role(self):
         tr = self._fresh_draft()
         tr.status = 'pending'
         tr.save(update_fields=['status'])
-        r  = self.sup_client.post(_tr_url(tr.id, 'approve'))
-        self.assertEqual(r.status_code, status.HTTP_200_OK)
+        live = ({'SM02': {self.item.softech_id: 100.0}}, [], {})
+        with mock.patch('apps.purchasing.isr_fulfillment._live_stock', return_value=live):
+            r = self.admin_client.post(_tr_url(tr.id, 'approve'), {'vehicle': 'manual'}, format='json')
+        self.assertEqual(r.status_code, status.HTTP_200_OK, r.content)
         tr.refresh_from_db()
         self.assertEqual(tr.status, 'approved')
+        self.assertEqual(tr.vehicle, 'manual')
+
+    def test_supplying_pharmacist_cannot_approve(self):
+        tr = self._fresh_draft()
+        tr.status = 'pending'
+        tr.save(update_fields=['status'])
+        r = self.sup_client.post(_tr_url(tr.id, 'approve'), {'vehicle': 'manual'}, format='json')
+        self.assertEqual(r.status_code, status.HTTP_403_FORBIDDEN)
+        tr.refresh_from_db()
+        self.assertEqual(tr.status, 'pending')
 
     def test_approve_by_requesting_branch_forbidden(self):
         tr = self._fresh_draft()
@@ -175,7 +196,7 @@ class TransferStateMachineTests(TestCase):
 
     def test_approve_non_pending_returns_400(self):
         tr = self._fresh_draft()  # status=draft
-        r  = self.sup_client.post(_tr_url(tr.id, 'approve'))
+        r  = self.admin_client.post(_tr_url(tr.id, 'approve'), {'vehicle': 'manual'}, format='json')
         self.assertEqual(r.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_reject_requires_reason(self):

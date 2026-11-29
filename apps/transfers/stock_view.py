@@ -78,6 +78,18 @@ def _receive_rates(branch, codes):
             for m in rows.select_related('item').only('monthly_avg', 'item__softech_id')}
 
 
+def _lot_json(lt):
+    """One lot in a single JSON-safe shape (saved lots carry a unit; suggestions are packs)."""
+    avail = lt.get('available')
+    return {'expiry': lt['expiry'].isoformat(), 'storecode': lt['storecode'], 'batch': lt['batch'],
+            'qty': str(lt['qty']), 'unit': lt.get('unit') or 'pack',
+            'available': None if avail is None else str(avail)}
+
+
+def _dec(v):
+    return None if v is None else str(v)
+
+
 def transfer_view(tr) -> dict:
     from apps.catalog.models import ItemStock
     from apps.purchasing import isr_fulfillment
@@ -118,9 +130,9 @@ def transfer_view(tr) -> dict:
         out.append({
             'item_id': ln.item_id, 'itemcode': code,
             'name': ln.item.name,
-            'quantity': ln.quantity, 'approved_quantity': ln.approved_quantity,
+            'quantity': _dec(ln.quantity), 'approved_quantity': _dec(ln.approved_quantity),
             'send_stock': None if send_stock is None else send_stock.get(code, 0),
-            'lots': [{**lt, 'qty': str(lt['qty'])} for lt in lots],
+            'lots': [_lot_json(lt) for lt in lots],
             'receive_stock': float(recv_stock.get(code, 0) or 0),
             'receive_rate': rates.get(code, 0),
             'in_transit': transit.get(code, 0),
