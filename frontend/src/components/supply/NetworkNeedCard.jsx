@@ -8,9 +8,7 @@
  */
 import { useState } from 'react'
 import useBranchLabels from '../../hooks/useBranchLabels'
-import { q, SortTh, useSort, txt } from '../../pages/supply/supplyUi'
-
-const ROLE_LABELS = { requester: 'طالب', needy: 'محتاج', donor: 'مانح', none: '—', excluded: 'رصيد غير متاح — مستبعد' }
+import { q, SortTh, useSort, txt, ROLE_LABELS } from '../../pages/supply/supplyUi'
 
 function Stat({ label, value, tone = '', title }) {
   return (

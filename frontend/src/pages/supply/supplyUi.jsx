@@ -7,6 +7,9 @@ import { useMemo, useState } from 'react'
 import { guessType, nextSort, sortRows } from '../../hooks/sortCompare'
 import SharedSortTh from '../../components/SortTh'
 
+// Branch role per item (network plan) — only a 'donor' is ever shown as giving
+export const ROLE_LABELS = { requester: 'طالب', needy: 'محتاج', donor: 'مانح', none: '—', excluded: 'رصيد غير متاح — مستبعد' }
+
 // ── Sortable tables (owner 2026-10-24 + 2026-11-03: every table sorts on every data column) ──
 // Thin adapter over the shared engine (hooks/sortCompare + components/SortTh), so the /supply tabs sort exactly
 // like the rest of the app: Arabic-aware, blanks always last, stable, header = keyboard-reachable button.

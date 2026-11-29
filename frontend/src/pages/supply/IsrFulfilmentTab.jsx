@@ -12,16 +12,13 @@ import { Fragment, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { supplyApi } from '../../api/client'
-import { Chip, q, money, inputCls, btnPrimary, btnGhost, SortTh, useSort, txt } from './supplyUi'
+import { Chip, q, money, inputCls, btnPrimary, btnGhost, SortTh, useSort, txt, ROLE_LABELS } from './supplyUi'
 import useBranchLabels from '../../hooks/useBranchLabels'
 import ProgressBar from '../../components/ProgressBar'
 import ExportJobStatus from '../../components/ExportJobStatus'
 import useExportJob from '../../hooks/useExportJob'
 import { fa } from '../../utils/flowArrow'
 import NetworkNeedCard from '../../components/supply/NetworkNeedCard'
-
-// Branch role per item (network plan) — only a 'donor' is ever shown as giving
-export const ROLE_LABELS = { requester: 'طالب', needy: 'محتاج', donor: 'مانح', none: '—', excluded: 'رصيد غير متاح — مستبعد' }
 
 const RETURN_TONE = { proposed: 'amber', approved: 'blue', pushed: 'emerald', failed: 'rose', cancelled: 'gray' }
 
@@ -582,6 +579,7 @@ function BranchDetail({ l, reqBranch, fallback = {} }) {
         ))}
         <tr className="border-t border-line">
           <td className="px-3 py-0.5 text-center">الرئيسي 100</td>
+          <td />
           <td className="px-3 py-0.5 text-center">{q(l.hq_stock)}</td>
           <td colSpan={5} />
           <td className="px-3 py-0.5 text-center text-primary">{l.from_hq ? q(l.from_hq) : ''}</td>

@@ -1467,8 +1467,8 @@ def _summary_sheet(ws, sheets, months, run_id, taken_at, down, fill=None, basis=
     ws.column_dimensions['A'].width = 18
     nxt = tr + 2
     if compiled:
-        # the per-request rows above can promise the same HQ stock / donor excess to two
-        # branches; «تجميعي» counts each once — its totals are the ones to act on
+        # the per-request table above counts only the branches that asked; «تجميعي» adds the need of
+        # branches that did not, and counts each shared unit once — its totals are the ones to act on
         ws.cell(nxt, 1, f'بعد التجميع — كل صنف مرة واحدة والمخزون المشترك يُوزَّع مرة واحدة (ورقة «{COMPILED_TITLE}»)').font = \
             Font(name=FONT, size=11, bold=True, color=NAVY)
         q = f"'{COMPILED_TITLE}'!"
@@ -1488,6 +1488,8 @@ def _summary_sheet(ws, sheets, months, run_id, taken_at, down, fill=None, basis=
             c = ws.cell(nxt + k, 3, v)
             c.font, c.border, c.number_format = Font(name=FONT, size=10, bold=True), box, nf
             c.alignment = Alignment(horizontal='center')
+        ws.cell(nxt + len(rows) + 1, 1,
+                'ملاحظة: جدول الطلبات أعلاه لا يشمل احتياج الفروع التي لم تطلب؛ المعتمد هو إجمالي الشراء (الشبكة) في هذه الكتلة.').font =             Font(name=FONT, size=9, italic=True)
         nxt += len(rows) + 2
     for k, msg in enumerate(down):                        # Arabic notices (fallback / outage)
         ws.cell(nxt + k, 1, 'تنبيه: ' + msg).font = Font(name=FONT, size=10, color='CC0000')

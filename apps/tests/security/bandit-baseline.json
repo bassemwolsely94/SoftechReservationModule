@@ -7560,7 +7560,7 @@
    "test_name": "hardcoded_sql_expressions"
   },
   {
-   "code": "266                 ph = ','.join('?' for _ in chunk)\n267                 cur.execute(f'SELECT itemcode, nowqty FROM stkbal WHERE branchcode=? AND storecode=? '\n268                             f'AND itemcode IN ({ph})', [bc, resolve_store(b), *chunk])\n269                 got.update({str(r[0]).strip(): float(r[1] or 0) for r in cur.fetchall()})\n",
+   "code": "274                 ph = ','.join('?' for _ in chunk)\n275                 cur.execute(f'SELECT itemcode, nowqty FROM stkbal WHERE branchcode=? AND storecode=? '\n276                             f'AND itemcode IN ({ph})', [bc, resolve_store(b), *chunk])\n277                 got.update({str(r[0]).strip(): float(r[1] or 0) for r in cur.fetchall()})\n",
    "col_offset": 30,
    "end_col_offset": 47,
    "filename": "apps/purchasing/isr_fulfillment.py",
@@ -7571,17 +7571,17 @@
    },
    "issue_severity": "MEDIUM",
    "issue_text": "Possible SQL injection vector through string-based query construction.",
-   "line_number": 267,
+   "line_number": 275,
    "line_range": [
-    267,
-    268
+    275,
+    276
    ],
    "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
    "test_id": "B608",
    "test_name": "hardcoded_sql_expressions"
   },
   {
-   "code": "298                 if b is None:\n299                     cur.execute(f'SELECT s.itemcode, sum(s.nowqty) FROM stkbal s, stores st '\n300                                 f'WHERE s.storecode=st.storecode AND st.storerealbal=1 '\n301                                 f'AND s.branchcode=? AND s.itemcode IN ({ph}) GROUP BY s.itemcode',\n302                                 [HQ, *chunk])\n",
+   "code": "306                 if b is None:\n307                     cur.execute(f'SELECT s.itemcode, sum(s.nowqty) FROM stkbal s, stores st '\n308                                 f'WHERE s.storecode=st.storecode AND st.storerealbal=1 '\n309                                 f'AND s.branchcode=? AND s.itemcode IN ({ph}) GROUP BY s.itemcode',\n310                                 [_hq(), *chunk])\n",
    "col_offset": 34,
    "end_col_offset": 72,
    "filename": "apps/purchasing/isr_fulfillment.py",
@@ -7592,9 +7592,9 @@
    },
    "issue_severity": "MEDIUM",
    "issue_text": "Possible SQL injection vector through string-based query construction.",
-   "line_number": 299,
+   "line_number": 307,
    "line_range": [
-    299,
+    307,
     300,
     301
    ],
@@ -7603,7 +7603,7 @@
    "test_name": "hardcoded_sql_expressions"
   },
   {
-   "code": "303                 else:\n304                     cur.execute(f'SELECT itemcode, nowqty FROM stkbal WHERE branchcode=? AND storecode=? '\n305                                 f'AND itemcode IN ({ph})', [bc, resolve_store(b), *chunk])\n306                 got.update({str(r[0]).strip(): float(r[1] or 0) for r in cur.fetchall()})\n",
+   "code": "311                 else:\n312                     cur.execute(f'SELECT itemcode, nowqty FROM stkbal WHERE branchcode=? AND storecode=? '\n313                                 f'AND itemcode IN ({ph})', [bc, resolve_store(b), *chunk])\n314                 got.update({str(r[0]).strip(): float(r[1] or 0) for r in cur.fetchall()})\n",
    "col_offset": 34,
    "end_col_offset": 51,
    "filename": "apps/purchasing/isr_fulfillment.py",
@@ -7614,17 +7614,17 @@
    },
    "issue_severity": "MEDIUM",
    "issue_text": "Possible SQL injection vector through string-based query construction.",
-   "line_number": 304,
+   "line_number": 312,
    "line_range": [
-    304,
-    305
+    312,
+    313
    ],
    "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
    "test_id": "B608",
    "test_name": "hardcoded_sql_expressions"
   },
   {
-   "code": "569         cur.execute(\n570             'SELECT m.isrdocnumber, m.branchcode, m.forbranchcode, m.docdate, m.israpp, m.docvalue, '\n571             'm.usercode, count(l.itemcode), sum(l.itemqty) '\n572             'FROM stockisrm m, stockisr l WHERE l.isrdocnumber = m.isrdocnumber '\n573             f\"AND m.docdate >= dateadd(day, -{days}, getdate()) AND m.branchcode <> '100' \"\n574             'GROUP BY m.isrdocnumber, m.branchcode, m.forbranchcode, m.docdate, m.israpp, m.docvalue, m.usercode '\n575             'ORDER BY m.docdate DESC, m.isrdocnumber DESC')\n576         rows = cur.fetchall()\n",
+   "code": "589         cur.execute(\n590             'SELECT m.isrdocnumber, m.branchcode, m.forbranchcode, m.docdate, m.israpp, m.docvalue, '\n591             'm.usercode, count(l.itemcode), sum(l.itemqty) '\n592             'FROM stockisrm m, stockisr l WHERE l.isrdocnumber = m.isrdocnumber '\n593             f\"AND m.docdate >= dateadd(day, -{days}, getdate()) AND m.branchcode <> '100' \"\n594             'GROUP BY m.isrdocnumber, m.branchcode, m.forbranchcode, m.docdate, m.israpp, m.docvalue, m.usercode '\n595             'ORDER BY m.docdate DESC, m.isrdocnumber DESC')\n596         rows = cur.fetchall()\n",
    "col_offset": 12,
    "end_col_offset": 45,
    "filename": "apps/purchasing/isr_fulfillment.py",
@@ -7635,9 +7635,9 @@
    },
    "issue_severity": "MEDIUM",
    "issue_text": "Possible SQL injection vector through string-based query construction.",
-   "line_number": 570,
+   "line_number": 590,
    "line_range": [
-    570,
+    590,
     571,
     572,
     573,
