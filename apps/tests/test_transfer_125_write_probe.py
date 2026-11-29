@@ -45,9 +45,10 @@ class BatchSqlTests(SimpleTestCase):
         self.assertLess(begin, lock)
         self.assertLess(lock, first_insert)
         self.assertIn("select @dn = lastdocnumberout + 1 from lastdocnumbers holdlock where branchcode = '150'", low)
-        self.assertIn("update lastdocnumbers set lastdocnumberout = @dn where branchcode = '150'", low)
-        # tr_stktransm checks the OUT serial: the counter is updated BEFORE the header insert (probe 2026-11-29)
-        self.assertLess(low.index('update lastdocnumbers set lastdocnumberout'), first_insert)
+        # PROVEN by the rollback probe 2026-11-29: tr_stktransm writes lastdocnumberout itself; updating it
+        # ourselves makes the trigger refuse «Error On OUT S/No». So the default batch never touches it.
+        self.assertNotIn('update lastdocnumbers', low)
+        self.assertEqual(W.DEFAULT_COUNTER_MODE, 'none')
 
     def test_inserts_use_the_allocated_number_and_native_columns(self):
         low = W.batch_sql(_plan(), commit=False).lower()
@@ -61,6 +62,38 @@ class BatchSqlTests(SimpleTestCase):
         low = W.batch_sql(_plan(2), commit=True).lower()
         self.assertIn('if @hdr = 1 and @lines = 2 commit tran', low)
         self.assertIn('else rollback tran', low)
+
+    def test_counter_modes(self):
+        def order(mode):
+            low = W.batch_sql(_plan(), commit=False, counter_mode=mode).lower()
+            upd = low.find('update lastdocnumbers set lastdocnumberout')
+            return upd, low.index('insert into stktransm')
+        upd, ins = order('before')
+        self.assertLess(upd, ins)
+        upd, ins = order('after')
+        self.assertGreater(upd, ins)
+        upd, _ = order('none')
+        self.assertEqual(upd, -1)                                  # the trigger is left to write the counter
+        with self.assertRaises(ValueError):
+            W.batch_sql(_plan(), commit=False, counter_mode='sideways')
+
+    def test_table_dumped_now_and_stage_markers(self):
+        low = W.batch_sql(_plan(), commit=False, table_dumped_now=True, markers=True).lower()
+        header_values = low.split('insert into stktransm')[1].split('\n')[0]
+        self.assertIn('getdate()', header_values.split('table_dumped')[0] + header_values)  # table_dumped now
+        for s in ("select 'stage allocated'", "select 'stage header inserted'", "select 'stage line 2 inserted'"):
+            self.assertIn(s, low)
+        self.assertNotIn('commit tran', low)
+
+    def test_probe_variant_reports_stages_and_error(self):
+        sets = [{'cols': ['stage'], 'rows': [['stage allocated']]},
+                {'cols': ['stage'], 'rows': [['stage counter updated']]}]
+        with mock.patch.object(W, '_run_sets_partial', return_value=(sets, 'Error On OUT S/No')), \
+                mock.patch.object(W, '_safety_rollback') as safety:
+            res = W.probe_variant(object(), _plan(), counter_mode='before', table_dumped_now=False)
+        self.assertEqual(res['stages'], ['stage allocated', 'stage counter updated'])
+        self.assertEqual(res['error'], 'Error On OUT S/No')
+        safety.assert_called_once()
 
     def test_commit_refused_while_switch_off(self):
         with self.assertRaises(W.WriterDisabled):

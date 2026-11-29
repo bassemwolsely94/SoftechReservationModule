@@ -285,7 +285,7 @@ WRITE_SITES = {
         tables=('stktransm', 'stktrans', 'lastdocnumbers'), flag='TRANSFER_125_WRITER_ENABLED', dry_run_default=True,
         idempotency='S0: rollback only (commit=False ends in rollback tran; _safety_rollback after every batch). '
                     'S2: pg lock per transfer + status claim packed→writing + reference read-back before any retry; '
-                    'counter lastdocnumberout holdlock in the same tran',
+                    'counter lastdocnumberout read holdlock in the same tran, written by tr_stktransm itself (probe 2026-11-29)',
         audit='S0: JSON report media/reports/softech_125/probe_*.json; S2: audit_softech_write',
         trigger='cmd probe_transfer_125_write --confirm (SOFTECH_PROBES_ENABLED, rollback only)'),
     'apps/purchasing/isr_writer.py::approve_isr': WriteSite(

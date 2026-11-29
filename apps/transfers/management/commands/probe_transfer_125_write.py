@@ -99,6 +99,12 @@ class Command(BaseCommand):
         parser.add_argument('--confirm', action='store_true',
                             help='required: runs real INSERTs on SOFTECH inside a transaction that is rolled back')
         parser.add_argument('--out', default=None)
+        parser.add_argument('--diagnose', action='store_true',
+                            help='stage markers: report which statement the trigger refuses (doc 42 §9)')
+        parser.add_argument('--counter', choices=W.COUNTER_MODES, default=W.DEFAULT_COUNTER_MODE,
+                            help="update lastdocnumberout before / after the inserts, or 'none' (leave it to the trigger)")
+        parser.add_argument('--table-dumped-now', action='store_true', dest='table_dumped_now',
+                            help='header table_dumped = getdate(), as native 125 headers carry')
 
     def handle(self, *args, **o):
         from core.softech_switches import command_require_probes
@@ -109,9 +115,23 @@ class Command(BaseCommand):
         branch = str(o['branch'])
         usercode = str(getattr(settings, 'ERP_SERVICE_USERCODE', '') or '1509')
         conn = _connect(branch)
+        if o.get('diagnose'):
+            try:
+                plan = build_plan_like(conn, branch, o['like_doc'], max(1, int(o['lines'])), usercode)
+                res = W.probe_variant(conn, plan, counter_mode=o['counter'], table_dumped_now=o['table_dumped_now'])
+                left = S.doc_header(conn, branch, S.DOC_ISSUE, int(float(res['status'][0]))) if res['status'] else []
+                ctr = S.select_rows(conn, 'SELECT lastdocnumberout FROM lastdocnumbers WHERE branchcode = ?', [branch])
+            finally:
+                conn.close()
+            self.stdout.write(
+                f'variant counter={res["counter_mode"]} table_dumped_now={res["table_dumped_now"]}\n'
+                f'stages reached: {res["stages"]}\nerror: {res["error"] or "none"}\n'
+                f'counter in tran (end): {res["counter_now_in_tran"]} · status {res["status"]}\n'
+                f'after rollback: document left {"YES — CHECK NOW" if left else "no"} · counter {ctr}')
+            return
         try:
             plan = build_plan_like(conn, branch, o['like_doc'], max(1, int(o['lines'])), usercode)
-            res = W._write_tx(conn, plan, commit=False)            # the batch ends in ROLLBACK
+            res = W._write_tx(conn, plan, commit=False, counter_mode=o['counter'])   # the batch ends in ROLLBACK
             cap = res['capture']
             expected = W.build_rows(plan, docnumber=res['docnumber'])
             diffs = {'header': compare(expected['stktransm'][0], (cap.get('header') or [{}])[0]),

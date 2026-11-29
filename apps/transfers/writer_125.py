@@ -182,17 +182,33 @@ def _sql_rows(plan: Doc125Plan):
     return rows
 
 
-def batch_sql(plan: Doc125Plan, *, commit: bool) -> str:
+COUNTER_MODES = ('before', 'after', 'none')   # update lastdocnumberout before / after the inserts, or leave it
+# PROVEN 2026-11-29 (rollback probe, doc 42 §9): the hidden tr_stktransm writes lastdocnumberout itself on the
+# header insert (26161 → 26162 in the transaction); updating it ourselves makes it refuse «Error On OUT S/No».
+DEFAULT_COUNTER_MODE = 'none'
+
+
+def batch_sql(plan: Doc125Plan, *, commit: bool, counter_mode: str = DEFAULT_COUNTER_MODE,
+              table_dumped_now: bool = False, markers: bool = False) -> str:
     """The one unchained batch for this document. commit=False → it can only roll back (the probe).
-    commit=True needs TRANSFER_125_WRITER_ENABLED on the writer instance (and S2's guards around it)."""
-    from apps.invoices.writer import _insert_sql
+    commit=True needs TRANSFER_125_WRITER_ENABLED on the writer instance (and S2's guards around it).
+
+    The serial rule of the hidden tr_stktransm is not known yet (doc 42 §9), so the rollback probe can
+    vary ONE thing per run: counter_mode ('before' | 'after' | 'none' = let the trigger write it, as the
+    visible sibling tr_stktransm5 does), table_dumped_now (header table_dumped = getdate(), as native rows
+    carry), markers (a «select 'stage …'» row after each step, so a refusal shows which statement it hit)."""
+    from apps.invoices.writer import _NOW, _insert_sql
     from config.writers import writer_allowed
     if commit and not writer_allowed(WRITER_FLAG):
         raise WriterDisabled(f'{WRITER_FLAG} is off — refusing a real doc-125 write.')
+    if counter_mode not in COUNTER_MODES:
+        raise ValueError(f'counter_mode must be one of {COUNTER_MODES}')
     bc, st = "'" + _code(plan.branchcode) + "'", "'" + _code(plan.storecode) + "'"
     _code(plan.to_branchcode), _code(plan.to_storecode)
     codes = sorted({_code(l.itemcode) for l in plan.lines})
     rows = _sql_rows(plan)
+    if table_dumped_now:
+        rows['stktransm'][0]['table_dumped'] = _NOW
     n = len(rows['stktrans'])
     inn = ', '.join("'" + c + "'" for c in codes)
     doc = "branchcode = " + bc + " and doccode = '" + DOC_ISSUE + "' and docnumber = @dn"
@@ -203,25 +219,34 @@ def batch_sql(plan: Doc125Plan, *, commit: bool) -> str:
     counter = "select lastdocnumberout from lastdocnumbers where branchcode = " + bc
     final = 'commit tran' if commit else 'rollback tran'
     ok = "@hdr = 1 and @lines = " + str(n)
+    bump = "update lastdocnumbers set lastdocnumberout = @dn where branchcode = " + bc
+
+    def stage(name):
+        return ["select 'stage " + name + "' as stage"] if markers else []
     # values are rendered by the invoice writer's _sql_literal (quotes escaped); every code above passed _code
     stmts = [
         'set chained off',
         'declare @dn numeric(9,0), @lines int, @hdr int, @err int',
         'begin tran',
         "select @dn = lastdocnumberout + 1 from lastdocnumbers holdlock where branchcode = " + bc,
-        stkbal, lots, counter,
-        # the counter must ALREADY hold the new number when the header goes in: tr_stktransm raises
-        # «Error On OUT S/No» otherwise (live rollback probe 2026-11-29, doc 42 §5 / §9)
-        "update lastdocnumbers set lastdocnumberout = @dn where branchcode = " + bc,
+        *([] if markers else [stkbal, lots, counter]),
+        *stage('allocated'),
+        *([bump] + stage('counter updated') if counter_mode == 'before' else []),
         _insert_sql('stktransm', rows['stktransm'][0]),
-        *[_insert_sql('stktrans', r) for r in rows['stktrans']],
+        *stage('header inserted'),
+    ]
+    for i, r in enumerate(rows['stktrans'], start=1):
+        stmts += [_insert_sql('stktrans', r), *stage(f'line {i} inserted')]
+    stmts += [
         'select @err = @@error',
-        counter,
+        *([] if markers else [counter]),
+        *([bump] + stage('counter updated') if counter_mode == 'after' else []),
         "select @hdr = count(*) from stktransm where " + doc,
         "select @lines = count(*) from stktrans where " + doc,
-        "select * from stktransm where " + doc,
-        "select * from stktrans where " + doc + " order by dblitemflag",
-        stkbal, lots, counter,
+        *(["select lastdocnumberout as counter_now from lastdocnumbers where branchcode = " + bc] if markers else
+          ["select * from stktransm where " + doc,
+           "select * from stktrans where " + doc + " order by dblitemflag",
+           stkbal, lots, counter]),
         "if " + ok + " " + final,
         'else rollback tran',
         "select @dn as docnumber, @hdr as hdr, @lines as lines, isnull(@err, 0) as err, "
@@ -245,6 +270,41 @@ def _run_sets(conn, sql: str) -> list:
             pass
 
 
+def _run_sets_partial(conn, sql: str):
+    """Probe diagnostics: like _run_sets, but a SOFTECH error keeps the result sets that came BEFORE it
+    (the stage markers) and is returned as text instead of raised. Returns (sets, error_text)."""
+    from config.sybase import apply_write_batch_timeout
+    jst = conn._conn.createStatement()
+    apply_write_batch_timeout(jst)
+    sets, error = [], ''
+    try:
+        has_rs = jst.execute(sql)
+        while True:
+            if has_rs:
+                rs = jst.getResultSet()
+                if rs is not None:
+                    meta = rs.getMetaData()
+                    cnt = meta.getColumnCount()
+                    cols = [str(meta.getColumnName(i)) for i in range(1, cnt + 1)]
+                    rows = []
+                    while rs.next():
+                        rows.append([None if rs.getString(i) is None else str(rs.getString(i)).strip()
+                                     for i in range(1, cnt + 1)])
+                    rs.close()
+                    sets.append({'cols': cols, 'rows': rows})
+            elif jst.getUpdateCount() == -1:
+                break
+            has_rs = jst.getMoreResults()
+    except Exception as exc:
+        error = str(exc).split('SybSQLException:')[-1].strip()[:300]
+    finally:
+        try:
+            jst.close()
+        except Exception:
+            pass
+    return sets, error
+
+
 def _safety_rollback(conn) -> None:
     """Whatever happened in the batch, leave no open transaction on this connection."""
     try:
@@ -257,11 +317,28 @@ def _safety_rollback(conn) -> None:
         pass
 
 
-def _write_tx(conn, plan: Doc125Plan, *, commit: bool) -> dict:
+def probe_variant(conn, plan: Doc125Plan, *, counter_mode: str, table_dumped_now: bool) -> dict:
+    """ROLLBACK-ONLY diagnostic run with stage markers: which statement does tr_stktransm refuse, under
+    which variant? Returns {'stages': [...], 'error': text, 'status': [...], 'counter_now': ...}."""
+    sql = batch_sql(plan, commit=False, counter_mode=counter_mode, table_dumped_now=table_dumped_now, markers=True)
+    try:
+        sets, error = _run_sets_partial(conn, sql)
+    finally:
+        _safety_rollback(conn)
+    stages = [s['rows'][0][0] for s in sets if s['cols'] and str(s['cols'][0]).lower() == 'stage' and s['rows']]
+    counter_now = next((s['rows'][0][0] for s in sets if s['cols'] and str(s['cols'][0]).lower() == 'counter_now'
+                        and s['rows']), None)
+    status = sets[-1]['rows'][0] if sets and sets[-1]['cols'] and str(sets[-1]['cols'][0]).lower() == 'docnumber' \
+        and sets[-1]['rows'] else []
+    return {'counter_mode': counter_mode, 'table_dumped_now': table_dumped_now, 'stages': stages,
+            'error': error, 'counter_now_in_tran': counter_now, 'status': status}
+
+
+def _write_tx(conn, plan: Doc125Plan, *, commit: bool, counter_mode: str = DEFAULT_COUNTER_MODE) -> dict:
     """Run the document batch. The S0 rollback probe calls it with commit=False (always rolls back);
     S2's live writer calls it with commit=True behind its lock, status claim and reference check.
     Returns {docnumber, hdr, lines, err, verified, committed, capture: {set name: [row dicts]}}."""
-    sql = batch_sql(plan, commit=commit)
+    sql = batch_sql(plan, commit=commit, counter_mode=counter_mode)
     try:
         sets = _run_sets(conn, sql)
     finally:

@@ -1,7 +1,7 @@
 # 42 — Native SOFTECH doc 125 «إذن صرف لفرع»: anatomy
 
-**Status:** S0 task 2 of `docs/superpowers/plans/2026-11-29-branch-transfer-125.md`. The rollback probe
-(task 4) has not run yet; §9 records its result once it has.
+**Status:** S0 of `docs/superpowers/plans/2026-11-29-branch-transfer-125.md` is complete. The live
+rollback probes ran on 2026-11-29 and proved the insert (§9).
 **Source:** read-only probe `manage.py probe_transfer_125`, 2026-11-29, on branch 150's own server.
 - Snapshots: native 125s #26122 (3 lines, 150 → 170, received as 25 #33842 at 170), #26159, #26160 and
   #26161 at 150.
@@ -101,10 +101,10 @@ Direct branch → branch 125s are common already. Last 30 days (transits mirror)
 - Doc 125 at a branch is counted by **`lastdocnumbers.lastdocnumberout`** (branch 150: 26161 = the newest
   125). Doc 25 (receipts) uses `lastdocnumberin` (29005, while the newest 25 is 29001, so other inward
   documents share that counter).
-- The writer takes `lastdocnumberout + 1` **holdlock** and updates the counter in the same batch.
-- **The hidden `tr_stktransm` checks the outgoing serial («Error On OUT S/No»), and its rule is not yet
-  known** (§9). Neither «insert #counter+1, then update the counter» nor «update the counter, then insert»
-  passes it.
+- The writer reads `lastdocnumberout + 1` **holdlock** in the batch and uses it as the docnumber.
+- **It must NOT update the counter.** The hidden `tr_stktransm` writes `lastdocnumberout` itself on the
+  header insert (26161 → 26162 inside the transaction), as its visible sibling `tr_stktransm5` does.
+  Updating it ourselves, before or after, makes the trigger refuse with «Error On OUT S/No» (§9).
 - Whether any other outgoing document shares `lastdocnumberout` is a probe check (§8).
 
 ## 6. Link to the receipt (doc 25)
@@ -162,11 +162,34 @@ What we learned:
 - `lastdocnumbers_date`, `lastdocnumberstt` and `lastdocnumbers_inv` hold no rows for branch 150. Node 150's
   `lastdocnumbers` has two rows: `'000'` (lastdocnumberout 5) and `'150'` (26161).
 
-**Status: the direct doc-125 writer is BLOCKED until the trigger's serial rule is known.** Ways to learn it:
-1. Ask SOFTECH for the rule behind «Error On OUT S/No» (they hold the trigger source).
-2. Targeted rollback experiments with the owner's yes, one hypothesis per run:
-   - set the header's `table_dumped` like the native rows (= trans_time; we inserted NULL);
-   - leave the counter alone (if the trigger writes it, as the sibling does);
-   - check against the `'000'` row.
+### Targeted runs (same night, owner-approved; stage markers show how far the batch got)
 
-The robot path (screen-typed 125) is not affected.
+| Run | Variant | Stages reached | Result |
+|---|---|---|---|
+| A | counter updated first | allocated → counter updated → **refused at the header insert** | «Error On OUT S/No» |
+| B | **counter left alone** | allocated → header → line 1 → line 2 | **no error**; verified (26162, 1 header, 2 lines), rolled back |
+| C | counter left alone, full capture | — | verified; read-back = builder (**0 column diffs**, header and both lines); rolled back |
+
+What the hidden triggers did inside run C's transaction (before → after the insert):
+- **`lastdocnumberout`** 26161 → **26162**: the trigger writes the counter.
+- **`stkbal.nowqty`**: 130983 2 → 1, 88792 3 → 2; `modif_lastupdate` set to the save time.
+- **`stkbalexpiry`**: exactly the line's lot went down (130983 lot 2028-03-03 2 → 1; 88792 lot 2028-12-31
+  2 → 1; its 2029-05-05 lot untouched). `sp_expirytrans` works in the unchained batch.
+- **Header `table_dumped`**: NULL → the save time (the trigger). Line `table_dumped` stays NULL.
+- **After rollback**: stock 2 / 3, counter 26161, no document.
+
+**Result: the direct writer's insert is proven.**
+- It is ONE unchained batch: read `lastdocnumberout + 1` holdlock, insert the builder's header and lines,
+  never update the counter, never set `table_dumped`.
+- This is now the default (`DEFAULT_COUNTER_MODE = 'none'`).
+
+§8 answered:
+1. Shape: 0 diffs.
+2. `table_dumped`: the trigger.
+3. Stock and lot effects: the trigger, by the line's `itemexpirydate`.
+4. `newqty` as computed was accepted.
+5. The counter moves by the trigger.
+6. Reference column: still open for S2.
+7. Rollback is clean.
+
+Report: `media/reports/softech_125/probe_150_20261129_030038.json` (kept outside the repo).
