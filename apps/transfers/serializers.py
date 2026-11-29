@@ -30,7 +30,7 @@ class TransferRequestItemSerializer(serializers.ModelSerializer):
         model  = TransferRequestItem
         fields = [
             'id', 'item', 'item_name', 'item_softech_id', 'item_scientific',
-            'item_sale_price', 'quantity', 'approved_quantity', 'received_quantity',
+            'item_sale_price', 'quantity', 'approved_quantity', 'packed_quantity', 'received_quantity',
             'notes', 'available_stock', 'lots',
         ]
 

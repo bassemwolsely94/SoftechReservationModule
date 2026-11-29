@@ -25,6 +25,13 @@ class TransferSaveAndSendTests(TestCase):
         self.b2 = make_branch2()
         self.item = make_item()
         _, self.profile, self.c = make_pharmacist('fe11_pharma', branch=self.b1)
+        import datetime
+        from decimal import Decimal
+        from apps.batches.models import StockExpiryBalance
+        StockExpiryBalance.objects.create(    # the sending branch holds lots, so submit can prepare them
+            branch_code=self.b2.softech_branch_id, store_code=self.b2.softech_branch_id,
+            item_code=self.item.softech_id, batch_no='B1', expiry_date=datetime.date(2028, 1, 31),
+            qty=Decimal('500'), store_role='live')
 
     def _payload(self, items=True):
         return {
@@ -66,13 +73,6 @@ class TransferSaveAndSendTests(TestCase):
         self.assertFalse(TransferRequest.objects.exists())
 
     def test_separate_submit_still_works_for_drafts(self):
-        import datetime
-        from decimal import Decimal
-        from apps.batches.models import StockExpiryBalance
-        StockExpiryBalance.objects.create(    # the sending branch holds lots, so submit can prepare them
-            branch_code=self.b2.softech_branch_id, store_code=self.b2.softech_branch_id,
-            item_code=self.item.softech_id, batch_no='B1', expiry_date=datetime.date(2028, 1, 31),
-            qty=Decimal('500'), store_role='live')
         tr_id = self.c.post(URL, self._payload(), format='json').json()['id']
         r = self.c.post(f'{URL}{tr_id}/submit/')
         self.assertEqual(r.status_code, 200, r.content[:400])

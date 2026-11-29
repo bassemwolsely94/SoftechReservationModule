@@ -141,6 +141,42 @@ class WorkflowTests(WorkflowBase):
         tr.refresh_from_db()
         self.assertEqual(tr.status, 'approved')
 
+    def test_pack_keeps_approved_and_sets_packed(self):
+        tr = self.approved()
+        self.pk_c.post(_url(tr.id, 'pack'), {'lines': [
+            {'item_id': self.i1.id, 'packed_quantity': '2'},
+            {'item_id': self.i2.id, 'packed_quantity': '2'}]}, format='json')
+        line = tr.items.get(item=self.i1)
+        self.assertEqual((line.quantity, line.packed_quantity), (Decimal('3'), Decimal('2')))
+        d = self.pk_c.get(_url(tr.id)).json()
+        self.assertEqual([i['packed_quantity'] for i in d['items']], ['2.000', '2.000'])
+
+    def test_pack_must_list_every_line(self):
+        tr = self.approved()
+        r = self.pk_c.post(_url(tr.id, 'pack'), {'lines': [
+            {'item_id': self.i1.id, 'packed_quantity': '2'}]}, format='json')
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('يجب تأكيد كل الأصناف', r.json()['detail'])
+        tr.refresh_from_db()
+        self.assertEqual(tr.status, 'approved')
+
+    def test_create_and_submit_goes_through_the_same_rules(self):
+        body = {'requesting_branch': self.b150.pk, 'supplying_branch': self.b170.pk, 'notes': '',
+                'items': [{'item': self.i1.pk, 'quantity': '3', 'notes': ''}]}
+        _, _, viewer_c = make_user('wf_view3', role='viewer', branch=self.b150)
+        r = viewer_c.post(f'{URL}?submit=1', body, format='json')
+        self.assertEqual(r.status_code, 403, r.content)
+        self.assertFalse(TransferRequest.objects.exists())
+        r = self.sup_c.post(f'{URL}?submit=1', body, format='json')
+        self.assertEqual(r.status_code, 201, r.content)
+        tr = TransferRequest.objects.get()
+        self.assertEqual((tr.status, tr.prepared_by_id), ('pending', self.sup.id))
+        self.assertEqual(TransferLot.objects.filter(line__request=tr).count(), 1)
+        body['items'][0]['quantity'] = '500'
+        r = self.sup_c.post(f'{URL}?submit=1', body, format='json')
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(TransferRequest.objects.count(), 1)       # nothing saved on refusal
+
     def test_pack_by_other_branch_forbidden(self):
         tr = self.approved()
         r = self.oth_c.post(_url(tr.id, 'pack'), {'lines': []}, format='json')

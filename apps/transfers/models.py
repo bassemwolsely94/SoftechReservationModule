@@ -382,6 +382,11 @@ class TransferRequestItem(models.Model):
         null=True, blank=True,
         verbose_name='الكمية المعتمدة',
     )
+    packed_quantity = models.DecimalField(
+        max_digits=10, decimal_places=3,
+        null=True, blank=True,
+        verbose_name='الكمية المجهّزة',
+    )
     received_quantity = models.DecimalField(
         max_digits=10, decimal_places=3,
         null=True, blank=True,

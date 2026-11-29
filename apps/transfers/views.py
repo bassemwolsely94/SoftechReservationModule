@@ -240,6 +240,23 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
             return status.HTTP_400_BAD_REQUEST, 'لا يمكن تقديم هذا الطلب — تأكد من إضافة أصناف وأن الحالة صحيحة'
         return None
 
+    def _prepare_and_submit(self, profile, tr):
+        """The ONE submit path (submit/ and create?submit=1): preparer role, missing lots filled with
+        nearest-expiry lots, prepared_by = the submitter, then pending. None, or (status, detail)."""
+        if not approval.can_prepare(profile):
+            return status.HTTP_403_FORBIDDEN, 'دورك لا يسمح بتجهيز التحويلات'
+        from django.db import transaction
+        try:
+            with transaction.atomic():
+                workflow.fill_missing_lots(tr)
+        except workflow.WorkflowError as exc:
+            return status.HTTP_400_BAD_REQUEST, str(exc)
+        tr.prepared_by = profile
+        tr.prepared_at = timezone.now()
+        tr.save(update_fields=['prepared_by', 'prepared_at', 'updated_at'])
+        self._mark_submitted(profile, tr)
+        return None
+
     def _mark_submitted(self, profile, tr):
         tr.status = 'pending'
         tr.submitted_at = timezone.now()
@@ -270,11 +287,9 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
         with transaction.atomic():
             self.perform_create(serializer)
             tr = serializer.instance
-            refusal = self._submit_refusal(profile, tr)
+            refusal = self._submit_refusal(profile, tr) or self._prepare_and_submit(profile, tr)
             if refusal:
                 transaction.set_rollback(True)
-            else:
-                self._mark_submitted(profile, tr)
         if refusal:
             code, detail = refusal
             return Response({'detail': detail}, status=code)
@@ -293,20 +308,10 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
             code, detail = refusal
             return Response({'detail': detail}, status=code)
 
-        if not approval.can_prepare(profile):
-            return Response({'detail': 'دورك لا يسمح بتجهيز التحويلات'}, status=status.HTTP_403_FORBIDDEN)
-
-        from django.db import transaction
-        try:
-            with transaction.atomic():
-                workflow.fill_missing_lots(tr)
-        except workflow.WorkflowError as exc:
-            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-
-        tr.prepared_by = profile
-        tr.prepared_at = timezone.now()
-        tr.save(update_fields=['prepared_by', 'prepared_at', 'updated_at'])
-        self._mark_submitted(profile, tr)
+        refusal = self._prepare_and_submit(profile, tr)
+        if refusal:
+            code, detail = refusal
+            return Response({'detail': detail}, status=code)
         self._announce_submitted(profile, tr)
 
         return Response(
@@ -443,20 +448,22 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
                 lines = list(tr.items.select_related('item'))
                 if set(packed_in) - {ln.item_id for ln in lines}:
                     raise workflow.WorkflowError('صنف غير موجود في الطلب')
+                if {ln.item_id for ln in lines} - set(packed_in):
+                    raise workflow.WorkflowError('يجب تأكيد كل الأصناف')
                 before, after, final = {}, {}, {}
                 for ln in lines:
                     approved = ln.approved_quantity if ln.approved_quantity is not None else ln.quantity
-                    qty = packed_in.get(ln.item_id, approved)       # a line left out is packed in full
+                    qty = packed_in[ln.item_id]
                     if qty > approved or qty < 0:
                         raise workflow.WorkflowError(
                             f'لا يمكن زيادة الكمية عند التجهيز («{ln.item.name}»: المعتمد {approved})')
                     final[ln.item_id] = qty
                     before[str(ln.item_id)] = {'approved': str(approved), 'lots': workflow.lot_snapshot(ln)}
                 for ln in lines:
-                    ln.approved_quantity = final[ln.item_id]      # what leaves the branch
-                    ln.save(update_fields=['approved_quantity'])
+                    ln.packed_quantity = final[ln.item_id]        # what leaves the branch; approved stays
+                    ln.save(update_fields=['packed_quantity'])
                     workflow.scale_lots(ln, final[ln.item_id])
-                    after[str(ln.item_id)] = {'approved': str(final[ln.item_id]),
+                    after[str(ln.item_id)] = {'packed': str(final[ln.item_id]),
                                               'lots': workflow.lot_snapshot(ln)}
                 old_status = tr.status
                 tr.packed_by = profile
