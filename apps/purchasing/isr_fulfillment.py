@@ -826,7 +826,7 @@ def _compiled_sheet(ws, snap, months, fill=None, basis='requested'):
     from openpyxl.utils import get_column_letter as L
     from openpyxl.formatting.rule import CellIsRule
 
-    from apps.purchasing.network_plan import plan_network
+    from apps.purchasing.network_plan import ROLE_LABELS, plan_network
     plan = plan_network(snap, months, fill, basis)
     branches = plan['branches']
     copy = snap.get('fallback') or {}
@@ -862,17 +862,20 @@ def _compiled_sheet(ws, snap, months, fill=None, basis='requested'):
         g = f'فرع {BL(b)}' + (' (نسخة الرئيسي)' if b in copy else '')
         bc[b] = {'req': add(g, 'المطلوب', 'in'), 's': add(g, 'الرصيد', 'in'), 't': add(g, 'بالطريق', 'in'),
                  'r': add(g, 'معدل البيع', 'in'), 'm': add(g, 'شهور التغطية', 'fx', 9),
+                 'role': add(g, 'الدور', 'fx', 11),
                  'p': add(g, 'أولوية الصرف', 'in', 8),
                  'g': add(g, 'الاحتياج', 'fx'), 'c': add(g, 'الحد الأقصى'), 'q': add(g, plan_label_formula(), 'fx', 12),
                  'x': add(g, 'فائض قابل للنقل'), 'fb': add(g, 'يستلم من الفروع'), 'fh': add(g, 'يستلم من الرئيسي'),
-                 'sh': add(g, 'نقص (شراء)'), 'gv': add(g, 'يعطي للفروع الطالبة')}
+                 'sh': add(g, 'نقص (شراء)'), 'gr': add(g, 'يعطي للطالبين'), 'gn': add(g, 'يعطي للمحتاجين')}
     c_hq = add('الرئيسي 100', 'رصيد الرئيسي (المخازن الفعلية)', 'in', 12)
     c_tr = add('الإجمالي (بدون تكرار)', 'إجمالي المطلوب')
-    c_tp = add('الإجمالي (بدون تكرار)', 'إجمالي الكمية الموزعة', 'fx', 12)
+    c_tp = add('الإجمالي (بدون تكرار)', 'كمية الطالبين', 'fx', 12)
+    c_nu = add('الإجمالي (بدون تكرار)', 'احتياج غير مطلوب', 'fx', 11)
     c_po = add('الإجمالي (بدون تكرار)', 'فائض الفروع المانحة')
     c_tb = add('الإجمالي (بدون تكرار)', 'من الفروع')
     c_th = add('الإجمالي (بدون تكرار)', 'من الرئيسي')
-    c_ts = add('الإجمالي (بدون تكرار)', 'نقص (شراء)')
+    c_ts = add('الإجمالي (بدون تكرار)', 'نقص (شراء) — قبل خصم أوامر الشراء المفتوحة', 'fx', 18)
+    c_hl = add('الإجمالي (بدون تكرار)', 'متبقي بالرئيسي', 'fx', 11)
     c_fa = add('الإجمالي (بدون تكرار)', 'مغطى بالكامل؟', 'fx', 10)
     c_ct = add('الإجمالي (بدون تكرار)', 'المخزون لا يكفي كل الفروع؟', 'fx', 12)
     c_vb = add('الإجمالي (بدون تكرار)', 'قيمة المنقول من الفروع', 'fx', 12)
@@ -880,13 +883,15 @@ def _compiled_sheet(ws, snap, months, fill=None, basis='requested'):
 
     ncol = len(cols)
     ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=ncol)
-    ws.cell(1, 1, 'تجميعي لكل الطلبات — كل صنف مرة واحدة · الفروع 130 ← 170 · خطة توريد مشتركة').font = Font(
+    ws.cell(1, 1, 'تجميعي لكل الطلبات — كل صنف مرة واحدة · كل الفروع 130 ← 170 · خطة توريد الشبكة').font = Font(
         name=FONT, size=14, bold=True, color=NAVY)
     ws.merge_cells(start_row=2, start_column=1, end_row=2, end_column=ncol)
     ws.cell(2, 1, f'{len(snap["isrs"])} طلب · {plan["totals"]["items"]} صنف · {plan["totals"]["shared"]} صنف مطلوب من '
-                  'أكثر من فرع (مظلل بالبرتقالي) · خلايا الفرع الطالب بالأزرق · طلبات الفرع الواحد تُجمع ويُحسب احتياجه '
-                  'مرة واحدة · المخزون المشترك (الرئيسي + فائض الفروع غير الطالبة) يُوزَّع مرة واحدة: الأقل شهور تغطية '
-                  'أولاً («أولوية الصرف»).').font = Font(name=FONT, size=10, color='555555')
+                  'أكثر من فرع (مظلل بالبرتقالي) · خلايا الفرع الطالب بالأزرق · الفرع المحتاج غير الطالب بالأصفر · '
+                  'الفرع المستبعد (رصيده غير متاح) بالرمادي · طلبات الفرع الواحد تُجمع ويُحسب احتياجه مرة واحدة · '
+                  'المخزون المشترك (الرئيسي + فائض الفروع غير الطالبة وغير المحتاجة) يُوزَّع مرة واحدة: الطالبون أولاً '
+                  'ثم المحتاجون، الأقل شهور تغطية أولاً («أولوية الصرف»). كل فرع يُحسب دوره من C4 / C5.').font = Font(
+        name=FONT, size=10, color='555555')
     if copy:
         ws.merge_cells(start_row=3, start_column=1, end_row=3, end_column=ncol)
         ws.cell(3, 1, ' '.join(fallback_notes(copy))).font = Font(name=FONT, size=10, bold=True, color='CC0000')
@@ -922,31 +927,57 @@ def _compiled_sheet(ws, snap, months, fill=None, basis='requested'):
 
     n = len(plan['items'])
     live = IC.load_items(codes=[it['code'] for it in plan['items']])
+    excl_fill = PatternFill('solid', fgColor='E7E6E6')         # branch whose stock could not be read
+    need_fill = PatternFill('solid', fgColor='FFF2CC')         # branch that needs filling but did not ask
+    role_cols = {bc[b]['role'] for b in branches}
+    pri_cols = {bc[b]['p'] for b in branches}
+    row_of = {}
     for k, it in enumerate(plan['items']):
         row = R0 + k
         code = it['code']
-        no_sales = [b for b in it['requesters'] if it['rows'][b].get('no_sales_basis')]
+        row_of[code] = row
+        rows_ = it['rows']
+        no_sales = [b for b in it['requesters'] if rows_[b].get('no_sales_basis')]
         vals = {c_code: code, c_name: it['name'], c_cost: it['cost'], c_nb: it['n_branches'],
                 c_isr: '، '.join(it['isrs']), c_hq: it['hq_stock'], c_cpp: it.get('price') or 0,
-                c_crv: '، '.join(f"{b}: " + ("بدون مبيعات — حسب الشبكة" if it['rows'][b]['no_sales_basis'] == 'network'
+                c_crv: '، '.join(f"{b}: " + ("بدون مبيعات — حسب الشبكة" if rows_[b]['no_sales_basis'] == 'network'
                                              else "بدون مبيعات — بذرة") for b in no_sales)}
         for b in branches:
-            r, cc = it['rows'][b], bc[b]
+            r, cc = rows_[b], bc[b]
             vals.update({cc['s']: r['stock'], cc['t']: r['transit'], cc['r']: r['rate']})
             if b in it['requesters']:
-                vals.update({cc['req']: r['requested'], cc['p']: r['priority']})
+                vals.update({cc['req']: r['requested']})
         vals.update(zip(c_info, IC.item_cells(live.get(str(code)), prices=False)))
         for col, v in vals.items():
             ws.cell(row, col, v)
+
+        reqs = [b for b in it['requesters'] if b in bc]
+        excluded = [b for b in branches if b in it['excluded']]
+        # the chain is fixed here, at build time: requesters first, then every other readable
+        # branch lowest cover first (cover does not depend on C4/C5/C6; no-sales branches last).
+        # A branch that is not short under today's settings simply receives 0 — and starts
+        # receiving if C5 is raised, so the plan re-plans with the settings.
+        others = sorted((b for b in branches if b not in reqs and b not in excluded),
+                        key=lambda b: (rows_[b]['cover'] is None, rows_[b]['cover'] or 0.0, b))
+        chain = reqs + others
+        donors = sorted(others, key=lambda b: (-rows_[b]['excess'], b))      # build-time most excess first
+        for pos, b in enumerate(chain, start=1):
+            ws.cell(row, bc[b]['p'], pos)
         for b in branches:
             cc = bc[b]
             R, S, T = A(cc['r'], row), A(cc['s'], row), A(cc['t'], row)
             ws.cell(row, cc['m'], f'=IF({R}>0,({S}+{T})/{R},"")')
-            if b in it['requesters']:
-                ws.cell(row, cc['g'], f'=MAX(0,ROUNDUP({FILL_REF}*{R}-{S}-{T},0))')
-                ws.cell(row, cc['c'], cap(R, FILL_REF))
-                others = [A(bc[o]['r'], row) for o in branches if o != b]
-                net = f'IFERROR(AVERAGE({",".join(others)}),0)' if others else '0'
+            if b in excluded:                                  # nothing readable: neither gives nor receives
+                ws.cell(row, cc['role'], ROLE_LABELS['excluded'])
+                for key in ('g', 'c', 'q', 'x', 'fb', 'fh', 'sh', 'gr', 'gn'):
+                    ws.cell(row, cc[key], 0)
+                continue
+            ws.cell(row, cc['g'], f'=MAX(0,ROUNDUP({FILL_REF}*{R}-{S}-{T},0))')
+            ws.cell(row, cc['c'], cap(R, COV_REF))
+            if b in reqs:
+                ws.cell(row, cc['role'], ROLE_LABELS['requester'])
+                net_cells = [A(bc[o]['r'], row) for o in branches if o != b]
+                net = f'IFERROR(AVERAGE({",".join(net_cells)}),0)' if net_cells else '0'
                 have = f'{S}-{T}'
                 rec = (f'IF({R}>0,{A(cc["g"], row)},MIN({A(cc["req"], row)},'
                        f'IF({net}>0,MAX(0,ROUNDUP({FILL_REF}*{net}-{have},0)),'
@@ -954,16 +985,20 @@ def _compiled_sheet(ws, snap, months, fill=None, basis='requested'):
                 ws.cell(row, cc['q'], f'=IF({BASIS_REF}="{BASIS["requested"]}",{A(cc["req"], row)},'
                                       f'IF({BASIS_REF}="{BASIS["recommended"]}",{rec},'
                                       f'MIN({A(cc["req"], row)},{rec})))')
+                ws.cell(row, cc['x'], 0)                       # a requester never gives
+                ws.cell(row, cc['gr'], 0)
+                ws.cell(row, cc['gn'], 0)
             else:
-                ws.cell(row, cc['g'], f'=MAX(0,ROUNDUP({COV_REF}*{R}-{S}-{T},0))')
-                ws.cell(row, cc['c'], cap(R, COV_REF))
-                ws.cell(row, cc['x'], f'=MAX(0,ROUNDDOWN({S}-{A(cc["c"], row)},0))')
-        donors, reqs = it['donors'], it['requesters']
+                Q, X = A(cc['q'], row), A(cc['x'], row)
+                ws.cell(row, cc['q'], f'=IF({R}>0,{A(cc["g"], row)},0)')
+                ws.cell(row, cc['x'], f'=IF({A(cc["g"], row)}>0,0,MAX(0,ROUNDDOWN({S}-{A(cc["c"], row)},0)))')
+                ws.cell(row, cc['role'], f'=IF({Q}>0,"{ROLE_LABELS["needy"]}",IF({X}>0,"{ROLE_LABELS["donor"]}",'
+                                         f'"{ROLE_LABELS["none"]}"))')
         POOL = A(c_po, row)
-        ws.cell(row, c_po, ('=' + '+'.join(A(bc[b]['x'], row) for b in donors)) if donors else 0)
+        ws.cell(row, c_po, ('=' + '+'.join(A(bc[b]['x'], row) for b in others)) if others else 0)
         HQW = f'ROUNDDOWN(MAX(0,{A(c_hq, row)}),0)'
         prev_b, prev_h = [], []
-        for b in reqs:                                         # served in «أولوية الصرف» order
+        for b in chain:                                        # served in «أولوية الصرف» order
             cc = bc[b]
             P = A(cc['q'], row)
             hq_rem = HQW + ''.join(f'-{x}' for x in prev_h)
@@ -974,24 +1009,32 @@ def _compiled_sheet(ws, snap, months, fill=None, basis='requested'):
             ws.cell(row, cc['sh'], f'=MAX(0,{P}-{A(cc["fb"], row)}-{A(cc["fh"], row)})')
             prev_b.append(A(cc['fb'], row))
             prev_h.append(A(cc['fh'], row))
-        TB = A(c_tb, row)
         ws.cell(row, c_tb, '=' + '+'.join(prev_b))
         ws.cell(row, c_th, '=' + '+'.join(prev_h))
-        given = []
-        for b in donors:                                       # most excess first
+        # donors hand over most-excess-first: the requesters' total first, the needy total after it
+        tb_req = '+'.join(A(bc[b]['fb'], row) for b in reqs) or '0'
+        tb_need = '+'.join(A(bc[b]['fb'], row) for b in others) or '0'
+        given_r, given_n = [], []
+        for b in donors:
             cc = bc[b]
-            left = TB + ''.join(f'-{x}' for x in given)
-            ws.cell(row, cc['gv'], f'=MAX(0,MIN({A(cc["x"], row)},{left}))')
-            given.append(A(cc['gv'], row))
+            X, GR = A(cc['x'], row), A(cc['gr'], row)
+            ws.cell(row, cc['gr'], f'=MAX(0,MIN({X},{tb_req}' + ''.join(f'-{x}' for x in given_r) + '))')
+            ws.cell(row, cc['gn'], f'=MAX(0,MIN({X}-{GR},{tb_need}' + ''.join(f'-{x}' for x in given_n) + '))')
+            given_r.append(GR)
+            given_n.append(A(cc['gn'], row))
         ws.cell(row, c_tr, '=' + '+'.join(A(bc[b]['req'], row) for b in reqs))
         ws.cell(row, c_tp, '=' + '+'.join(A(bc[b]['q'], row) for b in reqs))
-        ws.cell(row, c_ts, '=' + '+'.join(A(bc[b]['sh'], row) for b in reqs))
+        ws.cell(row, c_nu, ('=' + '+'.join(A(bc[b]['q'], row) for b in others)) if others else 0)
+        ws.cell(row, c_ts, '=' + '+'.join(A(bc[b]['sh'], row) for b in chain))
+        ws.cell(row, c_hl, f'={HQW}-{A(c_th, row)}')
         ws.cell(row, c_fa, f'=IF({A(c_ts, row)}<=0,"نعم","لا")')
         ws.cell(row, c_ct, f'=IF(AND({A(c_nb, row)}>=2,{A(c_ts, row)}>0),"نعم","")')
-        ws.cell(row, c_vb, f'={A(c_cost, row)}*{TB}')
+        ws.cell(row, c_vb, f'={A(c_cost, row)}*{A(c_tb, row)}')
         ws.cell(row, c_vs, f'={A(c_cost, row)}*{A(c_ts, row)}')
         shared = it['n_branches'] >= 2
         req_cols = {c for b in reqs for c in bc[b].values()}
+        need_cols = {c for b in it['needy'] if b in bc for c in bc[b].values()}
+        excl_cols = {c for b in excluded for c in bc[b].values()}
         for i, (_, _, kind, _) in enumerate(cols, start=1):
             cell = ws.cell(row, i)
             cell.font = f_in if kind == 'in' else f_fx
@@ -1000,6 +1043,10 @@ def _compiled_sheet(ws, snap, months, fill=None, basis='requested'):
                 cell.fill = shared_fill
             elif i in req_cols:
                 cell.fill = req_fill
+            elif i in need_cols:
+                cell.fill = need_fill
+            elif i in excl_cols:
+                cell.fill = excl_fill
             if i in (c_name, c_isr, c_crv):
                 continue
             cell.alignment = Alignment(horizontal='center')
@@ -1007,7 +1054,7 @@ def _compiled_sheet(ws, snap, months, fill=None, basis='requested'):
                 cell.number_format = VAL
             elif i == c_cpp:
                 cell.number_format = '#,##0.00'
-            elif i not in (c_code, c_fa, c_ct, c_nb) and i not in [bc[b]['p'] for b in branches]:
+            elif i not in (c_code, c_fa, c_ct, c_nb) and i not in pri_cols and i not in role_cols:
                 cell.number_format = QTY
         if shared:
             ws.cell(row, c_nb).font = Font(name=FONT, size=10, bold=True, color='C55A11')
@@ -1015,8 +1062,8 @@ def _compiled_sheet(ws, snap, months, fill=None, basis='requested'):
     last = R0 + max(n, 1) - 1
     tot = last + 1
     ws.cell(tot, c_name, 'الإجمالي (كل صنف مرة واحدة)').font = Font(name=FONT, size=10, bold=True)
-    sums = [c_tr, c_tp, c_po, c_tb, c_th, c_ts, c_vb, c_vs, c_hq] + \
-           [bc[b][k] for b in branches for k in ('req', 's', 't', 'q', 'x', 'fb', 'fh', 'sh', 'gv')]
+    sums = [c_tr, c_tp, c_nu, c_po, c_tb, c_th, c_ts, c_hl, c_vb, c_vs, c_hq] + \
+           [bc[b][k] for b in branches for k in ('req', 's', 't', 'q', 'x', 'fb', 'fh', 'sh', 'gr', 'gn')]
     for col in sums:
         cell = ws.cell(tot, col, f'=SUM({A(col, R0)}:{A(col, last)})')
         cell.font = Font(name=FONT, size=10, bold=True)
@@ -1047,7 +1094,7 @@ def _compiled_sheet(ws, snap, months, fill=None, basis='requested'):
     ws.auto_filter.ref = f'{A(1, CR)}:{A(ncol, last)}'
     return {'first': R0, 'last': last, 'total': tot, 'n': n, 'tr': c_tr, 'tp': c_tp, 'tb': c_tb,
             'th': c_th, 'ts': c_ts, 'vb': c_vb, 'vs': c_vs, 'fa': c_fa, 'ct': c_ct, 'nb': c_nb,
-            'cols': bc, 'plan': plan}
+            'nu': c_nu, 'hl': c_hl, 'row_of': row_of, 'cols': bc, 'plan': plan}
 
 
 def build_workbook(snap, months, fill=None, basis='requested'):
@@ -1058,10 +1105,9 @@ def build_workbook(snap, months, fill=None, basis='requested'):
     wb = Workbook()
     summary = wb.active
     summary.title = 'ملخص'
-    compiled = None
-    if len(snap['isrs']) >= 2:
-        # one row per item across all requests, shared pool (owner 2026-10-18)
-        compiled = _compiled_sheet(wb.create_sheet(COMPILED_TITLE), snap, months, fill, basis)
+    # one row per item across all requests, every branch planned, shared pool — built for one
+    # request too (spec 2026-11-29 §4: one engine, one sheet to act on)
+    compiled = _compiled_sheet(wb.create_sheet(COMPILED_TITLE), snap, months, fill, basis)
     sheets = []
     for r in snap['isrs']:
         ws = wb.create_sheet(r['isr'] if r.get('kind') == 'whatsapp' else f'ISR {r["isr"]}')

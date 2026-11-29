@@ -144,7 +144,7 @@ class WorkbookTests(TestCase):   # the workbook reads «بيانات الصنف�
 
     def test_sheets_coverage_cell_and_formulas(self):
         wb = F.build_workbook(_snap(), 2)
-        self.assertEqual(wb.sheetnames, ['ملخص', 'ISR 261609', 'الشرح'])
+        self.assertEqual(wb.sheetnames, ['ملخص', F.COMPILED_TITLE, 'ISR 261609', 'الشرح'])
         self.assertEqual(wb['ملخص']['C4'].value, 2.0)
         ws = wb['ISR 261609']
         groups = [ws.cell(4, c).value for c in range(1, ws.max_column + 1) if ws.cell(4, c).value]
@@ -758,8 +758,48 @@ class CompiledTests(TestCase):   # the workbook reads «بيانات الصنف�
         summary_text = [wb['ملخص'].cell(r, 1).value for r in range(1, 40)]
         self.assertTrue(any(isinstance(t, str) and 'بعد التجميع' in t for t in summary_text))
 
-    def test_single_request_has_no_compiled_sheet(self):
-        self.assertNotIn(F.COMPILED_TITLE, F.build_workbook(_snap(), 1.5).sheetnames)
+    def test_compiled_sheet_built_for_one_request(self):
+        self.assertIn(F.COMPILED_TITLE, F.build_workbook(_snap(), 1.5).sheetnames)
+
+    def _cataflam_sheet(self, snap=None):
+        from openpyxl import Workbook
+        from apps.tests.test_network_plan import _cataflam
+        wb = Workbook()
+        wb.create_sheet('ملخص')
+        ws = wb.create_sheet(F.COMPILED_TITLE)
+        m = F._compiled_sheet(ws, snap or _cataflam(), 1.25, 0.8, 'recommended')
+        return ws, m
+
+    def test_compiled_every_branch_has_allocation_formulas(self):
+        ws, m = self._cataflam_sheet()
+        row = m['row_of']['CAT']
+        c = m['cols']['130']                                   # 130 asked for nothing: still planned
+        for key in ('fh', 'sh'):
+            v = ws.cell(row, c[key]).value
+            self.assertTrue(isinstance(v, str) and v.startswith('='), (key, v))
+        self.assertIn('"محتاج"', ws.cell(row, c['role']).value)
+        self.assertEqual(ws.cell(row, m['cols']['170']['role']).value, 'طالب')   # the requester is static
+        for k in ('role', 'gr', 'gn'):                          # the cell map Task 4 reads
+            self.assertIn(k, c)
+        self.assertEqual(set(m) >= {'row_of', 'cols', 'nu', 'hl', 'first', 'last', 'total', 'n', 'tr', 'tp', 'tb',
+                                    'th', 'ts', 'vb', 'vs', 'fa', 'ct', 'nb'}, True)
+
+    def test_compiled_buy_header_and_new_totals(self):
+        ws, _m = self._cataflam_sheet()
+        heads = [str(ws.cell(5, c).value) for c in range(1, ws.max_column + 1)]
+        for h in ('احتياج غير مطلوب', 'متبقي بالرئيسي', 'يعطي للطالبين', 'يعطي للمحتاجين', 'الدور'):
+            self.assertIn(h, heads)
+        self.assertTrue(any('قبل خصم أوامر الشراء المفتوحة' in h for h in heads))
+
+    def test_excluded_branch_static_zero(self):
+        from apps.tests.test_network_plan import _cataflam
+        s = _cataflam()
+        del s['stock']['140']                                  # branch 140 unread, no HQ copy
+        ws, m = self._cataflam_sheet(s)
+        row, c = m['row_of']['CAT'], m['cols']['140']
+        self.assertEqual(ws.cell(row, c['role']).value, 'رصيد غير متاح — مستبعد')
+        self.assertEqual(ws.cell(row, c['q']).value, 0)
+        self.assertEqual(ws.cell(row, c['fh']).value, 0)
 
 
 def _two_isr_snap():
