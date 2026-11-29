@@ -14,6 +14,7 @@ from openpyxl import load_workbook
 from rest_framework.test import APIClient
 
 from apps.purchasing import isr_fulfillment as F
+from apps.purchasing.network_plan import plan_network
 from apps.tests.factories import make_hq
 
 User = get_user_model()
@@ -705,7 +706,7 @@ class CompiledTests(TestCase):   # the workbook reads «بيانات الصنف�
 
 
     def test_shared_pool_priority_and_merge(self):
-        p = F.compile_items(_multi_snap(), 1, 1.5, 'requested')
+        p = plan_network(_multi_snap(), 1, 1.5, 'requested')
         x = p['items'][0]
         self.assertEqual(x['code'], 'X')                                  # repeated items first
         self.assertEqual(x['requesters'], ['160', '130'])                 # lowest cover first
@@ -717,7 +718,8 @@ class CompiledTests(TestCase):   # the workbook reads «بيانات الصنف�
         self.assertEqual(r130['excess'], 0)                               # a requester never donates
         self.assertNotIn('130', x['donors'])
         self.assertEqual(x['pool'], 10)
-        self.assertEqual({b: x['rows'][b]['give'] for b in x['donors']}, {'150': 7, '140': 3, '170': 0})
+        self.assertEqual({b: x['rows'][b]['give_requesters'] for b in x['donors']}, {'150': 7, '140': 3})
+        self.assertEqual(x['excluded'], ['170'])                           # 170 unread: no longer a 0-give donor
         self.assertEqual((x['from_branches'], x['from_hq'], x['shortage']), (10.0, 2.0, 3.0))
         self.assertTrue(x['contested'])
         self.assertEqual(x['cost'], 11.0)                                 # latest request's cost
@@ -725,14 +727,14 @@ class CompiledTests(TestCase):   # the workbook reads «بيانات الصنف�
         self.assertEqual(p['totals']['shared'], 1)
 
     def test_need_counted_once_for_a_branch_with_two_requests(self):
-        x = F.compile_items(_multi_snap(), 1, 1.5, 'min')['items'][0]
+        x = plan_network(_multi_snap(), 1, 1.5, 'min')['items'][0]
         # 160: need = 1.5 × 4 − 1 = 5 → plan min(10, 5) = 5 (not 5 per request)
         self.assertEqual((x['rows']['160']['recommended'], x['rows']['160']['plan']), (5.0, 5.0))
 
     def test_hq_fills_a_requester_alone_when_what_is_left_covers_it(self):
         s = _multi_snap()
         s['stock']['100']['X'] = 12.0
-        x = F.compile_items(s, 1, 1.5, 'requested')['items'][0]
+        x = plan_network(s, 1, 1.5, 'requested')['items'][0]
         self.assertEqual((x['rows']['160']['from_hq'], x['rows']['160']['from_branches']), (10.0, 0.0))
         # 2 left at HQ < 5 → 130 draws on the pool first, then HQ
         self.assertEqual((x['rows']['130']['from_branches'], x['rows']['130']['from_hq']), (5.0, 0.0))
@@ -758,3 +760,86 @@ class CompiledTests(TestCase):   # the workbook reads «بيانات الصنف�
 
     def test_single_request_has_no_compiled_sheet(self):
         self.assertNotIn(F.COMPILED_TITLE, F.build_workbook(_snap(), 1.5).sheetnames)
+
+
+def _two_isr_snap():
+    """Item X asked by 160 (ISR 2616021, older) and 130 (ISR 2613010); the only donor is 150 with
+    excess 7 (9 on the shelf, ceiling 2 at D=1)."""
+    def isr(num, branch, date, qty):
+        return {'isr': num, 'branch': branch, 'for_branch': '100', 'date': date, 'approved': 1, 'value': 0.0,
+                'user': '11', 'lines': [{'code': 'X', 'qty': qty, 'cost': 10.0, 'price': 20}]}
+    return {
+        'isr_numbers': ['2616021', '2613010'],
+        'isrs': [isr('2616021', '160', '2026-10-01', 6.0), isr('2613010', '130', '2026-10-02', 6.0)],
+        'branches': ['130', '140', '150', '160', '170'], 'branch_names': {},
+        'stock': {'130': {'X': 1.0}, '160': {'X': 1.0}, '150': {'X': 9.0}, '140': {}, '170': {}, '100': {}},
+        'eng': {'X|130': [2.0, 0.0], 'X|160': [2.0, 0.0], 'X|150': [2.0, 0.0]},
+        'names': {'X': 'ITEM X'}, 'down': [], 'run_id': 90, 'taken_at': '2026-10-18T10:00:00',
+    }
+
+
+def _cataflam_snap():
+    rates = {'130': 14.5, '140': 19.09, '150': 13.49, '160': 37.72, '170': 14.47}
+    stock = {'130': 4.5, '140': 5.0, '150': 8.0, '160': 14.0, '170': 5.0}
+    return {
+        'isr_numbers': ['1'],
+        'isrs': [{'isr': '1', 'branch': '170', 'for_branch': '100', 'date': '2026-11-01', 'approved': 1,
+                  'value': 0.0, 'user': '11',
+                  'lines': [{'code': 'CAT', 'qty': 10.0, 'cost': 55.9, 'price': 86}]}],
+        'branches': sorted(rates), 'branch_names': {},
+        'stock': {**{b: {'CAT': v} for b, v in stock.items()}, '100': {'CAT': 20.0}},
+        'eng': {f'CAT|{b}': [r, 0.0] for b, r in rates.items()},
+        'names': {'CAT': 'CATAFLAM'}, 'down': [], 'run_id': 1, 'taken_at': '2026-11-29T10:00:00',
+    }
+
+
+@_NO_LABELS
+@override_settings(SUPPLY_ERP_GROUPS='10,19,21,27')
+class NetworkSliceTests(TestCase):
+    """compute() is a slice of plan_network: one allocation, so two ISRs never share a donor twice."""
+
+    def setUp(self):
+        super().setUp()
+        make_hq('100', self)
+        cache.clear()
+        p = mock.patch('apps.purchasing.isr_writer.build_items_plan', side_effect=_fake_items_plan)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_two_isrs_one_donor_never_over_promised(self):
+        from apps.purchasing.models import IsrPush
+        res = F.create_donor_returns(_two_isr_snap(), 1.0, fill=1.0, basis='requested')
+        self.assertEqual(sum(c['qty'] for c in res['created']), 7)   # the donor's excess, not 7 + 7
+        self.assertEqual({c['donor'] for c in res['created']}, {'150'})
+        self.assertEqual(sum(sum(float(l['itemqty']) for l in p.lines_snapshot)
+                             for p in IsrPush.objects.filter(branchcode='150')), 7)
+
+    def test_compute_keeps_shape_and_adds_network(self):
+        plan = F.compute(_cataflam_snap(), 1.25, 0.8, 'recommended')
+        for k in ('coverage', 'fill_coverage', 'basis', 'basis_label', 'plan_label', 'no_sales_rule', 'run_id',
+                  'taken_at', 'transit_days', 'down', 'fallback', 'notices', 'branches', 'isrs', 'totals'):
+            self.assertIn(k, plan)
+        r = plan['isrs'][0]
+        line = r['lines'][0]
+        for k in ('code', 'name', 'cost', 'qty', 'recommended', 'plan_qty', 'req', 'donors', 'hq_stock',
+                  'network', 'from_branches', 'from_hq', 'shortage', 'hq_first', 'fill_ceiling',
+                  'full_by_branches', 'full_overall', 'value_branches', 'value_shortage'):
+            self.assertIn(k, line)
+        for k in ('branch', 'donors', 'from_by_donor', 'totals', 'user_name', 'requester_from_hq_copy'):
+            self.assertIn(k, r)
+        self.assertIn('give', line['donors'][0])
+        self.assertIn('role', line['donors'][0])
+        self.assertEqual((line['plan_qty'], line['shortage'], line['from_hq']), (7, 0, 7))
+        self.assertEqual(line['req']['ceiling'], 11.6)               # ceiling(14.47, T=0.8), not D
+        net = plan['network']
+        self.assertEqual(net['totals']['shortage'], 26)              # the Cataflam buy
+        self.assertEqual(plan['totals']['shortage'], 0)              # this ISR is fully served
+        it = net['items'][0]
+        self.assertEqual((it['need_unrequested'], it['hq_left']), (39, 0))
+        self.assertEqual(sorted(it['needy']), ['130', '140', '150', '160'])
+        self.assertEqual(set(it['rows']['140']), {'role', 'need', 'plan', 'from_branches', 'from_hq',
+                                                  'shortage', 'cover'})
+        import json
+        json.dumps(net)
+        by = {d['branch']: d for d in line['donors']}
+        self.assertEqual((by['140']['role'], by['140']['need'], by['140']['give']), ('needy', 11, 0))

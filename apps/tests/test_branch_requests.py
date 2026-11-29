@@ -378,6 +378,21 @@ class TransferProposalTests(TestCase):
                 self.assertIn(f'WA-{self.req.pk}', p.notes)
         self.assertEqual(len(r.data['plan']['transfers']), 2)
 
+
+    def test_compute_network_counts_a_non_requesting_needy_branch(self):
+        """The single-request plan also carries the NETWORK plan: 160 did not ask but sells the item
+        and is short of the target, so its need shows in network.totals.shortage."""
+        from apps.purchasing import isr_fulfillment as F
+        from apps.supply.branch_requests import pseudo_isr
+        s = self.snap(pseudo_isr(self.req, confirmed_only=True))
+        s['eng'] = {f'{self.a.softech_id}|160': [6.0, 0.0]}
+        plan = F.compute(s, 1.5, 1.5, 'requested')
+        line = plan['isrs'][0]['lines'][0]
+        self.assertEqual((line['plan_qty'], line['from_branches'], line['shortage']), (5, 3, 2))
+        net = plan['network']['totals']
+        self.assertEqual((net['needy_rows'], net['need_unrequested'], net['shortage']), (1, 8, 10))
+        self.assertEqual(plan['totals']['shortage'], 2)                 # this request alone
+
     def test_no_sales_anywhere_moves_only_the_seed(self):
         """Owner 2026-10-24: nobody sells it → a seed (2 packs, price < 300), not the 5 asked."""
         r, _ = self.post(basis='min')

@@ -113,7 +113,7 @@ def plan_network(snap, months, fill=None, basis='requested'):
                            plan=F.plan_qty(asked, rec, basis), isrs=[n for _d, n, _q in isr_list],
                            network_rate=net_r, no_sales_basis=F.no_sales_basis(rate, net_r))
             elif b not in stock_map:                 # unread and no HQ copy: neither needy nor donor
-                row['role'] = 'excluded'
+                row.update(role='excluded', need=0)
             elif rate and rate > 0 and row['need'] > 0:
                 row.update(role='needy', recommended=row['need'], plan=row['need'])
             else:

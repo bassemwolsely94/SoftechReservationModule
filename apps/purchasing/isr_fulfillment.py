@@ -121,7 +121,7 @@ def plan_settings(data) -> dict:
     if basis not in BASIS:
         raise ValueError('اختيار الكمية التي تُوزَّع غير صالح.')
     return {'months': months_of('coverage', 'شهور تغطية الفروع المانحة', DEFAULT_DONOR_COVERAGE),
-            'fill': months_of('fill_coverage', 'شهور تغطية الفرع الطالب', DEFAULT_COVERAGE), 'basis': basis}
+            'fill': months_of('fill_coverage', 'شهور التغطية المستهدفة', DEFAULT_COVERAGE), 'basis': basis}
 
 
 def coverage_need(rate, have, months):
@@ -430,9 +430,30 @@ def donor_order(snap, isr, months):
     return sorted(donors, key=lambda b: (-est(b), b))
 
 
+_NET_ROW_KEYS = ('role', 'need', 'plan', 'from_branches', 'from_hq', 'shortage', 'cover')
+_NET_ITEM_KEYS = ('code', 'name', 'requesters', 'needy', 'need_unrequested', 'from_hq', 'from_branches',
+                  'shortage', 'hq_left')
+
+
+def _network_payload(net):
+    """The network plan, trimmed for the screen: per item the lists and totals, per branch a few fields."""
+    items = []
+    for it in net['items']:
+        d = {k: it[k] for k in _NET_ITEM_KEYS}
+        d['rows'] = {b: {k: r[k] for k in _NET_ROW_KEYS} for b, r in it['rows'].items()}
+        items.append(d)
+    return {'items': items, 'totals': net['totals']}
+
+
 def compute(snap, months, fill=None, basis='requested'):
+    """The ISR plan = a slice of the NETWORK plan (network_plan.plan_network): the allocation is done
+    once for every live branch, and each ISR line reads its own share (oldest ISR first), so two
+    ISRs never promise the same donor stock twice."""
+    from apps.purchasing.network_plan import plan_network
     months = float(months)
     fill = float(fill if fill is not None else months)
+    net = plan_network(snap, months, fill, basis)
+    by_code = {it['code']: it for it in net['items']}
     out, grand = [], {'requested': 0.0, 'transit': 0.0, 'recommended': 0.0, 'planned': 0.0, 'no_sales': 0,
                       'no_sales_network': 0, 'no_sales_seed': 0, 'no_sales_asked': 0.0, 'no_sales_planned': 0.0,
                       'from_branches': 0.0, 'from_hq': 0.0, 'shortage': 0.0,
@@ -448,47 +469,37 @@ def compute(snap, months, fill=None, basis='requested'):
                'value_branches': 0.0, 'value_shortage': 0.0, 'items': len(isr['lines']),
                'full_branches': 0, 'full_all': 0, 'over_ceiling': 0}
         by_donor = {b: 0.0 for b in donors}
+        seen = set()
         for ln in isr['lines']:
             code, asked, cost = ln['code'], ln['qty'], ln['cost']
+            it = by_code[code]
+            row = it['rows'][req]
+            # the same item twice on one ISR: the first line carries the share, the repeat shows none
+            split = ({'plan': 0.0, 'from_branches': 0.0, 'from_hq': 0.0, 'shortage': 0.0, 'from_donors': {}}
+                     if code in seen else row['isr_split'][isr['isr']])
+            seen.add(code)
             r_rate, r_gap = _rate_gap(snap, code, req)
-            r_stock = _stock(snap, req, code)
-            r_transit = _transit(snap, req, code)
+            r_stock, r_transit = row['stock'], row['transit']
             r_have = (r_stock or 0.0) + r_transit          # on the shelf + already on the way
             r_cap = ceiling(r_rate, fill)        # requester's maximum = ITS coverage (C5), not the donors'
-            # requested vs recommended (requester topped up to `fill` months, counting what is
-            # already in transit to it — never buy / move it twice) → the plan qty
-            net_r = network_rate(snap, code, req)
-            rec = recommended_qty(r_rate, r_have, asked, fill, network=net_r, price=ln.get('price'))
-            q = plan_qty(asked, rec, basis)
+            rec, q = row['recommended'], split['plan']
+            net_r = row['network_rate']
             no_sales = not r_rate or r_rate <= 0
-            ns_basis = no_sales_basis(r_rate, net_r)
-            after = r_have + q
+            ns_basis = row['no_sales_basis']
+            after = r_have + row['plan']                   # the branch's whole plan, all its ISRs
             # flagged only when this supply pushes it over (existing overstock alone is not)
             over = q > 0 and r_cap > 0 and after > r_cap
-            # Owner rule (2026-10-04): when HQ's whole packs cover the WHOLE request, HQ fills
-            # it — one shipment, no branch transfer. Otherwise other branches' excess first,
-            # then HQ for the rest, then shortage. (Same coverage either way.)
-            hq_stock = _stock(snap, _hq(), code)
-            hq_first = int(max(0.0, hq_stock or 0.0)) >= q > 0
-            left = q
+            hq_stock = it['hq_stock']
             drows = []
             for b in donors:
-                rate, gap = _rate_gap(snap, code, b)
-                s = _stock(snap, b, code)
-                tr = _transit(snap, b, code)
-                cap = ceiling(rate, months)
-                ex = _excess(s, cap)              # only what is physically on its shelf can move
-                give = 0 if hq_first else max(0, min(ex, left))
-                left -= give
+                dr = it['rows'][b]
+                give = split['from_donors'].get(b, 0)
                 by_donor[b] += give
-                drows.append({'branch': b, 'stock': s, 'transit': tr, 'rate': rate, 'gap': gap,
-                              'need': coverage_need(rate, (s or 0.0) + tr, months),
-                              'ceiling': cap, 'excess': ex, 'give': give})
-            from_b = q - left
-            from_hq = max(0, min(int(max(0.0, hq_stock or 0.0)), left))
-            if hq_first:
-                from_hq = q                                  # whole packs ≥ q, fractional q too
-            shortage = max(0.0, q - from_b - from_hq)
+                drows.append({'branch': b, 'stock': dr['stock'], 'transit': dr['transit'], 'rate': dr['rate'],
+                              'gap': _rate_gap(snap, code, b)[1], 'need': dr['need'],
+                              'ceiling': dr['ceiling'], 'excess': dr['excess'], 'give': give,
+                              'role': dr['role']})
+            from_b, from_hq, shortage = split['from_branches'], split['from_hq'], split['shortage']
             net_stock = (r_stock or 0.0) + sum(d['stock'] or 0.0 for d in drows)
             net_transit = r_transit + sum(d['transit'] for d in drows)
             net_rate = r_rate + sum(d['rate'] for d in drows)
@@ -509,7 +520,7 @@ def compute(snap, months, fill=None, basis='requested'):
                             'months': round((net_stock + net_transit) / net_rate, 1) if net_rate > 0 else None,
                             'need': coverage_need(r_rate, r_have, fill) + sum(d['need'] for d in drows),
                             'excess': sum(d['excess'] for d in drows)},
-                'from_branches': from_b, 'from_hq': from_hq, 'shortage': shortage, 'hq_first': hq_first,
+                'from_branches': from_b, 'from_hq': from_hq, 'shortage': shortage, 'hq_first': row['hq_first'],
                 'full_by_branches': q > 0 and from_b >= q, 'full_overall': shortage <= 0,
                 'value_branches': round(cost * from_b, 2), 'value_shortage': round(cost * shortage, 2),
             })
@@ -553,7 +564,8 @@ def compute(snap, months, fill=None, basis='requested'):
             'run_id': snap['run_id'], 'taken_at': snap['taken_at'],
             'transit_days': snap.get('transit_days'),
             'down': snap['down'], 'fallback': fallback, 'notices': notices(snap),
-            'branches': snap['branches'], 'isrs': out, 'totals': grand}
+            'branches': snap['branches'], 'isrs': out, 'totals': grand,
+            'network': _network_payload(net)}
 
 
 def notices(snap):
@@ -774,7 +786,7 @@ def create_request_transfers(snap, months, req=None, *, shortage_list=None, crea
 #     2026-10-04); otherwise what is left of the donors' excess first, then HQ, the rest =
 #     shortage to buy;
 #   • the donors give that total in the order «most excess first».
-# compile_items() and the «تجميعي» sheet formulas implement the same rules; tests keep them
+# plan_network() and the «تجميعي» sheet formulas implement the same rules; tests keep them
 # in step.
 
 def _requests_by_item(snap):
@@ -807,93 +819,15 @@ def compiled_order(snap):
     return sorted(reqs, key=lambda c: (-len(reqs[c]), snap['names'].get(c, ''), c))
 
 
-def compile_items(snap, months, fill=None, basis='requested'):
-    months = float(months)
-    fill = float(fill if fill is not None else months)
-    reqs, costs = _requests_by_item(snap)
-    prices = {}                                     # public price per item (the seed rule)
-    for isr in snap['isrs']:
-        for ln in isr['lines']:
-            prices[ln['code']] = max(prices.get(ln['code'], 0.0), float(ln.get('price') or 0))
-    branches = branch_column_order(snap['branches'])
-    items = []
-    tot = {'requested': 0.0, 'planned': 0.0, 'pool': 0.0, 'from_branches': 0.0, 'from_hq': 0.0,
-           'shortage': 0.0, 'value_branches': 0.0, 'value_shortage': 0.0, 'items': 0, 'shared': 0,
-           'contested': 0}
-    for code in compiled_order(snap):
-        rq = reqs[code]
-        rows = {}
-        for b in branches:
-            rate, _gap = _rate_gap(snap, code, b)
-            s, t = _stock(snap, b, code), _transit(snap, b, code)
-            have = (s or 0.0) + t
-            row = {'stock': s, 'transit': t, 'rate': rate, 'cover': _cover(s, t, rate),
-                   'requested': None, 'plan': None, 'excess': 0, 'give': 0,
-                   'from_branches': 0.0, 'from_hq': 0.0, 'shortage': 0.0, 'priority': None}
-            if b in rq:
-                asked = rq[b]['qty']
-                net_r = network_rate(snap, code, b)
-                rec = recommended_qty(rate, have, asked, fill, network=net_r, price=prices.get(code))
-                row.update(requested=asked, need=coverage_need(rate, have, fill), ceiling=ceiling(rate, fill),
-                           recommended=rec, plan=plan_qty(asked, rec, basis), isrs=rq[b]['isrs'],
-                           network_rate=net_r, no_sales_basis=no_sales_basis(rate, net_r))
-            else:
-                cap = ceiling(rate, months)
-                row.update(need=coverage_need(rate, have, months), ceiling=cap, excess=_excess(s, cap))
-            rows[b] = row
-        requesters = sorted(rq, key=lambda b: (rows[b]['cover'] is None, rows[b]['cover'] or 0.0,
-                                               str(rq[b]['date']), b))
-        donors = sorted([b for b in branches if b not in rq], key=lambda b: (-rows[b]['excess'], b))
-        hq = _stock(snap, _hq(), code)
-        hq_whole = int(max(0.0, hq or 0.0))
-        pool = sum(rows[b]['excess'] for b in donors)
-        used_hq = used_pool = 0.0
-        for k, b in enumerate(requesters, start=1):
-            r = rows[b]
-            P = r['plan']
-            hq_rem = hq_whole - used_hq
-            hq_first = P > 0 and hq_rem >= P
-            fb = 0.0 if hq_first else max(0.0, min(pool - used_pool, P))
-            fh = P if hq_first else max(0.0, min(hq_rem, P - fb))
-            r.update(priority=k, hq_first=hq_first, from_branches=fb, from_hq=fh,
-                     shortage=max(0.0, P - fb - fh))
-            used_hq += fh
-            used_pool += fb
-        left = used_pool
-        for b in donors:                                  # who hands over the branches' share
-            give = max(0.0, min(rows[b]['excess'], left))
-            rows[b]['give'] = give
-            left -= give
-        planned = sum(rows[b]['plan'] for b in requesters)
-        shortage = sum(rows[b]['shortage'] for b in requesters)
-        cost = costs.get(code, 0.0)
-        it = {'code': code, 'name': snap['names'].get(code, ''), 'cost': cost, 'price': prices.get(code, 0.0),
-              'requesters': requesters, 'donors': donors, 'n_branches': len(requesters),
-              'isrs': [i for b in requesters for i in rq[b]['isrs']], 'rows': rows, 'hq_stock': hq,
-              'requested': sum(rq[b]['qty'] for b in requesters), 'planned': planned, 'pool': pool,
-              'from_branches': used_pool, 'from_hq': used_hq, 'shortage': shortage,
-              'full': shortage <= 0, 'contested': len(requesters) >= 2 and shortage > 0,
-              'value_branches': round(cost * used_pool, 2), 'value_shortage': round(cost * shortage, 2)}
-        items.append(it)
-        for k in ('requested', 'planned', 'pool', 'from_branches', 'from_hq', 'shortage',
-                  'value_branches', 'value_shortage'):
-            tot[k] += it[k]
-        tot['items'] += 1
-        tot['shared'] += len(requesters) >= 2
-        tot['contested'] += it['contested']
-    tot['value_branches'] = round(tot['value_branches'], 2)
-    tot['value_shortage'] = round(tot['value_shortage'], 2)
-    return {'branches': branches, 'items': items, 'totals': tot}
-
-
 def _compiled_sheet(ws, snap, months, fill=None, basis='requested'):
     """«تجميعي»: every item once, branches 130 → 170 side by side, the shared-pool plan as
-    Excel formulas driven by C4 / C5 / C6 on «ملخص» (same rules as compile_items)."""
+    Excel formulas driven by C4 / C5 / C6 on «ملخص» (same rules as plan_network)."""
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.utils import get_column_letter as L
     from openpyxl.formatting.rule import CellIsRule
 
-    plan = compile_items(snap, months, fill, basis)
+    from apps.purchasing.network_plan import plan_network
+    plan = plan_network(snap, months, fill, basis)
     branches = plan['branches']
     copy = snap.get('fallback') or {}
     ws.sheet_view.rightToLeft = True
@@ -1400,7 +1334,7 @@ def _summary_sheet(ws, sheets, months, run_id, taken_at, down, fill=None, basis=
     fill = months if fill is None else fill
     inputs = [
         (4, 'شهور تغطية الفروع المانحة (ما يحتفظ به كل فرع: معدل البيع × الشهور، لا يقل عن عبوة)', months),
-        (5, 'شهور تغطية الفرع الطالب (الاحتياج = الشهور × معدل بيعه − رصيده − بالطريق)', fill),
+        (5, 'شهور التغطية المستهدفة (كل فرع يحتاج — طالب أو غير طالب — يُملأ حتى هذه الشهور)', fill),
         (6, 'الكمية التي تُوزَّع (المطلوبة / الموصى بها / الأقل من الاثنين)', BASIS[basis]),
     ]
     for r_, label, v in inputs:

@@ -148,6 +148,7 @@ class NetworkPlanTests(SimpleTestCase):
         p = res['items'][0]
         r = p['rows']['140']
         self.assertEqual((r['role'], r['plan'], r['stock']), ('excluded', 0, None))
+        self.assertEqual(r['need'], 0)                  # an unread branch has no need at all
         self.assertEqual(p['excluded'], ['140'])
         self.assertNotIn('140', p['order'])
         self.assertEqual((p['need_unrequested'], p['shortage'], p['from_hq']), (28, 15, 20))
@@ -204,3 +205,31 @@ class NetworkPlanTests(SimpleTestCase):
         self.assertEqual((p['rows']['170']['priority'], p['rows']['160']['priority']), (1, 2))
         self.assertEqual((p['requested'], p['planned'], p['n_branches']), (15, 15, 2))
         self.assertEqual(p['order'], ['170', '160', '140', '130', '150'])   # then needy, lowest cover first
+
+
+    def test_pool_smaller_than_demand_requester_served_in_full_first(self):
+        s = _cataflam()
+        s['stock']['150']['CAT'] = 25.5        # excess int(25.5 - 13.49) = 12 at D=1
+        s['stock']['100']['CAT'] = 0.0
+        p = _plan(s, 1.0, 0.8, 'requested')    # requester 10 + needy 140 11 + 130 8 + 160 17 > pool 12
+        r = p['rows']
+        self.assertEqual((r['150']['role'], r['150']['excess']), ('donor', 12))
+        self.assertEqual((r['170']['from_donors'], r['170']['shortage']), ({'150': 10}, 0))
+        self.assertEqual((r['140']['from_donors'], r['140']['shortage']), ({'150': 2}, 9))
+        self.assertEqual((r['130']['from_branches'], r['130']['shortage']), (0, 8))
+        self.assertEqual((r['150']['give_requesters'], r['150']['give_needy']), (10, 2))
+        self.assertEqual((p['pool'], p['from_branches']), (12, 12))
+
+    def test_fractional_request_split_sums_to_the_branch_row(self):
+        s = _cataflam()
+        s['isrs'] = [_isr('A', '170', '2026-11-01', 2.5), _isr('B', '170', '2026-11-05', 4.0)]
+        s['stock']['150']['CAT'] = 17.0        # excess 3
+        s['stock']['100']['CAT'] = 0.0
+        p = _plan(s, 1.0, 1.0, 'requested')
+        r = p['rows']['170']
+        self.assertEqual((r['plan'], r['from_branches'], r['shortage']), (6.5, 3, 3.5))
+        a, b = r['isr_split']['A'], r['isr_split']['B']
+        self.assertEqual((a['plan'], a['from_donors'], a['shortage']), (2.5, {'150': 2.5}, 0))
+        self.assertEqual((b['plan'], b['from_donors'], b['shortage']), (4.0, {'150': 0.5}, 3.5))
+        for k in ('plan', 'from_branches', 'from_hq', 'shortage'):
+            self.assertAlmostEqual(a[k] + b[k], r[k], places=9)
