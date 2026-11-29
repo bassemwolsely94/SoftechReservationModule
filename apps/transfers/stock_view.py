@@ -1,0 +1,110 @@
+"""Read model for the «تجهيز التحويل» screen: live stock at the sending branch, nearest-expiry
+lot suggestions and the per-line payload. Read-only — SOFTECH is reached only through
+isr_fulfillment._live_stock (config/sybase.py)."""
+from decimal import ROUND_HALF_UP, Decimal
+
+from django.db.models import Sum
+from django.utils import timezone
+
+CLOSED_STORE = '110'
+_Q5 = Decimal('0.00001')
+_NOT_ENOUGH = 'الكمية أكبر من رصيد التشغيلات'
+
+
+def pack_units(item) -> int:
+    """Strips per pack (SOFTECH items.packqty); 1 = packs only."""
+    return int(item.pack_qty or 1)
+
+
+def to_packs(qty, unit, packs_per) -> Decimal:
+    """Quantity in packs: strips are divided by strips-per-pack, round half-up to 5 places."""
+    qty = Decimal(str(qty))
+    if unit != 'strip':
+        return qty
+    return (qty / Decimal(int(packs_per or 1))).quantize(_Q5, rounding=ROUND_HALF_UP)
+
+
+def suggest_lots(branch_code, storecode, itemcode, qty_packs, *, allow_quarantine=False):
+    """Nearest-expiry lots covering qty_packs, split across lots. `storecode` '' = every store of
+    the branch. Store 110 (closed) is never used; quarantine stores only with allow_quarantine."""
+    from apps.batches.models import StockExpiryBalance
+    qty_packs = Decimal(str(qty_packs))
+    rows = (StockExpiryBalance.objects
+            .filter(branch_code=str(branch_code), item_code=str(itemcode).strip(), qty__gt=0)
+            .exclude(store_code=CLOSED_STORE).exclude(store_role='closed'))
+    if storecode:
+        rows = rows.filter(store_code=str(storecode))
+    if not allow_quarantine:
+        rows = rows.exclude(is_quarantine=True)
+    out, left = [], qty_packs
+    for r in rows.order_by('expiry_date', 'id'):
+        if left <= 0:
+            break
+        take = min(left, r.qty)
+        out.append({'expiry': r.expiry_date, 'storecode': r.store_code, 'batch': r.batch_no,
+                    'qty': take, 'available': r.qty})
+        left -= take
+    if left > 0:
+        raise ValueError(_NOT_ENOUGH)
+    return out
+
+
+def _receive_rates(branch, codes):
+    """Receiving branch's own monthly_avg from the latest successful engine run (0 if none)."""
+    from apps.purchasing.models import ItemDemandMetrics
+    from apps.purchasing.rate_writer import _latest_run
+    run = _latest_run()
+    if run is None:
+        return {}
+    rows = ItemDemandMetrics.objects.filter(run=run, branch=branch, item__softech_id__in=codes)
+    return {str(m.item.softech_id).strip(): float(m.monthly_avg or 0)
+            for m in rows.select_related('item').only('monthly_avg', 'item__softech_id')}
+
+
+def transfer_view(tr) -> dict:
+    from apps.catalog.models import ItemStock
+    from apps.purchasing import isr_fulfillment
+    from apps.purchasing.in_transit import by_branch_code
+
+    lines = list(tr.items.select_related('item').order_by('id'))
+    codes = sorted({str(ln.item.softech_id).strip() for ln in lines})
+    send, recv = tr.supplying_branch, tr.requesting_branch
+    notes, as_of = [], timezone.localtime().strftime('%Y-%m-%d %H:%M')
+    stock = {}
+    if send is not None and codes:
+        stock, down, fallback = isr_fulfillment._live_stock([send], codes)
+        notes += list(down) + isr_fulfillment.fallback_notes(fallback)
+        if fallback.get(send.softech_branch_id):
+            as_of = fallback[send.softech_branch_id]
+    send_stock = stock.get(send.softech_branch_id) if send is not None else None
+    recv_stock = {str(r['item__softech_id']).strip(): r['q'] for r in
+                  ItemStock.objects.filter(branch=recv, item__softech_id__in=codes)
+                  .values('item__softech_id').annotate(q=Sum('quantity_on_hand'))}
+    rates = _receive_rates(recv, codes)
+    transit = by_branch_code(codes)[0].get(recv.softech_branch_id, {})
+
+    out = []
+    for ln in lines:
+        code = str(ln.item.softech_id).strip()
+        want = ln.approved_quantity if ln.approved_quantity is not None else ln.quantity
+        saved = list(ln.lots.order_by('expiry', 'id'))
+        if saved:
+            lots = [{'expiry': lt.expiry, 'storecode': lt.storecode, 'batch': lt.batch,
+                     'qty': lt.qty, 'unit': lt.unit} for lt in saved]
+        else:
+            try:
+                lots = suggest_lots(send.softech_branch_id, '', code, want) if send else []
+            except ValueError:
+                lots = []
+        out.append({
+            'item_id': ln.item_id, 'itemcode': code,
+            'name': ln.item.name,
+            'quantity': ln.quantity, 'approved_quantity': ln.approved_quantity,
+            'send_stock': None if send_stock is None else send_stock.get(code, 0),
+            'lots': [{**lt, 'qty': str(lt['qty'])} for lt in lots],
+            'receive_stock': float(recv_stock.get(code, 0) or 0),
+            'receive_rate': rates.get(code, 0),
+            'in_transit': transit.get(code, 0),
+            'unit_options': ['pack', 'strip'] if pack_units(ln.item) > 1 else ['pack'],
+        })
+    return {'as_of': as_of, 'notes': notes, 'lines': out}
