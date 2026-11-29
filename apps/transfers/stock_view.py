@@ -7,6 +7,7 @@ from django.db.models import Prefetch, Sum
 from django.utils import timezone
 
 from apps.transfers.models import TransferLot
+from apps.transfers.routes import route_info
 
 CLOSED_STORE = '110'
 _Q5 = Decimal('0.00001')
@@ -138,4 +139,6 @@ def transfer_view(tr) -> dict:
             'in_transit': transit.get(code, 0),
             'unit_options': ['pack', 'strip'] if pack_units(ln.item) > 1 else ['pack'],
         })
-    return {'as_of': as_of, 'notes': notes, 'lines': out}
+    route = (route_info(send.softech_branch_id, recv.softech_branch_id) if send is not None
+             else {'mode': 'via_hq', 'is_set': False})
+    return {'as_of': as_of, 'notes': notes, 'lines': out, 'route': route}

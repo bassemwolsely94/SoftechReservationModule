@@ -447,6 +447,39 @@ class TransferLot(models.Model):
         return f'{self.line_id} {self.expiry} × {self.qty}'
 
 
+class TransferRoute(models.Model):
+    """How goods travel between one ordered branch pair: straight there, or through HQ. An unset
+    pair means via HQ (see routes.route_for). Owner-edited; nothing acts on the mode yet."""
+
+    MODE_DIRECT = 'direct'
+    MODE_VIA_HQ = 'via_hq'
+    MODE_CHOICES = [(MODE_DIRECT, 'مباشر'), (MODE_VIA_HQ, 'عبر المركز الرئيسي')]
+
+    from_branch = models.ForeignKey(
+        'branches.Branch', on_delete=models.CASCADE, related_name='routes_out',
+        verbose_name='من فرع')
+    to_branch = models.ForeignKey(
+        'branches.Branch', on_delete=models.CASCADE, related_name='routes_in',
+        verbose_name='إلى فرع')
+    mode = models.CharField(
+        max_length=10, choices=MODE_CHOICES, default=MODE_VIA_HQ, db_default=MODE_VIA_HQ,
+        verbose_name='المسار')
+    updated_by = models.ForeignKey(
+        'users.StaffProfile', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+', verbose_name='آخر تعديل بواسطة')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'مسار تحويل'
+        verbose_name_plural = 'مسارات التحويل'
+        constraints = [
+            models.UniqueConstraint(fields=['from_branch', 'to_branch'], name='uniq_transfer_route_pair'),
+        ]
+
+    def __str__(self):
+        return f'{self.from_branch_id}→{self.to_branch_id}: {self.mode}'
+
+
 class TransferRequestMessage(models.Model):
     """
     Odoo-style chatter message on a transfer request.

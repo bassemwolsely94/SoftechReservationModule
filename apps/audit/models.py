@@ -40,6 +40,7 @@ class AuditLog(models.Model):
         ('transfer_lots_saved',        'تحويل — حفظ التشغيلات'),
         ('transfer_packed',            'تحويل — تجهيز'),
         ('transfer_erp_validated',     'تحويل — تحقق ERP'),
+        ('transfer_route_changed',     'تحويل — تغيير مسار فرعين'),
 
         # Customer
         ('customer_created',           'عميل — إنشاء'),
