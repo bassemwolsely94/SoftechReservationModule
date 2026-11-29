@@ -19,7 +19,7 @@ Deterministic rules
   * target headroom for that batch = rate_t · (d − TRANSIT_DAYS) − target stock expiring on/before
             it (FEFO competition) − what this run already planned there
   * most urgent batch first, then highest headroom target; whole packs; HQ never a target (no sales)
-  * a line with an open transfer (draft / pending / approved / needs revision) for the same item
+  * a line with an open transfer (draft / pending / approved / packed / writing / write_failed / needs revision) for the same item
             source → target is flagged so it is not created twice
 Settings: EXPIRY_REBALANCE_HORIZON_DAYS (180) · _MIN_DAYS (30) · _TRANSIT_DAYS (7).
 """
@@ -32,7 +32,8 @@ from django.conf import settings
 from django.db.models import Sum
 from django.utils import timezone
 
-OPEN_TRANSFER = ('draft', 'pending', 'approved', 'needs_revision')
+# packed / writing / write_failed: approved and prepared but the stock has not reached SOFTECH yet
+OPEN_TRANSFER = ('draft', 'pending', 'approved', 'packed', 'writing', 'write_failed', 'needs_revision')
 
 
 def _cfg(name, default):
