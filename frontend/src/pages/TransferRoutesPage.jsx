@@ -3,8 +3,8 @@
  * «مباشر» (one transfer branch → branch) or «عبر المخزن الرئيسي» (branch → HQ, then HQ → branch).
  * An unset pair behaves as via-HQ and is flagged «لم يُحدَّد المسار».
  *
- * The server owns who may edit: the GET carries no edit flag, so the controls are always shown and
- * a refused save (403) displays the server's Arabic reason inline.
+ * The server owns who may edit: the GET carries `can_edit`; the controls show only when it is true,
+ * and a refused save (403) still displays the server's Arabic reason inline.
  */
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -41,6 +41,7 @@ export default function TransferRoutesPage() {
   const { sorted, headerProps } = useSortableRows(rows, { getValue })
   const kb = useGridKeyboard({ rows: sorted, getKey: r => r.id })
 
+  const canEdit = !!data?.can_edit
   const modeOf = r => edits[r.id] ?? r.mode
   const changed = rows.filter(r => edits[r.id] && edits[r.id] !== r.mode)
   const unset = rows.filter(r => !r.is_set).length
@@ -92,12 +93,12 @@ export default function TransferRoutesPage() {
                       <td className="py-1.5 px-2 text-gray-800">{r.from_label}</td>
                       <td className="py-1.5 px-2 text-gray-800">{r.to_label}</td>
                       <td className="py-1.5 px-2">
-                        <select value={modeOf(r)} data-tour="transfers-routes-mode"
+                        {canEdit ? <select value={modeOf(r)} data-tour="transfers-routes-mode"
                           onChange={e => setEdits(p => ({ ...p, [r.id]: e.target.value }))}
                           className={`border rounded-lg px-2 py-1 text-sm ${dirty ? 'border-blue-400' : 'border-gray-300'}`}
                           aria-label={`المسار من ${r.from_label} إلى ${r.to_label}`}>
                           {MODES.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
-                        </select>
+                        </select> : (MODES.find(m => m.value === r.mode)?.label)}
                       </td>
                       <td className="py-1.5 px-2 text-xs">
                         {dirty ? <span className="text-blue-600">غير محفوظ</span>
@@ -113,13 +114,13 @@ export default function TransferRoutesPage() {
         )}
         {error && <div role="alert" className="mt-3 text-xs bg-red-50 border border-red-200 text-red-700 rounded-lg px-3 py-2">{error}</div>}
         {info && !error && <div className="mt-3 text-xs text-green-700">{info}</div>}
-        <div className="mt-4 flex items-center gap-3">
+        {canEdit && <div className="mt-4 flex items-center gap-3">
           <button type="button" data-tour="transfers-routes-save" onClick={save}
             disabled={!changed.length || saving} className="btn-primary text-sm disabled:opacity-50">
             حفظ المسارات {changed.length > 0 && `(${changed.length})`}
           </button>
           <span className="text-[11px] text-gray-400">⌨ ↑↓ تنقل بين الصفوف</span>
-        </div>
+        </div>}
       </div>
     </div>
   )

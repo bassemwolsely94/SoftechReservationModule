@@ -39,6 +39,11 @@ class RouteTests(TestCase):
         self.assertEqual(pairs[('150', '170')]['mode'], 'via_hq')
         self.assertFalse(pairs[('150', '170')]['is_set'])
 
+    def test_get_reports_can_edit_per_role(self):
+        self.assertTrue(self.pur_c.get(URL).json()['can_edit'])
+        self.assertTrue(self.adm_c.get(URL).json()['can_edit'])
+        self.assertFalse(self.ph_c.get(URL).json()['can_edit'])
+
     def test_editor_sets_direct(self):
         for client in (self.adm_c, self.pur_c):
             r = self._put(client, ('150', '170', 'direct'))

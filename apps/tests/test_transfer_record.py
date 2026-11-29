@@ -57,6 +57,23 @@ class TransferRecordTests(TestCase):
         line.delete()
         self.assertEqual(TransferLot.objects.count(), 0)
 
+    def test_detail_serializer_exposes_preparer_and_packer_names(self):
+        user, profile, _ = make_admin()
+        user.first_name, user.last_name = 'Carol', 'Smith'
+        user.save()
+        client = APIClient()
+        client.force_authenticate(user)
+        data = client.get(f'/api/transfers/{self.tr.id}/').data
+        self.assertIsNone(data['prepared_by_name'])
+        self.assertIsNone(data['packed_by_name'])
+        self.tr.prepared_by = profile
+        self.tr.packed_by = profile
+        self.tr.save()
+        data = client.get(f'/api/transfers/{self.tr.id}/').data
+        self.assertEqual(data['prepared_by_name'], profile.full_name)
+        self.assertEqual(data['packed_by_name'], profile.full_name)
+        self.assertIn('Carol', data['prepared_by_name'])
+
     def test_detail_serializer_exposes_lots_and_vehicle(self):
         self.tr.vehicle = 'manual'
         self.tr.source_kind = 'request'

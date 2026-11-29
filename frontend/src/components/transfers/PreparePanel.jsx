@@ -140,6 +140,8 @@ export default function PreparePanel({ tr, onChanged }) {
             {!view.data.route.is_set && <span className="text-amber-600"> · لم يُحدَّد المسار</span>}
           </span>
         )}
+        {tr.prepared_by_name && <span className="text-xs text-gray-400">أعدّه: {tr.prepared_by_name}</span>}
+        {tr.packed_by_name && <span className="text-xs text-gray-400">جهّزه: {tr.packed_by_name}</span>}
         <button type="button" data-tour="transfers-prepare-refresh" onClick={refresh}
           disabled={busy === 'refresh' || view.isFetching}
           className="ms-auto text-xs px-3 py-1.5 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-50 disabled:opacity-50">

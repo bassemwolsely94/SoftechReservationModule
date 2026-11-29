@@ -37,7 +37,9 @@ class TransferRouteView(APIView):
                     'from_name': a.display_name, 'to_name': b.display_name,
                     'mode': mode or TransferRoute.MODE_VIA_HQ, 'is_set': mode is not None,
                 })
-        return Response({'pairs': pairs})
+        profile = getattr(request.user, 'staff_profile', None)
+        can_edit = bool(profile is not None and profile.role in roles.TRANSFER_ROUTE_EDITOR_ROLES)
+        return Response({'pairs': pairs, 'can_edit': can_edit})
 
     def put(self, request):
         profile = getattr(request.user, 'staff_profile', None)

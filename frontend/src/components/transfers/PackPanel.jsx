@@ -54,6 +54,7 @@ export default function PackPanel({ tr, onChanged }) {
       <div className="flex items-center gap-2 mb-3">
         <h2 className="font-bold text-gray-800 text-sm">📦 تجهيز الشحنة</h2>
         <span className="text-xs text-gray-400">الكمية تنزل فقط — لا تزيد عن المعتمد</span>
+        {tr.prepared_by_name && <span className="text-xs text-gray-400">أعدّه: {tr.prepared_by_name}</span>}
       </div>
       <div className="overflow-x-auto" data-tour="transfers-pack-grid" {...kb.containerProps}>
         <table className="w-full text-sm" dir="rtl">

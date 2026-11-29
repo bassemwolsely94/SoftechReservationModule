@@ -25,6 +25,9 @@ const STATUS_AR = {
   submitted:   'مُقدَّم',
   approved:    'معتمد',
   rejected:    'مرفوض',
+  packed:      'تم التجهيز',
+  writing:     'جارٍ الإدخال في سوفتك',
+  write_failed: 'تعذّر الإدخال — يحتاج شخصاً',
   sent_to_erp: 'أُرسل للـ ERP',
   completed:   'مكتمل',
 }
@@ -375,6 +378,7 @@ function buildTransferHTML(t) {
     submitted:   'طلب تحويل — مُقدَّم للاعتماد',
     approved:    'موافقة على طلب تحويل',
     rejected:    'رفض طلب تحويل',
+    packed:      'طلب تحويل — تم التجهيز',
     sent_to_erp: 'طلب تحويل — أُرسل للـ ERP',
     completed:   'إتمام تحويل مخزون',
   }

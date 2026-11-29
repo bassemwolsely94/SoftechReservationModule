@@ -1335,7 +1335,7 @@ SCREENS = [
             T('اضغط «حفظ المسارات» — يُحفظ المتغيّر فقط. لو دورك لا يسمح يظهر السبب تحت الجدول.', 'Press "Save routes" — only the changed pairs are saved. If your role may not edit, the reason shows under the table.'),
         ],
         'tips': [
-            T('الخادم هو من يحدد من يعدّل — الأزرار ظاهرة للجميع لكن الحفظ يُرفض لغير المصرّح لهم.', 'The server decides who may edit — the controls show for everyone but saving is refused for others.'),
+            T('الخادم هو من يحدد من يعدّل — لو دورك لا يسمح تشوف الجدول للقراءة بدون قوائم أو زر حفظ.', 'The server decides who may edit — if your role may not, you see the table read-only, without dropdowns or a save button.'),
             T('كل تغيير مسار يُسجَّل في سجل التدقيق باسمك.', 'Every route change is written to the audit log under your name.'),
         ],
         'related': ['transfers.list', 'transfers.detail'],

@@ -249,6 +249,8 @@ class TransferRequestDetailSerializer(PhoneAlertStatusMixin, serializers.ModelSe
     can_pack             = serializers.SerializerMethodField()
     can_prepare          = serializers.SerializerMethodField()
     approve_refusal      = serializers.SerializerMethodField()
+    prepared_by_name     = serializers.SerializerMethodField()
+    packed_by_name       = serializers.SerializerMethodField()
 
     def _profile(self):
         # Cache so we don't traverse the request → user → staff_profile chain
@@ -304,6 +306,12 @@ class TransferRequestDetailSerializer(PhoneAlertStatusMixin, serializers.ModelSe
             return False
         return bool(profile.role in roles.TRANSFER_PACK_HQ_ROLES
                     or (profile.branch_id and profile.branch_id == obj.supplying_branch_id))
+
+    def get_prepared_by_name(self, obj):
+        return obj.prepared_by.full_name if obj.prepared_by_id else None
+
+    def get_packed_by_name(self, obj):
+        return obj.packed_by.full_name if obj.packed_by_id else None
 
     def get_approve_refusal(self, obj):
         from . import approval
@@ -411,6 +419,7 @@ class TransferRequestDetailSerializer(PhoneAlertStatusMixin, serializers.ModelSe
             # Prepare / pack route
             'prepared_by', 'prepared_at', 'packed_by', 'packed_at',
             'vehicle', 'source_kind', 'source_ref', 'can_pack', 'can_prepare', 'approve_refusal',
+            'prepared_by_name', 'packed_by_name',
         ]
         read_only_fields = [
             'prepared_by', 'prepared_at', 'packed_by', 'packed_at',
