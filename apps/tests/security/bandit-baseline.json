@@ -13301,6 +13301,2126 @@
    "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
    "test_id": "B608",
    "test_name": "hardcoded_sql_expressions"
+  },
+  {
+   "candidates": [
+    {
+     "code": "221     doc = \"branchcode = \" + bc + \" and doccode = '\" + DOC_ISSUE + \"' and docnumber = @dn\"\n222     stkbal = (\"select itemcode, nowqty, nowcostprice, modif_lastupdate from stkbal where branchcode = \" + bc +\n223               \" and storecode = \" + st + \" and itemcode in (\" + inn + \") order by itemcode\")\n",
+     "col_offset": 14,
+     "end_col_offset": 103,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 222,
+     "line_range": [
+      222
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "223               \" and storecode = \" + st + \" and itemcode in (\" + inn + \") order by itemcode\")\n224     lots = (\"select storecode, itemcode, itemexpirydate, itemqty, batchno from stkbalexpiry where storecode = \" + st +\n225             \" and itemcode in (\" + inn + \") order by itemcode, itemexpirydate\")\n",
+     "col_offset": 12,
+     "end_col_offset": 111,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 224,
+     "line_range": [
+      224
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "225             \" and itemcode in (\" + inn + \") order by itemcode, itemexpirydate\")\n226     counter = \"select lastdocnumberout from lastdocnumbers where branchcode = \" + bc\n227     final = 'commit tran' if commit else 'rollback tran'\n",
+     "col_offset": 14,
+     "end_col_offset": 79,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 226,
+     "line_range": [
+      226
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "228     ok = \"@hdr = 1 and @lines = \" + str(n)\n229     bump = \"update lastdocnumbers set lastdocnumberout = @dn where branchcode = \" + bc\n230 \n",
+     "col_offset": 11,
+     "end_col_offset": 81,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 229,
+     "line_range": [
+      229
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "237         'begin tran',\n238         \"select @dn = lastdocnumberout + 1 from lastdocnumbers holdlock where branchcode = \" + bc,\n239         *([] if markers else [stkbal, lots, counter]),\n",
+     "col_offset": 8,
+     "end_col_offset": 92,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 238,
+     "line_range": [
+      238
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "250         *([bump] + stage('counter updated') if counter_mode == 'after' else []),\n251         \"select @hdr = count(*) from stktransm where \" + doc,\n252         \"select @lines = count(*) from stktrans where \" + doc,\n",
+     "col_offset": 8,
+     "end_col_offset": 54,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 251,
+     "line_range": [
+      251
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "251         \"select @hdr = count(*) from stktransm where \" + doc,\n252         \"select @lines = count(*) from stktrans where \" + doc,\n253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n",
+     "col_offset": 8,
+     "end_col_offset": 55,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 252,
+     "line_range": [
+      252
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "252         \"select @lines = count(*) from stktrans where \" + doc,\n253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n254           [\"select * from stktransm where \" + doc,\n",
+     "col_offset": 11,
+     "end_col_offset": 91,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 253,
+     "line_range": [
+      253
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n254           [\"select * from stktransm where \" + doc,\n255            \"select * from stktrans where \" + doc + \" order by dblitemflag\",\n",
+     "col_offset": 11,
+     "end_col_offset": 43,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 254,
+     "line_range": [
+      254
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "254           [\"select * from stktransm where \" + doc,\n255            \"select * from stktrans where \" + doc + \" order by dblitemflag\",\n256            stkbal, lots, counter]),\n",
+     "col_offset": 11,
+     "end_col_offset": 42,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 255,
+     "line_range": [
+      255
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    }
+   ],
+   "code": "221     doc = \"branchcode = \" + bc + \" and doccode = '\" + DOC_ISSUE + \"' and docnumber = @dn\"\n222     stkbal = (\"select itemcode, nowqty, nowcostprice, modif_lastupdate from stkbal where branchcode = \" + bc +\n223               \" and storecode = \" + st + \" and itemcode in (\" + inn + \") order by itemcode\")\n",
+   "col_offset": 14,
+   "end_col_offset": 103,
+   "filename": "apps/transfers/writer_125.py",
+   "issue_confidence": "LOW",
+   "issue_cwe": {
+    "id": 89,
+    "link": "https://cwe.mitre.org/data/definitions/89.html"
+   },
+   "issue_severity": "MEDIUM",
+   "issue_text": "Possible SQL injection vector through string-based query construction.",
+   "line_number": 222,
+   "line_range": [
+    222
+   ],
+   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+   "test_id": "B608",
+   "test_name": "hardcoded_sql_expressions"
+  },
+  {
+   "candidates": [
+    {
+     "code": "221     doc = \"branchcode = \" + bc + \" and doccode = '\" + DOC_ISSUE + \"' and docnumber = @dn\"\n222     stkbal = (\"select itemcode, nowqty, nowcostprice, modif_lastupdate from stkbal where branchcode = \" + bc +\n223               \" and storecode = \" + st + \" and itemcode in (\" + inn + \") order by itemcode\")\n",
+     "col_offset": 14,
+     "end_col_offset": 103,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 222,
+     "line_range": [
+      222
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "223               \" and storecode = \" + st + \" and itemcode in (\" + inn + \") order by itemcode\")\n224     lots = (\"select storecode, itemcode, itemexpirydate, itemqty, batchno from stkbalexpiry where storecode = \" + st +\n225             \" and itemcode in (\" + inn + \") order by itemcode, itemexpirydate\")\n",
+     "col_offset": 12,
+     "end_col_offset": 111,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 224,
+     "line_range": [
+      224
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "225             \" and itemcode in (\" + inn + \") order by itemcode, itemexpirydate\")\n226     counter = \"select lastdocnumberout from lastdocnumbers where branchcode = \" + bc\n227     final = 'commit tran' if commit else 'rollback tran'\n",
+     "col_offset": 14,
+     "end_col_offset": 79,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 226,
+     "line_range": [
+      226
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "228     ok = \"@hdr = 1 and @lines = \" + str(n)\n229     bump = \"update lastdocnumbers set lastdocnumberout = @dn where branchcode = \" + bc\n230 \n",
+     "col_offset": 11,
+     "end_col_offset": 81,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 229,
+     "line_range": [
+      229
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "237         'begin tran',\n238         \"select @dn = lastdocnumberout + 1 from lastdocnumbers holdlock where branchcode = \" + bc,\n239         *([] if markers else [stkbal, lots, counter]),\n",
+     "col_offset": 8,
+     "end_col_offset": 92,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 238,
+     "line_range": [
+      238
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "250         *([bump] + stage('counter updated') if counter_mode == 'after' else []),\n251         \"select @hdr = count(*) from stktransm where \" + doc,\n252         \"select @lines = count(*) from stktrans where \" + doc,\n",
+     "col_offset": 8,
+     "end_col_offset": 54,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 251,
+     "line_range": [
+      251
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "251         \"select @hdr = count(*) from stktransm where \" + doc,\n252         \"select @lines = count(*) from stktrans where \" + doc,\n253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n",
+     "col_offset": 8,
+     "end_col_offset": 55,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 252,
+     "line_range": [
+      252
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "252         \"select @lines = count(*) from stktrans where \" + doc,\n253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n254           [\"select * from stktransm where \" + doc,\n",
+     "col_offset": 11,
+     "end_col_offset": 91,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 253,
+     "line_range": [
+      253
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n254           [\"select * from stktransm where \" + doc,\n255            \"select * from stktrans where \" + doc + \" order by dblitemflag\",\n",
+     "col_offset": 11,
+     "end_col_offset": 43,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 254,
+     "line_range": [
+      254
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "254           [\"select * from stktransm where \" + doc,\n255            \"select * from stktrans where \" + doc + \" order by dblitemflag\",\n256            stkbal, lots, counter]),\n",
+     "col_offset": 11,
+     "end_col_offset": 42,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 255,
+     "line_range": [
+      255
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    }
+   ],
+   "code": "223               \" and storecode = \" + st + \" and itemcode in (\" + inn + \") order by itemcode\")\n224     lots = (\"select storecode, itemcode, itemexpirydate, itemqty, batchno from stkbalexpiry where storecode = \" + st +\n225             \" and itemcode in (\" + inn + \") order by itemcode, itemexpirydate\")\n",
+   "col_offset": 12,
+   "end_col_offset": 111,
+   "filename": "apps/transfers/writer_125.py",
+   "issue_confidence": "LOW",
+   "issue_cwe": {
+    "id": 89,
+    "link": "https://cwe.mitre.org/data/definitions/89.html"
+   },
+   "issue_severity": "MEDIUM",
+   "issue_text": "Possible SQL injection vector through string-based query construction.",
+   "line_number": 224,
+   "line_range": [
+    224
+   ],
+   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+   "test_id": "B608",
+   "test_name": "hardcoded_sql_expressions"
+  },
+  {
+   "candidates": [
+    {
+     "code": "221     doc = \"branchcode = \" + bc + \" and doccode = '\" + DOC_ISSUE + \"' and docnumber = @dn\"\n222     stkbal = (\"select itemcode, nowqty, nowcostprice, modif_lastupdate from stkbal where branchcode = \" + bc +\n223               \" and storecode = \" + st + \" and itemcode in (\" + inn + \") order by itemcode\")\n",
+     "col_offset": 14,
+     "end_col_offset": 103,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 222,
+     "line_range": [
+      222
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "223               \" and storecode = \" + st + \" and itemcode in (\" + inn + \") order by itemcode\")\n224     lots = (\"select storecode, itemcode, itemexpirydate, itemqty, batchno from stkbalexpiry where storecode = \" + st +\n225             \" and itemcode in (\" + inn + \") order by itemcode, itemexpirydate\")\n",
+     "col_offset": 12,
+     "end_col_offset": 111,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 224,
+     "line_range": [
+      224
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "225             \" and itemcode in (\" + inn + \") order by itemcode, itemexpirydate\")\n226     counter = \"select lastdocnumberout from lastdocnumbers where branchcode = \" + bc\n227     final = 'commit tran' if commit else 'rollback tran'\n",
+     "col_offset": 14,
+     "end_col_offset": 79,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 226,
+     "line_range": [
+      226
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "228     ok = \"@hdr = 1 and @lines = \" + str(n)\n229     bump = \"update lastdocnumbers set lastdocnumberout = @dn where branchcode = \" + bc\n230 \n",
+     "col_offset": 11,
+     "end_col_offset": 81,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 229,
+     "line_range": [
+      229
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "237         'begin tran',\n238         \"select @dn = lastdocnumberout + 1 from lastdocnumbers holdlock where branchcode = \" + bc,\n239         *([] if markers else [stkbal, lots, counter]),\n",
+     "col_offset": 8,
+     "end_col_offset": 92,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 238,
+     "line_range": [
+      238
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "250         *([bump] + stage('counter updated') if counter_mode == 'after' else []),\n251         \"select @hdr = count(*) from stktransm where \" + doc,\n252         \"select @lines = count(*) from stktrans where \" + doc,\n",
+     "col_offset": 8,
+     "end_col_offset": 54,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 251,
+     "line_range": [
+      251
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "251         \"select @hdr = count(*) from stktransm where \" + doc,\n252         \"select @lines = count(*) from stktrans where \" + doc,\n253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n",
+     "col_offset": 8,
+     "end_col_offset": 55,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 252,
+     "line_range": [
+      252
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "252         \"select @lines = count(*) from stktrans where \" + doc,\n253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n254           [\"select * from stktransm where \" + doc,\n",
+     "col_offset": 11,
+     "end_col_offset": 91,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 253,
+     "line_range": [
+      253
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n254           [\"select * from stktransm where \" + doc,\n255            \"select * from stktrans where \" + doc + \" order by dblitemflag\",\n",
+     "col_offset": 11,
+     "end_col_offset": 43,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 254,
+     "line_range": [
+      254
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "254           [\"select * from stktransm where \" + doc,\n255            \"select * from stktrans where \" + doc + \" order by dblitemflag\",\n256            stkbal, lots, counter]),\n",
+     "col_offset": 11,
+     "end_col_offset": 42,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 255,
+     "line_range": [
+      255
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    }
+   ],
+   "code": "225             \" and itemcode in (\" + inn + \") order by itemcode, itemexpirydate\")\n226     counter = \"select lastdocnumberout from lastdocnumbers where branchcode = \" + bc\n227     final = 'commit tran' if commit else 'rollback tran'\n",
+   "col_offset": 14,
+   "end_col_offset": 79,
+   "filename": "apps/transfers/writer_125.py",
+   "issue_confidence": "LOW",
+   "issue_cwe": {
+    "id": 89,
+    "link": "https://cwe.mitre.org/data/definitions/89.html"
+   },
+   "issue_severity": "MEDIUM",
+   "issue_text": "Possible SQL injection vector through string-based query construction.",
+   "line_number": 226,
+   "line_range": [
+    226
+   ],
+   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+   "test_id": "B608",
+   "test_name": "hardcoded_sql_expressions"
+  },
+  {
+   "candidates": [
+    {
+     "code": "221     doc = \"branchcode = \" + bc + \" and doccode = '\" + DOC_ISSUE + \"' and docnumber = @dn\"\n222     stkbal = (\"select itemcode, nowqty, nowcostprice, modif_lastupdate from stkbal where branchcode = \" + bc +\n223               \" and storecode = \" + st + \" and itemcode in (\" + inn + \") order by itemcode\")\n",
+     "col_offset": 14,
+     "end_col_offset": 103,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 222,
+     "line_range": [
+      222
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "223               \" and storecode = \" + st + \" and itemcode in (\" + inn + \") order by itemcode\")\n224     lots = (\"select storecode, itemcode, itemexpirydate, itemqty, batchno from stkbalexpiry where storecode = \" + st +\n225             \" and itemcode in (\" + inn + \") order by itemcode, itemexpirydate\")\n",
+     "col_offset": 12,
+     "end_col_offset": 111,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 224,
+     "line_range": [
+      224
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "225             \" and itemcode in (\" + inn + \") order by itemcode, itemexpirydate\")\n226     counter = \"select lastdocnumberout from lastdocnumbers where branchcode = \" + bc\n227     final = 'commit tran' if commit else 'rollback tran'\n",
+     "col_offset": 14,
+     "end_col_offset": 79,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 226,
+     "line_range": [
+      226
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "228     ok = \"@hdr = 1 and @lines = \" + str(n)\n229     bump = \"update lastdocnumbers set lastdocnumberout = @dn where branchcode = \" + bc\n230 \n",
+     "col_offset": 11,
+     "end_col_offset": 81,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 229,
+     "line_range": [
+      229
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "237         'begin tran',\n238         \"select @dn = lastdocnumberout + 1 from lastdocnumbers holdlock where branchcode = \" + bc,\n239         *([] if markers else [stkbal, lots, counter]),\n",
+     "col_offset": 8,
+     "end_col_offset": 92,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 238,
+     "line_range": [
+      238
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "250         *([bump] + stage('counter updated') if counter_mode == 'after' else []),\n251         \"select @hdr = count(*) from stktransm where \" + doc,\n252         \"select @lines = count(*) from stktrans where \" + doc,\n",
+     "col_offset": 8,
+     "end_col_offset": 54,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 251,
+     "line_range": [
+      251
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "251         \"select @hdr = count(*) from stktransm where \" + doc,\n252         \"select @lines = count(*) from stktrans where \" + doc,\n253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n",
+     "col_offset": 8,
+     "end_col_offset": 55,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 252,
+     "line_range": [
+      252
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "252         \"select @lines = count(*) from stktrans where \" + doc,\n253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n254           [\"select * from stktransm where \" + doc,\n",
+     "col_offset": 11,
+     "end_col_offset": 91,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 253,
+     "line_range": [
+      253
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n254           [\"select * from stktransm where \" + doc,\n255            \"select * from stktrans where \" + doc + \" order by dblitemflag\",\n",
+     "col_offset": 11,
+     "end_col_offset": 43,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 254,
+     "line_range": [
+      254
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "254           [\"select * from stktransm where \" + doc,\n255            \"select * from stktrans where \" + doc + \" order by dblitemflag\",\n256            stkbal, lots, counter]),\n",
+     "col_offset": 11,
+     "end_col_offset": 42,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 255,
+     "line_range": [
+      255
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    }
+   ],
+   "code": "228     ok = \"@hdr = 1 and @lines = \" + str(n)\n229     bump = \"update lastdocnumbers set lastdocnumberout = @dn where branchcode = \" + bc\n230 \n",
+   "col_offset": 11,
+   "end_col_offset": 81,
+   "filename": "apps/transfers/writer_125.py",
+   "issue_confidence": "LOW",
+   "issue_cwe": {
+    "id": 89,
+    "link": "https://cwe.mitre.org/data/definitions/89.html"
+   },
+   "issue_severity": "MEDIUM",
+   "issue_text": "Possible SQL injection vector through string-based query construction.",
+   "line_number": 229,
+   "line_range": [
+    229
+   ],
+   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+   "test_id": "B608",
+   "test_name": "hardcoded_sql_expressions"
+  },
+  {
+   "candidates": [
+    {
+     "code": "221     doc = \"branchcode = \" + bc + \" and doccode = '\" + DOC_ISSUE + \"' and docnumber = @dn\"\n222     stkbal = (\"select itemcode, nowqty, nowcostprice, modif_lastupdate from stkbal where branchcode = \" + bc +\n223               \" and storecode = \" + st + \" and itemcode in (\" + inn + \") order by itemcode\")\n",
+     "col_offset": 14,
+     "end_col_offset": 103,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 222,
+     "line_range": [
+      222
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "223               \" and storecode = \" + st + \" and itemcode in (\" + inn + \") order by itemcode\")\n224     lots = (\"select storecode, itemcode, itemexpirydate, itemqty, batchno from stkbalexpiry where storecode = \" + st +\n225             \" and itemcode in (\" + inn + \") order by itemcode, itemexpirydate\")\n",
+     "col_offset": 12,
+     "end_col_offset": 111,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 224,
+     "line_range": [
+      224
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "225             \" and itemcode in (\" + inn + \") order by itemcode, itemexpirydate\")\n226     counter = \"select lastdocnumberout from lastdocnumbers where branchcode = \" + bc\n227     final = 'commit tran' if commit else 'rollback tran'\n",
+     "col_offset": 14,
+     "end_col_offset": 79,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 226,
+     "line_range": [
+      226
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "228     ok = \"@hdr = 1 and @lines = \" + str(n)\n229     bump = \"update lastdocnumbers set lastdocnumberout = @dn where branchcode = \" + bc\n230 \n",
+     "col_offset": 11,
+     "end_col_offset": 81,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 229,
+     "line_range": [
+      229
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "237         'begin tran',\n238         \"select @dn = lastdocnumberout + 1 from lastdocnumbers holdlock where branchcode = \" + bc,\n239         *([] if markers else [stkbal, lots, counter]),\n",
+     "col_offset": 8,
+     "end_col_offset": 92,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 238,
+     "line_range": [
+      238
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "250         *([bump] + stage('counter updated') if counter_mode == 'after' else []),\n251         \"select @hdr = count(*) from stktransm where \" + doc,\n252         \"select @lines = count(*) from stktrans where \" + doc,\n",
+     "col_offset": 8,
+     "end_col_offset": 54,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 251,
+     "line_range": [
+      251
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "251         \"select @hdr = count(*) from stktransm where \" + doc,\n252         \"select @lines = count(*) from stktrans where \" + doc,\n253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n",
+     "col_offset": 8,
+     "end_col_offset": 55,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 252,
+     "line_range": [
+      252
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "252         \"select @lines = count(*) from stktrans where \" + doc,\n253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n254           [\"select * from stktransm where \" + doc,\n",
+     "col_offset": 11,
+     "end_col_offset": 91,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 253,
+     "line_range": [
+      253
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n254           [\"select * from stktransm where \" + doc,\n255            \"select * from stktrans where \" + doc + \" order by dblitemflag\",\n",
+     "col_offset": 11,
+     "end_col_offset": 43,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 254,
+     "line_range": [
+      254
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "254           [\"select * from stktransm where \" + doc,\n255            \"select * from stktrans where \" + doc + \" order by dblitemflag\",\n256            stkbal, lots, counter]),\n",
+     "col_offset": 11,
+     "end_col_offset": 42,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 255,
+     "line_range": [
+      255
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    }
+   ],
+   "code": "237         'begin tran',\n238         \"select @dn = lastdocnumberout + 1 from lastdocnumbers holdlock where branchcode = \" + bc,\n239         *([] if markers else [stkbal, lots, counter]),\n",
+   "col_offset": 8,
+   "end_col_offset": 92,
+   "filename": "apps/transfers/writer_125.py",
+   "issue_confidence": "LOW",
+   "issue_cwe": {
+    "id": 89,
+    "link": "https://cwe.mitre.org/data/definitions/89.html"
+   },
+   "issue_severity": "MEDIUM",
+   "issue_text": "Possible SQL injection vector through string-based query construction.",
+   "line_number": 238,
+   "line_range": [
+    238
+   ],
+   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+   "test_id": "B608",
+   "test_name": "hardcoded_sql_expressions"
+  },
+  {
+   "candidates": [
+    {
+     "code": "221     doc = \"branchcode = \" + bc + \" and doccode = '\" + DOC_ISSUE + \"' and docnumber = @dn\"\n222     stkbal = (\"select itemcode, nowqty, nowcostprice, modif_lastupdate from stkbal where branchcode = \" + bc +\n223               \" and storecode = \" + st + \" and itemcode in (\" + inn + \") order by itemcode\")\n",
+     "col_offset": 14,
+     "end_col_offset": 103,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 222,
+     "line_range": [
+      222
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "223               \" and storecode = \" + st + \" and itemcode in (\" + inn + \") order by itemcode\")\n224     lots = (\"select storecode, itemcode, itemexpirydate, itemqty, batchno from stkbalexpiry where storecode = \" + st +\n225             \" and itemcode in (\" + inn + \") order by itemcode, itemexpirydate\")\n",
+     "col_offset": 12,
+     "end_col_offset": 111,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 224,
+     "line_range": [
+      224
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "225             \" and itemcode in (\" + inn + \") order by itemcode, itemexpirydate\")\n226     counter = \"select lastdocnumberout from lastdocnumbers where branchcode = \" + bc\n227     final = 'commit tran' if commit else 'rollback tran'\n",
+     "col_offset": 14,
+     "end_col_offset": 79,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 226,
+     "line_range": [
+      226
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "228     ok = \"@hdr = 1 and @lines = \" + str(n)\n229     bump = \"update lastdocnumbers set lastdocnumberout = @dn where branchcode = \" + bc\n230 \n",
+     "col_offset": 11,
+     "end_col_offset": 81,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 229,
+     "line_range": [
+      229
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "237         'begin tran',\n238         \"select @dn = lastdocnumberout + 1 from lastdocnumbers holdlock where branchcode = \" + bc,\n239         *([] if markers else [stkbal, lots, counter]),\n",
+     "col_offset": 8,
+     "end_col_offset": 92,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 238,
+     "line_range": [
+      238
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "250         *([bump] + stage('counter updated') if counter_mode == 'after' else []),\n251         \"select @hdr = count(*) from stktransm where \" + doc,\n252         \"select @lines = count(*) from stktrans where \" + doc,\n",
+     "col_offset": 8,
+     "end_col_offset": 54,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 251,
+     "line_range": [
+      251
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "251         \"select @hdr = count(*) from stktransm where \" + doc,\n252         \"select @lines = count(*) from stktrans where \" + doc,\n253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n",
+     "col_offset": 8,
+     "end_col_offset": 55,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 252,
+     "line_range": [
+      252
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "252         \"select @lines = count(*) from stktrans where \" + doc,\n253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n254           [\"select * from stktransm where \" + doc,\n",
+     "col_offset": 11,
+     "end_col_offset": 91,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 253,
+     "line_range": [
+      253
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n254           [\"select * from stktransm where \" + doc,\n255            \"select * from stktrans where \" + doc + \" order by dblitemflag\",\n",
+     "col_offset": 11,
+     "end_col_offset": 43,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 254,
+     "line_range": [
+      254
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "254           [\"select * from stktransm where \" + doc,\n255            \"select * from stktrans where \" + doc + \" order by dblitemflag\",\n256            stkbal, lots, counter]),\n",
+     "col_offset": 11,
+     "end_col_offset": 42,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 255,
+     "line_range": [
+      255
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    }
+   ],
+   "code": "250         *([bump] + stage('counter updated') if counter_mode == 'after' else []),\n251         \"select @hdr = count(*) from stktransm where \" + doc,\n252         \"select @lines = count(*) from stktrans where \" + doc,\n",
+   "col_offset": 8,
+   "end_col_offset": 54,
+   "filename": "apps/transfers/writer_125.py",
+   "issue_confidence": "LOW",
+   "issue_cwe": {
+    "id": 89,
+    "link": "https://cwe.mitre.org/data/definitions/89.html"
+   },
+   "issue_severity": "MEDIUM",
+   "issue_text": "Possible SQL injection vector through string-based query construction.",
+   "line_number": 251,
+   "line_range": [
+    251
+   ],
+   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+   "test_id": "B608",
+   "test_name": "hardcoded_sql_expressions"
+  },
+  {
+   "candidates": [
+    {
+     "code": "221     doc = \"branchcode = \" + bc + \" and doccode = '\" + DOC_ISSUE + \"' and docnumber = @dn\"\n222     stkbal = (\"select itemcode, nowqty, nowcostprice, modif_lastupdate from stkbal where branchcode = \" + bc +\n223               \" and storecode = \" + st + \" and itemcode in (\" + inn + \") order by itemcode\")\n",
+     "col_offset": 14,
+     "end_col_offset": 103,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 222,
+     "line_range": [
+      222
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "223               \" and storecode = \" + st + \" and itemcode in (\" + inn + \") order by itemcode\")\n224     lots = (\"select storecode, itemcode, itemexpirydate, itemqty, batchno from stkbalexpiry where storecode = \" + st +\n225             \" and itemcode in (\" + inn + \") order by itemcode, itemexpirydate\")\n",
+     "col_offset": 12,
+     "end_col_offset": 111,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 224,
+     "line_range": [
+      224
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "225             \" and itemcode in (\" + inn + \") order by itemcode, itemexpirydate\")\n226     counter = \"select lastdocnumberout from lastdocnumbers where branchcode = \" + bc\n227     final = 'commit tran' if commit else 'rollback tran'\n",
+     "col_offset": 14,
+     "end_col_offset": 79,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 226,
+     "line_range": [
+      226
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "228     ok = \"@hdr = 1 and @lines = \" + str(n)\n229     bump = \"update lastdocnumbers set lastdocnumberout = @dn where branchcode = \" + bc\n230 \n",
+     "col_offset": 11,
+     "end_col_offset": 81,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 229,
+     "line_range": [
+      229
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "237         'begin tran',\n238         \"select @dn = lastdocnumberout + 1 from lastdocnumbers holdlock where branchcode = \" + bc,\n239         *([] if markers else [stkbal, lots, counter]),\n",
+     "col_offset": 8,
+     "end_col_offset": 92,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 238,
+     "line_range": [
+      238
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "250         *([bump] + stage('counter updated') if counter_mode == 'after' else []),\n251         \"select @hdr = count(*) from stktransm where \" + doc,\n252         \"select @lines = count(*) from stktrans where \" + doc,\n",
+     "col_offset": 8,
+     "end_col_offset": 54,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 251,
+     "line_range": [
+      251
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "251         \"select @hdr = count(*) from stktransm where \" + doc,\n252         \"select @lines = count(*) from stktrans where \" + doc,\n253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n",
+     "col_offset": 8,
+     "end_col_offset": 55,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 252,
+     "line_range": [
+      252
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "252         \"select @lines = count(*) from stktrans where \" + doc,\n253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n254           [\"select * from stktransm where \" + doc,\n",
+     "col_offset": 11,
+     "end_col_offset": 91,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 253,
+     "line_range": [
+      253
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n254           [\"select * from stktransm where \" + doc,\n255            \"select * from stktrans where \" + doc + \" order by dblitemflag\",\n",
+     "col_offset": 11,
+     "end_col_offset": 43,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 254,
+     "line_range": [
+      254
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "254           [\"select * from stktransm where \" + doc,\n255            \"select * from stktrans where \" + doc + \" order by dblitemflag\",\n256            stkbal, lots, counter]),\n",
+     "col_offset": 11,
+     "end_col_offset": 42,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 255,
+     "line_range": [
+      255
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    }
+   ],
+   "code": "251         \"select @hdr = count(*) from stktransm where \" + doc,\n252         \"select @lines = count(*) from stktrans where \" + doc,\n253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n",
+   "col_offset": 8,
+   "end_col_offset": 55,
+   "filename": "apps/transfers/writer_125.py",
+   "issue_confidence": "LOW",
+   "issue_cwe": {
+    "id": 89,
+    "link": "https://cwe.mitre.org/data/definitions/89.html"
+   },
+   "issue_severity": "MEDIUM",
+   "issue_text": "Possible SQL injection vector through string-based query construction.",
+   "line_number": 252,
+   "line_range": [
+    252
+   ],
+   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+   "test_id": "B608",
+   "test_name": "hardcoded_sql_expressions"
+  },
+  {
+   "candidates": [
+    {
+     "code": "221     doc = \"branchcode = \" + bc + \" and doccode = '\" + DOC_ISSUE + \"' and docnumber = @dn\"\n222     stkbal = (\"select itemcode, nowqty, nowcostprice, modif_lastupdate from stkbal where branchcode = \" + bc +\n223               \" and storecode = \" + st + \" and itemcode in (\" + inn + \") order by itemcode\")\n",
+     "col_offset": 14,
+     "end_col_offset": 103,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 222,
+     "line_range": [
+      222
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "223               \" and storecode = \" + st + \" and itemcode in (\" + inn + \") order by itemcode\")\n224     lots = (\"select storecode, itemcode, itemexpirydate, itemqty, batchno from stkbalexpiry where storecode = \" + st +\n225             \" and itemcode in (\" + inn + \") order by itemcode, itemexpirydate\")\n",
+     "col_offset": 12,
+     "end_col_offset": 111,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 224,
+     "line_range": [
+      224
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "225             \" and itemcode in (\" + inn + \") order by itemcode, itemexpirydate\")\n226     counter = \"select lastdocnumberout from lastdocnumbers where branchcode = \" + bc\n227     final = 'commit tran' if commit else 'rollback tran'\n",
+     "col_offset": 14,
+     "end_col_offset": 79,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 226,
+     "line_range": [
+      226
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "228     ok = \"@hdr = 1 and @lines = \" + str(n)\n229     bump = \"update lastdocnumbers set lastdocnumberout = @dn where branchcode = \" + bc\n230 \n",
+     "col_offset": 11,
+     "end_col_offset": 81,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 229,
+     "line_range": [
+      229
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "237         'begin tran',\n238         \"select @dn = lastdocnumberout + 1 from lastdocnumbers holdlock where branchcode = \" + bc,\n239         *([] if markers else [stkbal, lots, counter]),\n",
+     "col_offset": 8,
+     "end_col_offset": 92,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 238,
+     "line_range": [
+      238
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "250         *([bump] + stage('counter updated') if counter_mode == 'after' else []),\n251         \"select @hdr = count(*) from stktransm where \" + doc,\n252         \"select @lines = count(*) from stktrans where \" + doc,\n",
+     "col_offset": 8,
+     "end_col_offset": 54,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 251,
+     "line_range": [
+      251
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "251         \"select @hdr = count(*) from stktransm where \" + doc,\n252         \"select @lines = count(*) from stktrans where \" + doc,\n253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n",
+     "col_offset": 8,
+     "end_col_offset": 55,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 252,
+     "line_range": [
+      252
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "252         \"select @lines = count(*) from stktrans where \" + doc,\n253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n254           [\"select * from stktransm where \" + doc,\n",
+     "col_offset": 11,
+     "end_col_offset": 91,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 253,
+     "line_range": [
+      253
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n254           [\"select * from stktransm where \" + doc,\n255            \"select * from stktrans where \" + doc + \" order by dblitemflag\",\n",
+     "col_offset": 11,
+     "end_col_offset": 43,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 254,
+     "line_range": [
+      254
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "254           [\"select * from stktransm where \" + doc,\n255            \"select * from stktrans where \" + doc + \" order by dblitemflag\",\n256            stkbal, lots, counter]),\n",
+     "col_offset": 11,
+     "end_col_offset": 42,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 255,
+     "line_range": [
+      255
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    }
+   ],
+   "code": "252         \"select @lines = count(*) from stktrans where \" + doc,\n253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n254           [\"select * from stktransm where \" + doc,\n",
+   "col_offset": 11,
+   "end_col_offset": 91,
+   "filename": "apps/transfers/writer_125.py",
+   "issue_confidence": "LOW",
+   "issue_cwe": {
+    "id": 89,
+    "link": "https://cwe.mitre.org/data/definitions/89.html"
+   },
+   "issue_severity": "MEDIUM",
+   "issue_text": "Possible SQL injection vector through string-based query construction.",
+   "line_number": 253,
+   "line_range": [
+    253
+   ],
+   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+   "test_id": "B608",
+   "test_name": "hardcoded_sql_expressions"
+  },
+  {
+   "candidates": [
+    {
+     "code": "221     doc = \"branchcode = \" + bc + \" and doccode = '\" + DOC_ISSUE + \"' and docnumber = @dn\"\n222     stkbal = (\"select itemcode, nowqty, nowcostprice, modif_lastupdate from stkbal where branchcode = \" + bc +\n223               \" and storecode = \" + st + \" and itemcode in (\" + inn + \") order by itemcode\")\n",
+     "col_offset": 14,
+     "end_col_offset": 103,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 222,
+     "line_range": [
+      222
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "223               \" and storecode = \" + st + \" and itemcode in (\" + inn + \") order by itemcode\")\n224     lots = (\"select storecode, itemcode, itemexpirydate, itemqty, batchno from stkbalexpiry where storecode = \" + st +\n225             \" and itemcode in (\" + inn + \") order by itemcode, itemexpirydate\")\n",
+     "col_offset": 12,
+     "end_col_offset": 111,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 224,
+     "line_range": [
+      224
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "225             \" and itemcode in (\" + inn + \") order by itemcode, itemexpirydate\")\n226     counter = \"select lastdocnumberout from lastdocnumbers where branchcode = \" + bc\n227     final = 'commit tran' if commit else 'rollback tran'\n",
+     "col_offset": 14,
+     "end_col_offset": 79,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 226,
+     "line_range": [
+      226
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "228     ok = \"@hdr = 1 and @lines = \" + str(n)\n229     bump = \"update lastdocnumbers set lastdocnumberout = @dn where branchcode = \" + bc\n230 \n",
+     "col_offset": 11,
+     "end_col_offset": 81,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 229,
+     "line_range": [
+      229
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "237         'begin tran',\n238         \"select @dn = lastdocnumberout + 1 from lastdocnumbers holdlock where branchcode = \" + bc,\n239         *([] if markers else [stkbal, lots, counter]),\n",
+     "col_offset": 8,
+     "end_col_offset": 92,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 238,
+     "line_range": [
+      238
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "250         *([bump] + stage('counter updated') if counter_mode == 'after' else []),\n251         \"select @hdr = count(*) from stktransm where \" + doc,\n252         \"select @lines = count(*) from stktrans where \" + doc,\n",
+     "col_offset": 8,
+     "end_col_offset": 54,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 251,
+     "line_range": [
+      251
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "251         \"select @hdr = count(*) from stktransm where \" + doc,\n252         \"select @lines = count(*) from stktrans where \" + doc,\n253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n",
+     "col_offset": 8,
+     "end_col_offset": 55,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 252,
+     "line_range": [
+      252
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "252         \"select @lines = count(*) from stktrans where \" + doc,\n253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n254           [\"select * from stktransm where \" + doc,\n",
+     "col_offset": 11,
+     "end_col_offset": 91,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 253,
+     "line_range": [
+      253
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n254           [\"select * from stktransm where \" + doc,\n255            \"select * from stktrans where \" + doc + \" order by dblitemflag\",\n",
+     "col_offset": 11,
+     "end_col_offset": 43,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 254,
+     "line_range": [
+      254
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "254           [\"select * from stktransm where \" + doc,\n255            \"select * from stktrans where \" + doc + \" order by dblitemflag\",\n256            stkbal, lots, counter]),\n",
+     "col_offset": 11,
+     "end_col_offset": 42,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 255,
+     "line_range": [
+      255
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    }
+   ],
+   "code": "253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n254           [\"select * from stktransm where \" + doc,\n255            \"select * from stktrans where \" + doc + \" order by dblitemflag\",\n",
+   "col_offset": 11,
+   "end_col_offset": 43,
+   "filename": "apps/transfers/writer_125.py",
+   "issue_confidence": "LOW",
+   "issue_cwe": {
+    "id": 89,
+    "link": "https://cwe.mitre.org/data/definitions/89.html"
+   },
+   "issue_severity": "MEDIUM",
+   "issue_text": "Possible SQL injection vector through string-based query construction.",
+   "line_number": 254,
+   "line_range": [
+    254
+   ],
+   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+   "test_id": "B608",
+   "test_name": "hardcoded_sql_expressions"
+  },
+  {
+   "candidates": [
+    {
+     "code": "221     doc = \"branchcode = \" + bc + \" and doccode = '\" + DOC_ISSUE + \"' and docnumber = @dn\"\n222     stkbal = (\"select itemcode, nowqty, nowcostprice, modif_lastupdate from stkbal where branchcode = \" + bc +\n223               \" and storecode = \" + st + \" and itemcode in (\" + inn + \") order by itemcode\")\n",
+     "col_offset": 14,
+     "end_col_offset": 103,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 222,
+     "line_range": [
+      222
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "223               \" and storecode = \" + st + \" and itemcode in (\" + inn + \") order by itemcode\")\n224     lots = (\"select storecode, itemcode, itemexpirydate, itemqty, batchno from stkbalexpiry where storecode = \" + st +\n225             \" and itemcode in (\" + inn + \") order by itemcode, itemexpirydate\")\n",
+     "col_offset": 12,
+     "end_col_offset": 111,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 224,
+     "line_range": [
+      224
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "225             \" and itemcode in (\" + inn + \") order by itemcode, itemexpirydate\")\n226     counter = \"select lastdocnumberout from lastdocnumbers where branchcode = \" + bc\n227     final = 'commit tran' if commit else 'rollback tran'\n",
+     "col_offset": 14,
+     "end_col_offset": 79,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 226,
+     "line_range": [
+      226
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "228     ok = \"@hdr = 1 and @lines = \" + str(n)\n229     bump = \"update lastdocnumbers set lastdocnumberout = @dn where branchcode = \" + bc\n230 \n",
+     "col_offset": 11,
+     "end_col_offset": 81,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 229,
+     "line_range": [
+      229
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "237         'begin tran',\n238         \"select @dn = lastdocnumberout + 1 from lastdocnumbers holdlock where branchcode = \" + bc,\n239         *([] if markers else [stkbal, lots, counter]),\n",
+     "col_offset": 8,
+     "end_col_offset": 92,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 238,
+     "line_range": [
+      238
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "250         *([bump] + stage('counter updated') if counter_mode == 'after' else []),\n251         \"select @hdr = count(*) from stktransm where \" + doc,\n252         \"select @lines = count(*) from stktrans where \" + doc,\n",
+     "col_offset": 8,
+     "end_col_offset": 54,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 251,
+     "line_range": [
+      251
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "251         \"select @hdr = count(*) from stktransm where \" + doc,\n252         \"select @lines = count(*) from stktrans where \" + doc,\n253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n",
+     "col_offset": 8,
+     "end_col_offset": 55,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 252,
+     "line_range": [
+      252
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "252         \"select @lines = count(*) from stktrans where \" + doc,\n253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n254           [\"select * from stktransm where \" + doc,\n",
+     "col_offset": 11,
+     "end_col_offset": 91,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 253,
+     "line_range": [
+      253
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "253         *([\"select lastdocnumberout as counter_now from lastdocnumbers where branchcode = \" + bc] if markers else\n254           [\"select * from stktransm where \" + doc,\n255            \"select * from stktrans where \" + doc + \" order by dblitemflag\",\n",
+     "col_offset": 11,
+     "end_col_offset": 43,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 254,
+     "line_range": [
+      254
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    },
+    {
+     "code": "254           [\"select * from stktransm where \" + doc,\n255            \"select * from stktrans where \" + doc + \" order by dblitemflag\",\n256            stkbal, lots, counter]),\n",
+     "col_offset": 11,
+     "end_col_offset": 42,
+     "filename": "apps\\transfers\\writer_125.py",
+     "issue_confidence": "LOW",
+     "issue_cwe": {
+      "id": 89,
+      "link": "https://cwe.mitre.org/data/definitions/89.html"
+     },
+     "issue_severity": "MEDIUM",
+     "issue_text": "Possible SQL injection vector through string-based query construction.",
+     "line_number": 255,
+     "line_range": [
+      255
+     ],
+     "test_id": "B608",
+     "test_name": "hardcoded_sql_expressions"
+    }
+   ],
+   "code": "254           [\"select * from stktransm where \" + doc,\n255            \"select * from stktrans where \" + doc + \" order by dblitemflag\",\n256            stkbal, lots, counter]),\n",
+   "col_offset": 11,
+   "end_col_offset": 42,
+   "filename": "apps/transfers/writer_125.py",
+   "issue_confidence": "LOW",
+   "issue_cwe": {
+    "id": 89,
+    "link": "https://cwe.mitre.org/data/definitions/89.html"
+   },
+   "issue_severity": "MEDIUM",
+   "issue_text": "Possible SQL injection vector through string-based query construction.",
+   "line_number": 255,
+   "line_range": [
+    255
+   ],
+   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+   "test_id": "B608",
+   "test_name": "hardcoded_sql_expressions"
   }
  ]
 }
