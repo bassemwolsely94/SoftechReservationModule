@@ -18,6 +18,10 @@ import ProgressBar from '../../components/ProgressBar'
 import ExportJobStatus from '../../components/ExportJobStatus'
 import useExportJob from '../../hooks/useExportJob'
 import { fa } from '../../utils/flowArrow'
+import NetworkNeedCard from '../../components/supply/NetworkNeedCard'
+
+// Branch role per item (network plan) — only a 'donor' is ever shown as giving
+export const ROLE_LABELS = { requester: 'طالب', needy: 'محتاج', donor: 'مانح', none: '—', excluded: 'رصيد غير متاح — مستبعد' }
 
 const RETURN_TONE = { proposed: 'amber', approved: 'blue', pushed: 'emerald', failed: 'rose', cancelled: 'gray' }
 
@@ -43,7 +47,7 @@ export const BASIS_OPTIONS = [
 const noSalesTitle = (l) => {
   if (!l.no_sales_basis) return ''
   const how = l.no_sales_basis === 'network'
-    ? `متوسط بيع باقي الفروع ${q(l.network_rate)}/شهر × تغطية الفرع الطالب`
+    ? `متوسط بيع باقي الفروع ${q(l.network_rate)}/شهر × شهور التغطية المستهدفة`
     : `لا يبيعه أي فرع — بذرة ${q(l.seed)} (${Number(l.price) >= 300 ? 'سعره ≥ 300' : 'سعره < 300'})`
   return `الفرع لا يبيع هذا الصنف — ${how}، ولا تتجاوز المطلوبة (${q(l.qty)}). راجِعها قبل الصرف.`
 }
@@ -62,7 +66,7 @@ export function PlanSettings({ value, onChange }) {
     <>
       <label className="flex flex-col gap-1 text-xs text-content/70"
         title="الاحتياج = هذه الشهور × معدل بيع الفرع الطالب − رصيده − الرصيد بالطريق؛ إذا كان موجباً يُقرَّب لأعلى (عبوة على الأقل) وإلا صفر. الكمية الموصى بها = الاحتياج. صنف لا يبيعه الفرع: هذه الشهور × متوسط بيع باقي الفروع، وإن لم يبعه أحد فبذرة (عبوة إذا سعره ≥ 300 وإلا عبوتان) — ولا تتجاوز المطلوبة، وتُعلَّم «للمراجعة».">
-        تغطية الفرع الطالب (شهور)
+        شهور التغطية المستهدفة
         <input type="number" step="0.25" min="0.25" max="12" value={value.fill}
           onChange={set('fill')} className={`${inputCls} w-24`} />
       </label>
@@ -258,7 +262,7 @@ export function PlanView({ plan, setPlan, isrText, coverageChanged }) {
       <div className="text-xs text-content/60 flex flex-wrap gap-x-4 gap-y-1">
         <span>الأرصدة من SOFTECH: {plan.taken_at?.replace('T', ' ')}</span>
         <span>معدلات البيع: تشغيل المحرك #{plan.run_id}</span>
-        <span>تغطية الطالب: {plan.fill_coverage} شهر</span>
+        <span>شهور التغطية المستهدفة: {plan.fill_coverage}</span>
         <span>الكمية التي تُوزَّع: {plan.plan_label}</span>
         <span>تغطية المانحين: {plan.coverage} شهر</span>
         {plan.transit_days != null && (
@@ -340,6 +344,8 @@ export function PlanView({ plan, setPlan, isrText, coverageChanged }) {
           </tbody>
         </table>
       </div>
+
+      <NetworkNeedCard network={plan.network} />
 
       {plan.isrs.map(r => (
         <IsrSection key={r.isr} r={r} returns={plan.returns?.[r.isr] || []} canWrite={!!plan.can_write} planLabel={plan.plan_label}
@@ -475,7 +481,7 @@ function IsrSection({ r, returns, canWrite, isrText, settings, setPlan, fallback
           </thead>
           <tbody>
             {grid.sorted.map(l => {
-              const gives = l.donors.filter(d => d.give > 0)
+              const gives = l.donors.filter(d => d.role === 'donor' && d.give > 0)
               const isOpen = open.has(l.code)
               return (
                 <Fragment key={l.code}>
@@ -547,7 +553,7 @@ function BranchDetail({ l, reqBranch, fallback = {} }) {
   const rows = [
     { branch: reqBranch, label: `${bl(reqBranch)} (الطالب)${tag(reqBranch)}`, stock: l.req.stock,
       transit: l.req.transit, rate: l.req.rate,
-      need: l.req.need, ceiling: l.req.ceiling, excess: null, give: null, req: true },
+      need: l.req.need, ceiling: l.req.ceiling, excess: null, give: null, req: true, role: 'requester' },
     // same order as the Excel: the requesting branch first, then the others by code (130, 140 …)
     ...[...l.donors].sort((a, b) => Number(a.branch) - Number(b.branch))
       .map(d => ({ ...d, label: `${bl(d.branch)}${tag(d.branch)}` })),
@@ -556,7 +562,7 @@ function BranchDetail({ l, reqBranch, fallback = {} }) {
     <table className="text-xs">
       <thead className="text-content/60">
         <tr>
-          {['الفرع', 'الرصيد', 'بالطريق', 'معدل البيع', 'الاحتياج', 'الحد الأقصى', 'فائض قابل للنقل', 'يعطي'].map(h =>
+          {['الفرع', 'الدور', 'الرصيد', 'بالطريق', 'معدل البيع', 'الاحتياج', 'الحد الأقصى', 'فائض قابل للنقل', 'يعطي'].map(h =>
             <th key={h} className="px-3 py-1 font-medium text-center">{h}</th>)}
         </tr>
       </thead>
@@ -564,19 +570,20 @@ function BranchDetail({ l, reqBranch, fallback = {} }) {
         {rows.map(d => (
           <tr key={d.branch} className={d.req ? 'font-semibold' : ''}>
             <td className="px-3 py-0.5 text-start whitespace-nowrap">{d.label}</td>
+            <td className="px-3 py-0.5 text-center text-content/70">{ROLE_LABELS[d.role] || ''}</td>
             <td className="px-3 py-0.5 text-center">{q(d.stock)}</td>
             <td className="px-3 py-0.5 text-center text-sky-700">{d.transit ? q(d.transit) : ''}</td>
             <td className="px-3 py-0.5 text-center">{q(d.rate)}</td>
             <td className="px-3 py-0.5 text-center">{q(d.need)}</td>
             <td className="px-3 py-0.5 text-center">{q(d.ceiling)}</td>
             <td className="px-3 py-0.5 text-center">{d.excess == null ? '' : q(d.excess)}</td>
-            <td className="px-3 py-0.5 text-center text-primary">{d.give ? q(d.give) : ''}</td>
+            <td className="px-3 py-0.5 text-center text-primary">{d.role === 'donor' && d.give ? q(d.give) : ''}</td>
           </tr>
         ))}
         <tr className="border-t border-line">
           <td className="px-3 py-0.5 text-center">الرئيسي 100</td>
           <td className="px-3 py-0.5 text-center">{q(l.hq_stock)}</td>
-          <td colSpan={4} />
+          <td colSpan={5} />
           <td className="px-3 py-0.5 text-center text-primary">{l.from_hq ? q(l.from_hq) : ''}</td>
         </tr>
       </tbody>
