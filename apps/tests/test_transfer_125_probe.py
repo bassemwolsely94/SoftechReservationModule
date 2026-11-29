@@ -86,6 +86,14 @@ class SelectGuardTests(SimpleTestCase):
         self.assertIn('doccode = ?', main[0].lower())
         self.assertEqual(main[1][:2], ['150', '125'])
 
+    def test_receipt_link_checks_number_and_issuing_branch(self):
+        conn = FakeConn([('from stktransm', ['docnumber'], [(33842,)])])
+        S.receipt_for(conn, '150', 26122)
+        sql, params = conn.sql[-1]
+        self.assertIn('docnumber2 = ?', sql.lower())
+        self.assertIn('cust_branch_code = ?', sql.lower())
+        self.assertEqual(params, ['25', Decimal('26122'), '150'])
+
     def test_to_jsonable_handles_decimal_dates_bytes(self):
         out = S.to_jsonable({'q': Decimal('1.20000'), 'd': date(2026, 11, 28),
                              't': datetime(2026, 11, 28, 22, 40, 36), 'b': b'\x01', 'l': [Decimal('2')]})

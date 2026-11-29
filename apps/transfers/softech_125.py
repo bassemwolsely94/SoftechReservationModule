@@ -57,13 +57,25 @@ def select_rows(conn, sql: str, params: list | None = None) -> list[dict]:
         cur.close()
 
 
+def select_raw(conn, sql: str, params: list | None = None) -> list[tuple]:
+    """Like select_rows, but rows as tuples — for queries whose columns share a name (jConnect ignores
+    AS aliases, so c.name and t.name would collapse into one dict key)."""
+    assert_read_only(sql)
+    cur = conn.cursor()
+    try:
+        cur.execute(sql, list(params or []))
+        return [tuple(r) for r in cur.fetchall()] if cur.description else []
+    finally:
+        cur.close()
+
+
 def table_columns(conn, table: str) -> list[tuple]:
     """[(name, type, length)] of a user table, in column order."""
-    rows = select_rows(conn,
-                       "SELECT c.name, t.name AS typ, c.length FROM syscolumns c, sysobjects o, systypes t "
-                       "WHERE c.id = o.id AND c.usertype = t.usertype AND o.type = 'U' AND o.name = ? "
-                       "ORDER BY c.colid", [_ident(table)])
-    return [(str(r['name']).strip(), str(r['typ']).strip(), r['length']) for r in rows]
+    rows = select_raw(conn,
+                      "SELECT c.name, t.name, c.length FROM syscolumns c, sysobjects o, systypes t "
+                      "WHERE c.id = o.id AND c.usertype = t.usertype AND o.type = 'U' AND o.name = ? "
+                      "ORDER BY c.colid", [_ident(table)])
+    return [(str(n).strip(), str(tp).strip(), ln) for n, tp, ln in rows]
 
 
 def find_tables(conn, like: str) -> list[str]:
@@ -131,12 +143,12 @@ def rows_by_doc(conn, table: str, branchcode: str, doccode: str, docnumber) -> l
     return select_rows(conn, sql, [str(branchcode), str(doccode), Decimal(str(docnumber))])
 
 
-def receipt_for(conn, docnumber) -> list[dict]:
-    """Doc-25 headers whose docnumber2 is this issue's docnumber (the receiving side's link).
-    Which column names the issuing branch is one of the anatomy's questions, so all matches are
-    returned and the caller compares."""
-    return select_rows(conn, "SELECT * FROM stktransm WHERE doccode = ? AND docnumber2 = ?",
-                       [DOC_RECEIPT, Decimal(str(docnumber))])
+def receipt_for(conn, issuing_branch: str, docnumber) -> list[dict]:
+    """The receiving branch's doc-25 headers for one issue: docnumber2 = the issue's docnumber AND
+    cust_branch_code = the issuing branch (native receipt 33842 @170 ← issue 26122 @150, 2026-11-28).
+    Both are needed: docnumbers are per-branch sequences, so another branch's 125 can share the number."""
+    return select_rows(conn, "SELECT * FROM stktransm WHERE doccode = ? AND docnumber2 = ? AND cust_branch_code = ?",
+                       [DOC_RECEIPT, Decimal(str(docnumber)), str(issuing_branch)])
 
 
 def max_docnumber(conn, branchcode: str, doccode: str = DOC_ISSUE):

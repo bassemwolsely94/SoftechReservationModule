@@ -42,7 +42,7 @@ def snapshot(conn, branchcode: str, docnumber, receiver_conn=None) -> dict:
         'lot_tables_seen': lot_tables,
         'triggers': {t: S.table_triggers(conn, t) for t in tables},
         'columns': {t: S.table_columns(conn, t) for t in tables},
-        'receipt': S.receipt_for(receiver_conn or conn, docnumber),
+        'receipt': S.receipt_for(receiver_conn or conn, branchcode, docnumber),
         'max_docnumber': S.max_docnumber(conn, branchcode),
     }
 
