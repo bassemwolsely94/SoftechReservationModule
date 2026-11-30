@@ -71,6 +71,21 @@ class ShortageTransferTests(TestCase):
                 self.assertIn(f'SL-{self.sl.pk}', p.notes)
         self.assertEqual(len(r.data['plan']['transfers']), 2)
 
+
+    def test_compute_network_counts_a_non_requesting_needy_branch(self):
+        """The single-request plan also carries the NETWORK plan: 160 did not ask but sells the item
+        and is short of the target, so its need shows in network.totals.shortage."""
+        from apps.purchasing import isr_fulfillment as F
+        from apps.supply.branch_requests import pseudo_isr_from_list
+        s = self.snap(pseudo_isr_from_list(self.sl))
+        s['eng'] = {f'{self.a.softech_id}|160': [6.0, 0.0]}
+        plan = F.compute(s, 1.5, 1.5, 'requested')
+        line = plan['isrs'][0]['lines'][0]
+        self.assertEqual((line['plan_qty'], line['from_branches'], line['shortage']), (5, 3, 2))
+        net = plan['network']['totals']
+        self.assertEqual((net['needy_rows'], net['need_unrequested'], net['shortage']), (1, 8, 10))
+        self.assertEqual(plan['totals']['shortage'], 2)                 # this request alone
+
     def test_second_click_creates_nothing(self):
         from apps.purchasing.models import IsrPush
         self.post()
