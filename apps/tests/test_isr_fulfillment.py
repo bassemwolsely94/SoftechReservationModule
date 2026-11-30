@@ -940,6 +940,25 @@ class CompiledTests(TestCase):   # the workbook reads «بيانات الصنف�
             v = isr.cell(6, heads[h]).value
             self.assertTrue(isinstance(v, str) and f"'{F.COMPILED_TITLE}'!" in v, (h, v))
 
+    def test_no_sales_requester_uses_the_network_rate_in_both_sheets(self):
+        """Re-review: the requester does not sell B, other branches do — «تجميعي» and the request
+        sheet must average the other branches' rate cells (not fall back to the seed)."""
+        from openpyxl.utils import get_column_letter as L
+        wb = F.build_workbook(_snap(), 1.5, 1.5, 'min')
+        ws = wb[F.COMPILED_TITLE]
+        crow = next(r for r in range(6, ws.max_row + 1) if ws.cell(r, 1).value == 'B')
+        c160 = _group_cols(ws, 'فرع 160')
+        q = ws.cell(crow, c160[F.plan_label_formula()]).value
+        self.assertIn('AVERAGE(', q)
+        for b in ('130', '140', '150'):
+            self.assertIn(f'{L(_group_cols(ws, f"فرع {b}")["معدل البيع"])}{crow}', q, b)
+        isr = wb['ISR 261609']
+        heads = {isr.cell(5, c).value: c for c in range(1, isr.max_column + 1)}
+        nw = isr.cell(7, heads['معدل الشبكة (للصنف بلا مبيعات)']).value         # line B
+        self.assertTrue(str(nw).startswith('=IFERROR(AVERAGE('), nw)
+        for b in ('130', '140', '150'):
+            self.assertIn(f'{L(_group_cols(isr, f"فرع {b}")["معدل البيع"])}7', nw, b)
+
     def test_compiled_totals_survive_no_requester_columns(self):
         """An item whose requesters have no column (cannot happen after Q1) writes 0, never a bare '='."""
         from openpyxl import Workbook

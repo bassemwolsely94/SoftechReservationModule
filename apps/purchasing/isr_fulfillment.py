@@ -839,7 +839,7 @@ def _compiled_sheet(ws, snap, months, fill=None, basis='requested'):
     from apps.purchasing.network_plan import ROLE_LABELS, plan_network
     plan = plan_network(snap, months, fill, basis)
     branches = plan['branches']                   # the live list + every requester (ruling Q1)
-    live = set(snap['branches'])                  # the network rate averages these only (as the engine)
+    live_br = set(snap['branches'])               # the network rate averages these only (as the engine)
     copy = snap.get('fallback') or {}
     ws.sheet_view.rightToLeft = True
     thin = Side(style='thin', color='C9CED6')
@@ -991,7 +991,7 @@ def _compiled_sheet(ws, snap, months, fill=None, basis='requested'):
             ws.cell(row, cc['c'], cap(R, FILL_REF if b in reqs else COV_REF))
             if b in reqs:
                 ws.cell(row, cc['role'], ROLE_LABELS['requester'])
-                net_cells = [A(bc[o]['r'], row) for o in branches if o != b and o in live]
+                net_cells = [A(bc[o]['r'], row) for o in branches if o != b and o in live_br]
                 net = f'IFERROR(AVERAGE({",".join(net_cells)}),0)' if net_cells else '0'
                 have = f'{S}-{T}'
                 rec = (f'IF({R}>0,{A(cc["g"], row)},MIN({A(cc["req"], row)},'
@@ -1151,7 +1151,7 @@ def _isr_sheet(ws, r, snap, months, compiled):
     # every other branch «تجميعي» plans (the live list + every requester, ruling Q1)
     donors = donor_order(snap, r, months, compiled['branches'])
     shown = branch_column_order(donors)           # the columns read 130, 140, 150, 160, 170
-    live = set(snap['branches'])                  # the network rate averages these only (as the engine)
+    live_br = set(snap['branches'])               # the network rate averages these only (as the engine)
     item_of = {it['code']: it for it in compiled['plan']['items']}
 
     ws.sheet_view.rightToLeft = True
@@ -1298,7 +1298,7 @@ def _isr_sheet(ws, r, snap, months, compiled):
         # need = C5 × sales − stock − in transit, rounded UP when positive (≥ 1 pack), else 0
         ws.cell(row, c_rg, f'=MAX(0,ROUNDUP({FILL_REF}*{A(c_rr, row)}-{A(c_rs, row)}-{A(c_rt, row)},0))')
         # network rate = average monthly sales of the OTHER branches (non-sellers count 0)
-        net_cells = [A(dcol[b]['r'], row) for b in donors if b in live]
+        net_cells = [A(dcol[b]['r'], row) for b in donors if b in live_br]
         ws.cell(row, c_nw, ('=IFERROR(AVERAGE(' + ','.join(net_cells) + '),0)') if net_cells else 0)
         # recommended: requester topped up to the fill coverage. No sales there (owner
         # 2026-10-24) → network rate × C5, else a seed (1 pack if price ≥ 300, else 2) — minus
