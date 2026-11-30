@@ -133,6 +133,9 @@ class BalanceTests(OfficialBase):
 
     def test_balance_status_balanced_within_one_pound(self):
         self._fill(1000, 400, '599.50')
+        for code in BS_CODES:
+            if code not in ('cash', 'payables', 'equity'):
+                official.set_figure(2023, 'FY', code, 0, by=self.prof, note='')
         st = official.balance_status(2023)
         self.assertTrue(st['balanced'])
         self.assertEqual(st['difference'], Decimal('0.50'))
@@ -147,7 +150,10 @@ class BalanceTests(OfficialBase):
         self.assertEqual(st['assets'], Decimal('1000.00'))
         self.assertEqual(st['liabilities'], Decimal('400.00'))
         self.assertEqual(st['equity'], Decimal('600.00'))
-        self.assertEqual(len(official.balance_status(2019)['missing']), 11)
+        self.assertFalse(st['balanced'])
+        empty = official.balance_status(2019)
+        self.assertFalse(empty['balanced'])
+        self.assertEqual(len(empty['missing']), 11)
 
 
 class ImportWorkbookTests(OfficialBase):

@@ -195,7 +195,7 @@ def balance_status(year, period='FY') -> dict:
         else:
             missing.append(l.code)
     diff = abs(tot['asset'] - (tot['liability'] + tot['equity']))
-    return {'balanced': diff <= BALANCE_TOLERANCE, 'assets': tot['asset'], 'liabilities': tot['liability'],
+    return {'balanced': diff <= BALANCE_TOLERANCE and not missing, 'assets': tot['asset'], 'liabilities': tot['liability'],
             'equity': tot['equity'], 'difference': diff, 'missing': missing}
 
 
