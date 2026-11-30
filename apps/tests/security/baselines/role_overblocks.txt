@@ -808,7 +808,12 @@ viewer GET /api/qa/fridges/987654321/month/
 #   transfer is the supplying branch manager's job only (ERP group 11 «مدير صيدلية», never the preparer), so the
 #   matrix's transfers-edit role (pharmacist / supervisor / salesperson) is refused by design; and the route table
 #   (direct / via HQ) is edited by admin / purchasing only (roles.TRANSFER_ROUTE_EDITOR_ROLES). Owner-decided.
+#   Final ruling F5 (2026-11-30): the matrix gate for approve/ is `view` (granting `approve` to the quality manager
+#   opened transits), so every view-only role passes the matrix and approval.approve_refusal refuses it (call_center,
+#   viewer) — the view is stricter than the matrix on purpose.
+call_center POST /api/transfers/987654321/approve/
 pharmacist POST /api/transfers/987654321/approve/
 pharmacist PUT /api/transfers/routes/
 salesperson POST /api/transfers/987654321/approve/
 supervisor POST /api/transfers/987654321/approve/
+viewer POST /api/transfers/987654321/approve/
