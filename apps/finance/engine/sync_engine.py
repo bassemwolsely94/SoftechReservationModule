@@ -156,6 +156,9 @@ class FinanceSyncEngine:
     skip_inventory — skip inventory balance estimation (avoids full-table scan)
     skip_expenses  — skip expense record sync (dailyexpenses → ExpenseRecord)
     skip_treasury  — skip treasury payment sync (branchesales → TreasuryMovement)
+    create_missing_branches — step 2 only: a SOFTECH branchcode with no local Branch gets a
+                     closed, inactive Branch. Off (default): that code is skipped and logged —
+                     it is never written over the company-total (branch=None) snapshot.
 
     Connection management
     ─────────────────────
@@ -177,6 +180,7 @@ class FinanceSyncEngine:
         skip_expenses: bool = False,
         skip_treasury: bool = False,
         sybase_conn=None,
+        create_missing_branches: bool = False,
     ):
         self.year           = year
         self.month          = month
@@ -199,6 +203,13 @@ class FinanceSyncEngine:
         }
         self._ext_conn  = sybase_conn
         self._own_conn  = None
+        # Unknown SOFTECH branchcodes (step 2). Kept outside _stats so the run()/FinanceSyncRun
+        # stats stay exactly as before for every existing caller.
+        self.create_missing_branches = create_missing_branches
+        self.snapshot_source_rows: int = 0
+        self.branch_snapshots_written: int = 0
+        self.skipped_branch_codes: list[str] = []
+        self.created_branch_codes: list[str] = []
 
     # ── Connection helpers ────────────────────────────────────────────────────
 
@@ -368,6 +379,7 @@ class FinanceSyncEngine:
     def _sync_snapshots(self, period: FinancialPeriod) -> None:
         rows = get_monthly_branch_snapshot(self.year, self.month, conn=self._get_conn())
         logger.info(f"  Got {len(rows)} branch snapshot rows from SOFTECH")
+        self.snapshot_source_rows = len(rows)
 
         with transaction.atomic():
             # Company-wide aggregate snapshot (branch=None)
@@ -380,9 +392,44 @@ class FinanceSyncEngine:
                 if bid in seen_ids:
                     continue
                 seen_ids.add(bid)
-                branch = _get_branch(bid)
+                branch = self._resolve_branch(bid)
+                if branch is None:
+                    # Never upsert branch=None here: that is the company-total row above.
+                    continue
                 branch_data = [r for r in rows if str(r.get("branchcode") or "") == bid]
                 self._upsert_snapshot(period, branch=branch, branch_rows=branch_data)
+                self.branch_snapshots_written += 1
+
+    def _resolve_branch(self, bid: str):
+        """Known branch → it. Unknown/blank code → None (skipped, logged), unless
+        create_missing_branches: then a closed, inactive Branch is created for it (logged)."""
+        branch = _get_branch(bid)
+        if branch is not None:
+            return branch
+        if bid and self.create_missing_branches and len(bid) <= 10:
+            from apps.branches.models import Branch
+            branch, created = Branch.objects.get_or_create(
+                softech_branch_id=bid,
+                defaults={
+                    "name":      f"فرع {bid}",
+                    "name_ar":   f"فرع {bid}",
+                    "kind":      Branch.KIND_CLOSED,
+                    "is_active": False,
+                },
+            )
+            if created:
+                self.created_branch_codes.append(bid)
+                logger.warning(
+                    f"  Snapshot: created closed branch for unknown SOFTECH branchcode {bid!r} "
+                    f"({self.year}-{self.month:02d})"
+                )
+            return branch
+        self.skipped_branch_codes.append(bid)
+        logger.warning(
+            f"  Snapshot: skipped unknown SOFTECH branchcode {bid!r} ({self.year}-{self.month:02d}); "
+            f"its figures stay in the company total only"
+        )
+        return None
 
     def _upsert_snapshot(
         self,

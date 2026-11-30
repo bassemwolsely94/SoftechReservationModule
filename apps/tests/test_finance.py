@@ -112,3 +112,37 @@ class FinanceExpenseBreakdownTests(TestCase):
         cats = {row['category']: float(row['total']) for row in r.data['by_category']}
         self.assertEqual(cats['payroll'], 50.0)
         self.assertEqual(cats['rent'], 20.0)
+
+
+class FinanceSyncUnknownBranchTests(TestCase):
+    """FinanceSyncEngine never writes an unknown (or blank) SOFTECH branchcode over the company-total
+    snapshot; known branches are written exactly as before. SOFTECH read is patched."""
+
+    def _run(self, rows):
+        from unittest import mock
+        from apps.finance.engine.sync_engine import FinanceSyncEngine
+        with mock.patch('apps.finance.engine.sync_engine.get_monthly_branch_snapshot', return_value=rows):
+            engine = FinanceSyncEngine(2026, 4, skip_coa=True, skip_journal=True, skip_inventory=True,
+                                       skip_expenses=True, skip_treasury=True, sybase_conn=object())
+            engine.run()
+        return engine
+
+    @staticmethod
+    def _row(code, net, purch):
+        return {'branchcode': code, 'total_sales_gross': net, 'total_sales_net': net,
+                'total_sales_returns': '10', 'total_purchases_gross': purch, 'total_purchases_net': purch,
+                'total_purchase_returns': '0', 'total_tax': '0'}
+
+    def test_unknown_and_blank_codes_skipped_known_written(self):
+        branch = make_branch()
+        engine = self._run([self._row('B01', '500', '300'), self._row('X9', '70', '0'),
+                            self._row(None, '30', '0')])
+        company = FinancialSnapshot.objects.get(period__year=2026, period__month=4, branch=None)
+        self.assertEqual(company.net_revenue, Decimal('570'))     # 600 net − 30 returns
+        known = FinancialSnapshot.objects.get(branch=branch)
+        self.assertEqual(known.net_revenue, Decimal('490'))
+        self.assertEqual(known.cogs, Decimal('300'))
+        self.assertEqual(known.gross_profit, Decimal('190'))
+        self.assertEqual(FinancialSnapshot.objects.count(), 2)
+        self.assertEqual(sorted(engine.skipped_branch_codes), ['', 'X9'])
+        self.assertEqual(engine._stats['snapshots_created'], 2)
