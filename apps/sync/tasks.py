@@ -2065,6 +2065,17 @@ def _run_gl_compare_catchup():
     return _run_gl_compare_refresh()
 
 
+def _run_bi_rebuild_recent():
+    """Nightly owner-BI rebuild of the last 3 months (apps/bi/actuals.rebuild_recent): reads the
+    back-filled snapshots / closed GL months, writes ActualMonth only. Nothing to SOFTECH."""
+    from apps.bi import actuals
+    try:
+        return actuals.rebuild_recent()
+    except Exception:
+        logger.exception('[bi_rebuild] nightly rebuild failed')
+        return None
+
+
 # ── ERP match polling ─────────────────────────────────────────────────────────
 
 # 96 polls × 30 min = 48 hours maximum wait before marking timeout
@@ -4135,6 +4146,12 @@ def start_scheduler():
         _run_gl_compare_catchup, 'date',
         run_date=timezone.now() + _dt.timedelta(minutes=5), id='gl_compare_catchup',
         replace_existing=True, max_instances=1,
+    )
+    # Owner BI (S1) - 06:15, after the 01:00-06:00 back-fill window and the 02:15 finance sync:
+    # rebuild the last 3 months of ActualMonth (BI rows only; one AuditLog row per run).
+    _scheduler.add_job(
+        _run_bi_rebuild_recent, 'cron', hour=6, minute=15, id='bi_rebuild_recent',
+        replace_existing=True, max_instances=1, misfire_grace_time=3600,
     )
     # Daily retention (P-56) — 04:45, quiet hour: engine-run detail rows, old
     # notifications, PBX raw events, allow-listed audit noise, slow-request log.

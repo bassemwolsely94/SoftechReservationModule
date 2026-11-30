@@ -134,6 +134,7 @@ class AuditLog(models.Model):
         ('bi_access_granted',             'ذكاء الأعمال — منح صلاحية'),
         ('bi_access_revoked',             'ذكاء الأعمال — سحب صلاحية'),
         ('bi_backfill_month',             'ذكاء الأعمال — استكمال شهر من سوفتك'),
+        ('bi_rebuild',                    'ذكاء الأعمال — إعادة بناء الأرقام الشهرية'),
         ('pic_phone_labelled',            'تحليلات العملاء — تصنيف رقم هاتف'),
         ('pic_phone_unlabelled',          'تحليلات العملاء — إلغاء تصنيف رقم هاتف'),
         ('pic_analytics_dialled',         'تحليلات العملاء — اتصال من التقرير'),
