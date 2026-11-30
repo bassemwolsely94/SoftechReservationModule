@@ -55,6 +55,11 @@ class Command(BaseCommand):
                 f'{t["full_branches"]}/{t["items"]} | fully overall {t["full_all"]}/{t["items"]} | '
                 f'over ceiling after supply {t["over_ceiling"]} | value from branches '
                 f'{t["value_branches"]:,.0f} | shortage value {t["value_shortage"]:,.0f}')
+        n = plan['network']['totals']
+        self.stdout.write(
+            f'  NETWORK (all live branches): buy {n["shortage"]:.0f} | unrequested need {n["need_unrequested"]:.0f} '
+            f'| from HQ {n["from_hq"]:.0f} | HQ left {n["hq_left"]:.0f} | needy rows {n["needy_rows"]} '
+            f'| excluded rows {n["excluded_rows"]}')
         for msg in plan['notices']:
             self.stdout.write(self.style.WARNING('  ' + msg))
         self.stdout.write(self.style.SUCCESS(f'\n  Excel: {path}'))
