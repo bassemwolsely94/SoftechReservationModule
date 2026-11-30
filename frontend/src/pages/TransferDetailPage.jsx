@@ -303,7 +303,7 @@ function ActionButtons({ tr, onAction, loading }) {
         <div className="flex items-center gap-2 flex-wrap" data-tour="transfers-detail-cancel-packed">
           <input value={cancelReason} onChange={e => setCancelReason(e.target.value)}
             className="input-field text-xs w-56" placeholder="سبب الإلغاء (مطلوب)" aria-label="سبب الإلغاء" />
-          <ConfirmButton onConfirm={() => onAction('cancel', { reason: cancelReason.trim() })}
+          <ConfirmButton onConfirm={() => onAction('cancel-packed', { reason: cancelReason.trim() })}
             disabled={!cancelReason.trim() || loading} confirmLabel="تأكيد إلغاء التحويل؟"
             armedClassName="btn-ghost text-sm font-bold bg-red-600 text-white rounded-lg"
             className="btn-ghost text-sm text-gray-500 hover:text-red-500">
@@ -1242,7 +1242,8 @@ export default function TransferDetailPage() {
         'send-to-erp':  () => transfersApi.sendToERP(id, payload),
         'dispatch':     () => transfersApi.dispatch(id, payload),
         'complete':     () => transfersApi.complete(id, payload),
-        'cancel':       () => transfersApi.cancel(id, payload),
+        'cancel':       () => transfersApi.cancel(id),
+        'cancel-packed': () => transfersApi.cancelPacked(id, payload),
       }
       await actionMap[actionName]?.()
       invalidate()

@@ -498,6 +498,9 @@ def required(path, method):
         return 'analytics', ('view',)
     # Saving a transfer's lots is the preparer's act (salesperson: create; supervisor: approve), not an
     # edit of someone else's request — as TransferRequestViewSet's matrix actions (the view keeps its role check)
+    # approve/ and cancel-packed/: the view's approval.py rules are the gate (approver roles, group-11 manager)
+    if method == 'POST' and prefix == 'transfers' and parts[4:5] in (['approve'], ['cancel-packed']):
+        return 'transfers', ('view',)
     if method == 'PUT' and prefix == 'transfers' and parts[4:5] == ['lots']:
         return 'transfers', ('create', 'edit', 'approve')
     # Pick-zone classify runs from the product screens (catalog); preview only computes (Z-7c)

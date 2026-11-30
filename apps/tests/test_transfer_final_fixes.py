@@ -69,11 +69,38 @@ class SeededMatrixTests(WorkflowBase):
                 'unit': 'pack'}]})
         return {'lines': out}
 
-    def test_quality_manager_can_approve(self):
+    def test_quality_manager_approves_via_approval_py_with_view_only_matrix(self):     # F5
         tr = self.pending()
         with mock.patch(LIVE, return_value=_live()):
             r = self.qa_c.post(_url(tr.id, 'approve'),
                                _approve_body('3', '2', ids=(self.i1.id, self.i2.id)), format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+
+    def test_quality_manager_still_refused_on_transits(self):                          # F5
+        import datetime as dt
+        from apps.transits.models import InTransitTransfer
+        t = InTransitTransfer.objects.create(
+            erp_doc_number='900001', erp_supplying_branch_code='170', erp_receiving_branch_code='150',
+            supplying_branch=self.b170, receiving_branch=self.b150, issue_date=dt.date(2026, 11, 1))
+        for action in ('add-note', 'mark-received', 'force-close'):
+            r = self.qa_c.post(f'/api/transits/{t.pk}/{action}/', {'body': 'x'}, format='json')
+            self.assertEqual(r.status_code, 403, (action, r.content[:120]))
+
+    def test_pharmacist_refused_approve_by_approval_py_with_its_reason(self):          # F5
+        tr = self.pending()
+        with mock.patch(LIVE, return_value=_live()):
+            r = self.pk_c.post(_url(tr.id, 'approve'),
+                               _approve_body('3', '2', ids=(self.i1.id, self.i2.id)), format='json')
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(r.json()['detail'], approval.REASON_NOT_MANAGER)
+
+    def test_quality_manager_cancels_a_packed_transfer(self):                          # F5 + M5
+        tr = self.approved()
+        r = self.pk_c.post(_url(tr.id, 'pack'), {'lines': [
+            {'item_id': self.i1.id, 'packed_quantity': '3'}, {'item_id': self.i2.id, 'packed_quantity': '2'}]},
+            format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        r = self.qa_c.post(_url(tr.id, 'cancel-packed'), {'reason': 'خطأ في التجهيز'}, format='json')
         self.assertEqual(r.status_code, 200, r.content)
 
     def test_salesperson_can_put_lots(self):
@@ -321,7 +348,7 @@ class CancelPackedTests(WorkflowBase):
 
     def test_approver_cancels_with_reason_audited_and_logged(self):
         tr = self.packed()
-        r = self.mgr_c.post(_url(tr.id, 'cancel'), {'reason': 'الشحنة لم تخرج'}, format='json')
+        r = self.mgr_c.post(_url(tr.id, 'cancel-packed'), {'reason': 'الشحنة لم تخرج'}, format='json')
         self.assertEqual(r.status_code, 200, r.content)
         tr.refresh_from_db()
         self.assertEqual(tr.status, 'cancelled')
@@ -332,13 +359,13 @@ class CancelPackedTests(WorkflowBase):
 
     def test_the_preparer_may_cancel_two_person_rule_does_not_apply(self):
         tr = self.packed()
-        r = self.adm_c.post(_url(tr.id, 'cancel'), {'reason': 'خطأ'}, format='json')
+        r = self.adm_c.post(_url(tr.id, 'cancel-packed'), {'reason': 'خطأ'}, format='json')
         self.assertEqual(r.status_code, 200, r.content)
 
     def test_empty_reason_is_400(self):
         tr = self.packed()
         for body in ({}, {'reason': '   '}):
-            r = self.mgr_c.post(_url(tr.id, 'cancel'), body, format='json')
+            r = self.mgr_c.post(_url(tr.id, 'cancel-packed'), body, format='json')
             self.assertEqual(r.status_code, 400)
             self.assertEqual(r.json()['detail'], 'سبب الإلغاء مطلوب')
         tr.refresh_from_db()
@@ -346,7 +373,7 @@ class CancelPackedTests(WorkflowBase):
 
     def test_pharmacist_is_403_and_can_cancel_flag_follows_the_rule(self):
         tr = self.packed()
-        r = self.pk_c.post(_url(tr.id, 'cancel'), {'reason': 'x'}, format='json')
+        r = self.pk_c.post(_url(tr.id, 'cancel-packed'), {'reason': 'x'}, format='json')
         self.assertEqual(r.status_code, 403)
         self.assertFalse(self.pk_c.get(_url(tr.id)).json()['can_cancel'])
         self.assertTrue(self.mgr_c.get(_url(tr.id)).json()['can_cancel'])

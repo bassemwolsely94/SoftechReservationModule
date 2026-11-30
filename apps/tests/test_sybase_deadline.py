@@ -210,7 +210,8 @@ _RAW_STATEMENT_SITES = {
 }
 # SOFTECH write batches (one T-SQL batch in its own transaction). A timeout there was a
 # owner-approved 2026-11-05 (S-2): each arms config.sybase.apply_write_batch_timeout.
-_RAW_STATEMENT_WRITERS = {'apps/invoices/writer.py', 'apps/invoices/supplier_items.py'}
+_RAW_STATEMENT_WRITERS = {'apps/invoices/writer.py', 'apps/invoices/supplier_items.py',
+                          'apps/transfers/writer_125.py'}      # doc-125 batch (S0 rollback probe; commit path off until S2)
 
 
 def _raw_statement_files():

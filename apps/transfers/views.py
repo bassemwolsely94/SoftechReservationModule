@@ -127,12 +127,14 @@ from core.permissions import RouteModuleDeletePermission  # round 2, owner answe
 # removing an item needs edit. The supply / request side checks and branch scoping below stay.
 # PUT lots/ is the preparer's save, not an «edit» of someone else's request: a salesperson (create) and a
 # supervisor (approve, no edit) prepare too, so it needs any of create / edit / approve (the view's
-# approval.can_prepare role check stays the narrower gate). approve/ is open to the same grants as any POST: the SOFTECH group-11 «مدير صيدلية» holds the app role salesperson
-# (view + create, owner decision D5), so approval.approve_refusal is the real gate there.
+# approval.can_prepare role check stays the narrower gate). approve/ and cancel-packed/ need only `view`: approval.approve_refusal / approver_refusal is the real gate (approver role flags, the
+# group-11 «مدير صيدلية» of the sending branch — app role salesperson, owner D5 — and the two-person rule);
+# granting the quality manager the `approve` matrix action would also open transits and the ERP-match tools.
+# cancel/ keeps the old POST grants; a packed transfer is cancelled through its own cancel-packed/ action.
 TRANSFERS = matrix_permission('transfers', post=('create', 'edit', 'approve', 'finalize'),
                               delete=('edit', 'delete'),
                               actions={'lots': ('create', 'edit', 'approve'),
-                                       'approve': ('create', 'edit', 'approve', 'finalize')})
+                                       'approve': ('view',), 'cancel_packed': ('view',)})
 
 
 class TransferRequestViewSet(viewsets.ModelViewSet):
@@ -819,6 +821,15 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
         phone_alert_hooks.on_transfer_status(tr, profile)
 
         return Response({'detail': 'تم إلغاء الطلب'})
+
+    @action(detail=True, methods=['post'], url_path='cancel-packed')
+    def cancel_packed(self, request, pk=None):
+        """POST /transfers/{id}/cancel-packed/ {reason} - an approver cancels a PACKED transfer (owner M5)."""
+        tr = self.get_object()
+        if tr.status != 'packed':
+            return Response({'detail': 'لا يمكن إلغاء هذا الطلب في حالته الحالية'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        return self._cancel_packed(request, tr, _profile(request))
 
     def _cancel_packed(self, request, tr, profile):
         """A packed transfer is cancelled by an approver (approval.approver_refusal; the two-person rule does

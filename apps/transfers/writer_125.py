@@ -315,7 +315,9 @@ def _run_sets_partial(conn, sql: str):
 def _safety_rollback(conn) -> None:
     """Whatever happened in the batch, leave no open transaction on this connection."""
     try:
+        from config.sybase import apply_write_batch_timeout
         jst = conn._conn.createStatement()
+        apply_write_batch_timeout(jst)
         try:
             jst.execute('if @@trancount > 0 rollback tran')
         finally:

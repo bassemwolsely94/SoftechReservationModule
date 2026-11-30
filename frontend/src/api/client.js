@@ -759,7 +759,8 @@ export const transfersApi = {
   revision:   (id, data)   => api.post(`/transfers/${id}/revision/`, data),
   sendToERP:  (id, data)   => api.post(`/transfers/${id}/send-to-erp/`, data),
   complete:   (id, data)   => api.post(`/transfers/${id}/complete/`, data || {}),
-  cancel:     (id, data)   => api.post(`/transfers/${id}/cancel/`, data || {}),
+  cancel:     (id)         => api.post(`/transfers/${id}/cancel/`),
+  cancelPacked: (id, data) => api.post(`/transfers/${id}/cancel-packed/`, data || {}),
 
   // «تجهيز التحويل»: live stock + lots, save lots, pack, and the branch-pair route table
   prepare:    (id)         => api.get(`/transfers/${id}/prepare/`),

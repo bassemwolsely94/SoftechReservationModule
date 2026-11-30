@@ -283,7 +283,7 @@ PERMISSIONS = {
         'gamification': RE,   # executive gamification reports
         'reservations': RE,
         'demand':       RE,
-        'transfers':    RE | {'approve'},   # approves branch transfers (approval.py: transfer_approver role; final-fix I2)
+        'transfers':    RE,
         'followups':    RE,
         'customers':    RE,
         'chronic':      RE,
