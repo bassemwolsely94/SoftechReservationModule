@@ -341,6 +341,9 @@ export function PlanView({ plan, setPlan, isrText, coverageChanged }) {
           </tbody>
         </table>
       </div>
+      <p className="-mt-3 text-xs text-content/60">
+        «نقص (شراء)»: يشمل الفروع الطالبة فقط — إجمالي شراء الشبكة في بطاقة «احتياج الشبكة» أدناه
+      </p>
 
       <NetworkNeedCard network={plan.network} />
 
@@ -461,7 +464,7 @@ function IsrSection({ r, returns, canWrite, isrText, settings, setPlan, fallback
             <tr className="border-b border-line">
               <SortTh k="name" {...grid} className="px-2 py-2 text-start font-medium">الصنف</SortTh>
               <SortTh k="qty" {...grid} className="px-2 py-2 font-medium">المطلوب</SortTh>
-              <SortTh k="recommended" {...grid} className="px-2 py-2 font-medium" title={`تغطية الطالب × معدل بيعه − رصيده − بالطريق؛ موجب ${fa()} مقرّب لأعلى (عبوة على الأقل)، وإلا صفر`}>الموصى بها</SortTh>
+              <SortTh k="recommended" {...grid} className="px-2 py-2 font-medium" title={`شهور التغطية المستهدفة × معدل بيع الفرع الطالب − رصيده − بالطريق؛ موجب ${fa()} مقرّب لأعلى (عبوة على الأقل)، وإلا صفر`}>الموصى بها</SortTh>
               <SortTh k="plan_qty" {...grid} className="px-2 py-2 font-medium" title="الكمية التي تُوزَّع على الفروع / الرئيسي / النقص">{planLabel}</SortTh>
               <SortTh k="stock" {...grid} className="px-2 py-2 font-medium" title="رصيد الفرع الطالب الحالي">رصيد الطالب</SortTh>
               <SortTh k="rate" {...grid} className="px-2 py-2 font-medium">معدل البيع</SortTh>

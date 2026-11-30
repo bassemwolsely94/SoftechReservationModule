@@ -23,8 +23,8 @@ export default function NetworkNeedCard({ network }) {
   const bl = useBranchLabels()
   const [open, setOpen] = useState(true)
   const t = network?.totals || {}
-  // only items with need from branches that did not ask (the table's point); the backend sends all
-  const items = (network?.items || []).filter(it => Number(it.need_unrequested) > 0)
+  // the backend sends only the items a branch that did not ask is short of; totals cover every item
+  const items = network?.items || []
   const grid = useSort(items, {
     name: txt(it => it.name), need: it => it.need_unrequested, from_branches: it => it.from_branches,
     from_hq: it => it.from_hq, shortage: it => it.shortage, branches: it => (it.needy || []).length,

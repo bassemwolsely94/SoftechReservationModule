@@ -15,8 +15,12 @@ const network = {
     from_hq: 5, from_branches: 3, shortage: 6, hq_left: 3,
     rows: { 130: { role: 'needy', need: 14, plan: 14, from_branches: 3, from_hq: 5, shortage: 6, cover: 0.2 } },
   }, {
-    code: 'B2', name: 'لا احتياج', requesters: ['170'], needy: [], need_unrequested: 0,
-    from_hq: 0, from_branches: 0, shortage: 0, hq_left: 0, rows: {},
+    code: 'C3', name: 'فولتارين', requesters: ['160'], needy: ['140', '150'], need_unrequested: 9,
+    from_hq: 0, from_branches: 4, shortage: 0, hq_left: 0,
+    rows: {
+      140: { role: 'needy', need: 5, plan: 5, from_branches: 4, from_hq: 0, shortage: 1, cover: 0.31 },
+      150: { role: 'needy', need: 4, plan: 4, from_branches: 0, from_hq: 0, shortage: 4, cover: 0.5 },
+    },
   }],
 }
 
@@ -30,7 +34,19 @@ describe('NetworkNeedCard', () => {
     expect(screen.getByText('متبقي بالرئيسي')).toBeTruthy()
     expect(screen.getByText('بنادول')).toBeTruthy()
     expect(screen.getByText(/130 · فرع/)).toBeTruthy()
-    expect(screen.queryByText('لا احتياج')).toBeNull()
+  })
+
+  it('shows every item the backend sends (it sends only items with unrequested need)', () => {
+    render(<NetworkNeedCard network={network} />)
+    expect(screen.getByText('فولتارين')).toBeTruthy()
+    expect(screen.getByText(/140 · فرع/)).toBeTruthy()
+    expect(screen.getByText(/150 · فرع/)).toBeTruthy()
+  })
+
+  it('says so when no branch that did not ask is short', () => {
+    render(<NetworkNeedCard network={{ totals: network.totals, items: [] }} />)
+    expect(screen.getByText('لا يوجد احتياج غير مطلوب.')).toBeTruthy()
+    expect(screen.getByText('متبقي بالرئيسي')).toBeTruthy()
   })
 
   it('renders nothing without a network', () => {
