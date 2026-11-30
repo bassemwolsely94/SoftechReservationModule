@@ -147,3 +147,18 @@ class ReconNote(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['year', 'line'], name='uniq_bi_recon_note')]
+
+
+class ReferencePlan(models.Model):
+    """A reference plan imported from the owner's workbook (e.g. the 20M facility plan). Read-only
+    comparison data: years = {"2025": {line_code: amount}}. Never feeds actuals."""
+    name = models.CharField(max_length=200, unique=True)
+    source_file = models.CharField(max_length=255, blank=True)
+    years = models.JSONField(default=dict)
+    assumptions_text = models.TextField(blank=True)
+    imported_by = models.ForeignKey('users.StaffProfile', on_delete=models.SET_NULL, null=True, blank=True,
+                                    related_name='+')
+    imported_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return self.name
