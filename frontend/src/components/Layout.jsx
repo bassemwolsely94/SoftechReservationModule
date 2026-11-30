@@ -22,6 +22,7 @@ import BrandMark from './BrandMark'
 import HelpButton from '../help/HelpButton'
 import HelpPanel from '../help/HelpPanel'
 import useScreenUsage from '../hooks/useScreenUsage'
+import useBiAccess from '../hooks/useBiAccess'
 
 // FE-19: not in the entry bundle — each loads the first time it is opened (LoadOnDemand).
 const loadPalette = () => import('./CommandPalette')
@@ -140,8 +141,13 @@ export default function Layout() {
   // role (until permissions load it stays; the server refuses anyway).
   const perms   = usePermissionStore(s => s.permissions)
   const seeded  = usePermissionStore(s => s.seeded)
+  // «ذكاء الأعمال» also needs the server's named grant: asked only when the matrix already shows the item
+  const biItem = NAV_GROUPS.flatMap(g => g.items).find(n => n.access === 'bi')
+  const biCandidate = !!biItem && navItemVisible(biItem, { role: userRole, user, perms, seeded })
+  const biAccess = useBiAccess(biCandidate)
   const visibleGroups = NAV_GROUPS
-    .map(g => ({ ...g, items: g.items.filter(n => navItemVisible(n, { role: userRole, user, perms, seeded })) }))
+    .map(g => ({ ...g, items: g.items.filter(n => navItemVisible(n, { role: userRole, user, perms, seeded })
+      && (n.access !== 'bi' || !!biAccess.data?.can_open)) }))
     .filter(g => g.items.length > 0)
 
   // Which group is pinned open (clicked) — auto-tracks active route
