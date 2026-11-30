@@ -108,6 +108,28 @@ class RunMonthTests(TestCase):
         self.assertEqual(Branch.objects.filter(softech_branch_id='777').count(), 1)
         self.assertEqual(BackfillMonth.objects.filter(year=2020, month=1).count(), 1)
 
+    def test_run_month_expenses_error_marks_failed_and_retried(self, exp):
+        exp.return_value = [{'_error': 'x'}]
+        with mock.patch(SNAP, return_value=[_row('160', '1000')]):
+            bm = backfill.run_month(2020, 1, conn=CONN)
+        self.assertEqual(bm.status, 'failed')
+        self.assertEqual(bm.error, 'expenses did not load')
+        self.assertIn((2020, 1), backfill.next_pending(date(2020, 1, 1), date(2020, 1, 1)))
+
+    def test_run_month_writes_one_audit_row(self, _exp):
+        from apps.audit.models import AuditLog
+        with mock.patch(SNAP, return_value=[_row('160', '1000'), _row('777', '200')]):
+            bm = backfill.run_month(2020, 1, conn=CONN)
+        logs = AuditLog.objects.filter(action='bi_backfill_month')
+        self.assertEqual(logs.count(), 1)
+        log = logs.get()
+        self.assertEqual(log.object_id, str(bm.pk))
+        self.assertIsNone(log.user)
+        self.assertEqual(log.extra['status'], 'done')
+        self.assertEqual(log.extra['rows'], 2)
+        self.assertEqual(log.extra['created_branches'], ['777'])
+        self.assertEqual((log.extra['year'], log.extra['month']), (2020, 1))
+
     def test_run_month_failure_marks_failed_without_detail(self, _exp):
         with mock.patch(SNAP, side_effect=RuntimeError('password=hunter2 host 10.0.0.1')):
             bm = backfill.run_month(2020, 2, conn=CONN)

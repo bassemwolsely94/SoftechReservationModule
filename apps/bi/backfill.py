@@ -22,26 +22,45 @@ WINDOW_KEY = 'bi_backfill_window'
 DEFAULT_WINDOW = '01:00-06:00'
 
 
+EXPENSES_NOT_LOADED = 'expenses did not load'
+
+
 def run_month(year: int, month: int, *, conn=None) -> BackfillMonth:
+    """Back-fill one month. A month whose expenses did not load is `failed` (not `done`), so
+    next_pending retries it. Writes one AuditLog row (system actor) per call."""
+    from apps.audit.models import AuditLog
+
     bm, _ = BackfillMonth.objects.get_or_create(year=year, month=month)
+    engine = FinanceSyncEngine(
+        year, month, skip_coa=True, skip_journal=True, skip_inventory=True, skip_treasury=True,
+        skip_expenses=False, create_missing_branches=True, sybase_conn=conn,
+    )
     try:
-        engine = FinanceSyncEngine(
-            year, month, skip_coa=True, skip_journal=True, skip_inventory=True, skip_treasury=True,
-            skip_expenses=False, create_missing_branches=True, sybase_conn=conn,
-        )
         engine.run()
     except Exception as exc:
         bm.status, bm.rows = 'failed', 0
         bm.error = public_error(None, exc)
     else:
-        bm.status = 'done' if engine.snapshot_source_rows else 'no_source'
         bm.rows = engine.branch_snapshots_written
-        bm.error = ''
-        if engine.created_branch_codes:
-            logger.warning('bi backfill %s-%02d created closed branches %s',
-                           year, month, engine.created_branch_codes)
+        if not engine.expenses_ok:
+            bm.status, bm.error = 'failed', EXPENSES_NOT_LOADED
+        else:
+            bm.status = 'done' if engine.snapshot_source_rows else 'no_source'
+            bm.error = ''
+    # Read even on failure (step 2 commits on its own), keeping only branches that survived a rollback.
+    created_codes = list(engine.created_branch_codes)
+    if created_codes and bm.status == 'failed':
+        from apps.branches.models import Branch
+        kept = set(Branch.objects.filter(softech_branch_id__in=created_codes)
+                   .values_list('softech_branch_id', flat=True))
+        created_codes = [c for c in created_codes if c in kept]
+    if created_codes:
+        logger.warning('bi backfill %s-%02d created closed branches %s', year, month, created_codes)
     bm.ran_at = timezone.now()
     bm.save(update_fields=['status', 'rows', 'error', 'ran_at'])
+    AuditLog.log('bi_backfill_month', obj=bm, note=f'{year}-{month:02d} {bm.status}',
+                 extra={'year': year, 'month': month, 'status': bm.status, 'rows': bm.rows,
+                        'created_branches': created_codes, 'error': bm.error})
     return bm
 
 

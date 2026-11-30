@@ -210,6 +210,9 @@ class FinanceSyncEngine:
         self.branch_snapshots_written: int = 0
         self.skipped_branch_codes: list[str] = []
         self.created_branch_codes: list[str] = []
+        # Step 5 outcome: False when the dailyexpenses query returned its _error sentinel or the
+        # step raised (both stay non-fatal, as before). True when skipped or loaded.
+        self.expenses_ok: bool = True
 
     # ── Connection helpers ────────────────────────────────────────────────────
 
@@ -267,6 +270,7 @@ class FinanceSyncEngine:
                 try:
                     self._sync_expenses(period)
                 except Exception as e:
+                    self.expenses_ok = False
                     logger.warning(f"  [Step 5] Expense sync failed (non-fatal): {e}")
 
             # Step 6: Treasury payments from branchesales
@@ -596,6 +600,7 @@ class FinanceSyncEngine:
         )
 
         if rows and '_error' in rows[0]:
+            self.expenses_ok = False
             logger.warning(f"  Expenses: query failed — {rows[0]['_error']}")
             return
 
