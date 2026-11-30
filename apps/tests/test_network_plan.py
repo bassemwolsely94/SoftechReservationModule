@@ -233,3 +233,21 @@ class NetworkPlanTests(SimpleTestCase):
         self.assertEqual((b['plan'], b['from_donors'], b['shortage']), (4.0, {'150': 0.5}, 3.5))
         for k in ('plan', 'from_branches', 'from_hq', 'shortage'):
             self.assertAlmostEqual(a[k] + b[k], r[k], places=9)
+
+    def test_requester_outside_the_live_list_is_planned(self):
+        """Ruling Q1: a request from a branch outside snap['branches'] still gets a row and a plan;
+        on an item it did not ask for it is excluded (its stock was never read)."""
+        s = _cataflam()
+        s['isrs'].append(_isr('9', '190', '2026-11-02', 4.0))
+        s['isrs'].append(_isr('8', '170', '2026-11-01', 2.0, code='VOL'))
+        s['eng']['VOL|170'] = [3.0, 0.0]
+        s['names']['VOL'] = 'VOLTAREN'
+        with _HQ:
+            res = plan_network(s, 1.25, 0.8, 'requested')
+        self.assertEqual(res['branches'], ['130', '140', '150', '160', '170', '190'])
+        cat, vol = (next(it for it in res['items'] if it['code'] == c) for c in ('CAT', 'VOL'))
+        r = cat['rows']['190']
+        self.assertEqual((r['role'], r['plan'], r['stock']), ('requester', 4.0, None))
+        self.assertIn('190', cat['requesters'])
+        self.assertEqual((vol['rows']['190']['role'], vol['rows']['190']['plan']), ('excluded', 0))
+        self.assertNotIn('190', vol['order'])

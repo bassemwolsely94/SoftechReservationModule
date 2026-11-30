@@ -8,7 +8,12 @@ allocation, instead of only the branches that raised a request.
   donor      not asking, not needy, holds more  ROUNDDOWN(stock - ceiling(D)), shelf stock only
              than ceiling(D)
   none       anything else (no sales, nothing to give)
-  excluded   the branch's stock could not be read at all (absent from snap['stock'])
+  excluded   the branch's stock could not be read at all (absent from snap['stock']), or the
+             branch is outside the live list (snap['branches']) and did not ask for this item
+
+The branch list = the live list + every requesting branch (ruling Q1, final review 2026-11-29):
+a request from a branch outside the live list is still planned and gets its own column; on the
+items it did not ask for it is excluded (its stock was never read).
 
 A requester never gives; a needy branch never gives (matters when D < T); an excluded branch
 neither receives nor gives. Allocation order: requesters (lowest cover, oldest request, code),
@@ -85,13 +90,15 @@ def plan_network(snap, months, fill=None, basis='requested'):
         for ln in isr['lines']:
             prices[ln['code']] = max(prices.get(ln['code'], 0.0), float(ln.get('price') or 0))
     stock_map = snap['stock']
+    live = set(snap['branches'])
+    all_branches = F.branch_column_order(live | {isr['branch'] for isr in snap['isrs']})
     hq_code = F._hq()
     items = []
     tot = {k: 0.0 for k in _SUM_KEYS}
     tot.update(items=0, shared=0, contested=0, needy_rows=0, excluded_rows=0)
     for code in F.compiled_order(snap):
         rq = reqs[code]
-        branches = F.branch_column_order(set(snap['branches']) | set(rq))
+        branches = all_branches
         rows = {}
         for b in branches:
             rate, _gap = F._rate_gap(snap, code, b)
@@ -112,7 +119,7 @@ def plan_network(snap, months, fill=None, basis='requested'):
                 row.update(role='requester', requested=asked, recommended=rec,
                            plan=F.plan_qty(asked, rec, basis), isrs=[n for _d, n, _q in isr_list],
                            network_rate=net_r, no_sales_basis=F.no_sales_basis(rate, net_r))
-            elif b not in stock_map:                 # unread and no HQ copy: neither needy nor donor
+            elif b not in stock_map or b not in live:   # unread / outside the live list: neither needy nor donor
                 row.update(role='excluded', need=0)
             elif rate and rate > 0 and row['need'] > 0:
                 row.update(role='needy', recommended=row['need'], plan=row['need'])
@@ -184,4 +191,4 @@ def plan_network(snap, months, fill=None, basis='requested'):
         tot['excluded_rows'] += len(excluded)
     tot['value_branches'] = round(tot['value_branches'], 2)
     tot['value_shortage'] = round(tot['value_shortage'], 2)
-    return {'branches': F.branch_column_order(snap['branches']), 'items': items, 'totals': tot}
+    return {'branches': all_branches, 'items': items, 'totals': tot}

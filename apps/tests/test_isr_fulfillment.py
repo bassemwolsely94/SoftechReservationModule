@@ -52,6 +52,17 @@ def _snap():
 _NO_LABELS = mock.patch('apps.finance.recon_labels._maps',
                         new=lambda: {'at': 0.0, 'branches': {}, 'users': {}})
 
+NEED_T = 'الاحتياج (حتى التغطية المستهدفة)'     # every branch's need header on a request sheet (C5)
+
+
+def _group_cols(ws, label):
+    """{header: column} of one branch group on a request sheet (row 4 group, row 5 headers)."""
+    start = next(c for c in range(1, ws.max_column + 1) if ws.cell(4, c).value == label)
+    end = start
+    while end + 1 <= ws.max_column and ws.cell(4, end + 1).value is None:
+        end += 1
+    return {ws.cell(5, c).value: c for c in range(start, end + 1)}
+
 class CeilingAndParseTests(SimpleTestCase):
     def test_branch_column_order(self):
         self.assertEqual(F.branch_column_order(['150', '130', '170', '140', '160']),
@@ -556,10 +567,12 @@ class CoverageNeedTests(TestCase):   # the workbook reads «بيانات الص�
 
     def test_workbook_need_columns_are_formulas(self):
         ws = F.build_workbook(_snap(), 1.0, 0.8, 'min')['ISR 261609']
-        heads = {ws.cell(5, c).value: c for c in range(1, ws.max_column + 1)}
-        self.assertIn('الاحتياج (حتى تغطية الطالب)', heads)
+        heads = {}
+        for c in range(1, ws.max_column + 1):
+            heads.setdefault(ws.cell(5, c).value, c)                 # the requester's (first) column
+        self.assertIn(NEED_T, heads)
         self.assertNotIn('احتياج المحرك', heads)
-        f = ws.cell(6, heads['الاحتياج (حتى تغطية الطالب)']).value
+        f = ws.cell(6, heads[NEED_T]).value
         self.assertTrue(f.startswith('=MAX(0,ROUNDUP(') and F.FILL_REF in f)
 
 
@@ -600,13 +613,15 @@ class InTransitTests(TestCase):   # the workbook reads «بيانات الصنف
 
     def test_workbook_columns_and_formulas(self):
         ws = F.build_workbook(self._snap({'160': {'A': 3.0}}), 1.0, 1.5, 'min')['ISR 261609']
-        heads = {ws.cell(5, c).value: c for c in range(1, ws.max_column + 1)}
+        heads = {}
+        for c in range(1, ws.max_column + 1):
+            heads.setdefault(ws.cell(5, c).value, c)                 # the requester's (first) column
         self.assertEqual(ws.cell(6, heads['بالطريق (لم يُستلم)']).value, 3.0)
         from openpyxl.utils import get_column_letter as L
-        need = ws.cell(6, heads['الاحتياج (حتى تغطية الطالب)']).value
+        need = ws.cell(6, heads[NEED_T]).value
         self.assertIn(f'-{L(heads["بالطريق (لم يُستلم)"])}6', need)               # need nets transit
         rec = ws.cell(6, heads['الكمية الموصى بها (تغطية الطلب)']).value
-        self.assertIn(f'{L(heads["الاحتياج (حتى تغطية الطالب)"])}6', rec)         # recommended = need
+        self.assertIn(f'{L(heads[NEED_T])}6', rec)                              # recommended = need
         self.assertIn('بالطريق للفروع', heads)
 
 
@@ -779,9 +794,13 @@ class CompiledTests(TestCase):   # the workbook reads «بيانات الصنف�
         wb = F.build_workbook(_multi_snap(), 1, 1.5, 'requested')
         s = wb['ملخص']
         rows = {s.cell(r, 1).value: s.cell(r, 3).value for r in range(1, 60) if s.cell(r, 1).value}
-        for label in ('إجمالي الشراء (الشبكة)', 'احتياج الفروع غير الطالبة', 'إجمالي الكمية الموزعة'):
+        for label in ('إجمالي الشراء (الشبكة)', 'احتياج الفروع غير الطالبة', 'كمية الطالبين'):
             self.assertIn(label, rows)
             self.assertIn(f"'{F.COMPILED_TITLE}'!", str(rows[label]), label)
+        self.assertNotIn('إجمالي الكمية الموزعة', rows)          # it pointed at the requesters only
+        labels = [s.cell(r, 1).value for r in range(1, 60)]
+        # the requesters' quantity and the non-requesting branches' need sit next to each other
+        self.assertLessEqual(abs(labels.index('كمية الطالبين') - labels.index('احتياج الفروع غير الطالبة')), 1)
 
     def test_notes_describe_roles(self):
         wb = F.build_workbook(_multi_snap(), 1, 1.5, 'requested')
@@ -874,6 +893,71 @@ class CompiledTests(TestCase):   # the workbook reads «بيانات الصنف�
         self.assertEqual(ws.cell(row, c['q']).value, 0)
         self.assertEqual(ws.cell(row, c['fh']).value, 0)
 
+    def test_isr_sheet_other_branches_mirror_compiled_need_and_excess(self):
+        """Final review #1: the request sheet's other branches use need at T (C5) and give nothing
+        while needy — as «تجميعي» — not need at D with an ungated excess."""
+        from openpyxl.utils import get_column_letter as L
+        ws = F.build_workbook(_multi_snap(), 1, 1.5, 'requested')['ISR 2616021']     # branch 160
+        heads = [ws.cell(5, c).value for c in range(1, ws.max_column + 1)]
+        self.assertNotIn('الاحتياج (حتى تغطية المانح)', heads)
+        self.assertNotIn('الاحتياج (حتى تغطية الطالب)', heads)
+        for row in (6, 7):                                       # X, Y
+            c = _group_cols(ws, 'فرع 150')
+            R, S, T = (f'{L(c[h])}{row}' for h in ('معدل البيع', 'الرصيد', 'بالطريق'))
+            G, C = f'{L(c[NEED_T])}{row}', f'{L(c["الحد الأقصى"])}{row}'
+            self.assertEqual(ws.cell(row, c[NEED_T]).value, f'=MAX(0,ROUNDUP({F.FILL_REF}*{R}-{S}-{T},0))')
+            self.assertEqual(ws.cell(row, c['فائض قابل للنقل']).value, f'=IF({G}>0,0,MAX(0,ROUNDDOWN({S}-{C},0)))')
+            self.assertIn(F.COV_REF, ws.cell(row, c['الحد الأقصى']).value)       # the ceiling stays at D
+        # 170 has no stock read at all: excluded, static zeros (as «تجميعي»)
+        c170 = _group_cols(ws, 'فرع 170')
+        for h in (NEED_T, 'الحد الأقصى', 'فائض قابل للنقل'):
+            self.assertEqual(ws.cell(6, c170[h]).value, 0, h)
+        # 130 requests X itself (ISR 2613010): it never gives X, as in «تجميعي»; it may give Y
+        c130 = _group_cols(ws, 'فرع 130')
+        self.assertEqual(ws.cell(6, c130['فائض قابل للنقل']).value, 0)
+        self.assertTrue(str(ws.cell(7, c130['فائض قابل للنقل']).value).startswith('=IF('))
+
+    def test_requester_outside_the_branch_list_gets_columns(self):
+        """Ruling Q1: the sheet's branches = the live list + every requester branch."""
+        s = _multi_snap()
+        s['isrs'].append({'isr': '2619001', 'branch': '190', 'for_branch': '100', 'date': '2026-10-04',
+                          'approved': 1, 'value': 30.0, 'user': '11',
+                          'lines': [{'code': 'X', 'qty': 3.0, 'cost': 10.0}]})
+        s['isr_numbers'].append('2619001')
+        self.assertIn('190', plan_network(s, 1, 1.5, 'requested')['branches'])
+        F.compute(s, 1, 1.5, 'requested')                       # the screen still plans it
+        wb = F.build_workbook(s, 1, 1.5, 'requested')
+        ws = wb[F.COMPILED_TITLE]
+        groups = [str(ws.cell(4, c).value) for c in range(1, ws.max_column + 1) if ws.cell(4, c).value]
+        self.assertIn('فرع 190', groups)
+        c = _group_cols(ws, 'فرع 190')
+        self.assertEqual(ws.cell(6, c['الدور']).value, 'طالب')                 # X: it asked
+        self.assertEqual(ws.cell(7, c['الدور']).value, 'رصيد غير متاح — مستبعد')   # Y: not read, not asked
+        self.assertEqual(ws.cell(7, c[F.plan_label_formula()]).value, 0)
+        isr = wb['ISR 2619001']
+        heads = {isr.cell(5, k).value: k for k in range(1, isr.max_column + 1)}
+        for h in (F.plan_label_formula(), 'إجمالي من الفروع', 'من الرئيسي', 'نقص (شراء)'):
+            v = isr.cell(6, heads[h]).value
+            self.assertTrue(isinstance(v, str) and f"'{F.COMPILED_TITLE}'!" in v, (h, v))
+
+    def test_compiled_totals_survive_no_requester_columns(self):
+        """An item whose requesters have no column (cannot happen after Q1) writes 0, never a bare '='."""
+        from openpyxl import Workbook
+        from apps.purchasing import network_plan as N
+        real = N.plan_network
+
+        def no_cols(*a, **k):
+            p = real(*a, **k)
+            p['branches'] = [b for b in p['branches'] if b not in p['items'][0]['requesters']]
+            return p
+        wb = Workbook()
+        ws = wb.create_sheet(F.COMPILED_TITLE)
+        with mock.patch.object(N, 'plan_network', side_effect=no_cols):
+            m = F._compiled_sheet(ws, _multi_snap(), 1, 1.5, 'requested')
+        row = m['row_of']['X']
+        for key in ('tr', 'tp', 'tb', 'th', 'ts'):
+            self.assertNotEqual(ws.cell(row, m[key]).value, '=', key)
+
 
 def _two_isr_snap():
     """Item X asked by 160 (ISR 2616021, older) and 130 (ISR 2613010); the only donor is 150 with
@@ -956,3 +1040,67 @@ class NetworkSliceTests(TestCase):
         json.dumps(net)
         by = {d['branch']: d for d in line['donors']}
         self.assertEqual((by['140']['role'], by['140']['need'], by['140']['give']), ('needy', 11, 0))
+        self.assertEqual(it['rows']['140']['cover'], 0.26)          # 5 / 19.09, rounded to 2 decimals
+
+    def test_network_payload_sends_only_items_with_unrequested_need(self):
+        net = F.compute(_multi_snap(), 1, 1.5, 'requested')['network']
+        self.assertEqual(net['items'], [])                           # X and Y: no branch short that did not ask
+        self.assertEqual(net['totals']['items'], 2)                  # …the totals still count everything
+        self.assertEqual(net['totals']['shortage'], 5.0)                # X 3 + Y 2
+
+
+def _walk(x):
+    if isinstance(x, dict):
+        yield x
+        for v in x.values():
+            yield from _walk(v)
+    elif isinstance(x, (list, tuple)):
+        for v in x:
+            yield from _walk(v)
+
+
+def _help_entry(module, key):
+    return next(d for d in _walk(module) if d.get('key') == key)
+
+
+@_NO_LABELS
+class WordingTests(TestCase):   # the workbook reads «بيانات الصنف» live
+    """Final review #3 / #5: one name for C5 everywhere, and the help says what the file does."""
+    def setUp(self):
+        super().setUp()
+        make_hq('100', self)
+
+    def test_no_sales_rule_names_the_target_cover(self):
+        t = F.no_sales_rule_text(1.5)
+        self.assertIn('شهور التغطية المستهدفة', t)
+        self.assertNotIn('تغطية الطالب', t)
+
+    def test_workbook_has_no_old_cover_wording(self):
+        wb = F.build_workbook(_multi_snap(), 1, 1.5, 'requested')
+        text = ' '.join(str(c.value) for ws in wb.worksheets for row in ws.iter_rows() for c in row
+                        if isinstance(c.value, str))
+        for old in ('تغطية الطالب', '(حتى تغطية المانح)'):           # C4 itself stays «تغطية المانحين»
+            self.assertNotIn(old, text, old)
+        self.assertIn('شهور التغطية المستهدفة', text)
+
+    def test_help_isrfill_describes_the_network_file(self):
+        from apps.help.content import purchasing
+        body = _help_entry(purchasing.SCREENS, 'isrfill')['body']
+        self.assertNotIn('عند اختيار طلبين أو أكثر', body['ar'])
+        self.assertNotIn('two or more requests selected', body['en'])
+        self.assertNotIn('تغطية الفرع الطالب', body['ar'])
+        self.assertIn('شهور التغطية المستهدفة', body['ar'])
+        for word in ('طالب', 'محتاج', 'مانح', 'مستبعد', 'من فرع'):
+            self.assertIn(word, body['ar'], word)
+        for word in ('requester', 'needy', 'donor', 'excluded'):
+            self.assertIn(word, body['en'], word)
+
+    def test_help_mentions_the_network_card_on_wa_and_stock_check(self):
+        from apps.help.content import purchasing, shortage
+        wa = _help_entry(purchasing.SCREENS, 'wa')['body']
+        self.assertIn('احتياج الشبكة', wa['ar'])
+        self.assertIn('احتياج الشبكة', wa['en'])
+        screen = _help_entry(shortage.SCREENS, 'shortage.list')
+        texts = [d for d in _walk(screen) if 'ar' in d and 'فحص المخزون' in d['ar'] and 'احتياج الشبكة' in d['ar']]
+        self.assertTrue(texts)
+        self.assertTrue(all('احتياج الشبكة' in d['en'] for d in texts))
