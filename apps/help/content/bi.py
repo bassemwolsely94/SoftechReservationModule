@@ -1,0 +1,153 @@
+from . import T
+
+_OFFICIAL_TAB = T('افتح تبويب «القوائم الرسمية».', 'Open the "Official statements" tab.')
+_TOPUPS_TAB = T('افتح تبويب «مصروفات خارج سوفتيك».', 'Open the "Off-SOFTECH expenses" tab.')
+_RECON_TAB = T('افتح تبويب «المطابقة».', 'Open the "Reconciliation" tab.')
+_BRANCHES_TAB = T('افتح تبويب «الفروع».', 'Open the "Branches" tab.')
+_ACCESS_TAB = T('تبويب «الصلاحيات» يظهر لمن يدير الأذونات فقط.', 'The "Access" tab shows only for those who manage grants.')
+
+MODULE = {
+    'key': 'bi', 'group': 'analytics', 'icon': '🧭',
+    'brief': T('ذكاء الأعمال للمالك: الأرقام الفعلية شهرياً لكل فرع، والقوائم الرسمية، والمطابقة بينهما.',
+               'Owner business intelligence: monthly actuals by branch, the official statements, and the reconciliation between them.'),
+    'title': T('ذكاء الأعمال', 'Business intelligence'),
+    'summary': T(
+        'شاشة للمالك ومن يمنحه المالك إذناً باسمه. تعرض الأرقام الفعلية لكل شهر (النظام من SOFTECH والدفتر المالي) '
+        'جنباً إلى جنب مع القوائم الرسمية (المدقّقة أو المقدّمة) التي يدخلها المحاسب، مع مصروفات خارج SOFTECH تُوزَّع على الفروع بقاعدة ثابتة، '
+        'وتبويب مطابقة يبيّن الفرق لكل بند ويطلب تفسيره. الأرقام كلها يحسبها السيرفر بقواعد ثابتة؛ الشاشة تعرضها وتحفظ ما تكتبه فقط. '
+        'الدخول يحتاج صلاحية الدور وإذناً مسمّى باسمك، والشاشة لا تكتب في SOFTECH أبداً.',
+        'A screen for the owner and anyone the owner grants access to by name. It shows each month\'s actuals (the system, from SOFTECH and the '
+        'finance ledger) next to the official statements (audited or filed) the accountant enters, plus expenses outside SOFTECH spread across the '
+        'branches by a fixed rule, and a reconciliation tab that shows the difference per line and asks for an explanation. '
+        'The server calculates every figure with fixed rules; the screen only shows them and saves what you type. '
+        'Opening it needs both the role permission and a grant in your name, and the screen never writes to SOFTECH.'),
+    'journeys': [
+        {'key': 'month_close', 'shell': 'desktop',
+         'title': T('مراجعة سنة: من الفعلي إلى المطابقة', 'Reviewing a year: from actuals to reconciliation'),
+         'summary': T('اقرأ الفعلي، أدخل الرسمي، ثم فسّر أي فرق.',
+                      'Read the actuals, enter the official figures, then explain any difference.'),
+         'steps': [
+            {'screen': 'bi.main', 'target': 'bi-actuals-grid', 'perm': 'bi',
+             'label': T('جدول الأشهر', 'Month grid'),
+             'text': T('اختر السنة وتبديل «النظام / الرسمي». الأشهر غير المكتملة عليها «مبدئي».',
+                       'Pick the year and the "System / Official" toggle. Months not complete yet carry "Provisional".')},
+            {'screen': 'bi.main', 'target': 'bi-official-grid', 'perm': 'bi',
+             'label': T('جدول القوائم الرسمية', 'Official statements grid'),
+             'text': T('اكتب الرقم الرسمي في خانة البند والسنة؛ يُحفظ عند الخروج من الخانة.',
+                       'Type the official figure in the line and year cell; it saves when you leave the cell.'),
+             'open_hint': _OFFICIAL_TAB},
+            {'screen': 'bi.main', 'target': 'bi-recon-table', 'perm': 'bi',
+             'label': T('جدول المطابقة', 'Reconciliation table'),
+             'text': T('اكتب سبب كل فرق بين الرسمي والنظام. الملاحظة القديمة تُظلَّل لو تغيّر الفرق.',
+                       'Write the reason for each difference between official and system. An old note is highlighted if the difference changed.'),
+             'open_hint': _RECON_TAB},
+         ]},
+    ],
+}
+
+SCREENS = [
+    {
+        'key': 'bi.main',
+        'routes': ['/bi'],
+        'title': T('ذكاء الأعمال', 'Business intelligence'),
+        'summary': T('الفعلي الشهري، القوائم الرسمية، المصروفات خارج سوفتيك، المطابقة، وتواريخ الفروع.',
+                     'Monthly actuals, official statements, off-SOFTECH expenses, reconciliation and branch dates.'),
+        'audience': T('المالك ومن منحه المالك إذناً باسمه (مع موديول «ذكاء الأعمال للملاك» في «الصلاحيات»). من دون الإذن تظهر رسالة «ليس لديك صلاحية».',
+                      'The owner and anyone granted by name (with the "Owner BI" module on Permissions). Without the grant a "no access" message shows.'),
+        'tabs': [
+            {'key': 'actuals', 'title': T('الفعلي', 'Actuals'),
+             'body': T('جدول 12 شهراً لبنود قائمة الدخل. اختر السنة، وبدّل بين «النظام» (من SOFTECH والدفتر) و«الرسمي»، وفلتر الفرع أو «كل الشركة». '
+                       'الشهر غير المكتمل عليه شارة «مبدئي». البنود الإجمالية (مجمل الربح، مصاريف التشغيل، صافي الأرباح) بخط عريض لأن السيرفر يحسبها. '
+                       '«تصدير Excel» ينزّل الجدول. سطر صغير يبيّن تقدّم الاسترجاع التاريخي للأشهر القديمة.',
+                       'A 12-month grid of the income-statement lines. Pick the year, switch between "System" (from SOFTECH and the ledger) and "Official", and filter by branch or "Whole company". '
+                       'A month that is not complete carries a "Provisional" badge. The total lines (gross profit, operating expenses, net profit) are bold because the server calculates them. '
+                       '"Export Excel" downloads the grid. A small line shows the progress of the historical back-fill of old months.')},
+            {'key': 'official', 'title': T('القوائم الرسمية', 'Official statements'),
+             'body': T('بنود × سنوات لقائمة الدخل والميزانية. اختر «السنة كاملة» أو «النصف الأول»، واكتب الرقم في الخانة فيُحفظ عند الخروج منها. '
+                       'البنود الإجمالية لا تُكتب، يحسبها السيرفر. في الميزانية تظهر شارة «متوازنة / غير متوازنة» لكل سنة. '
+                       '«تنزيل القالب» ثم «رفع ملف» لإدخال عدة سنوات دفعة واحدة؛ لو فيه أخطاء تظهر أرقام السطور المرفوضة ولا يُحفظ شيء.',
+                       'Lines × years for the income statement and the balance sheet. Pick "Full year" or "First half", then type a number in the cell and it saves when you leave it. '
+                       'Total lines are not typed, the server calculates them. On the balance sheet each year shows a "Balanced / Not balanced" badge. '
+                       '"Download template" then "Upload file" enters several years at once; if there are errors the rejected row numbers show and nothing is saved.')},
+            {'key': 'topups', 'title': T('مصروفات خارج سوفتيك', 'Off-SOFTECH expenses'),
+             'body': T('مصروفات يسجّلها المحاسب ولا توجد في SOFTECH. اختر السنة والشهر (فارغ = السنة كلها) والبند والمبلغ وقاعدة التوزيع: '
+                       'حسب حصة المبيعات، المركز الرئيسي فقط، بالتساوي على الفروع العاملة، أو توزيع ثابت لكل فرع. '
+                       'كل تعديل أو حذف يُعيد حساب الأشهر المتأثرة فوراً. البنود الإجمالية لا تُضاف عليها مصروفات.',
+                       'Expenses the accountant records that are not in SOFTECH. Pick the year and month (blank = whole year), the line, the amount and the spreading rule: '
+                       'by sales share, head office only, equally across live branches, or a fixed amount per branch. '
+                       'Every change or delete rebuilds the affected months at once. Total lines take no top-ups.')},
+            {'key': 'recon', 'title': T('المطابقة', 'Reconciliation'),
+             'body': T('لكل بند في السنة المختارة: النظام، الرسمي، والفرق (الرسمي − النظام). اكتب تفسير الفرق في الخانة. '
+                       'لو تغيّر الفرق بعد كتابة الملاحظة تُظلَّل وتظهر «الملاحظة قديمة» لتراجعها.',
+                       'For each line of the chosen year: system, official and the difference (official − system). Type the explanation of the difference in the cell. '
+                       'If the difference changed after you wrote the note it is highlighted and shows "Note is out of date" so you review it.')},
+            {'key': 'branches', 'title': T('الفروع', 'Branches'),
+             'body': T('شهر افتتاح وإغلاق كل فرع، ويحدد عدد الفروع العاملة والتوزيع بالتساوي. التعديل هنا يضع المصدر «يدوي» ويُعيد حساب الأشهر المتأثرة.',
+                       'The opening and closing month of each branch; it sets the live-branch count and the equal spreads. Editing here sets the source to "Manual" and rebuilds the affected months.')},
+            {'key': 'access', 'title': T('الصلاحيات', 'Access'),
+             'body': T('من يملك إذناً مسمّى بفتح الشاشة. اختر الموظف واكتب سبب المنح ثم «منح الوصول»، و«سحب» لإلغائه. يبقى الإذن المسحوب في السجل. للمدير ومن يدير الأذونات فقط.',
+                       'Who holds a named grant to open the screen. Pick the employee, type the reason and press "Grant access", and "Revoke" to remove it. A revoked grant stays in the log. Only for the manager and those who manage grants.')},
+        ],
+        'steps': [
+            T('ابدأ من «الفعلي» لترى أرقام السنة، ثم أدخل الرسمي في «القوائم الرسمية»، وفسّر الفروق في «المطابقة».',
+              'Start on "Actuals" to see the year, enter the official figures in "Official statements", and explain differences in "Reconciliation".'),
+            T('كل خانة تُحفظ عند الخروج منها أو الضغط Enter، ورفض السيرفر يظهر تحت الخانة.',
+              'Each cell saves when you leave it or press Enter; a server refusal shows under the cell.'),
+        ],
+        'tips': [
+            T('الأرقام المعروضة يحسبها السيرفر؛ الشاشة لا تجمع ولا تحسب شيئاً.', 'The server calculates every figure shown; the screen adds and calculates nothing.'),
+            T('الشاشة لا تكتب في SOFTECH أبداً، وكل تعديل يُسجّل في سجل المراجعة.', 'The screen never writes to SOFTECH, and every change is logged in the audit log.'),
+            T('الشهر «مبدئي» قد يتغير حتى يكتمل: لا تعتمد عليه كرقم نهائي.', 'A "Provisional" month can still change until it is complete: do not treat it as final.'),
+        ],
+        'related': [],
+        'tour': [
+            {'target': 'bi-main-tabs', 'label': T('الفعلي · القوائم الرسمية · المطابقة', 'Actuals · Official · Reconciliation'),
+             'text': T('تبويبات الشاشة. تبويب «الصلاحيات» يظهر لمن يدير الأذونات فقط.',
+                       'The screen\'s tabs. The "Access" tab shows only for those who manage grants.'),
+             'more': T('• «الفعلي»: أرقام الأشهر.\n• «القوائم الرسمية»: ما يدخله المحاسب.\n• «مصروفات خارج سوفتيك»: مصروفات توزَّع على الفروع.\n• «المطابقة»: الفرق وتفسيره.\n• «الفروع»: تواريخ الافتتاح والإغلاق.',
+                       '• "Actuals": the monthly figures.\n• "Official statements": what the accountant enters.\n• "Off-SOFTECH expenses": expenses spread across branches.\n• "Reconciliation": the difference and its explanation.\n• "Branches": opening and closing dates.')},
+            {'target': 'bi-actuals-filters', 'label': T('السنة · النظام/الرسمي · الفرع', 'Year · System/Official · Branch'),
+             'text': T('اختر السنة، وبدّل بين رقم النظام والرقم الرسمي، وضيّق على فرع.',
+                       'Pick the year, switch between the system and official figures, and narrow to one branch.')},
+            {'target': 'bi-actuals-grid', 'label': T('جدول الأشهر', 'Month grid'),
+             'text': T('بنود قائمة الدخل في 12 شهراً. «مبدئي» = شهر لم يكتمل بعد. البنود العريضة يحسبها السيرفر.',
+                       'Income-statement lines over 12 months. "Provisional" = a month not complete yet. Bold lines are calculated by the server.')},
+            {'target': 'bi-actuals-export', 'label': T('⬇ تصدير Excel', '⬇ Export Excel'),
+             'text': T('ينزّل جدول السنة المعروض كملف Excel.', 'Downloads the year shown as an Excel file.')},
+            {'target': 'bi-official-files', 'label': T('⬇ تنزيل القالب · ⬆ رفع ملف', '⬇ Download template · ⬆ Upload file'),
+             'text': T('قالب Excel لإدخال عدة سنوات دفعة واحدة. لو الملف فيه أخطاء لا يُحفظ شيء وتظهر السطور المرفوضة.',
+                       'An Excel template to enter several years at once. If the file has errors nothing is saved and the rejected rows show.'),
+             'open_hint': _OFFICIAL_TAB},
+            {'target': 'bi-official-grid', 'label': T('جدول القوائم الرسمية', 'Official statements grid'),
+             'text': T('اكتب الرقم الرسمي لكل بند وسنة. يُحفظ عند الخروج من الخانة.', 'Type the official figure for each line and year. It saves when you leave the cell.'),
+             'open_hint': _OFFICIAL_TAB},
+            {'target': 'bi-official-balance', 'label': T('متوازنة / غير متوازنة', 'Balanced / Not balanced'),
+             'text': T('في الميزانية: هل الأصول = الخصوم + الملكية لهذه السنة. يحسبه السيرفر.',
+                       'On the balance sheet: whether assets = liabilities + equity for this year. The server works it out.'),
+             'open_hint': T('اختر «الميزانية» في تبويب «القوائم الرسمية».', 'Pick "Balance sheet" in the "Official statements" tab.')},
+            {'target': 'bi-topups-new', 'label': T('+ إضافة', '+ Add'),
+             'text': T('سجّل مصروفاً خارج سوفتيك: السنة، الشهر، البند، المبلغ، وقاعدة التوزيع. يُعاد حساب الأشهر فوراً.',
+                       'Record an expense outside SOFTECH: year, month, line, amount and spreading rule. The months are rebuilt at once.'),
+             'open_hint': _TOPUPS_TAB},
+            {'target': 'bi-topups-rule', 'label': T('قاعدة التوزيع', 'Spreading rule'),
+             'text': T('كيف يوزَّع المبلغ على الفروع: حسب المبيعات، المركز فقط، بالتساوي، أو مبلغ ثابت لكل فرع.',
+                       'How the amount is spread over the branches: by sales, head office only, equally, or a fixed amount per branch.'),
+             'open_hint': _TOPUPS_TAB},
+            {'target': 'bi-recon-table', 'label': T('جدول المطابقة', 'Reconciliation table'),
+             'text': T('النظام والرسمي والفرق لكل بند. اكتب تفسير الفرق؛ الملاحظة القديمة تُظلَّل.',
+                       'System, official and the difference per line. Write the explanation; an old note is highlighted.'),
+             'open_hint': _RECON_TAB},
+            {'target': 'bi-branches-table', 'label': T('شهر الافتتاح والإغلاق', 'Opening and closing month'),
+             'text': T('عدّل الشهر وسيُعاد حساب الأشهر المتأثرة. المصدر يصير «يدوي».',
+                       'Edit the month and the affected months are rebuilt. The source becomes "Manual".'),
+             'open_hint': _BRANCHES_TAB},
+            {'target': 'bi-access-new', 'label': T('منح الوصول', 'Grant access'),
+             'text': T('أعطِ موظفاً إذناً باسمه لفتح الشاشة. «سحب» في الجدول يلغيه.',
+                       'Give an employee a grant in their name to open the screen. "Revoke" in the table removes it.'),
+             'open_hint': _ACCESS_TAB},
+        ],
+        'updated': '2026-11-29',
+        'change_note': T('شاشة جديدة: ذكاء الأعمال (الفعلي، القوائم الرسمية، المصروفات، المطابقة، الفروع، الصلاحيات)',
+                         'New screen: business intelligence (actuals, official statements, expenses, reconciliation, branches, access)'),
+    },
+]

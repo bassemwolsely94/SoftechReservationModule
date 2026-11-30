@@ -19,7 +19,7 @@ MODULE_FILES = [
     'catalog', 'counselling', 'chronic', 'batches', 'stock_audit', 'shortage', 'replacement',
     'callcenter', 'omni',
     'purchasing', 'invoices', 'pricing',
-    'analytics', 'incentives',
+    'analytics', 'bi', 'incentives',
     'finance', 'insurance', 'tax_invoicing', 'commerce',
     'hr', 'crews',
     'data_health', 'code_maps', 'rpa', 'rpa_portals',
