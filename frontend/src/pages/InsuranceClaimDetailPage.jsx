@@ -3913,6 +3913,20 @@ function SoftechRepriceTab({ claimId, claim }) {
     } catch { /* noop */ }
   }
 
+  const exportReplacementChecklist = async () => {
+    try {
+      const { data: blob } = await insuranceApi.repriceReplacementChecklist(claimId)
+      const url = URL.createObjectURL(new Blob([blob], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      }))
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `كشف_استبدال_الإيصالات_${claimId}.xlsx`
+      document.body.appendChild(a); a.click(); document.body.removeChild(a)
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch { /* noop */ }
+  }
+
   const resetPlan = () => setPlan(null)
 
   // ① receipt-driven: fetch the receipt's lines, type a new price next to each item to change
@@ -4135,6 +4149,12 @@ function SoftechRepriceTab({ claimId, claim }) {
               <button data-tour="insurance-claim-reprice-export-log" onClick={() => exportRuns()} className="text-xs px-2 py-1 rounded border border-gray-300 text-gray-600 hover:bg-gray-50">
                 📥 تصدير السجل
               </button>
+              {runs.some(r => r.status === 'applied') &&
+                <button data-tour="insurance-claim-reprice-replacement-checklist" onClick={exportReplacementChecklist}
+                  title="كشف مطبوع للمُراجِع: استبدال النسخة الورقية لكل إيصال معدّل بالنسخة الجديدة من سوفتك، مع خانة تأشير"
+                  className="text-xs px-2 py-1 rounded border border-emerald-300 text-emerald-700 hover:bg-emerald-50">
+                  🖨 كشف استبدال الإيصالات
+                </button>}
               {runs.some(r => r.status === 'failed') &&
                 <button onClick={() => exportRuns('failed')} className="text-xs px-2 py-1 rounded border border-red-300 text-red-600 hover:bg-red-50">
                   📥 تصدير الفاشلة فقط
