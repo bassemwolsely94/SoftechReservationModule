@@ -140,7 +140,7 @@ class ReconNote(models.Model):
     year = models.PositiveIntegerField()
     line = models.ForeignKey(BiLine, on_delete=models.PROTECT, related_name='recon_notes')
     explanation = models.TextField()
-    difference_at_note = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    difference_at_note = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
     entered_by = models.ForeignKey('users.StaffProfile', on_delete=models.SET_NULL, null=True, blank=True,
                                    related_name='+')
     updated_at = models.DateTimeField(auto_now=True)
