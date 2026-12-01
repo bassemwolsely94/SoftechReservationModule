@@ -1417,6 +1417,46 @@ class InsuranceClaimViewSet(viewsets.ModelViewSet):
             'softech_docnumber', 'softech_branchcode', 'sequence')}
         return generate_reprice_runs_excel(runs, claim_number=claim.claim_number, seq_map=seq_map)
 
+    @action(detail=True, methods=['get'], url_path='softech-reprice/replacement-checklist')
+    def softech_reprice_replacement_checklist(self, request, pk=None):
+        """Printable checklist (كشف استبدال الإيصالات) of the re-priced receipts whose
+        physical copy must be swapped for the newly-printed SOFTECH receipt. One line
+        per physical receipt (deduped across runs), with an empty tick column."""
+        from .models import SoftechRepriceRun
+        from .export import generate_receipt_replacement_checklist_excel
+        from apps.finance.recon_labels import branch_label as BL
+        claim = self.get_object()
+        # prescription metadata for the receipts (seq, patient, date, branch)
+        rx_meta = {}
+        for d, b, q, p, dt in claim.prescriptions.values_list(
+                'softech_docnumber', 'softech_branchcode', 'sequence',
+                'patient_name', 'softech_docdate'):
+            rx_meta[(str(d), str(b))] = {
+                'seq': q, 'patient': p,
+                'date': dt.isoformat() if dt else '',
+                'branch': BL(b) if b else '',
+            }
+        # applied runs only → one entry per physical receipt (dedupe), keep its new prices
+        by_receipt = {}
+        for run in SoftechRepriceRun.objects.filter(claim=claim, status='applied'):
+            key = (str(run.docnumber), str(run.branchcode))
+            prices = ' · '.join(f'{k}={v}' for k, v in (run.new_prices or {}).items()
+                                if k != '_bonusqty_backfill')
+            meta = rx_meta.get(key, {})
+            entry = by_receipt.setdefault(key, {
+                'docnumber': run.docnumber,
+                'branch': meta.get('branch') or BL(run.branchcode),
+                'seq': meta.get('seq') or '',
+                'patient': meta.get('patient') or '',
+                'date': meta.get('date') or '',
+                'new_price': '',
+            })
+            # merge price strings across runs on the same receipt (price + bonusqty etc.)
+            if prices:
+                entry['new_price'] = (entry['new_price'] + ' · ' + prices).strip(' ·') if entry['new_price'] else prices
+        receipts = sorted(by_receipt.values(), key=lambda x: (x['seq'] == '', x['seq'] or 0))
+        return generate_receipt_replacement_checklist_excel(claim, receipts)
+
     @action(detail=True, methods=['post'], url_path='softech-reprice/runs/(?P<run_id>[0-9]+)/revert')
     def softech_reprice_revert(self, request, pk=None, run_id=None):
         from .reprice_service import revert_run, RepriceError

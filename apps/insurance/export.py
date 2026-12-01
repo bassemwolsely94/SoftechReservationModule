@@ -1628,6 +1628,82 @@ def generate_reprice_runs_excel(runs, claim_number: str = '', seq_map=None) -> H
     return response
 
 
+def generate_receipt_replacement_checklist_excel(claim, receipts) -> HttpResponse:
+    """
+    PRINTABLE checklist (كشف استبدال الإيصالات المعدّلة) of the receipts whose SOFTECH
+    copy was re-priced/re-edited, so the reviser physically swaps each old paper copy
+    for the newly-printed SOFTECH receipt and ticks it off on the sheet.
+
+    `receipts` = list of dicts (already deduped per physical receipt, newest-seq order):
+      {seq, docnumber, branch, date, patient, new_price}
+    A4 portrait, bordered grid, a wide empty «تم الاستبدال» box for a pen tick.
+    """
+    if not HAS_OPENPYXL:
+        return HttpResponse('openpyxl not installed', status=500)
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = 'كشف استبدال الإيصالات'
+    ws.sheet_view.rightToLeft = True
+    _margins(ws, 'portrait')
+
+    # ── identity + instructions ────────────────────────────────────────────────
+    try:
+        client = claim.subclient.client.name
+        sub = claim.subclient.name
+    except Exception:
+        client = sub = ''
+    period = ''
+    try:
+        period = f'{claim.period_from} — {claim.period_to}'
+    except Exception:
+        pass
+    ws.row_dimensions[1].height = 24
+    _w(ws, 1, 1, 'كشف استبدال الإيصالات المعدّلة فى سوفتك', font=FONT_GRAND, fill=FILL_GRAND, align=ALIGN_RIGHT)
+    _w(ws, 2, 1, f'المطالبة: {claim.claim_number}  ·  {client} — {sub}  ·  {period}',
+       font=_f(bold=True, size=10), align=ALIGN_RIGHT)
+    _w(ws, 3, 1, f'عدد الإيصالات المطلوب استبدالها: {len(receipts)}', font=_f(size=9, color='666666'), align=ALIGN_RIGHT)
+    _w(ws, 4, 1, 'لكل إيصال: اطبع النسخة الجديدة من سوفتك، استبدل النسخة الورقية القديمة بها، '
+                 'ثم ضع علامة (✓) فى خانة «تم الاستبدال».', font=_f(size=9, color='666666'), align=ALIGN_RIGHT)
+    _w(ws, 5, 1, 'المُراجِع: ______________        التاريخ: ______________        التوقيع: ______________',
+       font=_f(size=9), align=ALIGN_RIGHT)
+
+    headers = ['م', 'رقم الإيصال', 'الفرع', 'التاريخ', 'اسم المريض', 'السعر الجديد',
+               'تم الاستبدال', 'ملاحظات']
+    widths  = [5, 13, 20, 12, 30, 12, 14, 20]
+    r = 7
+    for col_idx, (h, w) in enumerate(zip(headers, widths), start=1):
+        _w(ws, r, col_idx, h, font=FONT_HEADER, fill=FILL_HEADER, align=ALIGN_CENTER, border=BORDER)
+        ws.column_dimensions[get_column_letter(col_idx)].width = w
+    header_row = r
+    r += 1
+
+    for row in receipts:
+        ws.row_dimensions[r].height = 24   # room for a pen tick
+        _w(ws, r, 1, row.get('seq') or '', align=ALIGN_CENTER, border=BORDER)
+        _w(ws, r, 2, f"#{row.get('docnumber', '')}", align=ALIGN_CENTER, border=BORDER)
+        _w(ws, r, 3, row.get('branch') or '', align=ALIGN_CENTER, border=BORDER)
+        _w(ws, r, 4, row.get('date') or '', align=ALIGN_CENTER, border=BORDER)
+        _w(ws, r, 5, row.get('patient') or '', align=ALIGN_RIGHT, border=BORDER)
+        _w(ws, r, 6, row.get('new_price') or '', align=ALIGN_CENTER, border=BORDER)
+        _w(ws, r, 7, '', align=ALIGN_CENTER, border=BORDER)   # empty tick box
+        _w(ws, r, 8, '', align=ALIGN_RIGHT, border=BORDER)    # notes
+        r += 1
+
+    ws.print_title_rows = f'{header_row}:{header_row}'
+
+    buf = io.BytesIO()
+    neutralise_formulas(wb).save(buf)
+    buf.seek(0)
+    filename = f'كشف_استبدال_الإيصالات_{claim.claim_number}.xlsx'
+    response = HttpResponse(
+        buf.getvalue(),
+        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    )
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    return response
+
+
 def generate_statistical_excel(claim: InsuranceClaim) -> HttpResponse:
     """
     Government monthly-statistics listing (الاحصائية الشهرية للصيدلية) for a motalba.

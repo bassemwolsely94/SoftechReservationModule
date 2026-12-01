@@ -2633,6 +2633,9 @@ export const insuranceApi = {
   repriceRunsExport:  (claimId, status) => api.get(`/insurance/claims/${claimId}/softech-reprice/runs/export/`, {
     responseType: 'blob', params: status ? { status } : {},
   }),
+  repriceReplacementChecklist: (claimId) => api.get(`/insurance/claims/${claimId}/softech-reprice/replacement-checklist/`, {
+    responseType: 'blob',
+  }),
   repriceRevert:      (claimId, runId) => api.post(`/insurance/claims/${claimId}/softech-reprice/runs/${runId}/revert/`),
   adjustRx:           (claimId, rxId, data) => api.post(`/insurance/claims/${claimId}/prescriptions/${rxId}/adjust/`, data),
   removeAdjustment:   (claimId, rxId)       => api.delete(`/insurance/claims/${claimId}/prescriptions/${rxId}/adjust/`),
