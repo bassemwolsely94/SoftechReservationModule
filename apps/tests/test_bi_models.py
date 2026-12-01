@@ -13,7 +13,7 @@ from apps.tests.factories import make_branch
 
 IS_CODES = ['net_sales', 'cost_of_sales', 'gross_profit', 'other_revenue', 'interest_income', 'capital_gains',
             'general_expenses', 'selling_expenses', 'depreciation', 'operating_expenses',
-            'financing_expenses', 'income_tax', 'net_profit']
+            'financing_expenses', 'unclassified', 'income_tax', 'net_profit']
 BS_CODES = ['cash', 'inventory', 'receivables', 'other_current_assets', 'fixed_assets_net', 'other_assets',
             'payables', 'short_term_debt', 'long_term_debt', 'other_liabilities', 'equity']
 DRIVERS = ['branch_count', 'sales_per_branch_month']
@@ -31,7 +31,7 @@ class BiLineSeedTests(TestCase):
 
     def test_totals_flagged_exactly(self):
         totals = set(BiLine.objects.filter(is_total=True).values_list('code', flat=True))
-        self.assertEqual(totals, {'gross_profit', 'operating_expenses', 'net_profit'})
+        self.assertEqual(totals, {'gross_profit', 'net_profit'})   # R4b: operating_expenses is a line
 
     def test_labels_and_sides(self):
         self.assertEqual(BiLine.objects.get(code='interest_income').label_ar, 'فوائد')

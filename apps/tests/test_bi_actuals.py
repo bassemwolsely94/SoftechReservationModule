@@ -27,6 +27,7 @@ def _hist(branch, opened=date(2020, 1, 1), closed=None, source='derived'):
 
 
 def _snap(branch, y, m, sales='0', cogs='0', exp='0'):
+    """branch None = the company (consolidated) snapshot."""
     return FinancialSnapshot.objects.create(
         period=month_period(date(y, m, 1)), branch=branch, net_revenue=D(sales), cogs=D(cogs),
         gross_profit=D(sales) - D(cogs), total_expenses=D(exp))
@@ -45,25 +46,25 @@ class WithTotalsTests(SimpleTestCase):
         out = actuals.with_totals({
             'net_sales': D('1000'), 'cost_of_sales': D('600'), 'other_revenue': D('10'),
             'interest_income': D('5'), 'capital_gains': None, 'general_expenses': D('100'),
-            'selling_expenses': D('50'), 'depreciation': D('20'), 'financing_expenses': D('7'),
-            'income_tax': D('3')})
+            'selling_expenses': D('50'), 'depreciation': D('20'), 'operating_expenses': D('30'),
+            'financing_expenses': D('7'), 'unclassified': D('-4'), 'income_tax': D('3')})
         self.assertEqual(out['gross_profit'], D('400'))
-        self.assertEqual(out['operating_expenses'], D('170'))
-        self.assertEqual(out['net_profit'], D('400') + D('15') - D('170') - D('10'))   # 235
+        self.assertEqual(out['operating_expenses'], D('30'))     # R4b: a line, not a total
+        # 400 + 15 − (100 + 50 + 20 + 30) − 7 − (−4) − 3
+        self.assertEqual(out['net_profit'], D('209'))
         self.assertEqual(out['net_sales'], D('1000'))
 
     def test_missing_components_count_zero_and_input_unchanged(self):
         values = {'net_sales': D('500')}
         out = actuals.with_totals(values)
         self.assertEqual(out['gross_profit'], D('500'))
-        self.assertIsNone(out['operating_expenses'])
+        self.assertNotIn('operating_expenses', out)
         self.assertEqual(out['net_profit'], D('500'))
         self.assertEqual(values, {'net_sales': D('500')})
 
     def test_all_none_gives_none(self):
         out = actuals.with_totals({'net_sales': None})
         self.assertIsNone(out['gross_profit'])
-        self.assertIsNone(out['operating_expenses'])
         self.assertIsNone(out['net_profit'])
 
 
@@ -146,12 +147,22 @@ class LiveBranchesAndHistoryTests(TestCase):
         _snap(m, 2022, 1, sales='9')
         _hist(m, opened=date(2019, 5, 1), source='manual')
         BackfillMonth.objects.create(year=2022, month=6, status='done')
-        self.assertEqual(actuals.derive_branch_history(), 2)
+        changes = actuals.derive_branch_history()
+        self.assertEqual(changes, {
+            a.pk: {'before': None, 'after': {'opened': '2022-01-01', 'closed': None}},
+            b.pk: {'before': None, 'after': {'opened': '2022-02-01', 'closed': '2022-04-01'}}})
         ha, hb = BranchHistory.objects.get(branch=a), BranchHistory.objects.get(branch=b)
         self.assertEqual((ha.opened, ha.closed, ha.source), (date(2022, 1, 1), None, 'derived'))
         self.assertEqual((hb.opened, hb.closed), (date(2022, 2, 1), date(2022, 4, 1)))
         self.assertEqual(BranchHistory.objects.get(branch=m).opened, date(2019, 5, 1))   # manual kept
-        self.assertEqual(actuals.derive_branch_history(), 0)                               # nothing changed
+        self.assertEqual(actuals.derive_branch_history(), {})                              # nothing changed
+        _snap(a, 2022, 7, sales='1')
+        self.assertEqual(actuals.derive_branch_history(), {})                              # still open
+        BackfillMonth.objects.create(year=2022, month=9, status='done')
+        Branch.objects.filter(pk=a.pk).update(kind=Branch.KIND_CLOSED)
+        self.assertEqual(actuals.derive_branch_history(), {a.pk: {
+            'before': {'opened': '2022-01-01', 'closed': None},
+            'after': {'opened': '2022-01-01', 'closed': '2022-07-01'}}})
 
 
 class BuildMonthTests(TestCase):
@@ -164,21 +175,55 @@ class BuildMonthTests(TestCase):
     def test_build_month_uses_softech_before_2026(self):
         _snap(self.a, 2025, 5, sales='1000', cogs='700', exp='100')
         _snap(self.b, 2025, 5, sales='500', cogs='300', exp='50')
-        FinancialSnapshot.objects.create(period=month_period(date(2025, 5, 1)), branch=None,
-                                         net_revenue=D('1500'))
+        _snap(None, 2025, 5, sales='1600', cogs='1050', exp='200')     # company (consolidated) row
         counts = actuals.build_month(2025, 5)
         rows = _rows(2025, 5)
         a = self.a.pk
         self.assertEqual(rows[(a, 'net_sales', 'softech')], D('1000.00'))
         self.assertEqual(rows[(a, 'cost_of_sales', 'softech')], D('700.00'))
         self.assertEqual(rows[(a, 'general_expenses', 'softech')], D('100.00'))
+        # company level = consolidated − Σ branches (money with no branch is kept)
+        self.assertEqual(rows[(None, 'net_sales', 'softech')], D('100.00'))
+        self.assertEqual(rows[(None, 'cost_of_sales', 'softech')], D('50.00'))
+        self.assertEqual(rows[(None, 'general_expenses', 'softech')], D('50.00'))
         self.assertEqual(rows[(None, 'branch_count', 'softech')], D('2'))
-        self.assertEqual(rows[(None, 'sales_per_branch_month', 'softech')], D('750.00'))
+        self.assertEqual(rows[(None, 'sales_per_branch_month', 'softech')], D('750.00'))   # branches only
         # totals are never stored
         self.assertFalse(ActualMonth.objects.filter(line__is_total=True).exists())
         self.assertFalse(ActualMonth.objects.filter(provisional=True).exists())
-        self.assertEqual(counts['softech'], 8)
+        self.assertEqual(counts['softech'], 11)
         self.assertEqual(counts['topup'], 0)
+
+    def test_softech_company_totals_match_and_hq_goes_to_company_level(self):
+        hq = make_hq('100', testcase=self)
+        _snap(self.a, 2025, 6, sales='1000', cogs='700', exp='100')
+        _snap(hq, 2025, 6, sales='-20', cogs='5', exp='300')
+        _snap(None, 2025, 6, sales='980', cogs='705', exp='450')         # 50 of expenses on no branch
+        TopUp.objects.create(year=2025, month=6, line=BiLine.objects.get(code='other_revenue'),
+                             amount=D('10'), rule='sales_share')
+        TopUp.objects.create(year=2025, month=6, line=BiLine.objects.get(code='selling_expenses'),
+                             amount=D('3'), rule='fixed', fixed_split={str(hq.pk): '3'})
+        actuals.build_month(2025, 6)
+        self.assertEqual(_rows(2025, 6)[(None, 'selling_expenses', 'topup')], D('3.00'))   # HQ id → company
+        src = ActualMonth.objects.filter(year=2025, month=6, source='softech')
+        for code, want in (('net_sales', '980'), ('cost_of_sales', '705'), ('general_expenses', '450')):
+            with self.subTest(code=code):
+                self.assertEqual(sum(src.filter(line__code=code).values_list('amount', flat=True)), D(want))
+        self.assertFalse(ActualMonth.objects.filter(branch=hq).exists())
+        rows = _rows(2025, 6)
+        self.assertEqual(rows[(None, 'net_sales', 'softech')], D('-20.00'))
+        self.assertEqual(rows[(None, 'general_expenses', 'softech')], D('350.00'))
+        self.assertEqual(rows[(self.a.pk, 'other_revenue', 'topup')], D('10.00'))   # HQ not in sales basis
+        self.assertNotIn((None, 'other_revenue', 'topup'), rows)
+
+    def test_softech_without_company_row_keeps_hq_at_company_level(self):
+        hq = make_hq('100', testcase=self)
+        _snap(self.a, 2025, 7, sales='10')
+        _snap(hq, 2025, 7, sales='4')
+        actuals.build_month(2025, 7)
+        rows = _rows(2025, 7)
+        self.assertEqual(rows[(None, 'net_sales', 'softech')], D('4.00'))
+        self.assertFalse(ActualMonth.objects.filter(branch=hq).exists())
 
     def test_build_month_open_2026_month_is_provisional_softech(self):
         _snap(self.a, 2026, 2, sales='1000', cogs='700', exp='100')
@@ -197,9 +242,10 @@ class BuildMonthTests(TestCase):
         _snap(self.a, 2026, 3, sales='999')   # ignored: GL wins for a closed month
         hq = make_hq('100', testcase=self)
         after_a = {'net_sales': D('800'), 'cost_of_sales': D('500'), 'gross_profit': D('300'),
-                   'general_expenses': D('40.004'), 'operating_expenses': D('0'), 'net_profit': D('1'),
+                   'general_expenses': D('40.004'), 'operating_expenses': D('12'), 'net_profit': D('1'),
                    'total_expenses': D('40'), 'months': 1}
-        after_hq = {'net_sales': D('200'), 'cost_of_sales': D('0'), 'depreciation': D('10')}
+        after_hq = {'net_sales': D('200'), 'cost_of_sales': D('0'), 'depreciation': D('10'),
+                    'unclassified': D('-3')}
         cols = [{'branch_id': hq.pk, 'is_hq': True, 'is_total': False, 'after': after_hq},
                 {'branch_id': self.a.pk, 'is_hq': False, 'is_total': False, 'after': after_a},
                 {'branch_id': None, 'is_hq': False, 'is_total': True, 'after': {'net_sales': D('1000')}}]
@@ -212,25 +258,59 @@ class BuildMonthTests(TestCase):
         self.assertEqual(rows[(None, 'net_sales', 'gl')], D('200.00'))       # HQ column → company level
         self.assertEqual(rows[(None, 'depreciation', 'gl')], D('10.00'))
         self.assertEqual(rows[(None, 'branch_count', 'gl')], D('2'))
-        self.assertEqual(rows[(None, 'sales_per_branch_month', 'gl')], D('500.00'))
+        self.assertEqual(rows[(None, 'sales_per_branch_month', 'gl')], D('400.00'))   # 800 / 2, HQ not counted
         self.assertNotIn((self.a.pk, 'gross_profit', 'gl'), rows)
-        self.assertNotIn((self.a.pk, 'operating_expenses', 'gl'), rows)
+        self.assertEqual(rows[(self.a.pk, 'operating_expenses', 'gl')], D('12.00'))   # R4b: a real GL line
+        self.assertEqual(rows[(None, 'unclassified', 'gl')], D('-3.00'))
+        self.assertFalse(ActualMonth.objects.filter(branch=hq).exists())
         self.assertFalse(ActualMonth.objects.filter(source='softech').exists())
         self.assertFalse(ActualMonth.objects.filter(provisional=True).exists())
         self.assertGreater(counts['gl'], 0)
 
-    def test_month_without_source_writes_nothing(self):
+    def test_month_without_source_writes_only_topups(self):
         ActualMonth.objects.create(year=2024, month=8, line=BiLine.objects.get(code='net_sales'),
                                    amount=D('1'), source='softech')
         TopUp.objects.create(year=2024, month=8, line=BiLine.objects.get(code='other_revenue'),
                              amount=D('5'), rule='hq_only')
-        self.assertEqual(actuals.build_month(2024, 8), {'softech': 0, 'gl': 0, 'topup': 0})
-        self.assertFalse(ActualMonth.objects.filter(year=2024, month=8).exists())
+        self.assertEqual(actuals.build_month(2024, 8), {'softech': 0, 'gl': 0, 'topup': 1})
+        self.assertEqual(_rows(2024, 8), {(None, 'other_revenue', 'topup'): D('5.00')})   # no drivers
+        self.assertEqual(actuals.build_month(2024, 9), {'softech': 0, 'gl': 0, 'topup': 0})
+        self.assertFalse(ActualMonth.objects.filter(year=2024, month=9).exists())
+
+    def _year_topup_total(self, year):
+        for m in range(1, 13):
+            actuals.build_month(year, m)
+        return sum(ActualMonth.objects.filter(year=year, source='topup').values_list('amount', flat=True))
+
+    def test_year_topup_complete_year_by_sales_sums_exactly(self):
+        for m in range(1, 13):
+            _snap(self.a, 2023, m, sales=str(100 + m * 7))
+            _snap(self.b, 2023, m, sales=str(m))
+            _snap(None, 2023, m, sales=str(100 + m * 8))
+        TopUp.objects.create(year=2023, month=None, line=BiLine.objects.get(code='other_revenue'),
+                             amount=D('1000.01'), rule='sales_share')
+        self.assertEqual(self._year_topup_total(2023), D('1000.01'))
+        dec = sum(ActualMonth.objects.filter(year=2023, month=12, source='topup').values_list('amount', flat=True))
+        jan = sum(ActualMonth.objects.filter(year=2023, month=1, source='topup').values_list('amount', flat=True))
+        self.assertGreater(dec, jan)                          # by sales, not twelfths
+
+    def test_year_topup_incomplete_year_twelfths_sums_exactly(self):
+        for m in range(1, 6):
+            _snap(self.a, 2026, m, sales=str(1000 * m))
+            _snap(None, 2026, m, sales=str(1000 * m))
+        TopUp.objects.create(year=2026, month=None, line=BiLine.objects.get(code='income_tax'),
+                             amount=D('100'), rule='sales_share')
+        TopUp.objects.create(year=2026, month=None, line=BiLine.objects.get(code='other_revenue'),
+                             amount=D('77.77'), rule='fixed', fixed_split={str(self.a.pk): '70', str(self.b.pk): '7.77'})
+        self.assertEqual(self._year_topup_total(2026), D('177.77'))
+        tax = ActualMonth.objects.filter(year=2026, source='topup', line__code='income_tax')
+        self.assertEqual(sorted({sum(tax.filter(month=m).values_list('amount', flat=True)) for m in range(1, 13)}),
+                         [D('8.33'), D('8.37')])
 
     def test_topups_month_and_year(self):
         _snap(self.a, 2024, 2, sales='300')
         _snap(self.b, 2024, 2, sales='100')
-        for mth, total in ((1, '600'), (2, '400')):     # company sales Jan 600, Feb 400 → Feb = 40 %
+        for mth, total in ((1, '600'), (2, '400')):     # company rows (Feb = Σ branches)
             FinancialSnapshot.objects.create(period=month_period(date(2024, mth, 1)), branch=None,
                                              net_revenue=D(total))
         other = BiLine.objects.get(code='other_revenue')
@@ -244,8 +324,9 @@ class BuildMonthTests(TestCase):
         self.assertEqual(rows[(self.a.pk, 'other_revenue', 'topup')], D('75.00'))
         self.assertEqual(rows[(self.b.pk, 'other_revenue', 'topup')], D('25.00'))
         self.assertEqual(rows[(None, 'other_revenue', 'topup')], D('20.00'))
-        self.assertEqual(rows[(self.a.pk, 'income_tax', 'topup')], D('300.00'))
-        self.assertEqual(rows[(self.b.pk, 'income_tax', 'topup')], D('100.00'))
+        # only Jan + Feb of 2024 have data → twelfths, per branch: 750 / 12, 250 / 12
+        self.assertEqual(rows[(self.a.pk, 'income_tax', 'topup')], D('62.50'))
+        self.assertEqual(rows[(self.b.pk, 'income_tax', 'topup')], D('20.83'))
         self.assertEqual(counts['topup'], 5)
 
     def test_topup_on_total_line_raises(self):
@@ -286,6 +367,8 @@ class RebuildCommandTests(TestCase):
         self.assertEqual(extra['months'], ['2024-01', '2024-02'])
         self.assertEqual(extra['from'], '2024-01')
         self.assertEqual(extra['counts']['softech'], 6)
+        self.assertEqual(extra['history_changes'], {
+            str(self.a.pk): {'before': None, 'after': {'opened': '2024-01-01', 'closed': None}}})
 
     def test_rebuild_default_is_every_month_with_a_source(self):
         call_command('bi_rebuild', stdout=StringIO())
@@ -296,6 +379,16 @@ class RebuildCommandTests(TestCase):
             actuals.rebuild_recent(today=date(2026, 2, 10))
         self.assertEqual([c.args for c in bm.call_args_list], [(2025, 12), (2026, 1), (2026, 2)])
         self.assertEqual(AuditLog.objects.filter(action='bi_rebuild').count(), 1)
+
+    def test_nightly_also_rebuilds_years_with_a_whole_year_topup(self):
+        line = BiLine.objects.get(code='other_revenue')
+        TopUp.objects.create(year=2025, month=None, line=line, amount=D('12'), rule='hq_only')
+        TopUp.objects.create(year=2024, month=None, line=line, amount=D('12'), rule='hq_only')   # too old
+        TopUp.objects.create(year=2026, month=3, line=line, amount=D('1'), rule='hq_only')       # monthly only
+        with mock.patch.object(actuals, 'build_month', return_value={'softech': 0, 'gl': 0, 'topup': 0}) as bm:
+            actuals.rebuild_recent(today=date(2026, 5, 10))
+        want = [(2025, m) for m in range(1, 13)] + [(2026, 3), (2026, 4), (2026, 5)]
+        self.assertEqual([c.args for c in bm.call_args_list], want)
 
 
 class SchedulerTests(SimpleTestCase):
