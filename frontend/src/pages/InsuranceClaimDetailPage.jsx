@@ -3921,7 +3921,7 @@ function SoftechRepriceTab({ claimId, claim }) {
       }))
       const a = document.createElement('a')
       a.href = url
-      a.download = `كشف_استبدال_الإيصالات_${claimId}.xlsx`
+      a.download = `كشف_الموطلبة_${claimId}.xlsx`
       document.body.appendChild(a); a.click(); document.body.removeChild(a)
       setTimeout(() => URL.revokeObjectURL(url), 1000)
     } catch { /* noop */ }
@@ -4151,9 +4151,9 @@ function SoftechRepriceTab({ claimId, claim }) {
               </button>
               {runs.some(r => r.status === 'applied') &&
                 <button data-tour="insurance-claim-reprice-replacement-checklist" onClick={exportReplacementChecklist}
-                  title="كشف مطبوع للمُراجِع: استبدال النسخة الورقية لكل إيصال معدّل بالنسخة الجديدة من سوفتك، مع خانة تأشير"
+                  title="كشف مطبوع بكل روشتات الموطلبة مرتّبة حسب التاريخ؛ الروشتات المعدّلة فى سوفتك مميّزة «يحتاج استبدال» مع خانة تأشير «تم الاستبدال»"
                   className="text-xs px-2 py-1 rounded border border-emerald-300 text-emerald-700 hover:bg-emerald-50">
-                  🖨 كشف استبدال الإيصالات
+                  🖨 كشف الموطلبة
                 </button>}
               {runs.some(r => r.status === 'failed') &&
                 <button onClick={() => exportRuns('failed')} className="text-xs px-2 py-1 rounded border border-red-300 text-red-600 hover:bg-red-50">
