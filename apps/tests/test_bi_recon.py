@@ -140,3 +140,45 @@ class ReconTests(TestCase):
         self.assertIsNotNone(log)
         self.assertEqual(log.old_data['explanation'], 'first explanation')
         self.assertEqual(log.new_data['explanation'], 'second explanation')
+
+    def test_note_audit_names_the_user_and_rejects_anonymous(self):
+        django_user, staff, _ = make_user('bi_recon_who')
+        recon.set_note(2024, 'net_sales', 'x', by=staff)
+        log = AuditLog.objects.filter(action='bi_recon_note').order_by('-id').first()
+        self.assertEqual(log.user_name, staff.full_name)
+        self.assertEqual(ReconNote.objects.get(year=2024).entered_by, staff)
+        for bad in (None, django_user):
+            with self.assertRaises(ValueError):
+                recon.set_note(2024, 'net_sales', 'y', by=bad)
+        self.assertEqual(AuditLog.objects.filter(action='bi_recon_note').count(), 1)
+
+    def test_note_without_difference_is_not_stale_when_figure_arrives(self):
+        _, staff, _ = make_user('bi_recon_none')
+        put(2024, 1, 'net_sales', '1000')
+        note = recon.set_note(2024, 'net_sales', 'no official yet', by=staff)
+        self.assertIsNone(note.difference_at_note)
+        official(2024, 'net_sales', '1100')
+        r = row(recon.year_rows(2024), 'net_sales')
+        self.assertEqual(r['difference'], D('100'))
+        self.assertFalse(r['note_stale'])
+
+    def test_total_line_gets_reconciliation_entry(self):
+        for m in (1, 2):
+            put(2024, m, 'net_sales', '500')
+        put(2024, 1, 'cost_of_sales', '200')
+        official(2024, 'net_sales', '1000')
+        official(2024, 'net_profit', '900')                  # system net_profit 800 -> difference 100
+        months = [recon.official_month(2024, m) for m in range(1, 13)]
+        self.assertEqual(sum((mm['reconciliation']['net_profit'] for mm in months), D(0)), D('100'))
+        self.assertEqual(months[0]['net_profit'], D('300'))
+
+    def test_operating_expenses_row_is_a_normal_summed_line(self):
+        BiLine.objects.filter(code='operating_expenses').update(is_total=False)
+        put(2024, 1, 'net_sales', '1000')
+        put(2024, 1, 'operating_expenses', '120')
+        put(2024, 2, 'operating_expenses', '30')
+        official(2024, 'operating_expenses', '200')
+        r = row(recon.year_rows(2024), 'operating_expenses')
+        self.assertEqual(r['system'], D('150'))
+        self.assertEqual(r['difference'], D('50'))
+        self.assertEqual(recon.official_month(2024, 1)['operating_expenses'], D('120'))

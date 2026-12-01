@@ -32,7 +32,8 @@ def _system(lines, sums: dict, has_rows: bool) -> dict:
         return {ln.code: None for ln in lines}
     base = {ln.code: sums.get(ln.code, ZERO) for ln in lines if not ln.is_total}
     full = with_totals(base)
-    return {ln.code: full.get(ln.code) for ln in lines}
+    # a component line always keeps its own summed figure; only is_total lines take the computed total
+    return {ln.code: (full.get(ln.code) if ln.is_total else base[ln.code]) for ln in lines}
 
 
 def _year_sums(year: int, branch=None) -> dict:
@@ -71,7 +72,7 @@ def year_rows(year: int) -> list[dict]:
         off = figs.get((ln.id, 'FY'))
         diff = off - sys_v if (off is not None and sys_v is not None) else None
         note = notes.get(ln.id)
-        stale = bool(note and diff is not None
+        stale = bool(note and diff is not None and note.difference_at_note is not None
                      and abs(diff - Decimal(note.difference_at_note)) > STALE_TOLERANCE)
         rows.append({'line': ln.code, 'label_ar': ln.label_ar, 'label_en': ln.label_en,
                      'is_total': ln.is_total, 'system': sys_v, 'official': off,
@@ -136,15 +137,19 @@ def set_note(year: int, line_code: str, text: str, *, by) -> ReconNote:
     if line is None:
         raise ValueError(f'unknown income-statement line: {line_code}')
     diff = next((r['difference'] for r in year_rows(year) if r['line'] == line_code), None)
-    diff = q(diff) if diff is not None else ZERO
+    diff = q(diff) if diff is not None else None
+    if by is None or not hasattr(by, 'full_name'):
+        raise ValueError('set_note needs a staff profile (who) - never an anonymous note')
     with transaction.atomic():
         existing = ReconNote.objects.filter(year=year, line=line).first()
-        before = ({'explanation': existing.explanation, 'difference': str(existing.difference_at_note)}
+        before = ({'explanation': existing.explanation, 'difference': None}
                   if existing else None)
+        if before:
+            before['difference'] = None if existing.difference_at_note is None else str(existing.difference_at_note)
         note, _ = ReconNote.objects.update_or_create(
             year=year, line=line,
             defaults={'explanation': text, 'difference_at_note': diff, 'entered_by': by})
-        AuditLog.log('bi_recon_note', user=by if hasattr(by, 'full_name') else None, obj=note,
-                     old_data=before, new_data={'explanation': text, 'difference': str(diff)},
+        AuditLog.log('bi_recon_note', user=by, obj=note,
+                     old_data=before, new_data={'explanation': text, 'difference': None if diff is None else str(diff)},
                      extra={'year': year, 'line': line_code}, note=f'{line_code} {year}')
     return note
