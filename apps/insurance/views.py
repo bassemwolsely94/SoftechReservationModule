@@ -525,6 +525,35 @@ class InsuranceClaimViewSet(viewsets.ModelViewSet):
             return Response({'error': 'أدخل رقم الروشتة أو اسم المريض'}, status=status.HTTP_400_BAD_REQUEST)
         return Response({'results': find_receipt(docnumber, request.query_params.get('branch')), 'more': False})
 
+    @action(detail=False, methods=['get'], url_path='reallocation-report')
+    def reallocation_report(self, request):
+        """تقرير إعادة التوزيع: every receipt moved / removed / added across ALL claims + every SOFTECH
+        edit in a date range, as an Excel workbook for finance. Read-only, our DB only (no SOFTECH).
+        ?date_from=&date_to=&mode=action|claim_period[&claim=<id>,<id>]
+        Branch scope: claims are company-level (a claim spans branches); the insurance module
+        permission (InsuranceModuleAccess) is the gate, same as the claims list and find-receipt."""
+        from django.utils.dateparse import parse_date
+        from .reallocation_report import MODES, build_reallocation_excel, collect_reallocations
+        p = request.query_params
+        try:
+            date_from = parse_date((p.get('date_from') or '')[:10])
+            date_to = parse_date((p.get('date_to') or '')[:10])
+        except ValueError:
+            date_from = date_to = None
+        if not date_from or not date_to or date_from > date_to:
+            return Response({'error': 'حدّد تاريخ البداية والنهاية (والبداية قبل النهاية)'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        if (date_to - date_from).days > 366:
+            return Response({'error': 'الفترة أطول من سنة'}, status=status.HTTP_400_BAD_REQUEST)
+        mode = p.get('mode') or 'action'
+        if mode not in MODES:
+            return Response({'error': 'mode غير صالح'}, status=status.HTTP_400_BAD_REQUEST)
+        claim_ids = [c for c in (p.get('claim') or '').split(',') if c.strip()]
+        if not all(c.strip().isdigit() for c in claim_ids):
+            return Response({'error': 'claim غير صالح'}, status=status.HTTP_400_BAD_REQUEST)
+        data = collect_reallocations(date_from, date_to, mode, claim_ids or None)
+        return build_reallocation_excel(data)
+
     @action(detail=False, methods=['get'], url_path='list-motalbas')
     def list_motalbas(self, request):
         """

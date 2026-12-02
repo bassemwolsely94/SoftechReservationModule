@@ -589,6 +589,27 @@ export default function InsuranceClaimsPage() {
     return () => clearTimeout(t)
   }, [searchMode, filters.search, findReceipt])
 
+  // «📑 تقرير إعادة التوزيع» — finance workbook across ALL claims (server builds it; read-only)
+  const [realloc, setRealloc] = useState({ open: false, from: '', to: '', mode: 'action', busy: false })
+  const downloadRealloc = async () => {
+    if (!realloc.from || !realloc.to) { toast.error('حدّد من / إلى'); return }
+    setRealloc(p => ({ ...p, busy: true }))
+    try {
+      const res = await insuranceApi.reallocationReport({ date_from: realloc.from, date_to: realloc.to, mode: realloc.mode })
+      const url = URL.createObjectURL(new Blob([res.data]))
+      const link = document.createElement('a')
+      link.href = url; link.download = `تقرير_إعادة_التوزيع_${realloc.from}_${realloc.to}.xlsx`
+      document.body.appendChild(link); link.click(); link.remove()
+      URL.revokeObjectURL(url)
+    } catch (e) {
+      let msg = e?.message || 'خطأ'
+      try { msg = JSON.parse(await e.response.data.text()).error || msg } catch { /* not JSON */ }
+      toast.error('تعذّر إنشاء التقرير: ' + msg)
+    } finally {
+      setRealloc(p => ({ ...p, busy: false }))
+    }
+  }
+
   const load = useCallback(async () => {
     setLoading(true)
     try {
@@ -751,6 +772,7 @@ export default function InsuranceClaimsPage() {
               🏷 تصويب تصنيف الأصناف
             </Btn>
             <Btn variant="secondary" onClick={() => navigate('/insurance/reports')} size="sm" data-tour="insurance-claims-reports">📊 تقارير المطالبات</Btn>
+            <Btn variant="secondary" onClick={() => setRealloc(p => ({ ...p, open: !p.open }))} size="sm" data-tour="insurance-claims-realloc">📑 تقرير إعادة التوزيع</Btn>
             <Btn variant="secondary" onClick={() => setShowDiscover(true)} size="sm" data-tour="insurance-claims-discover">
               🔍 استعراض من سوفتك
             </Btn>
@@ -760,6 +782,25 @@ export default function InsuranceClaimsPage() {
           </div>
         </div>
       </div>
+
+      {realloc.open && (
+        <div className="px-6 pt-3">
+          <div className="bg-white border border-gray-200 rounded-lg p-3 flex flex-wrap gap-2 items-center text-sm" data-tour="insurance-claims-realloc-panel">
+            <span className="font-medium text-gray-700">تقرير إعادة التوزيع وتعديلات سوفتك — كل المطالبات</span>
+            <label className="text-gray-500">من</label>
+            <input type="date" className={inp} value={realloc.from} onChange={e => setRealloc(p => ({ ...p, from: e.target.value }))} />
+            <label className="text-gray-500">إلى</label>
+            <input type="date" className={inp} value={realloc.to} onChange={e => setRealloc(p => ({ ...p, to: e.target.value }))} />
+            <select className={inp} value={realloc.mode} onChange={e => setRealloc(p => ({ ...p, mode: e.target.value }))}>
+              <option value="action">حسب وقت الإجراء</option>
+              <option value="claim_period">حسب فترة المطالبة</option>
+            </select>
+            <Btn size="sm" onClick={downloadRealloc} disabled={realloc.busy || !realloc.from || !realloc.to}>
+              {realloc.busy ? '⏳ جارٍ الإنشاء...' : '⬇ تنزيل Excel'}
+            </Btn>
+          </div>
+        </div>
+      )}
 
       {/* KPI strip */}
       <div className="grid grid-cols-3 gap-4 px-6 py-4" data-tour="insurance-claims-kpis">
