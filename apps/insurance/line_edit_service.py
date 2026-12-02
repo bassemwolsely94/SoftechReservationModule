@@ -74,7 +74,6 @@ def compute_line_edit(lines, header, ops, item_master):
     Returns (new_lines, header_new{docvalue1,docvalue,docvalue3}, diffs, net_delta).
     """
     working = [dict(l) for l in lines]           # never mutate the caller's rows
-    counts = Counter(_key(l) for l in working)
     template = next((l for l in working if not _is_quirk(l)), None)
     d_gross = d_net = d_vat = Decimal('0')
     diffs = []
@@ -85,6 +84,7 @@ def compute_line_edit(lines, header, ops, item_master):
                  and (flag is None or int(_d(l.get('dblitemflag'))) == int(flag))]
         if not cands:
             raise RepriceError(f'الصنف {code} غير موجود فى الإيصال.')
+        counts = Counter(_key(l) for l in working)     # against the CURRENT line set
         if len(cands) > 1 or counts[_key(cands[0])] > 1:
             raise RepriceError(_AMBIGUOUS.format(code=code))
         ln = cands[0]
@@ -161,4 +161,4 @@ def compute_line_edit(lines, header, ops, item_master):
     h = {'docvalue1': r2(_d(header['docvalue1']) + d_gross),
          'docvalue': r2(_d(header['docvalue']) + d_net),
          'docvalue3': r2(_d(header['docvalue3']) + d_vat)}
-    return working, h, diffs, r2(h['docvalue']) - r2(_d(header['docvalue']))
+    return working, h, diffs, r2(d_net)

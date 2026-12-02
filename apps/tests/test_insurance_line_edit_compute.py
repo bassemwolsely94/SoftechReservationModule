@@ -92,3 +92,20 @@ class LineEditComputeTests(SimpleTestCase):
         compute_line_edit(self.lines, self.header,
                           [{'op': 'omit', 'itemcode': 'X', 'dblitemflag': 1}], MASTER)
         self.assertEqual(self.lines, before)
+
+    def test_compute_replace_changes_vat_refoots_docvalue3(self):
+        ops = [{'op': 'replace', 'from': 'A', 'to': 'C', 'qty': '2', 'price': '114'}]
+        nl, h, _d, net = compute_line_edit(self.lines, self.header, ops, MASTER)
+        c = [l for l in nl if l['itemcode'] == 'C'][0]
+        self.assertEqual(c['additionaldiscp'], Decimal('14'))
+        self.assertGreater(c['itemsalestax'], 0)
+        self.assertEqual(h['docvalue3'],
+                         self.header['docvalue3'] + c['itemsalestax'] * 2 - Decimal('0'))
+
+    def test_compute_add_existing_item_gets_fresh_flag(self):
+        ops = [{'op': 'add', 'itemcode': 'A', 'qty': '1', 'price': '100'}]
+        MASTER_A = dict(MASTER, A={'name': 'A', 'packing': Decimal('1'),
+                                   'vat_rate': Decimal('0'), 'cost': Decimal('5')})
+        nl, _h, _d, _n = compute_line_edit(self.lines, self.header, ops, MASTER_A)
+        self.assertEqual(nl[-1]['itemcode'], 'A')
+        self.assertEqual(nl[-1]['dblitemflag'], 2)
