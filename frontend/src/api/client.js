@@ -2628,7 +2628,8 @@ export const insuranceApi = {
   dateEditPlan:       (claimId, data) => api.post(`/insurance/claims/${claimId}/softech-date/plan/`, data),
   dateEditPlanApply:  (claimId, planId, data) => api.post(`/insurance/claims/${claimId}/softech-date/plan/${planId}/apply/`, data),
   dateEditRuns:       (claimId)       => api.get(`/insurance/claims/${claimId}/softech-date/runs/`),
-  dateEditRevert:     (claimId, runId) => api.post(`/insurance/claims/${claimId}/softech-date/runs/${runId}/revert/`),
+  dateEditRevert:     (claimId, runId, target = 'both') => api.post(`/insurance/claims/${claimId}/softech-date/runs/${runId}/revert/`, { target }),
+  dateEditRevertOverlay: (claimId, runId) => api.post(`/insurance/claims/${claimId}/softech-date/runs/${runId}/revert-overlay/`),
   // Temporary receipt line-edit (replace / omit / add an item — print, then revert)
   lineEditPlan:          (claimId, data) => api.post(`/insurance/claims/${claimId}/softech-lineedit/plan/`, data),
   lineEditReceiptLines:  (claimId, docno, branch) => api.get(`/insurance/claims/${claimId}/softech-lineedit/receipt-lines/`, { params: { docno, branch } }),

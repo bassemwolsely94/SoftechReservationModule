@@ -1368,23 +1368,57 @@ class InsuranceClaimViewSet(viewsets.ModelViewSet):
             'applied_at': r.applied_at.isoformat(),
             'reverted_at': r.reverted_at.isoformat() if r.reverted_at else None,
             'error': r.error, 'reason': r.reason, 'sequence': seq.get((r.docnumber, r.branchcode)),
+            'overlay_active': r.overlay_active,
+            'overlay_reverted_at': r.overlay_reverted_at.isoformat() if r.overlay_reverted_at else None,
         } for r in SoftechDateEditRun.objects.filter(claim=claim)])
 
     @action(detail=True, methods=['post'], url_path='softech-date/runs/(?P<run_id>[0-9]+)/revert')
     def softech_date_revert(self, request, pk=None, run_id=None):
+        """Body: {target: 'softech' | 'both'} (default both)."""
         claim = self.get_object()
         from .models import SoftechDateEditRun
         from .date_service import revert_date_edit
         from .reprice_service import RepriceError
-        try:
-            run = SoftechDateEditRun.objects.get(pk=run_id, claim=claim)
-            res = revert_date_edit(run, user=request.user)
-        except SoftechDateEditRun.DoesNotExist:
+        if not isinstance(request.data, dict):
+            return Response({'error': 'جسم الطلب غير صالح'}, status=status.HTTP_400_BAD_REQUEST)
+        target = request.data.get('target') or 'both'
+        if target not in ('softech', 'both'):
+            return Response({'error': 'target يجب أن يكون softech أو both'}, status=status.HTTP_400_BAD_REQUEST)
+        run = SoftechDateEditRun.objects.filter(pk=run_id, claim=claim).first()
+        if not run:
             return Response({'error': 'العملية غير موجودة'}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            res = revert_date_edit(run, target=target, user=request.user)
         except RepriceError as e:
-            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': _safe_err(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({'error': f'تعذّر الاسترجاع: {public_error(request, e)}'},
+                            status=status.HTTP_502_BAD_GATEWAY)
+        where = 'سوفتك فقط' if target == 'softech' else 'سوفتك والنظام'
         record_audit(claim, 'softech_date_revert', actor=getattr(request.user, 'staff_profile', None),
-                     summary=f'استرجاع تاريخ إيصال سوفتك #{run.docnumber} إلى {res["restored_date"]}',
+                     summary=f'استرجاع تاريخ إيصال سوفتك #{run.docnumber} إلى {res["restored_date"]} ({where})',
+                     target_type='receipt', target_ref=run.docnumber, meta={'target': target})
+        return Response(res)
+
+    @action(detail=True, methods=['post'], url_path='softech-date/runs/(?P<run_id>[0-9]+)/revert-overlay')
+    def softech_date_revert_overlay(self, request, pk=None, run_id=None):
+        """Deactivate the our-system date overlay only (no SOFTECH I/O)."""
+        claim = self.get_object()
+        from .models import SoftechDateEditRun
+        from .date_service import revert_date_overlay
+        from .reprice_service import RepriceError
+        run = SoftechDateEditRun.objects.filter(pk=run_id, claim=claim).first()
+        if not run:
+            return Response({'error': 'العملية غير موجودة'}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            res = revert_date_overlay(run, user=request.user)
+        except RepriceError as e:
+            return Response({'error': _safe_err(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({'error': f'تعذّر إلغاء العرض: {public_error(request, e)}'},
+                            status=status.HTTP_502_BAD_GATEWAY)
+        record_audit(claim, 'softech_date_overlay_revert', actor=getattr(request.user, 'staff_profile', None),
+                     summary=f'إلغاء عرض تعديل تاريخ إيصال #{run.docnumber} فى النظام',
                      target_type='receipt', target_ref=run.docnumber)
         return Response(res)
 

@@ -41,11 +41,13 @@ def active_rx_value_overlays(claim) -> dict:
 
 
 def active_date_overlays(claim) -> dict:
-    """{(docnumber, branchcode): date} from active, applied SoftechDateEditRun rows."""
+    """{(docnumber, branchcode): date} from overlay_active SoftechDateEditRun rows that are applied
+    OR SOFTECH-reverted (a "SOFTECH only" revert keeps our date printing); later runs win."""
     from .models import SoftechDateEditRun
     out = {}
     runs = (SoftechDateEditRun.objects
-            .filter(claim=claim, overlay_active=True, status=SoftechDateEditRun.STATUS_APPLIED)
+            .filter(claim=claim, overlay_active=True,
+                    status__in=[SoftechDateEditRun.STATUS_APPLIED, SoftechDateEditRun.STATUS_REVERTED])
             .order_by('id'))
     for run in runs:
         out[rx_key(run.docnumber, run.branchcode)] = run.new_date

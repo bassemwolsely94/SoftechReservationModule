@@ -57,6 +57,20 @@ class OverlayTests(TestCase):
         ov = active_date_overlays(c)
         self.assertEqual(effective_docdate(rx, ov), date(2026, 10, 9))
 
+    def test_active_date_overlays_reads_applied_and_softech_reverted(self):
+        c = _claim()
+
+        def mk(docno, **kw):
+            return m.SoftechDateEditRun.objects.create(
+                claim=c, docnumber=docno, branchcode='160', old_date=date(2026, 10, 2),
+                new_date=date(2026, 10, 9), **kw)
+        mk('1')
+        mk('2', status='reverted')                          # SOFTECH-only revert: overlay stays
+        mk('3', status='reverted', overlay_active=False)
+        mk('4', overlay_active=False)
+        mk('5', status='failed')
+        self.assertEqual(sorted(active_date_overlays(c)), [('1', '160'), ('2', '160')])
+
     def test_effective_rx_values_substitutes_overlay(self):
         c = _claim()
         rx = _rx(c)

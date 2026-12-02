@@ -1845,9 +1845,10 @@ export default function InsuranceClaimDetailPage() {
   // «تعديل نشط»: any temporary receipt line-edit still shown on our documents (overlay_active)
   const [lineEditActive, setLineEditActive] = useState(0)
   useEffect(() => {
-    const refresh = () => insuranceApi.lineEditRuns(id)
-      .then(r => setLineEditActive((r.data || []).filter(x => x.overlay_active).length))
-      .catch(() => {})
+    const refresh = () => Promise.all([
+      insuranceApi.lineEditRuns(id).then(r => r.data || []).catch(() => []),
+      insuranceApi.dateEditRuns(id).then(r => r.data || []).catch(() => []),
+    ]).then(([le, de]) => setLineEditActive([...le, ...de].filter(x => x.overlay_active).length))
     refresh()
     window.addEventListener(LINE_EDIT_CHANGED, refresh)
     return () => window.removeEventListener(LINE_EDIT_CHANGED, refresh)
@@ -3527,7 +3528,8 @@ function SoftechDateEditCard({ claimId, claim, inp }) {
   const [runs, setRuns]     = useState([])
   const [busy, setBusy]     = useState(false)
   const [msg, setMsg]       = useState(null)
-  const [armed, setArmed]   = useState(null)      // run id waiting for the second click
+  const [choosing, setChoosing] = useState(null)  // run id showing the «سوفتك فقط / النظامين» choice
+  const { confirm: confirmInline, ui: confirmUi } = useConfirm()
 
   const loadRuns = () => insuranceApi.dateEditRuns(claimId).then(r => setRuns(r.data)).catch(() => {})
   useEffect(() => { loadRuns() }, [claimId])   // eslint-disable-line
@@ -3551,15 +3553,25 @@ function SoftechDateEditCard({ claimId, claim, inp }) {
     } catch (e) { setMsg({ err: e.response?.data?.error || 'تعذّر التطبيق' }) }
     finally { setBusy(false) }
   }
-  const revert = async (runId) => {
-    if (armed !== runId) { setArmed(runId); return }
-    setArmed(null); setBusy(true); setMsg(null)
-    try { await insuranceApi.dateEditRevert(claimId, runId); setMsg({ ok: 'تم استرجاع التاريخ الأصلى.' }); loadRuns() }
+  const revert = async (r, target) => {
+    const what = target === 'softech'
+      ? `استرجاع تاريخ الإيصال #${r.docnumber} فى سوفتك فقط؟ يبقى التاريخ المعدّل ظاهراً فى مستنداتنا حتى تلغيه.`
+      : `استرجاع تاريخ الإيصال #${r.docnumber} فى سوفتك وإلغاء التعديل من مستنداتنا؟`
+    if (!await confirmInline(what)) return
+    setChoosing(null); setBusy(true); setMsg(null)
+    try { await insuranceApi.dateEditRevert(claimId, r.id, target); setMsg({ ok: 'تم استرجاع التاريخ الأصلى.' }); loadRuns(); _notifyLineEdit() }
     catch (e) { setMsg({ err: e.response?.data?.error || 'تعذّر الاسترجاع' }) }
     finally { setBusy(false) }
   }
+  const revertOverlay = async (r) => {
+    if (!await confirmInline(`إلغاء تعديل تاريخ الإيصال #${r.docnumber} من مستنداتنا؟ (لا كتابة على سوفتك)`)) return
+    setBusy(true); setMsg(null)
+    try { await insuranceApi.dateEditRevertOverlay(claimId, r.id); setMsg({ ok: 'أُلغى التعديل من مستنداتنا.' }); loadRuns(); _notifyLineEdit() }
+    catch (e) { setMsg({ err: e.response?.data?.error || 'تعذّر الإلغاء' }) }
+    finally { setBusy(false) }
+  }
 
-  const open = runs.filter(r => r.status === 'applied')
+  const open = runs.filter(r => r.status === 'applied' || r.overlay_active)
   const daysOpen = (r) => Math.floor((Date.now() - new Date(r.applied_at).getTime()) / 86400000)
   const issues = plan?.issues || []
   const typedOk = plan && typed.trim().replace(/^#/, '') === String(plan.docno)
@@ -3570,27 +3582,50 @@ function SoftechDateEditCard({ claimId, claim, inp }) {
 
   return (
     <div className="bg-white border border-purple-200 rounded-xl p-4">
+      {confirmUi}
       <div className="text-sm font-medium text-purple-800 mb-1">📅 تعديل تاريخ الإيصال (مؤقت — للطباعة ثم الاسترجاع)</div>
       <p className="text-[11px] text-gray-500 mb-3">
         عند إعادة إدخال روشتة مُرتجعة كفاتورة جديدة تأخذ تاريخ اليوم، اضبط التاريخ المطبوع ليقع ضمن ٧ أيام من تاريخ الروشتة الفعلى،
         اطبع النسخة الجديدة، ثم استرجع تاريخ الإيصال الأصلى.
         <br/>عند التطبيق: يُوحَّد التاريخ على <b>الإيصال (HQ + الفرع)</b> و<b>المطالبة (motalba)</b>.
         عند الاسترجاع: يُعاد <b>تاريخ الإيصال فقط</b> — بينما يبقى تاريخ المطالبة على القيمة المصححة. (لا يُمَس وقت المعاملة.)
+        <br/>التاريخ المعدّل يظهر أيضاً فى مستنداتنا. الاسترجاع يتيح الاختيار: <b>سوفتك فقط</b> (يبقى التاريخ المعدّل فى مستنداتنا) أو <b>النظامين</b>.
       </p>
 
       {open.length > 0 && (
         <div className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-2.5" data-tour="insurance-claim-date-open-edits">
-          <div className="text-xs font-semibold text-amber-800 mb-1">⚠ {open.length} إيصال تاريخه مُعدَّل ولم يُسترجع بعد — استرجعه بعد الطباعة</div>
+          <div className="text-xs font-semibold text-amber-800 mb-1">⚠ {open.length} إيصال تاريخه مُعدَّل ولم يُسترجع بالكامل — استرجعه بعد الطباعة</div>
           {open.map(r => (
-            <div key={r.id} className="text-xs flex items-center justify-between gap-2 py-0.5">
-              <span>
-                {r.sequence ? <span className="font-mono text-gray-500">م {r.sequence} · </span> : null}
-                <span className="font-mono">#{r.docnumber}</span> فرع {r.branch} · {r.old_date} {fa()} {r.new_date}
-                <span className={daysOpen(r) >= 1 ? 'text-red-600' : 'text-gray-500'}> · منذ {daysOpen(r) === 0 ? 'اليوم' : `${daysOpen(r)} يوم`}</span>
-              </span>
-              <button data-tour="insurance-claim-date-revert" onClick={() => revert(r.id)} disabled={busy}
-                className={`text-[11px] px-2 py-0.5 rounded border ${armed === r.id ? 'bg-red-600 text-white border-red-600' : 'border-red-300 text-red-600 hover:bg-red-50'}`}>
-                {armed === r.id ? 'اضغط مرة أخرى للتأكيد' : '↩ استرجاع التاريخ'}</button>
+            <div key={r.id} className="text-xs py-0.5 border-b border-amber-100 last:border-0">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span>
+                  {r.sequence ? <span className="font-mono text-gray-500">م {r.sequence} · </span> : null}
+                  <span className="font-mono">#{r.docnumber}</span> فرع {r.branch} · {r.old_date} {fa()} {r.new_date}
+                  {r.status === 'applied'
+                    ? <span className={daysOpen(r) >= 1 ? 'text-red-600' : 'text-gray-500'}> · منذ {daysOpen(r) === 0 ? 'اليوم' : `${daysOpen(r)} يوم`}</span>
+                    : <span className="px-1.5 mr-1 rounded bg-blue-100 text-blue-800">سوفتك مُسترجَع — التاريخ ظاهر بمستنداتنا</span>}
+                </span>
+                <span className="flex items-center gap-1">
+                  {r.status === 'applied' && choosing !== r.id && (
+                    <button data-tour="insurance-claim-date-revert" onClick={() => setChoosing(r.id)} disabled={busy}
+                      className="text-[11px] px-2 py-0.5 rounded border border-red-300 text-red-600 hover:bg-red-50">↩ استرجاع التاريخ</button>
+                  )}
+                  {r.status !== 'applied' && r.overlay_active && (
+                    <button data-tour="insurance-claim-date-revert-overlay" onClick={() => revertOverlay(r)} disabled={busy}
+                      className="text-[11px] px-2 py-0.5 rounded border border-blue-300 text-blue-700 hover:bg-blue-50">إلغاء التعديل من مستنداتنا</button>
+                  )}
+                </span>
+              </div>
+              {choosing === r.id && (
+                <div className="mt-1 flex items-center gap-1.5 flex-wrap" data-tour="insurance-claim-date-revert-choice">
+                  <span className="text-gray-600">استرجاع من:</span>
+                  <button data-tour="insurance-claim-date-revert-softech" onClick={() => revert(r, 'softech')} disabled={busy}
+                    className="text-[11px] px-2 py-0.5 rounded border border-red-300 text-red-600 hover:bg-red-50">استرجاع سوفتك فقط</button>
+                  <button data-tour="insurance-claim-date-revert-both" onClick={() => revert(r, 'both')} disabled={busy}
+                    className="text-[11px] px-2 py-0.5 rounded bg-red-600 text-white hover:bg-red-700">استرجاع النظامين</button>
+                  <button onClick={() => setChoosing(null)} className="text-[11px] text-gray-500 hover:underline">إلغاء</button>
+                </div>
+              )}
             </div>
           ))}
         </div>

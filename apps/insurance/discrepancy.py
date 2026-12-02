@@ -43,6 +43,10 @@ def _rate_for(category: str, rates: dict) -> Decimal:
     return rates['local']
 
 
+def _iso(d):
+    return d.isoformat() if d else None
+
+
 def _f(v) -> float:
     return float(v) if isinstance(v, Decimal) else (v or 0)
 
@@ -99,6 +103,8 @@ def compute_softech_gross_reconciliation(claim: InsuranceClaim,
     except Exception:
         sync = {}
 
+    from .line_overlay import effective_docdate, overlays_for
+    date_ov = overlays_for(claim)[1]
     rows = []
     our_tot = soft_tot = Decimal('0')
     have_ref = False
@@ -133,7 +139,7 @@ def compute_softech_gross_reconciliation(claim: InsuranceClaim,
                 'docnumber':       rx.softech_docnumber,
                 'branchcode':      rx.softech_branchcode,
                 'patient_name':    rx.patient_name,
-                'docdate':         rx.softech_docdate.isoformat() if rx.softech_docdate else None,
+                'docdate':         _iso(effective_docdate(rx, date_ov)),
                 'our_gross':       _f(our),
                 'softech_gross':   _f(sof),
                 'softech_at_import': _f(Decimal(str(rx.softech_net))),
@@ -220,6 +226,8 @@ def compute_claim_discrepancy(claim: InsuranceClaim, tarsia_codes: set | None = 
     moves: dict = {}          # (from,to) -> {count, line_total, net_delta}
     detail = []
 
+    from .line_overlay import effective_docdate, overlays_for
+    date_ov = overlays_for(claim)[1]
     for ln in lines:
         qty         = Decimal(str(ln.quantity or 0))
         frozen_unit = Decimal(str(ln.unit_price or 0))
@@ -313,8 +321,7 @@ def compute_claim_discrepancy(claim: InsuranceClaim, tarsia_codes: set | None = 
                 'docnumber':       ln.prescription.softech_docnumber,
                 'branchcode':      ln.prescription.softech_branchcode,
                 'patient_name':    ln.prescription.patient_name,
-                'docdate':         ln.prescription.softech_docdate.isoformat()
-                                   if ln.prescription.softech_docdate else None,
+                'docdate':         _iso(effective_docdate(ln.prescription, date_ov)),
                 'itemcode':        ln.softech_itemcode,
                 'item_name':       ln.item_name or (item.name if item else ''),
                 'quantity':        _f(qty),
