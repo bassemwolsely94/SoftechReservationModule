@@ -102,7 +102,8 @@ def _our_reprice_net_delta(claim, docnumber, branch):
     total = Decimal('0')
     for run in SoftechRepriceRun.objects.filter(
             docnumber=str(docnumber), branchcode=str(branch),
-            status=SoftechRepriceRun.STATUS_APPLIED):
+            status=SoftechRepriceRun.STATUS_APPLIED,
+            payable_adjusted=False):   # adjusted runs are already inside rx.softech_net
         if '_bonusqty_backfill' in (run.new_prices or {}):
             continue   # display-only fix, no net change
         total += _d(run.net_delta)

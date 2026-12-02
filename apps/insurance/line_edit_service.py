@@ -828,7 +828,8 @@ def _apply_line_locked(plan, user, reason):
         close_all()
 
     # SOFTECH is committed: from here a failure is a warning on an APPLIED run, never a failed apply
-    warning = None
+    from .softech_net_sync import safe_adjust
+    warning = safe_adjust(run, True)        # our stored payable follows the edit (co-pay kept)
     try:
         run.overlay_rx_values = overlay
         run.overlay_active = True
@@ -1063,10 +1064,13 @@ def revert_line_edit(run, target='both', user=None):
             raise RepriceError('لا يمكن استرجاع سوفتك إلا لعملية مُطبَّقة.')
         _revert_softech_locked(run, user)
     # SOFTECH is committed: from here a failure is a warning on a REVERTED run
+    from .softech_net_sync import safe_adjust
+    pw = safe_adjust(run, False)
     if target == 'both' and run.overlay_active:
         warning = _overlay_off(run, user)
     else:
         warning = _recompute_after(run)
+    warning = warning or pw
     res = {'run_id': run.pk, 'reverted': True, 'target': target, 'overlay_active': run.overlay_active}
     if warning:
         res['warning'] = warning

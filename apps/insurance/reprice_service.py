@@ -383,8 +383,13 @@ def apply_reprice(claim, docno, branch, new_prices, user=None, confirm=False, do
     finally:
         hcur.close(); bcur.close(); hq.close(); bconn.close()
 
-    return {'run_id': run.pk, 'net_delta': str(run.net_delta),
-            'cust_branch_code': run.cust_branch_code}
+    from .softech_net_sync import safe_adjust
+    warning = safe_adjust(run, True)        # our stored payable follows the edit (co-pay kept)
+    res = {'run_id': run.pk, 'net_delta': str(run.net_delta),
+           'cust_branch_code': run.cust_branch_code}
+    if warning:
+        res['warning'] = warning
+    return res
 
 
 # ── rebalance (personnewbal add-Δ shift) ─────────────────────────────────────
@@ -597,7 +602,12 @@ def _revert_locked(run, user=None):
         for bc in bconns.values():
             try: bc.close()
             except Exception: pass
-    return {'run_id': run.pk, 'status': run.status}
+    from .softech_net_sync import safe_adjust
+    warning = safe_adjust(run, False)
+    res = {'run_id': run.pk, 'status': run.status}
+    if warning:
+        res['warning'] = warning
+    return res
 
 
 # ── receipt-driven & item-driven helpers (UI automation) ─────────────────────
