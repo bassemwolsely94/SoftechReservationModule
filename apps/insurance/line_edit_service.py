@@ -183,6 +183,13 @@ def _structural_issues(lines, ops, unknown):
     `unknown` = item codes the SOFTECH item master does not have."""
     issues = []
     keys = Counter(_key(l) for l in lines)
+    # two ops targeting one item code would overwrite each other in the receipt guard
+    # (new_prices is keyed by code) while compute_line_edit applies both: refuse it.
+    for code, n in Counter(_op_code(op) for op in ops
+                           if op.get('op') in ('add', 'replace')).items():
+        if code and n > 1:
+            issues.append(guard._issue('block', 'duplicate_target',
+                                       f'الصنف {code} مستهدف أكثر من مرة فى نفس التعديل — اجمع التعديلات فى بند واحد.', code))
     live = len(lines)
     for op in ops:
         kind = op.get('op')
@@ -233,8 +240,9 @@ def preview_line_plan(claim, docno, branch, ops, user=None, doccode=_DOCCODE):
     if not ops:
         raise RepriceError('لا توجد تعديلات فى البنود.')
 
-    hq = _hq_conn(charset='cp1256'); cur = hq.cursor()
+    hq = _hq_conn(charset='cp1256'); cur = None
     try:
+        cur = hq.cursor()
         lines, header = _read_receipt(cur, docno, branch, doccode)
         if not lines or not header:
             raise RepriceError(f'الإيصال #{docno} فرع {branch} غير موجود فى HQ.')
@@ -250,7 +258,9 @@ def preview_line_plan(claim, docno, branch, ops, user=None, doccode=_DOCCODE):
             except RepriceError:
                 unknown.add(code)
     finally:
-        cur.close(); hq.close()
+        if cur is not None:
+            cur.close()
+        hq.close()
 
     issues = _structural_issues(lines, ops, unknown)
     diffs, net, new_docvalue = [], Decimal('0'), None

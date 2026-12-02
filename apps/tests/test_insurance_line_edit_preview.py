@@ -124,3 +124,36 @@ class LinePreviewTests(TestCase):
             self.assertIn(key, body)
         self.assertEqual(body['docno'], self.DOCNO)
         self.assertLessEqual(body['expires_in'], 600)
+
+    def test_guard_blocks_duplicate_target(self):
+        ops = [{'op': 'add', 'itemcode': 'B', 'qty': '1', 'price': '100'},
+               {'op': 'add', 'itemcode': 'B', 'qty': '1', 'price': '100000'}]
+        plan = self._preview(self.two_lines, ops)
+        self.assertTrue(plan.blocked)
+        self.assertIn('duplicate_target', self._codes(plan))
+
+    def test_guard_blocks_price_not_positive(self):
+        ops = [{'op': 'replace', 'from': 'A', 'to': 'A', 'qty': '2', 'price': '0'}]
+        plan = self._preview(self.two_lines, ops)
+        self.assertTrue(plan.blocked)
+        self.assertIn('price_not_positive', self._codes(plan))
+
+    def test_guard_blocks_ambiguous_omit(self):
+        lines = [_line('A', 2, '100', flag=1), _line('A', 1, '100', flag=1), _line('X', 1, '50')]
+        plan = self._preview(lines, [{'op': 'omit', 'itemcode': 'A'}])
+        self.assertTrue(plan.blocked)
+        self.assertIn('ambiguous_line', self._codes(plan))
+
+    def test_guard_blocks_omit_not_on_receipt(self):
+        plan = self._preview(self.two_lines, [{'op': 'omit', 'itemcode': 'Z', 'dblitemflag': 1}])
+        self.assertTrue(plan.blocked)
+        self.assertIn('not_on_receipt', self._codes(plan))
+
+    def test_guard_blocks_when_receipt_has_open_line_edit(self):
+        m.SoftechLineEditRun.objects.create(
+            claim=self.claim, docnumber=self.DOCNO, branchcode=self.BRANCH, doccode='115',
+            ops=[], before_image={}, status=m.SoftechLineEditRun.STATUS_APPLIED)
+        ops = [{'op': 'replace', 'from': 'A', 'to': 'A', 'qty': '2', 'price': '105'}]
+        plan = self._preview(self.two_lines, ops)
+        self.assertTrue(plan.blocked)
+        self.assertIn('line_open', self._codes(plan))
