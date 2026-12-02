@@ -182,6 +182,8 @@ def _effective_rx_values(rx: InsuranceClaimPrescription, claim: InsuranceClaim) 
     prescriptions whose Power-Query net differs from SOFTECH's stored net.
     """
     from .classifier import powerquery_totals_from_splits
+    from .line_overlay import overlays_for, effective_docdate, rx_key
+    rx_overlays, date_overlays = overlays_for(claim)
 
     local_disc    = claim.applied_local_disc_pct
     imported_disc = claim.applied_imported_disc_pct
@@ -228,6 +230,25 @@ def _effective_rx_values(rx: InsuranceClaimPrescription, claim: InsuranceClaim) 
         disc = rx.total_discount
         net  = rx.net_after
         is_adjusted = False
+        # Active SOFTECH line-edit overlay (non-destructive; an adjustment above always wins).
+        ov = rx_overlays.get(rx_key(rx.softech_docnumber, rx.softech_branchcode))
+        if ov:
+            lb = ov.get('local_before', lb)
+            ib = ov.get('imported_before', ib)
+            tb = ov.get('tarsia_before', tb)
+            t = powerquery_totals_from_splits(lb, ib, tb, local_disc, imported_disc, tarsia_disc)
+            lb, ib, tb = t['local_before'], t['imported_before'], t['tarsia_before']
+            gb, ld, id_, td = t['gross_before'], t['local_discount'], t['imported_discount'], t['tarsia_discount']
+            disc, net = t['total_discount'], t['net_after']
+            if ov.get('net') is not None and ov['net'] != net:
+                d_net = ov['net'] - net
+                net = ov['net']
+                disc = gb - net
+                override_delta = {
+                    'net_after': d_net, 'total_discount': -d_net,
+                    'local_discount': Decimal('0'), 'imported_discount': Decimal('0'),
+                    'tarsia_discount': -d_net,
+                }
 
     softech_diff = None
     softech_mismatch = False
@@ -241,7 +262,7 @@ def _effective_rx_values(rx: InsuranceClaimPrescription, claim: InsuranceClaim) 
         # The prescription's OWN dispensing date — printed in تاريخ الصرف for
         # every row (essential for ملحق سابق/لاحق blocks that mix months; the
         # block itself only labels its SUBTOTAL "ملحق").
-        'date':             rx.softech_docdate.isoformat() if rx.softech_docdate else None,
+        'date':             (lambda d: d.isoformat() if d else None)(effective_docdate(rx, date_overlays)),
         'local_before':     lb,
         'imported_before':  ib,
         'tarsia_before':    tb,
@@ -270,6 +291,10 @@ def build_invoice_dataset(claim: InsuranceClaim, billing_group=None) -> dict:
     prescriptions assigned to that group are included — used to export a
     separate invoice per sub-category (sub-personcode).
     """
+
+    from .line_overlay import clear_overlay_cache, overlays_for, effective_docdate
+    clear_overlay_cache(claim)            # re-read active overlays for this build
+    _rx_ov, date_ov = overlays_for(claim)
 
     # ── Collect excluded IDs ────────────────────────────────────────────────
     excluded_ids = set(
@@ -366,7 +391,7 @@ def build_invoice_dataset(claim: InsuranceClaim, billing_group=None) -> dict:
         if rx.is_manual and rx.manual_position == 'date' and rx.manual_print_date:
             key = rx.manual_print_date.isoformat()
         else:
-            key = rx.softech_docdate.isoformat()
+            key = effective_docdate(rx, date_ov).isoformat()
         if key not in days_map:
             days_map[key] = []
         days_map[key].append(_effective_rx_values(rx, claim))

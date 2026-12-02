@@ -1430,6 +1430,9 @@ class SoftechLineEditRun(models.Model):
     status      = models.CharField(max_length=10, choices=STATUS_CHOICES,
                                    default=STATUS_APPLIED, db_index=True)
     overlay_active = models.BooleanField(default=True)
+    # Precomputed per-receipt splits+net substituted on read (see line_overlay.py):
+    # {"<docno>|<branch>": {"local_before","imported_before","tarsia_before","net"}} string decimals.
+    overlay_rx_values = models.JSONField(default=dict, blank=True)
     reason      = models.TextField(blank=True, verbose_name='السبب')
     plan        = models.ForeignKey('SoftechWritePlan', on_delete=models.SET_NULL, null=True,
                                     blank=True, related_name='line_runs')
