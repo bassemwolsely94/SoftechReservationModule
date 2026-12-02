@@ -714,6 +714,10 @@ def _apply_line_locked(plan, user, reason):
         'written_cols': list(_LINE_WRITE_COLS),
         'header_new': {k: str(v) for k, v in h.items()},
         'personnewbal_new': str(pnb_new),
+        # the after-state apply writes on each updated/added line (revert drift check)
+        'written_lines': [[_key(nl)[0], _key(nl)[1],
+                           dict(zip(_LINE_WRITE_COLS, [str(v) for v in _line_params(nl)]))]
+                          for nl in [nl for _k, nl in updates] + list(inserts)],
     }
     # the audit row (with the full before-image) is saved BEFORE SOFTECH is touched
     run = SoftechLineEditRun.objects.create(
@@ -863,6 +867,18 @@ def _revert_check_node(cur, run, node, img):
     if gone:
         raise RepriceError(f'البند {gone[0][0]}/{gone[0][1]} لم يعد كما تركه التعديل فى العقدة {node} '
                            '— الاسترجاع محظور.')
+    written = img.get('written_lines') or []
+    if written:
+        wcols = [c for c in _LINE_WRITE_COLS if c not in ('itemcode', 'dblitemflag')]
+        cur.execute(f"SELECT itemcode, dblitemflag, {', '.join(wcols)} FROM SOFTECHDB9.dbo.stktrans "
+                    f"WHERE {_RECEIPT}", [docno, branch, doccode])
+        live = {(str(r[0]).strip(), int(_d(r[1]))): dict(zip(wcols, r[2:])) for r in cur.fetchall()}
+        q = Decimal('0.0001')
+        for code, flag, vals in written:
+            now = live.get((str(code).strip(), int(flag)))
+            bad = now is None or any(_d(now[c]).quantize(q) != _d(vals[c]).quantize(q) for c in wcols)
+            if bad:
+                raise RepriceError(f'البند {code}/{flag} تغيّر فى العقدة {node} بعد التعديل — الاسترجاع محظور.')
     final_keys = set(keys) - set(must)
     clash = [k for k in img['deleted'] if (str(k[0]).strip(), int(k[1])) in final_keys]
     if clash:
@@ -950,10 +966,11 @@ def _recompute_after(run):
         clear_overlay_cache(claim)
 
 
-def _overlay_off(run):
+def _overlay_off(run, user=None):
     run.overlay_active = False
     run.overlay_reverted_at = timezone.now()
-    run.save(update_fields=['overlay_active', 'overlay_reverted_at'])
+    run.overlay_reverted_by = getattr(user, 'staff_profile', None) if user else None
+    run.save(update_fields=['overlay_active', 'overlay_reverted_at', 'overlay_reverted_by'])
     return _recompute_after(run)
 
 
@@ -970,10 +987,10 @@ def revert_line_edit(run, target='both', user=None):
         run.refresh_from_db()
         if run.status != SoftechLineEditRun.STATUS_APPLIED:
             raise RepriceError('لا يمكن استرجاع سوفتك إلا لعملية مُطبَّقة.')
-        _revert_softech_locked(run)
+        _revert_softech_locked(run, user)
     # SOFTECH is committed: from here a failure is a warning on a REVERTED run
     if target == 'both' and run.overlay_active:
-        warning = _overlay_off(run)
+        warning = _overlay_off(run, user)
     else:
         warning = _recompute_after(run)
     res = {'run_id': run.pk, 'reverted': True, 'target': target, 'overlay_active': run.overlay_active}
@@ -982,7 +999,7 @@ def revert_line_edit(run, target='both', user=None):
     return res
 
 
-def _revert_softech_locked(run):
+def _revert_softech_locked(run, user=None):
     img = run.before_image or {}
     for k in ('nodes', 'header_new', 'personnewbal_new', 'added', 'updated', 'deleted'):
         if k not in img:
@@ -1025,7 +1042,8 @@ def _revert_softech_locked(run):
             raise
         run.status = SoftechLineEditRun.STATUS_REVERTED
         run.softech_reverted_at = timezone.now()
-        run.save(update_fields=['status', 'softech_reverted_at'])
+        run.softech_reverted_by = getattr(user, 'staff_profile', None) if user else None
+        run.save(update_fields=['status', 'softech_reverted_at', 'softech_reverted_by'])
     finally:
         for x in (hcur, bcur, hq, bconn):
             if x is not None:
@@ -1043,7 +1061,7 @@ def revert_overlay(run, user=None):
         raise RepriceError('لا يمكن إلغاء العرض إلا لعملية مُطبَّقة أو مُسترجعة فى سوفتك.')
     if not run.overlay_active:
         raise RepriceError('عرض التعديل غير مفعّل بالفعل.')
-    warning = _overlay_off(run)
+    warning = _overlay_off(run, user)
     res = {'run_id': run.pk, 'overlay_active': False}
     if warning:
         res['warning'] = warning

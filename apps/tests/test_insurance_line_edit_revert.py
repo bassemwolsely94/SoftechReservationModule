@@ -210,6 +210,39 @@ class LineRevertTests(base.LineApplyTests):
                 les.revert_line_edit(run, target='both')
         self.assertFalse(self.hq.statements or self.br.statements)
 
+    @override_settings(**ON)
+    def test_revert_records_actors(self):
+        from apps.users.models import StaffProfile
+        sp = StaffProfile.objects.create(user=self.user, role='admin')
+        run = self._applied()
+        les.revert_line_edit(run, target='both', user=self.user)
+        run.refresh_from_db()
+        self.assertEqual(run.softech_reverted_by, sp)
+        self.assertEqual(run.overlay_reverted_by, sp)
+
+    @override_settings(**ON)
+    def test_revert_overlay_records_actor(self):
+        from apps.users.models import StaffProfile
+        sp = StaffProfile.objects.create(user=self.user, role='admin')
+        run = self._applied()
+        les.revert_overlay(run, user=self.user)
+        run.refresh_from_db()
+        self.assertEqual(run.overlay_reverted_by, sp)
+        self.assertIsNone(run.softech_reverted_by)
+
+    @override_settings(**ON)
+    def test_revert_refuses_changed_added_line_price(self):
+        run = self._applied([{'op': 'add', 'itemcode': 'B', 'qty': '2', 'price': '30'}])
+        self.assertTrue(run.before_image['written_lines'])
+        for n in (self.hq, self.br):
+            ln = next(l for l in n.lines if l['itemcode'] == 'B')
+            ln['itemsaleprice'] = Decimal('31')            # docvalue unchanged
+        with self.assertRaises(RepriceError):
+            les.revert_line_edit(run)
+        self.assertFalse(self.hq.writes() or self.br.writes())
+        run.refresh_from_db()
+        self.assertEqual(run.status, 'applied')
+
     # ── extra ────────────────────────────────────────────────────────────────
 
     @override_settings(**ON)

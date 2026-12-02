@@ -1444,6 +1444,10 @@ class SoftechLineEditRun(models.Model):
     applied_at  = models.DateTimeField(auto_now_add=True)
     softech_reverted_at = models.DateTimeField(null=True, blank=True)
     overlay_reverted_at = models.DateTimeField(null=True, blank=True)
+    softech_reverted_by = models.ForeignKey('users.StaffProfile', on_delete=models.SET_NULL,
+                                            null=True, blank=True, related_name='+')
+    overlay_reverted_by = models.ForeignKey('users.StaffProfile', on_delete=models.SET_NULL,
+                                            null=True, blank=True, related_name='+')
     error       = models.TextField(blank=True)
 
     class Meta:
