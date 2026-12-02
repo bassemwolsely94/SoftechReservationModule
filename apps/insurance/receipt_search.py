@@ -33,8 +33,15 @@ def _claim_bits(claim):
 
 
 def _build(rxs, manual, cache, keep=None):
-    """Group prescription / manual / cache rows into receipts keyed (docnumber, branch).
+    """Group prescription / manual / cache rows into receipts keyed (docnumber, branch), capped.
     `keep`, when given, is the set of keys allowed (and their order)."""
+    return group_receipts(rxs, manual, cache, keep)[:MAX_RECEIPTS]
+
+
+def group_receipts(rxs, manual, cache, keep=None):
+    """Uncapped `_build`: every receipt with every claim it sits in (active / excluded, and how it
+    came in: import / resync / manual) plus its SOFTECH motalba rows. Takes already-fetched rows
+    (one extra query: the resync audit lookup). Also used by reallocation_report.py."""
     groups = {}
 
     def group(docno, branchcode, docdate, patient, net):
@@ -99,7 +106,7 @@ def _build(rxs, manual, cache, keep=None):
     if keep is not None:
         order = {k: i for i, k in enumerate(keep)}
         out.sort(key=lambda g: order[(g['docnumber'], g['branch'])])
-    return out[:MAX_RECEIPTS]
+    return out
 
 
 def _rx_qs():

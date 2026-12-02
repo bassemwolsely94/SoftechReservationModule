@@ -43,14 +43,21 @@ def active_rx_value_overlays(claim) -> dict:
 def active_date_overlays(claim) -> dict:
     """{(docnumber, branchcode): date} from overlay_active SoftechDateEditRun rows that are applied
     OR SOFTECH-reverted (a "SOFTECH only" revert keeps our date printing); later runs win."""
+    return active_date_overlays_bulk([claim.pk]).get(claim.pk, {})
+
+
+def active_date_overlays_bulk(claim_ids) -> dict:
+    """{claim_id: {(docnumber, branchcode): date}} for many claims in ONE query — same rule as
+    active_date_overlays (cross-claim reports must not query per claim)."""
     from .models import SoftechDateEditRun
     out = {}
     runs = (SoftechDateEditRun.objects
-            .filter(claim=claim, overlay_active=True,
+            .filter(claim_id__in=list(claim_ids), overlay_active=True,
                     status__in=[SoftechDateEditRun.STATUS_APPLIED, SoftechDateEditRun.STATUS_REVERTED])
-            .order_by('id'))
-    for run in runs:
-        out[rx_key(run.docnumber, run.branchcode)] = run.new_date
+            .order_by('id')
+            .values_list('claim_id', 'docnumber', 'branchcode', 'new_date'))
+    for claim_id, docno, branch, new_date in runs:
+        out.setdefault(claim_id, {})[rx_key(docno, branch)] = new_date
     return out
 
 

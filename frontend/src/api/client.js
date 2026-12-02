@@ -2771,6 +2771,10 @@ export const insuranceApi = {
   pivotTemplates:     ()                    => api.get('/insurance/pivot-templates/'),
   savePivotTemplate:  (data)               => api.post('/insurance/pivot-templates/', data),
   deletePivotTemplate:(id)                  => api.delete(`/insurance/pivot-templates/${id}/`),
+  reallocationReport: (params)              => api.get('/insurance/claims/reallocation-report/', {
+    params,
+    responseType: 'blob',
+  }),
   pivotExport:        (params)              => api.get('/insurance/claims/pivot-export/', {
     params,
     responseType: 'blob',
