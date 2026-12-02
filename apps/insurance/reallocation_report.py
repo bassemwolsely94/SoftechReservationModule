@@ -359,7 +359,7 @@ def _collect_edits(start, end, date_from, date_to, mode, claim_ids):
             codes |= {str(op.get(k) or '').strip() for k in ('itemcode', 'from', 'to')}
     codes.discard('')
     names = dict(InsuranceClaimLine.objects.filter(softech_itemcode__in=codes)
-                 .values_list('softech_itemcode', 'item_name').distinct()) if codes else {}
+                 .order_by().values_list('softech_itemcode', 'item_name').distinct()) if codes else {}
 
     def nm(code):
         code = str(code or '').strip()
