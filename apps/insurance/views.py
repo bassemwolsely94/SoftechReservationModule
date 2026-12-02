@@ -1388,6 +1388,126 @@ class InsuranceClaimViewSet(viewsets.ModelViewSet):
                      target_type='receipt', target_ref=run.docnumber)
         return Response(res)
 
+    # ── temporary receipt line-edit (replace / omit / add an item) ─────────────────────────
+    @action(detail=True, methods=['post'], url_path='softech-lineedit/plan')
+    def softech_lineedit_plan(self, request, pk=None):
+        """READ-ONLY on SOFTECH: preview a line edit. Body: {docno, branch, ops}"""
+        claim = self.get_object()
+        from . import line_edit_service as les
+        from .reprice_service import RepriceError
+        d = request.data
+        try:
+            plan = les.preview_line_plan(claim, d.get('docno', ''), d.get('branch', ''), d.get('ops') or [],
+                                         user=request.user, doccode=str(d.get('doccode', '115')))
+        except RepriceError as e:
+            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({'error': f'تعذّرت المعاينة: {public_error(request, e)}'},
+                            status=status.HTTP_502_BAD_GATEWAY)
+        return Response(les.line_plan_payload(plan))
+
+    @action(detail=True, methods=['get'], url_path='softech-lineedit/receipt-lines')
+    def softech_lineedit_receipt_lines(self, request, pk=None):
+        """READ-ONLY: the receipt's item lines to edit (docno + branch)."""
+        self.get_object()
+        from . import reprice_service
+        docno = request.query_params.get('docno')
+        branch = request.query_params.get('branch')
+        if not docno or not branch:
+            return Response({'detail': 'docno و branch مطلوبان'}, status=400)
+        try:
+            return Response({'lines': reprice_service.list_receipt_lines(
+                str(docno), str(branch), request.query_params.get('doccode', '115'))})
+        except Exception as e:
+            return Response({'detail': f'تعذّر جلب البنود: {public_error(request, e)}'}, status=502)
+
+    @action(detail=True, methods=['post'], url_path='softech-lineedit/plan/(?P<plan_id>[0-9]+)/apply')
+    def softech_lineedit_plan_apply(self, request, pk=None, plan_id=None):
+        """GATED: apply a previewed line-edit plan. Body: {confirm_text (the receipt number), reason}"""
+        claim = self.get_object()
+        from .models import SoftechWritePlan
+        from . import line_edit_service as les
+        from .reprice_service import RepriceError
+        plan = SoftechWritePlan.objects.filter(pk=plan_id, claim=claim, source='lineedit').first()
+        if not plan:
+            return Response({'error': 'المعاينة غير موجودة'}, status=status.HTTP_404_NOT_FOUND)
+        reason = request.data.get('reason') or ''
+        try:
+            res = les.apply_line_plan(plan, user=request.user,
+                                      confirm_text=request.data.get('confirm_text') or '', reason=reason)
+        except RepriceError as e:
+            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({'error': f'تعذّر التطبيق: {public_error(request, e)}'},
+                            status=status.HTTP_502_BAD_GATEWAY)
+        docno = (plan.plan[0] if plan.plan else {}).get('docno', '')
+        record_audit(claim, 'softech_line_edit', actor=getattr(request.user, 'staff_profile', None),
+                     summary=f'تعديل مؤقت لبنود إيصال سوفتك #{docno} (فرق الصافي {res.get("net_delta")})',
+                     target_type='receipt', target_ref=docno, reason=reason)
+        return Response(res)
+
+    @action(detail=True, methods=['get'], url_path='softech-lineedit/runs')
+    def softech_lineedit_runs(self, request, pk=None):
+        claim = self.get_object()
+        from .models import SoftechLineEditRun
+        seq = {(str(d), str(b)): q for d, b, q in claim.prescriptions.values_list(
+            'softech_docnumber', 'softech_branchcode', 'sequence')}
+        return Response([{
+            'id': r.pk, 'docnumber': r.docnumber, 'branch': r.branchcode, 'status': r.status,
+            'overlay_active': r.overlay_active, 'ops': r.ops, 'net_delta': str(r.net_delta),
+            'applied_at': _iso(r.applied_at), 'softech_reverted_at': _iso(r.softech_reverted_at),
+            'overlay_reverted_at': _iso(r.overlay_reverted_at), 'error': r.error, 'reason': r.reason,
+            'sequence': seq.get((r.docnumber, r.branchcode)),
+        } for r in SoftechLineEditRun.objects.filter(claim=claim).order_by('-applied_at')])
+
+    @action(detail=True, methods=['post'], url_path='softech-lineedit/runs/(?P<run_id>[0-9]+)/revert')
+    def softech_lineedit_revert(self, request, pk=None, run_id=None):
+        """Body: {target: 'softech' | 'both'} (default both)."""
+        claim = self.get_object()
+        from .models import SoftechLineEditRun
+        from . import line_edit_service as les
+        from .reprice_service import RepriceError
+        target = request.data.get('target') or 'both'
+        if target not in ('softech', 'both'):
+            return Response({'error': 'target يجب أن يكون softech أو both'}, status=status.HTTP_400_BAD_REQUEST)
+        run = SoftechLineEditRun.objects.filter(pk=run_id, claim=claim).first()
+        if not run:
+            return Response({'error': 'العملية غير موجودة'}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            res = les.revert_line_edit(run, target=target, user=request.user)
+        except RepriceError as e:
+            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({'error': f'تعذّر الاسترجاع: {public_error(request, e)}'},
+                            status=status.HTTP_502_BAD_GATEWAY)
+        where = 'سوفتك فقط' if target == 'softech' else 'سوفتك والنظام'
+        record_audit(claim, 'softech_line_edit_revert', actor=getattr(request.user, 'staff_profile', None),
+                     summary=f'استرجاع تعديل بنود إيصال سوفتك #{run.docnumber} ({where})',
+                     target_type='receipt', target_ref=run.docnumber, meta={'target': target})
+        return Response(res)
+
+    @action(detail=True, methods=['post'], url_path='softech-lineedit/runs/(?P<run_id>[0-9]+)/revert-overlay')
+    def softech_lineedit_revert_overlay(self, request, pk=None, run_id=None):
+        """Deactivate the our-system overlay only (no SOFTECH I/O)."""
+        claim = self.get_object()
+        from .models import SoftechLineEditRun
+        from . import line_edit_service as les
+        from .reprice_service import RepriceError
+        run = SoftechLineEditRun.objects.filter(pk=run_id, claim=claim).first()
+        if not run:
+            return Response({'error': 'العملية غير موجودة'}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            res = les.revert_overlay(run, user=request.user)
+        except RepriceError as e:
+            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({'error': f'تعذّر إلغاء العرض: {public_error(request, e)}'},
+                            status=status.HTTP_502_BAD_GATEWAY)
+        record_audit(claim, 'softech_line_overlay_revert', actor=getattr(request.user, 'staff_profile', None),
+                     summary=f'إلغاء عرض تعديل بنود إيصال #{run.docnumber} فى النظام',
+                     target_type='receipt', target_ref=run.docnumber)
+        return Response(res)
+
     @action(detail=True, methods=['get'], url_path='softech-reprice/runs')
     def softech_reprice_runs(self, request, pk=None):
         from .models import SoftechRepriceRun
@@ -3283,3 +3403,7 @@ class InsuranceClaimBillingGroupViewSet(viewsets.ModelViewSet):
         for grp in InsuranceClaimBillingGroup.objects.filter(claim_id=claim_id):
             grp.refresh_totals()
         return Response({'ok': True})
+
+
+def _iso(v):
+    return v.isoformat() if v else None
