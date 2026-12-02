@@ -155,6 +155,37 @@ class LineRevertTests(base.LineApplyTests):
 
     # ── brief tests ──────────────────────────────────────────────────────────
 
+    # ── final review: older overlays retire when a newer run is applied ──────
+
+    REPLACE_B = [{'op': 'replace', 'from': 'X', 'dblitemflag': 1, 'to': 'B', 'qty': '1', 'price': '70'}]
+
+    @override_settings(**ON)
+    def test_reapply_hides_older_overlay_immediately(self):
+        from apps.insurance.line_overlay import active_rx_value_overlays
+        a = self._applied()
+        les.revert_line_edit(a, target='softech', user=self.user)
+        b = self._applied(self.REPLACE_B)
+        a.refresh_from_db()
+        self.assertFalse(a.overlay_active)
+        self.assertIsNotNone(a.overlay_reverted_at)
+        self.assertEqual(a.overlay_reverted_by, getattr(self.user, 'staff_profile', None))
+        ov = active_rx_value_overlays(self.claim)
+        self.assertEqual(ov[(DOCNO, BRANCH)], {k: Decimal(str(v)) for k, v in
+                                              b.overlay_rx_values[f'{DOCNO}|{BRANCH}'].items()})
+        self.assertEqual(ov[(DOCNO, BRANCH)]['imported_before'], Decimal('70'))
+
+    @override_settings(**ON)
+    def test_no_stale_overlay_after_newer_run_reverted_both(self):
+        from apps.insurance.line_overlay import active_rx_value_overlays
+        a = self._applied()
+        les.revert_line_edit(a, target='softech', user=self.user)
+        b = self._applied(self.REPLACE_B)
+        les.revert_line_edit(b, target='both', user=self.user)
+        self.assertEqual(active_rx_value_overlays(self.claim), {})
+        self.assertFalse(m.SoftechLineEditRun.objects.filter(overlay_active=True).exists())
+        self.claim.refresh_from_db()
+        self.assertEqual(self.claim.final_imported_before, Decimal('50'))
+
     @override_settings(**ON)
     def test_revert_softech_only_keeps_overlay(self):
         before = (_state(self.hq), _state(self.br))

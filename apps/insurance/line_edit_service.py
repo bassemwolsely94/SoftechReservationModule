@@ -377,8 +377,9 @@ def line_plan_payload(plan):
 #
 # Writes ONLY: stktrans (the receipt's lines), stktransm (docvalue/docvalue1/docvalue3 + THIS
 # receipt's personnewbal on HQ), branchesales.paymentvalue, motalba payable/grand-total (HQ).
-# Never stkbal / stkbalexpiry (no physical stock move) and no downstream personnewbal shift
-# (owner decision 2026-12-01).  Gated by INSURANCE_SOFTECH_LINE_EDIT_ENABLED, NOT the re-price flag.
+# Never stkbal / stkbalexpiry (no physical stock move).  Only this receipt's own personnewbal
+# (HQ) moves by net; no ledger-wide shift (owner decision 2026-12-01; formula to be confirmed
+# at the dry-run).  Gated by INSURANCE_SOFTECH_LINE_EDIT_ENABLED, NOT the re-price flag.
 
 LOCK_LINE_EDIT = 7_301_009      # pg advisory lock (x 1e6 + receipt no.): one line apply/revert per receipt
 _LOCK_LINE_EDIT = LOCK_LINE_EDIT
@@ -645,6 +646,18 @@ def apply_line_plan(plan, user=None, confirm_text='', reason=''):
             plan.save(update_fields=['status', 'applied_at'])
 
 
+def retire_older_overlays(model, run, user=None):
+    """A newly APPLIED run supersedes every older overlay-active run of the same kind on the
+    same receipt: otherwise a softech-reverted older run would resurrect its overlay once the
+    new run is reverted 'both'.  Returns the number of runs retired."""
+    fields = {'overlay_active': False, 'overlay_reverted_at': timezone.now()}
+    if any(f.name == 'overlay_reverted_by' for f in model._meta.get_fields()):
+        fields['overlay_reverted_by'] = getattr(user, 'staff_profile', None) if user else None
+    return (model.objects.filter(docnumber=run.docnumber, branchcode=run.branchcode,
+                                 doccode=run.doccode, overlay_active=True, pk__lt=run.pk)
+            .update(**fields))
+
+
 def _apply_line_locked(plan, user, reason):
     from .classifier import classify_item, load_classification_overrides
     from .importer import recalculate_claim_final_totals
@@ -748,22 +761,32 @@ def _apply_line_locked(plan, user, reason):
         close_all()
         raise
 
-    pnb_new = r2(_d(hq_raw['header']['personnewbal']) + r2(net))
-    before_image = {
-        'nodes': {'HQ': hq_enc, branch: br_enc},
-        'motalba': motalba,
-        'deleted': [list(k) for k in deletes],
-        'updated': [{'from': list(k), 'to': list(_key(nl))} for k, nl in updates],
-        'added': [list(_key(nl)) for nl in inserts],
-        'template': list(template_key) if template_key else None,
-        'written_cols': list(_LINE_WRITE_COLS),
-        'header_new': {k: str(v) for k, v in h.items()},
-        'personnewbal_new': str(pnb_new),
-        # the after-state apply writes on each updated/added line (revert drift check)
-        'written_lines': [[_key(nl)[0], _key(nl)[1],
-                           dict(zip(_LINE_WRITE_COLS, [str(v) for v in _line_params(nl)]))]
-                          for nl in [nl for _k, nl in updates] + list(inserts)],
-    }
+    try:
+        pnb_new = r2(_d(hq_raw['header']['personnewbal']) + r2(net))
+        before_image = {
+            'nodes': {'HQ': hq_enc, branch: br_enc},
+            'motalba': motalba,
+            'deleted': [list(k) for k in deletes],
+            'updated': [{'from': list(k), 'to': list(_key(nl))} for k, nl in updates],
+            'added': [list(_key(nl)) for nl in inserts],
+            'template': list(template_key) if template_key else None,
+            'written_cols': list(_LINE_WRITE_COLS),
+            'header_new': {k: str(v) for k, v in h.items()},
+            'personnewbal_new': str(pnb_new),
+            # the after-state apply writes on each updated/added line (revert drift check)
+            'written_lines': [[_key(nl)[0], _key(nl)[1],
+                               dict(zip(_LINE_WRITE_COLS, [str(v) for v in _line_params(nl)]))]
+                              for nl in [nl for _k, nl in updates] + list(inserts)],
+        }
+    except Exception as e:
+        # SOFTECH untouched: close the connections and record the attempt as FAILED
+        close_all()
+        SoftechLineEditRun.objects.create(
+            claim=claim, docnumber=docno, branchcode=branch, doccode=doccode, nodes=['HQ', branch],
+            ops=ops, before_image={}, net_delta=r2(net), status=SoftechLineEditRun.STATUS_FAILED,
+            overlay_active=False, plan=plan, reason=(reason or '').strip(), error=_safe(e, 2000),
+            applied_by=getattr(user, 'staff_profile', None) if user else None)
+        raise
     # the audit row (with the full before-image) is saved BEFORE SOFTECH is touched
     run = SoftechLineEditRun.objects.create(
         claim=claim, docnumber=docno, branchcode=branch, doccode=doccode, nodes=['HQ', branch],
@@ -805,6 +828,7 @@ def _apply_line_locked(plan, user, reason):
         run.overlay_rx_values = overlay
         run.overlay_active = True
         run.save(update_fields=['overlay_rx_values', 'overlay_active'])
+        retire_older_overlays(SoftechLineEditRun, run, user)
         if claim is not None:
             clear_overlay_cache(claim)
             recalculate_claim_final_totals(claim)      # overlay-aware: header = printed motalba

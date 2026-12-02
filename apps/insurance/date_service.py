@@ -209,6 +209,13 @@ def _apply_locked(claim, docno, branch, nd, user, doccode, expected_old=None, re
 
     res = {'run_id': run.pk, 'old_date': old.isoformat(), 'new_date': nd.isoformat(),
            'motalba_rows_aligned': motalba_rows, 'overlay_active': True}
+    try:
+        # this run supersedes older overlay-active date runs on the receipt (no resurrection)
+        from .line_edit_service import retire_older_overlays
+        retire_older_overlays(SoftechDateEditRun, run, user)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception('date-edit run #%s: retiring older overlays failed', run.pk)
     warning = _recompute_after(run)
     if warning:
         res['warning'] = warning

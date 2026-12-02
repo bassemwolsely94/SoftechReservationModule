@@ -134,6 +134,18 @@ class DateOverlayServiceTests(TestCase):
         with self.assertRaises(RepriceError):
             ds.revert_date_overlay(run)
 
+    def test_reapply_retires_older_date_overlay(self):
+        a = self._apply()
+        ds.revert_date_edit(a, target='softech', user=self.user)
+        b = self._apply()
+        a.refresh_from_db()
+        self.assertFalse(a.overlay_active)
+        self.assertIsNotNone(a.overlay_reverted_at)
+        self.assertEqual(list(m.SoftechDateEditRun.objects.filter(overlay_active=True)
+                              .values_list('pk', flat=True)), [b.pk])
+        ds.revert_date_edit(b, target='both', user=self.user)
+        self.assertEqual(active_date_overlays(self.claim), {})
+
     def test_failed_apply_never_overlays(self):
         self.br['fail'] = True
         with self.assertRaises(RuntimeError):

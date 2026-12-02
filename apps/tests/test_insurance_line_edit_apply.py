@@ -347,6 +347,21 @@ class LineApplyTests(TestCase):
         self.assertEqual(m.SoftechLineEditRun.objects.get().status, 'failed')
 
     @override_settings(**ON)
+    def test_before_image_build_failure_closes_and_records_failed(self):
+        closed = []
+        orig = FakeConn.close
+        with mock.patch.object(FakeConn, 'close', lambda c: (closed.append(c.node.name), orig(c))),                 mock.patch.object(les, '_line_params', side_effect=ValueError('boom')):
+            with self.assertRaises(ValueError):
+                self._apply(self._plan(self.REPLACE))
+        self.assertIn('HQ', closed)
+        self.assertIn(BRANCH, closed)
+        run = m.SoftechLineEditRun.objects.get()
+        self.assertEqual(run.status, 'failed')
+        self.assertFalse(run.overlay_active)
+        self.assertIn('boom', run.error)
+        self.assertFalse(self.hq.writes() or self.br.writes())
+
+    @override_settings(**ON)
     def test_plan_not_marked_applied_on_refusal(self):
         plan = self._plan(self.REPLACE, preview={'current_docvalue': '1.00'})
         with self.assertRaises(RepriceError):

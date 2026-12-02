@@ -1297,6 +1297,8 @@ class InsuranceClaimViewSet(viewsets.ModelViewSet):
         except RepriceError as e:
             return Response({'detail': str(e)}, status=400)
 
+    # Branch scope: claim-level data under the insurance module permission; the claim itself
+    # (self.get_object()) is the scope, so no core/branch_scope filter applies here.
     @action(detail=True, methods=['get'], url_path='softech-date/preview')
     def softech_date_preview(self, request, pk=None):
         """Read-only: current printed date of a receipt + branch reachability."""
@@ -1423,6 +1425,8 @@ class InsuranceClaimViewSet(viewsets.ModelViewSet):
         return Response(res)
 
     # ── temporary receipt line-edit (replace / omit / add an item) ─────────────────────────
+    # Branch scope: claim-level data under the insurance module permission; the claim itself
+    # (self.get_object()) is the scope, so no core/branch_scope filter applies here.
     @action(detail=True, methods=['post'], url_path='softech-lineedit/plan')
     def softech_lineedit_plan(self, request, pk=None):
         """READ-ONLY on SOFTECH: preview a line edit. Body: {docno, branch, ops}"""
