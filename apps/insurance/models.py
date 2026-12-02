@@ -1394,7 +1394,7 @@ class SoftechDateEditRun(models.Model):
     # the motalba rows' dates before the change — [{'motalbano', 'docdate'}] (round-2 R1, owner Q1)
     motalba_old_dates = models.JSONField(null=True, blank=True, verbose_name='تواريخ المطالبة قبل التعديل')
     # our-system overlay of this edit (the claim/receipt mirror); `reverted_at` above is the SOFTECH revert time
-    overlay_active      = models.BooleanField(default=True)
+    overlay_active      = models.BooleanField(default=True, db_default=True)
     overlay_reverted_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
@@ -1435,7 +1435,7 @@ class SoftechLineEditRun(models.Model):
     overlay_active = models.BooleanField(default=True)
     # Precomputed per-receipt splits+net substituted on read (see line_overlay.py):
     # {"<docno>|<branch>": {"local_before","imported_before","tarsia_before","net"}} string decimals.
-    overlay_rx_values = models.JSONField(default=dict, blank=True)
+    overlay_rx_values = models.JSONField(default=dict, db_default={}, blank=True)
     reason      = models.TextField(blank=True, verbose_name='السبب')
     plan        = models.ForeignKey('SoftechWritePlan', on_delete=models.SET_NULL, null=True,
                                     blank=True, related_name='line_runs')

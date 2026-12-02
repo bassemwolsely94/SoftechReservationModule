@@ -348,7 +348,7 @@ def list_line_edit_receipt_lines(docno, branch, doccode=_DOCCODE):
         codes = sorted({str(l['itemcode']).strip() for l in lines})
         names = {}
         if codes:
-            cur.execute("SELECT itemcode, itemname FROM SOFTECHDB9.dbo.items WHERE itemcode IN ("
+            cur.execute("SELECT itemcode, itemname FROM SOFTECHDB9.dbo.items WHERE itemcode IN ("  # nosec B608 - only "?" placeholders are joined; item codes are bound params
                         + ",".join("?" * len(codes)) + ")", codes)
             names = {str(c).strip(): n for c, n in cur.fetchall()}
     finally:
@@ -435,14 +435,14 @@ def _snapshot_node(cur, docno, branch, doccode):
     """Every stktrans line (ALL columns, verbatim) + header money fields + personnewbal +
     branchesales rows of ONE node.  Returns (raw, encoded)."""
     p = [docno, branch, doccode]
-    cur.execute(f"SELECT * FROM SOFTECHDB9.dbo.stktrans WHERE {_RECEIPT}", p)
+    cur.execute(f"SELECT * FROM SOFTECHDB9.dbo.stktrans WHERE {_RECEIPT}", p)  # nosec B608 - only the fixed _RECEIPT where-clause constant is interpolated; values are bound params
     cols = [d[0] for d in cur.description]
     rows = [list(r) for r in cur.fetchall()]
-    cur.execute("SELECT docvalue, docvalue1, docvalue3, personnewbal FROM SOFTECHDB9.dbo.stktransm "
+    cur.execute("SELECT docvalue, docvalue1, docvalue3, personnewbal FROM SOFTECHDB9.dbo.stktransm "  # nosec B608 - only the fixed _RECEIPT where-clause constant is interpolated; values are bound params
                 f"WHERE {_RECEIPT}", p)
     h = cur.fetchone()
     header = dict(zip(('docvalue', 'docvalue1', 'docvalue3', 'personnewbal'), h)) if h else None
-    cur.execute(f"SELECT paymentvalue FROM SOFTECHDB9.dbo.branchesales WHERE {_RECEIPT}", p)
+    cur.execute(f"SELECT paymentvalue FROM SOFTECHDB9.dbo.branchesales WHERE {_RECEIPT}", p)  # nosec B608 - only the fixed _RECEIPT where-clause constant is interpolated; values are bound params
     sales = [r[0] for r in cur.fetchall()]
     raw = {'cols': cols, 'rows': rows, 'header': header, 'branchesales': sales}
     enc = {'lines': {'cols': cols, 'rows': [[_enc(v) for v in r] for r in rows]},
@@ -562,26 +562,26 @@ def _write_line_node(cur, docno, branch, doccode, cols, deletes, updates, insert
         for i, nl in enumerate(inserts):
             sflag = _STAGING_FLAG - i
             sel_list = ', '.join(str(sflag) if c == 'dblitemflag' else c for c in cols)
-            ex(f"INSERT INTO SOFTECHDB9.dbo.stktrans ({', '.join(cols)}) SELECT {sel_list} "
+            ex(f"INSERT INTO SOFTECHDB9.dbo.stktrans ({', '.join(cols)}) SELECT {sel_list} "  # nosec B608 - table/column names are fixed constants or _IDENT-validated SOFTECH columns; all values are bound params
                f"FROM SOFTECHDB9.dbo.stktrans {key_where}", p + [tcode, tflag])
             staged.append((sflag, nl))
     for code, flag in deletes:                                   # omit
-        ex(f"DELETE FROM SOFTECHDB9.dbo.stktrans {key_where}", p + [code, flag])
+        ex(f"DELETE FROM SOFTECHDB9.dbo.stktrans {key_where}", p + [code, flag])  # nosec B608 - table/column names are fixed constants or _IDENT-validated SOFTECH columns; all values are bound params
     for (code, flag), nl in updates:                             # replace / qty-price change
-        ex(f"UPDATE SOFTECHDB9.dbo.stktrans SET {sets} {key_where}", _line_params(nl) + p + [code, flag])
+        ex(f"UPDATE SOFTECHDB9.dbo.stktrans SET {sets} {key_where}", _line_params(nl) + p + [code, flag])  # nosec B608 - table/column names are fixed constants or _IDENT-validated SOFTECH columns; all values are bound params
     for sflag, nl in staged:        # add, step 2: re-key + price the staged copy
-        ex(f"UPDATE SOFTECHDB9.dbo.stktrans SET {sets} {key_where}",
+        ex(f"UPDATE SOFTECHDB9.dbo.stktrans SET {sets} {key_where}",  # nosec B608 - table/column names are fixed constants or _IDENT-validated SOFTECH columns; all values are bound params
            _line_params(nl) + p + [template_key[0], sflag])
     hsets = [f'{c}=?' for c in _HDR_WRITE_COLS]
     hvals = [float(header_new[c]) for c in _HDR_WRITE_COLS]
     if personnewbal_new is not None:
         hsets.append('personnewbal=?')
         hvals.append(float(personnewbal_new))
-    ex(f"UPDATE SOFTECHDB9.dbo.stktransm SET {', '.join(hsets)} WHERE {_RECEIPT}", hvals + p)
-    ex(f"UPDATE SOFTECHDB9.dbo.branchesales SET paymentvalue=? WHERE {_RECEIPT}",
+    ex(f"UPDATE SOFTECHDB9.dbo.stktransm SET {', '.join(hsets)} WHERE {_RECEIPT}", hvals + p)  # nosec B608 - table/column names are fixed constants or _IDENT-validated SOFTECH columns; all values are bound params
+    ex(f"UPDATE SOFTECHDB9.dbo.branchesales SET paymentvalue=? WHERE {_RECEIPT}",  # nosec B608 - table/column names are fixed constants or _IDENT-validated SOFTECH columns; all values are bound params
        [float(header_new['docvalue'])] + p, one=False)
     if motalba:                                                  # motalba lives on HQ only
-        ex(f"UPDATE SOFTECHDB9.dbo.motalba SET docvaluerequired=?, docvalue_grandtotal=? WHERE {_RECEIPT}",
+        ex(f"UPDATE SOFTECHDB9.dbo.motalba SET docvaluerequired=?, docvalue_grandtotal=? WHERE {_RECEIPT}",  # nosec B608 - table/column names are fixed constants or _IDENT-validated SOFTECH columns; all values are bound params
            [float(header_new['docvalue']), float(header_new['docvalue1'])] + p, one=False)
 
 
@@ -741,7 +741,7 @@ def _apply_line_locked(plan, user, reason):
                 raise RepriceError(f'رقم البند المؤقت ({_STAGING_FLAG}…) مستخدم فى الإيصال — التطبيق محظور.')
         if inserts and hq_raw['cols'] != br_raw['cols']:
             raise RepriceError('أعمدة stktrans تختلف بين HQ والفرع — التطبيق محظور.')
-        hcur.execute("SELECT motalbano, docvaluerequired, docvalue_grandtotal FROM SOFTECHDB9.dbo.motalba "
+        hcur.execute("SELECT motalbano, docvaluerequired, docvalue_grandtotal FROM SOFTECHDB9.dbo.motalba "  # nosec B608 - only the fixed _RECEIPT where-clause constant is interpolated; values are bound params
                      f"WHERE {_RECEIPT}", [docno, branch, doccode])
         motalba = [{'motalbano': str(r[0]).strip(), 'docvaluerequired': _enc(r[1]),
                     'docvalue_grandtotal': _enc(r[2])} for r in hcur.fetchall()]
@@ -939,7 +939,7 @@ def _revert_check_node(cur, run, node, img):
     written = img.get('written_lines') or []
     if written:
         wcols = [c for c in _LINE_WRITE_COLS if c not in ('itemcode', 'dblitemflag')]
-        cur.execute(f"SELECT itemcode, dblitemflag, {', '.join(wcols)} FROM SOFTECHDB9.dbo.stktrans "
+        cur.execute(f"SELECT itemcode, dblitemflag, {', '.join(wcols)} FROM SOFTECHDB9.dbo.stktrans "  # nosec B608 - columns come from the fixed _LINE_WRITE_COLS constant; values are bound params
                     f"WHERE {_RECEIPT}", [docno, branch, doccode])
         live = {(str(r[0]).strip(), int(_d(r[1]))): dict(zip(wcols, r[2:])) for r in cur.fetchall()}
         q = Decimal('0.0001')
@@ -980,14 +980,14 @@ def _revert_write_node(cur, run, img, node, hq=False):
 
     key_where = _LINE_KEY_WHERE
     for code, flag in img['added']:                                  # undo add
-        ex(f"DELETE FROM SOFTECHDB9.dbo.stktrans {key_where}", p + [code, int(flag)])
+        ex(f"DELETE FROM SOFTECHDB9.dbo.stktrans {key_where}", p + [code, int(flag)])  # nosec B608 - table/column names are fixed constants or _IDENT-validated SOFTECH columns; all values are bound params
     wcols = img.get('written_cols') or list(_LINE_WRITE_COLS)
     if not all(c in cols for c in wcols):                            # stored names must be live, checked cols
         raise RepriceError(f'أعمدة صورة التعديل لا تطابق العقدة {node} — لا يمكن الاسترجاع.')
     for u in img['updated']:                                         # undo replace / qty change
         o = orig(u['from'])
         sets, sp = _sets([(c, o[c]) for c in wcols])
-        ex(f"UPDATE SOFTECHDB9.dbo.stktrans SET {sets} {key_where}",
+        ex(f"UPDATE SOFTECHDB9.dbo.stktrans SET {sets} {key_where}",  # nosec B608 - table/column names are fixed constants or _IDENT-validated SOFTECH columns; all values are bound params
            sp + p + [u['to'][0], int(u['to'][1])])
     for k in img['deleted']:                                         # undo omit: verbatim row
         o = orig(k)
@@ -996,23 +996,23 @@ def _revert_write_node(cur, run, img, node, hq=False):
             e, pp = _sql_val(o[c])
             exprs.append(e)
             vp += pp
-        ex(f"INSERT INTO SOFTECHDB9.dbo.stktrans ({', '.join(cols)}) VALUES ({', '.join(exprs)})", vp)
+        ex(f"INSERT INTO SOFTECHDB9.dbo.stktrans ({', '.join(cols)}) VALUES ({', '.join(exprs)})", vp)  # nosec B608 - table/column names are fixed constants or _IDENT-validated SOFTECH columns; all values are bound params
     hpairs = [(c, header[c]) for c in _HDR_WRITE_COLS]
     if hq:
         hpairs.append(('personnewbal', header['personnewbal']))
     sets, sp = _sets(hpairs)
-    ex(f"UPDATE SOFTECHDB9.dbo.stktransm SET {sets} WHERE {_RECEIPT}", sp + p)
+    ex(f"UPDATE SOFTECHDB9.dbo.stktransm SET {sets} WHERE {_RECEIPT}", sp + p)  # nosec B608 - table/column names are fixed constants or _IDENT-validated SOFTECH columns; all values are bound params
     if sales:
         if len({_d(v) for v in sales}) != 1:
             raise RepriceError(f'صفوف branchesales فى العقدة {node} كانت بقيم مختلفة — لا يمكن '
                                'استرجاعها بدقة، أُلغى الاسترجاع.')
         sets, sp = _sets([('paymentvalue', sales[0])])
-        ex(f"UPDATE SOFTECHDB9.dbo.branchesales SET {sets} WHERE {_RECEIPT}", sp + p, one=False)
+        ex(f"UPDATE SOFTECHDB9.dbo.branchesales SET {sets} WHERE {_RECEIPT}", sp + p, one=False)  # nosec B608 - table/column names are fixed constants or _IDENT-validated SOFTECH columns; all values are bound params
     if hq:                                                           # motalba lives on HQ only
         for row in img.get('motalba') or []:
             sets, sp = _sets([('docvaluerequired', _dec(row['docvaluerequired'])),
                               ('docvalue_grandtotal', _dec(row['docvalue_grandtotal']))])
-            ex(f"UPDATE SOFTECHDB9.dbo.motalba SET {sets} WHERE {_RECEIPT} AND motalbano=?",
+            ex(f"UPDATE SOFTECHDB9.dbo.motalba SET {sets} WHERE {_RECEIPT} AND motalbano=?",  # nosec B608 - table/column names are fixed constants or _IDENT-validated SOFTECH columns; all values are bound params
                sp + p + [row['motalbano']])
 
 
@@ -1083,7 +1083,7 @@ def _revert_softech_locked(run, user=None):
     bconn = bcur = None
     try:
         _revert_check_node(hcur, run, 'HQ', img)
-        hcur.execute(f"SELECT personnewbal FROM SOFTECHDB9.dbo.stktransm WHERE {_RECEIPT}",
+        hcur.execute(f"SELECT personnewbal FROM SOFTECHDB9.dbo.stktransm WHERE {_RECEIPT}",  # nosec B608 - only the fixed _RECEIPT where-clause constant is interpolated; values are bound params
                      [run.docnumber, branch, run.doccode])
         pr = hcur.fetchone()
         if not pr or r2(_d(pr[0])) != r2(_d(img['personnewbal_new'])):
