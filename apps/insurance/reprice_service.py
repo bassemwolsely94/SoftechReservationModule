@@ -294,14 +294,13 @@ def apply_reprice(claim, docno, branch, new_prices, user=None, confirm=False, do
 
     # motalba snapshot (HQ-ONLY): each motalba that included this receipt stored its
     # payable (docvaluerequired = المطلوب سداده) + grand total (docvalue_grandtotal)
-    # when generated.  Sync them to the new net/gross so a reprinted motalba matches
-    # the re-priced receipt.  No rows = receipt not yet in any motalba (skip).
-    hcur.execute("SELECT docvaluerequired, docvalue_grandtotal FROM SOFTECHDB9.dbo.motalba "
+    # when generated.  Each row moves by the receipt's own change (old + Δ) so a genuine
+    # patient co-pay (payable < net) is preserved — owner 2026-12-02.  No rows = receipt
+    # not yet in any motalba (skip).
+    hcur.execute("SELECT motalbano, docvaluerequired, docvalue_grandtotal FROM SOFTECHDB9.dbo.motalba "
                  "WHERE docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=?",
                  [docno, branch, doccode])
-    _mrow = hcur.fetchone()
-    mot_old_req   = _d(_mrow[0]) if _mrow else None
-    mot_old_grand = _d(_mrow[1]) if _mrow else None
+    mot_rows = [(str(r[0]).strip(), _d(r[1]), _d(r[2])) for r in hcur.fetchall()]
 
     run = SoftechRepriceRun.objects.create(
         claim=claim, docnumber=str(docno), branchcode=branch, doccode=doccode,
@@ -353,19 +352,30 @@ def apply_reprice(claim, docno, branch, new_prices, user=None, confirm=False, do
             field='paymentvalue', before=str(_d(header['docvalue'])), after=str(tender_new)))
         edits.append(SoftechRepriceEdit(run=run, node=branch, table='branchesales', row_key=rk_h,
             field='paymentvalue', before=str(_d(bl_header['docvalue'])) if bl_header else '', after=str(tender_new)))
-        if mot_old_req is not None:
-            edits.append(SoftechRepriceEdit(run=run, node='HQ', table='motalba', row_key=rk_h,
-                field='docvaluerequired', before=str(mot_old_req), after=str(h['docvalue'])))
-            edits.append(SoftechRepriceEdit(run=run, node='HQ', table='motalba', row_key=rk_h,
-                field='docvalue_grandtotal', before=str(mot_old_grand), after=str(h['docvalue1'])))
+        net_d = r2(_d(h['docvalue']) - _d(header['docvalue']))
+        gross_d = r2(_d(h['docvalue1']) - _d(header['docvalue1']))
+        mot_new = [(no, r2(req + net_d), r2(grand + gross_d), req, grand)
+                   for no, req, grand in mot_rows]
+        for no, req_n, grand_n, req, grand in mot_new:
+            rk_m = dict(rk_h, motalbano=no)
+            edits.append(SoftechRepriceEdit(run=run, node='HQ', table='motalba', row_key=rk_m,
+                field='docvaluerequired', before=str(req), after=str(req_n)))
+            edits.append(SoftechRepriceEdit(run=run, node='HQ', table='motalba', row_key=rk_m,
+                field='docvalue_grandtotal', before=str(grand), after=str(grand_n)))
 
         hq.begin(); bconn.begin()
         _write_receipt(hcur, docno, branch, doccode, new_lines, h, tender_new, None)
         _write_receipt(bcur, docno, branch, doccode, new_lines, h, tender_new, None)
-        if mot_old_req is not None:   # motalba lives on HQ only
+        for no, req_n, grand_n, _r, _g in mot_new:   # motalba lives on HQ only; per row
             hcur.execute("UPDATE SOFTECHDB9.dbo.motalba SET docvaluerequired=?, docvalue_grandtotal=? "
-                         "WHERE docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=?",
-                         [float(h['docvalue']), float(h['docvalue1']), docno, branch, doccode])
+                         "WHERE docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=? "
+                         "AND motalbano=CONVERT(int,?) AND docvaluerequired=? AND docvalue_grandtotal=?",
+                         [float(req_n), float(grand_n), docno, branch, doccode, no,
+                          float(_r), float(_g)])     # compare-and-set on the values read
+            rc = getattr(hcur, 'rowcount', None)
+            if not isinstance(rc, int) or rc != 1:
+                raise RepriceError(f'تحديث المطالبة {no} أصاب {rc} صفاً بدل صف واحد (تغيّرت فى سوفتك؟) '
+                                   '— أُلغى التطبيق.')
         bconn.commit(); hq.commit()
 
         SoftechRepriceEdit.objects.bulk_create(edits, batch_size=500)
@@ -383,8 +393,13 @@ def apply_reprice(claim, docno, branch, new_prices, user=None, confirm=False, do
     finally:
         hcur.close(); bcur.close(); hq.close(); bconn.close()
 
-    return {'run_id': run.pk, 'net_delta': str(run.net_delta),
-            'cust_branch_code': run.cust_branch_code}
+    from .softech_net_sync import safe_adjust
+    warning = safe_adjust(run, True)        # our stored payable follows the edit (co-pay kept)
+    res = {'run_id': run.pk, 'net_delta': str(run.net_delta),
+           'cust_branch_code': run.cust_branch_code}
+    if warning:
+        res['warning'] = warning
+    return res
 
 
 # ── rebalance (personnewbal add-Δ shift) ─────────────────────────────────────
@@ -576,6 +591,8 @@ def _revert_locked(run, user=None):
                 where += " AND itemcode=?"; params.append(rk['itemcode'])
                 if 'dblitemflag' in rk:      # target the exact duplicate line
                     where += " AND dblitemflag=?"; params.append(int(rk['dblitemflag']))
+            elif e.table == 'motalba' and 'motalbano' in rk:   # per-motalba row (older runs: all rows)
+                where += " AND motalbano=CONVERT(int,?)"; params.append(str(rk['motalbano']))
             cur.execute(f"UPDATE SOFTECHDB9.dbo.{e.table} SET {e.field}=? WHERE {where}", params)
             if e.node != 'HQ':
                 cur.close()
@@ -597,7 +614,12 @@ def _revert_locked(run, user=None):
         for bc in bconns.values():
             try: bc.close()
             except Exception: pass
-    return {'run_id': run.pk, 'status': run.status}
+    from .softech_net_sync import safe_adjust
+    warning = safe_adjust(run, False)
+    res = {'run_id': run.pk, 'status': run.status}
+    if warning:
+        res['warning'] = warning
+    return res
 
 
 # ── receipt-driven & item-driven helpers (UI automation) ─────────────────────
