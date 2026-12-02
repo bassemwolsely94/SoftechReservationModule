@@ -12,8 +12,15 @@ absolute sum, exactly like `reprice_service._compute`, and quirk lines
 from collections import Counter
 from decimal import Decimal
 
+from django.utils import timezone
+
 from .reprice import recompute_line, _d, r2
-from .reprice_service import RepriceError
+from .models import SoftechLineEditRun, SoftechWritePlan
+from .reprice_service import (RepriceError, _hq_conn, _read_receipt, _reference_prices,
+                              write_enabled)
+from . import softech_guard as guard
+
+_DOCCODE = '115'
 
 _AMBIGUOUS = 'الصنف {code} مكرَّر ببنود غير قابلة للتمييز فى هذا الإيصال — عدّله يدوياً.'
 
@@ -162,3 +169,150 @@ def compute_line_edit(lines, header, ops, item_master):
          'docvalue': r2(_d(header['docvalue']) + d_net),
          'docvalue3': r2(_d(header['docvalue3']) + d_vat)}
     return working, h, diffs, r2(d_net)
+
+
+# ── preview (READ-ONLY on SOFTECH) → stored SoftechWritePlan ──────────────────
+
+def _op_code(op):
+    """The item an add/replace op introduces (`to` for replace, `itemcode` for add)."""
+    return str(op.get('to' if op.get('op') == 'replace' else 'itemcode', '')).strip()
+
+
+def _structural_issues(lines, ops, unknown):
+    """Deterministic structural guards: refuse edits that can never be a valid receipt.
+    `unknown` = item codes the SOFTECH item master does not have."""
+    issues = []
+    keys = Counter(_key(l) for l in lines)
+    live = len(lines)
+    for op in ops:
+        kind = op.get('op')
+        if kind not in ('add', 'replace', 'omit'):
+            issues.append(guard._issue('block', 'unknown_op', f'عملية غير معروفة: {kind}'))
+            continue
+        if kind in ('add', 'replace'):
+            code = _op_code(op)
+            qty, price = guard._dec(op.get('qty')), guard._dec(op.get('price'))
+            if qty is None or qty <= 0:
+                issues.append(guard._issue('block', 'qty_not_positive',
+                                           f'الكمية «{op.get("qty")}» للصنف {code} يجب أن تكون أكبر من صفر.', code))
+            if price is None or price <= 0:
+                issues.append(guard._issue('block', 'price_not_positive',
+                                           f'السعر «{op.get("price")}» للصنف {code} يجب أن يكون أكبر من صفر.', code))
+            if code in unknown:
+                issues.append(guard._issue('block', 'unknown_item',
+                                           f'الصنف {code} غير موجود فى سوفتك.', code))
+        if kind == 'add':
+            live += 1
+            continue
+        if kind == 'omit' and live <= 1:
+            issues.append(guard._issue('block', 'omit_last',
+                                       'لا يمكن حذف آخر بند فى الإيصال — يجب أن يبقى بند واحد على الأقل.'))
+        if kind == 'omit':
+            live -= 1
+        # omit / replace must address exactly one line by (itemcode, dblitemflag)
+        code = str(op.get('itemcode' if kind == 'omit' else 'from', '')).strip()
+        flag = op.get('dblitemflag')
+        cands = [l for l in lines if str(l['itemcode']).strip() == code
+                 and (flag is None or int(_d(l.get('dblitemflag'))) == int(_d(flag)))]
+        if not cands:
+            issues.append(guard._issue('block', 'not_on_receipt',
+                                       f'الصنف {code} غير موجود فى الإيصال.', code))
+        elif len(cands) > 1 or keys[_key(cands[0])] > 1:
+            issues.append(guard._issue('block', 'ambiguous_line', _AMBIGUOUS.format(code=code), code))
+    return issues
+
+
+def preview_line_plan(claim, docno, branch, ops, user=None, doccode=_DOCCODE):
+    """READ-ONLY on SOFTECH: read the receipt, compute the line edit in memory, run the
+    structural and receipt guards, and store the result as a SoftechWritePlan
+    (source='lineedit') that a later apply may use once.  No writes, no run rows."""
+    docno, branch = str(docno).strip(), str(branch).strip()
+    if not docno or not branch:
+        raise RepriceError('أدخل رقم الإيصال والفرع.')
+    ops = [dict(op) for op in (ops or [])]
+    if not ops:
+        raise RepriceError('لا توجد تعديلات فى البنود.')
+
+    hq = _hq_conn(charset='cp1256'); cur = hq.cursor()
+    try:
+        lines, header = _read_receipt(cur, docno, branch, doccode)
+        if not lines or not header:
+            raise RepriceError(f'الإيصال #{docno} فرع {branch} غير موجود فى HQ.')
+        # a same-code replace (qty/price change) needs no master: the engine keeps the line's
+        # own name/packing/VAT (compute_line_edit), so only add ops and code-changing replaces look up
+        need = {_op_code(op) for op in ops if op.get('op') == 'add'}
+        need |= {_op_code(op) for op in ops if op.get('op') == 'replace'
+                 and str(op.get('from', '')).strip() != _op_code(op)}
+        item_master, unknown = {}, set()
+        for code in sorted(need - {''}):
+            try:
+                item_master[code] = read_item_master(cur, code)
+            except RepriceError:
+                unknown.add(code)
+    finally:
+        cur.close(); hq.close()
+
+    issues = _structural_issues(lines, ops, unknown)
+    diffs, net, new_docvalue = [], Decimal('0'), None
+    if not any(i['level'] == 'block' for i in issues):
+        try:
+            _nl, h, diffs, net = compute_line_edit(lines, header, ops, item_master)
+            new_docvalue = str(r2(h['docvalue']))
+        except RepriceError as e:
+            issues.append(guard._issue('block', 'engine', str(e)))
+
+    # receipt guard: prices typed for add/replace targets, referenced against SOFTECH's
+    # price for the line being replaced (a new item has no SOFTECH line, so it is
+    # self-referenced and only the claim/catalog/number checks apply to it)
+    softech = {}
+    for ln in lines:
+        softech.setdefault(str(ln['itemcode']).strip(), _d(ln['itemsaleprice']))
+    ref, new_prices = dict(softech), {}
+    for op in ops:
+        if op.get('op') not in ('add', 'replace'):
+            continue
+        code, price = _op_code(op), guard._dec(op.get('price'))
+        if not code or price is None or price <= 0:
+            continue                      # already refused by the structural guards
+        new_prices[code] = str(price)
+        if code not in ref:
+            if op.get('op') == 'replace':
+                ref[code] = softech.get(str(op.get('from', '')).strip(), price)
+            else:
+                ref[code] = price
+    claim_px, catalog, numbers = _reference_prices(claim, [(docno, branch)])
+    issues += guard.check_receipt(
+        docno=docno, new_prices=new_prices, softech_prices=ref,
+        claim_prices=claim_px.get((docno, branch), {}), catalog_prices=catalog,
+        net_delta=net, known_numbers=numbers)
+    issues += guard.check_plan_total(net)
+
+    open_run = SoftechLineEditRun.objects.filter(
+        docnumber=docno, branchcode=branch, doccode=doccode,
+        status=SoftechLineEditRun.STATUS_APPLIED).first()
+    if open_run:
+        issues.append(guard._issue('block', 'line_open',
+                                   f'بنود هذا الإيصال مُعدَّلة بالفعل (العملية #{open_run.pk}) — استرجعها أولاً.'))
+
+    summ = guard.summarize(issues)
+    return SoftechWritePlan.objects.create(
+        claim=claim, source='lineedit',
+        plan=[{'docno': docno, 'branch': branch, 'ops': ops}],
+        preview={'docno': docno, 'branch': branch, 'doccode': doccode, 'diff': diffs,
+                 'net_delta': str(r2(net)),
+                 'current_docvalue': str(r2(_d(header['docvalue']))),
+                 'new_docvalue': new_docvalue, 'issues': issues,
+                 'user_id': getattr(user, 'pk', None)},
+        blocked=summ['blocked'], needs_reason=summ['needs_reason'], receipt_count=1,
+        net_delta=r2(net),
+        created_by=getattr(user, 'staff_profile', None) if user else None)
+
+
+def line_plan_payload(plan):
+    age = (timezone.now() - plan.created_at).total_seconds()
+    item = plan.plan[0]
+    return {'id': plan.pk, 'status': plan.status, 'blocked': plan.blocked,
+            'needs_reason': plan.needs_reason, 'reason_min_chars': guard.REASON_MIN_CHARS,
+            'expires_in': max(0, guard.PREVIEW_TTL_SECONDS - int(age)),
+            'write_enabled': write_enabled(), **plan.preview,
+            'docno': item['docno'], 'branch': item['branch'], 'ops': item['ops']}
