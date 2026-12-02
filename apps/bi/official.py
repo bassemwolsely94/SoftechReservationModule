@@ -12,6 +12,7 @@ import openpyxl
 from django.db import transaction
 
 from apps.audit.models import AuditLog
+from core.export_safety import neutralise_formulas
 
 from .models import BiLine, OfficialFigure, ReferencePlan
 
@@ -88,6 +89,41 @@ def set_figure(year, period, line_code, amount, *, by, note='') -> OfficialFigur
     return _write(year, period, _line(line_code), money(amount), by, note)
 
 
+def clear_figure(year, period, line_code, *, by) -> bool:
+    """Remove one figure (audited, before/after). False when there was nothing to remove."""
+    if period not in ('FY', 'H1'):
+        raise FigureError('الفترة يجب أن تكون FY أو H1')
+    year, line = int(year), _line(line_code)
+    fig = OfficialFigure.objects.filter(year=year, period=period, line=line).first()
+    if fig is None:
+        return False
+    AuditLog.log('bi_official_set', user=_staff_audit(by), obj=fig,
+                 old_data={'amount': str(fig.amount)}, new_data={'amount': None},
+                 extra={'year': year, 'period': period, 'line': line.code, 'cleared': True},
+                 note=f'{line.code} {year} {period}')
+    fig.delete()
+    return True
+
+
+def period_note(year, period) -> str:
+    """The source note of a year/period = the note of its most recently saved figure."""
+    fig = (OfficialFigure.objects.filter(year=year, period=period).order_by('-updated_at', '-pk')
+           .only('source_note').first())
+    return fig.source_note if fig else ''
+
+
+def set_period_note(year, period, note, *, by) -> int:
+    """Set the source note on every figure of the year/period (one audit row). Returns how many."""
+    note = (note or '')[:255]
+    old = period_note(year, period)
+    n = OfficialFigure.objects.filter(year=year, period=period).exclude(source_note=note).update(source_note=note)
+    if n:
+        AuditLog.log('bi_official_set', user=_staff_audit(by), old_data={'note': old}, new_data={'note': note},
+                     extra={'year': int(year), 'period': period, 'field': 'source_note', 'figures': n},
+                     note=f'note {year} {period}')
+    return n
+
+
 # ── Excel template + upload ──────────────────────────────────────────────────────────────────────
 
 def template_xlsx(years) -> bytes:
@@ -103,7 +139,7 @@ def template_xlsx(years) -> bytes:
         ws.column_dimensions['A'].width = 24
         ws.column_dimensions['B'].width = 30
     buf = io.BytesIO()
-    wb.save(buf)
+    neutralise_formulas(wb).save(buf)   # line labels are typed by the accountant (lines/ API)
     return buf.getvalue()
 
 

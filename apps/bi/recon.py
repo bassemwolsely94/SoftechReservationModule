@@ -132,6 +132,28 @@ def official_month(year: int, month: int, *, branch=None) -> dict:
     return out
 
 
+def official_year_reconciliation(year: int, *, branch=None) -> dict[int, dict]:
+    """{month: {line_code: slice}} for all 12 months — the same figures as official_month(...)
+    ['reconciliation'] month by month, computed with a fixed number of queries (the API grid)."""
+    year_system = _year_system(year)
+    diffs = _year_differences(year, year_system)
+    if not diffs:
+        return {m: {} for m in range(1, 13)}
+    month_sales = _month_sales(year)
+    year_sales = Decimal(year_system.get(SALES) or 0)
+    shares = {m: Decimal(1) for m in range(1, 13)}
+    if branch is not None:
+        total, mine = defaultdict(lambda: ZERO), defaultdict(lambda: ZERO)
+        for r in (ActualMonth.objects.filter(year=year, line__code=SALES, branch__isnull=False)
+                  .values('month', 'branch_id').annotate(t=Sum('amount'))):
+            total[r['month']] += Decimal(r['t'])
+            if r['branch_id'] == getattr(branch, 'pk', branch):
+                mine[r['month']] += Decimal(r['t'])
+        shares = {m: (mine[m] / total[m]) if total[m] else ZERO for m in range(1, 13)}
+    return {m: {code: q(_spread(year, m, diff, month_sales, year_sales) * shares[m])
+                for code, diff in diffs.items()} for m in range(1, 13)}
+
+
 def set_note(year: int, line_code: str, text: str, *, by) -> ReconNote:
     line = BiLine.objects.filter(code=line_code, kind='is').first()
     if line is None:

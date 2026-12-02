@@ -43,6 +43,26 @@ MODULE = {
              'open_hint': _RECON_TAB},
          ]},
     ],
+    'flows': [
+        {
+            'key': 'overview',
+            'title': T('جولة في ذكاء الأعمال', 'A tour of Business intelligence'),
+            'summary': T('الفعلي شهرياً ← القوائم الرسمية ← المطابقة وتفسير الفروق.',
+                         'Monthly actuals → the official statements → the reconciliation and its explanations.'),
+            'roles': ['admin', 'accountant'],
+            'steps': [
+                {'target': 'bi-main-tabs', 'route': '/bi',
+                 'text': T('تبويبات الشاشة: الفعلي، القوائم الرسمية، مصروفات خارج سوفتيك، المطابقة، الفروع.',
+                           'The screen\'s tabs: Actuals, Official statements, Off-SOFTECH expenses, Reconciliation, Branches.')},
+                {'target': 'bi-actuals-grid', 'route': '/bi',
+                 'text': T('الأرقام الفعلية لكل شهر يحسبها السيرفر؛ البنود العريضة إجماليات.',
+                           'Each month\'s actuals, calculated by the server; bold lines are totals.')},
+                {'target': 'bi-actuals-export', 'route': '/bi',
+                 'text': T('تصدير السنة المعروضة إلى Excel، مع ورقة لكل الفروع.',
+                           'Export the year shown to Excel, with a sheet for every branch.')},
+            ],
+        },
+    ],
 }
 
 SCREENS = [
@@ -146,7 +166,7 @@ SCREENS = [
                        'Give an employee a grant in their name to open the screen. "Revoke" in the table removes it.'),
              'open_hint': _ACCESS_TAB},
         ],
-        'updated': '2026-11-29',
+        'updated': '2026-12-03',
         'change_note': T('شاشة جديدة: ذكاء الأعمال (الفعلي، القوائم الرسمية، المصروفات، المطابقة، الفروع، الصلاحيات)',
                          'New screen: business intelligence (actuals, official statements, expenses, reconciliation, branches, access)'),
     },
