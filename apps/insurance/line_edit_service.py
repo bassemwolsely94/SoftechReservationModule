@@ -542,7 +542,7 @@ def _line_params(nl):
 
 
 def _write_line_node(cur, docno, branch, doccode, cols, deletes, updates, inserts, template_key,
-                     header_new, personnewbal_new=None, motalba=False):
+                     header_new, personnewbal_new=None, motalba=None, header_old=None):
     """ALL SOFTECH writes of a line edit on ONE node's open (autocommit-off) cursor.
     personnewbal_new / motalba only on HQ.  Every line statement must hit exactly one row."""
     p = [docno, branch, doccode]
@@ -586,8 +586,20 @@ def _write_line_node(cur, docno, branch, doccode, cols, deletes, updates, insert
     ex(f"UPDATE SOFTECHDB9.dbo.branchesales SET paymentvalue=? WHERE {_RECEIPT}",
        [float(header_new['docvalue'])] + p, one=False)
     if motalba:                                                  # motalba lives on HQ only
-        ex(f"UPDATE SOFTECHDB9.dbo.motalba SET docvaluerequired=?, docvalue_grandtotal=? WHERE {_RECEIPT}",
-           [float(header_new['docvalue']), float(header_new['docvalue1'])] + p, one=False)
+        for no, req_n, grand_n in motalba_new_values(motalba, header_old, header_new):
+            # each row moves by the receipt's change (old + Δ): a genuine co-pay is preserved
+            ex(f"UPDATE SOFTECHDB9.dbo.motalba SET docvaluerequired=?, docvalue_grandtotal=? "
+               f"WHERE {_RECEIPT} AND motalbano=CONVERT(int,?)",
+               [float(req_n), float(grand_n)] + p + [no])
+
+
+def motalba_new_values(motalba, header_old, header_new):
+    """[(motalbano, new docvaluerequired, new docvalue_grandtotal)] — each row = its own old
+    value + the receipt's net / gross change (owner 2026-12-02: co-pay preserved)."""
+    net_d = r2(_d(header_new['docvalue']) - _d(header_old['docvalue']))
+    gross_d = r2(_d(header_new['docvalue1']) - _d(header_old['docvalue1']))
+    return [(str(row['motalbano']).strip(), r2(_d(_dec(row['docvaluerequired'])) + net_d),
+             r2(_d(_dec(row['docvalue_grandtotal'])) + gross_d)) for row in motalba]
 
 
 def apply_line_plan(plan, user=None, confirm_text='', reason=''):
@@ -771,6 +783,8 @@ def _apply_line_locked(plan, user, reason):
         before_image = {
             'nodes': {'HQ': hq_enc, branch: br_enc},
             'motalba': motalba,
+            'motalba_rule': 'old_plus_delta',     # payable written = own old + Δ (co-pay kept)
+            'header_old': {k: str(_d(hq_raw['header'][k])) for k in ('docvalue', 'docvalue1')},
             'deleted': [list(k) for k in deletes],
             'updated': [{'from': list(k), 'to': list(_key(nl))} for k, nl in updates],
             'added': [list(_key(nl)) for nl in inserts],
@@ -803,7 +817,8 @@ def _apply_line_locked(plan, user, reason):
         hq.begin()
         bconn.begin()
         _write_line_node(hcur, docno, branch, doccode, hq_raw['cols'], deletes, updates, inserts,
-                         template_key, h, personnewbal_new=None, motalba=bool(motalba))
+                         template_key, h, personnewbal_new=None, motalba=motalba,
+                         header_old=hq_raw['header'])
         # branch nodes keep personnewbal at 0 (HQ-only ledger, reprice_service) — not written there
         _write_line_node(bcur, docno, branch, doccode, br_raw['cols'], deletes, updates, inserts,
                          template_key, h)

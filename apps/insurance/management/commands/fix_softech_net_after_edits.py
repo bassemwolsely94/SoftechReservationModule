@@ -25,13 +25,20 @@ def _dec(v):
 
 
 def _after_required(run):
-    """SOFTECH motalba payable this run wrote, when recorded (else None)."""
+    """Set of SOFTECH motalba payables this run wrote, when recorded (else empty).  Since
+    2026-12-02 each row = its own old + Δ; older line-edit runs wrote the full docvalue."""
     if isinstance(run, SoftechRepriceRun):
-        e = (SoftechRepriceEdit.objects.filter(run=run, table='motalba', field='docvaluerequired')
-             .values_list('after', flat=True).first())
-        return _dec(e) if e else None
-    hdr = (run.before_image or {}).get('header_new') or {}
-    return _dec(hdr['docvalue']) if (run.before_image or {}).get('motalba') and 'docvalue' in hdr else None
+        return {_dec(a) for a in SoftechRepriceEdit.objects.filter(
+            run=run, table='motalba', field='docvaluerequired').values_list('after', flat=True) if a}
+    img = run.before_image or {}
+    if not img.get('motalba'):
+        return set()
+    if img.get('motalba_rule') == 'old_plus_delta':
+        from apps.insurance.line_edit_service import motalba_new_values
+        return {req for _no, req, _g in motalba_new_values(img['motalba'], img['header_old'],
+                                                           img['header_new'])}
+    hdr = img.get('header_new') or {}
+    return {_dec(hdr['docvalue'])} if 'docvalue' in hdr else set()
 
 
 class Command(BaseCommand):
@@ -64,7 +71,7 @@ class Command(BaseCommand):
                 new = Decimal(str(old))
                 for r in rs:
                     after = _after_required(r)
-                    if after is not None and new == after:
+                    if new in after:
                         continue                      # already reflects this run
                     new += Decimal(str(r.net_delta or 0))
                 tag = '' if new != old else '  (already current)'
@@ -78,7 +85,7 @@ class Command(BaseCommand):
                         current = {Decimal(str(x)) for x in InsuranceClaimPrescription.objects.filter(
                             softech_docnumber=doc, softech_branchcode=br, softech_net__isnull=False)
                             .values_list('softech_net', flat=True)}
-                        if after is not None and current == {after}:
+                        if after and current <= after:
                             type(r).objects.filter(pk=r.pk).update(payable_adjusted=True)
                             marked += 1
                         else:

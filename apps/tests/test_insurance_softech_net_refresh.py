@@ -90,3 +90,84 @@ class SoftechNetRefreshTests(TestCase):
         self.assertEqual((self._net(self.zero), self._net(self.copay)), (D('120'), D('90')))
         call_command('fix_softech_net_after_edits', '--apply', stdout=io.StringIO())   # idempotent
         self.assertEqual(self._net(self.zero), D('120'))
+
+
+# ── SOFTECH motalba payable = own old + Δ (co-pay preserved), recording fakes only ──────────
+from django.test import override_settings  # noqa: E402 - section-local imports keep the fakes together
+
+from apps.insurance import line_edit_service as les  # noqa: E402
+from apps.tests import test_insurance_line_edit_apply as le_base  # noqa: E402
+from apps.tests import test_softech_reprice_guard as rg  # noqa: E402
+
+
+def _mot_updates(statements):
+    return [p for s, p in statements if 'UPDATE' in s and 'motalba' in s]
+
+
+@override_settings(INSURANCE_SOFTECH_WRITE_ENABLED=True, WRITER_INSTANCE=True)
+class RepriceMotalbaCopayTests(TestCase):
+    setUp = rg.ApplyRepriceLastLineTests.setUp
+
+    def _apply(self, rows):
+        self.hq.cursor.return_value.fetchall.return_value = rows
+        rs.apply_reprice(self.claim, '931120', '160', {'111062': '240'}, confirm=True,
+                         reason='تصحيح السعر للمرجع المعتمد')
+        calls = self.hq.cursor.return_value.execute.call_args_list
+        return _mot_updates([(str(c.args[0]), list(c.args[1])) for c in calls])
+
+    def test_two_rows_each_from_own_old_value_copay_kept(self):
+        # header docvalue 2435.63 / docvalue1 2851 (rg.RECEIPTS); copay row 2000 < 2435.63
+        ups = self._apply([('5', D('2000'), D('2851')), ('6', D('2435.63'), D('2851'))])
+        run = m.SoftechRepriceRun.objects.get()
+        hdr = run.edits.get(node='HQ', table='stktransm', field='docvalue')
+        nd = D(hdr.after) - D(hdr.before)          # the receipt's own net change
+        self.assertNotEqual(nd, 0)
+        self.assertEqual(len(ups), 2)
+        by_no = {p[-1]: p for p in ups}
+        self.assertAlmostEqual(by_no['5'][0], float(D('2000') + nd), places=2)   # co-pay kept
+        self.assertAlmostEqual(by_no['6'][0], float(D('2435.63') + nd), places=2)  # == new docvalue
+        edits = run.edits.filter(table='motalba', field='docvaluerequired')
+        self.assertEqual({(e.row_key['motalbano'], e.before) for e in edits},
+                         {('5', '2000'), ('6', '2435.63')})
+
+    def test_revert_restores_each_row(self):
+        self._apply([('5', D('2000'), D('2851')), ('6', D('2435.63'), D('2851'))])
+        run = m.SoftechRepriceRun.objects.get()
+        self.hq.cursor.return_value.execute.reset_mock()
+        with mock.patch.object(rs, '_refuse_under_line_edit'), \
+                mock.patch.object(rs, '_open_branch', return_value=mock.MagicMock()):
+            rs.revert_run(run)
+        calls = [(str(c.args[0]), list(c.args[1]))
+                 for c in self.hq.cursor.return_value.execute.call_args_list]
+        req = {p[-1]: p[0] for s, p in calls if 'motalba' in s and 'docvaluerequired' in s}
+        self.assertEqual(req, {'5': 2000.0, '6': 2435.63})
+        self.assertTrue(all('motalbano=CONVERT(int,?)' in s for s, p in calls if 'motalba' in s))
+
+
+class LineEditMotalbaCopayTests(TestCase):
+    setUp = le_base.LineApplyTests.setUp
+    tearDown = le_base.LineApplyTests.tearDown
+    _plan = le_base.LineApplyTests._plan
+    _apply = le_base.LineApplyTests._apply
+    REPLACE = le_base.LineApplyTests.REPLACE
+
+    @override_settings(**le_base.ON)
+    def test_copay_and_zero_copay_rows(self):
+        h = self.hq.header
+        self.hq.motalba = [{'motalbano': '77', 'docvaluerequired': h['docvalue'] - 10,
+                            'docvalue_grandtotal': h['docvalue1']},
+                           {'motalbano': '78', 'docvaluerequired': h['docvalue'],
+                            'docvalue_grandtotal': h['docvalue1']}]
+        res = self._apply(self._plan(self.REPLACE), confirm='#' + le_base.DOCNO)
+        run = m.SoftechLineEditRun.objects.get(pk=res['run_id'])
+        nd = run.net_delta
+        ups = {p[-1]: p for p in _mot_updates(self.hq.statements)}
+        self.assertEqual(set(ups), {'77', '78'})
+        new_dv = float(D(run.before_image['header_new']['docvalue']))
+        self.assertAlmostEqual(ups['78'][0], new_dv, places=2)                 # zero co-pay
+        self.assertAlmostEqual(ups['77'][0], new_dv - 10, places=2)            # co-pay of 10 kept
+        self.assertAlmostEqual(ups['77'][0], float(h['docvalue'] - 10 + nd), places=2)
+        self.assertEqual(run.before_image['motalba_rule'], 'old_plus_delta')
+        self.assertTrue(all('motalbano=CONVERT(int,?)' in s
+                            for s, p in self.hq.statements if 'UPDATE' in s and 'motalba' in s))
+        self.assertIsNotNone(les.motalba_new_values)
