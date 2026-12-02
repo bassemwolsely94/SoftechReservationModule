@@ -157,3 +157,21 @@ class LinePreviewTests(TestCase):
         plan = self._preview(self.two_lines, ops)
         self.assertTrue(plan.blocked)
         self.assertIn('line_open', self._codes(plan))
+
+    def test_warns_when_receipt_has_applied_reprice_or_date_run(self):
+        from datetime import date as _date
+        ops = [{'op': 'replace', 'from': 'A', 'to': 'A', 'qty': '2', 'price': '105'}]
+        clean = self._preview(self.two_lines, ops)
+        self.assertNotIn('older_edit_open', self._codes(clean))
+        rp = m.SoftechRepriceRun.objects.create(
+            claim=self.claim, docnumber=self.DOCNO, branchcode=self.BRANCH, status='applied')
+        dt = m.SoftechDateEditRun.objects.create(
+            claim=self.claim, docnumber=self.DOCNO, branchcode=self.BRANCH,
+            old_date=_date(2026, 10, 2), new_date=_date(2026, 10, 1))
+        plan = self._preview(self.two_lines, ops)
+        warn = [i for i in plan.preview['issues'] if i['code'] == 'older_edit_open']
+        self.assertEqual(len(warn), 1)
+        self.assertEqual(warn[0]['level'], 'warn')
+        self.assertIn(f'#{rp.pk}', warn[0]['message'])
+        self.assertIn(f'#{dt.pk}', warn[0]['message'])
+        self.assertTrue(plan.needs_reason)

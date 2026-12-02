@@ -310,6 +310,18 @@ def preview_line_plan(claim, docno, branch, ops, user=None, doccode=_DOCCODE):
         issues.append(guard._issue('block', 'line_open',
                                    f'بنود هذا الإيصال مُعدَّلة بالفعل (العملية #{open_run.pk}) — استرجعها أولاً.'))
 
+    from .models import SoftechDateEditRun, SoftechRepriceRun
+    rcpt = {'docnumber': docno, 'branchcode': branch, 'doccode': doccode}
+    older = ([f'تعديل سعر #{r}' for r in SoftechRepriceRun.objects.filter(
+                 status=SoftechRepriceRun.STATUS_APPLIED, **rcpt).values_list('pk', flat=True)]
+             + [f'تعديل تاريخ #{r}' for r in SoftechDateEditRun.objects.filter(
+                 status=SoftechDateEditRun.STATUS_APPLIED, **rcpt).values_list('pk', flat=True)])
+    if older:
+        issues.append(guard._issue(
+            'warn', 'older_edit_open',
+            f'على هذا الإيصال تعديلات سابقة مُطبَّقة ({"، ".join(older)}) — لن يمكن استرجاعها '
+            'حتى يُسترجع تعديل البنود هذا أولاً.'))
+
     summ = guard.summarize(issues)
     return SoftechWritePlan.objects.create(
         claim=claim, source='lineedit',
