@@ -1391,6 +1391,9 @@ class SoftechDateEditRun(models.Model):
     reason      = models.TextField(blank=True, verbose_name='سبب التجاوز')
     # the motalba rows' dates before the change — [{'motalbano', 'docdate'}] (round-2 R1, owner Q1)
     motalba_old_dates = models.JSONField(null=True, blank=True, verbose_name='تواريخ المطالبة قبل التعديل')
+    # our-system overlay of this edit (the claim/receipt mirror); `reverted_at` above is the SOFTECH revert time
+    overlay_active      = models.BooleanField(default=True)
+    overlay_reverted_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         verbose_name = 'تعديل تاريخ إيصال سوفتك'
@@ -1399,6 +1402,51 @@ class SoftechDateEditRun(models.Model):
 
     def __str__(self):
         return f'date #{self.docnumber} br{self.branchcode} {self.old_date}→{self.new_date} [{self.status}]'
+
+
+class SoftechLineEditRun(models.Model):
+    """
+    A TEMPORARY item edit on one SOFTECH receipt (replace / omit / add an item), written
+    to SOFTECH (HQ + branch node) and mirrored as an our-system overlay.  Gated by
+    INSURANCE_SOFTECH_LINE_EDIT_ENABLED, per-receipt, confirmed, revertible.  `before_image`
+    holds the receipt's lines as they were so the edit can be reverted exactly.
+    """
+    STATUS_APPLIED  = 'applied'
+    STATUS_REVERTED = 'reverted'
+    STATUS_FAILED   = 'failed'
+    STATUS_CHOICES  = [(STATUS_APPLIED, 'مُطبَّق'), (STATUS_REVERTED, 'مُتراجَع'),
+                       (STATUS_FAILED, 'فشل')]
+
+    claim       = models.ForeignKey('InsuranceClaim', on_delete=models.SET_NULL, null=True,
+                                    blank=True, related_name='softech_line_runs')
+    docnumber   = models.CharField(max_length=20, verbose_name='رقم الإيصال')
+    branchcode  = models.CharField(max_length=10, verbose_name='الفرع')
+    doccode     = models.CharField(max_length=10, default='115')
+    nodes       = models.JSONField(default=list)           # ['HQ','160']
+    ops         = models.JSONField(default=list, verbose_name='العمليات')
+    before_image = models.JSONField(default=dict, verbose_name='صورة الإيصال قبل التعديل')
+    net_delta   = models.DecimalField(max_digits=14, decimal_places=2, default=0,
+                                      verbose_name='فرق الصافي')
+    status      = models.CharField(max_length=10, choices=STATUS_CHOICES,
+                                   default=STATUS_APPLIED, db_index=True)
+    overlay_active = models.BooleanField(default=True)
+    reason      = models.TextField(blank=True, verbose_name='السبب')
+    plan        = models.ForeignKey('SoftechWritePlan', on_delete=models.SET_NULL, null=True,
+                                    blank=True, related_name='line_runs')
+    applied_by  = models.ForeignKey('users.StaffProfile', on_delete=models.SET_NULL,
+                                    null=True, blank=True, related_name='+')
+    applied_at  = models.DateTimeField(auto_now_add=True)
+    softech_reverted_at = models.DateTimeField(null=True, blank=True)
+    overlay_reverted_at = models.DateTimeField(null=True, blank=True)
+    error       = models.TextField(blank=True)
+
+    class Meta:
+        verbose_name = 'تعديل بنود إيصال سوفتك'
+        ordering = ['-applied_at', '-id']
+        indexes = [models.Index(fields=['docnumber', 'branchcode'])]
+
+    def __str__(self):
+        return f'lines #{self.docnumber} br{self.branchcode} Δ{self.net_delta} [{self.status}]'
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
