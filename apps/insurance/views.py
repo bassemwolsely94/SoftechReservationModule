@@ -1396,11 +1396,13 @@ class InsuranceClaimViewSet(viewsets.ModelViewSet):
         from . import line_edit_service as les
         from .reprice_service import RepriceError
         d = request.data
+        if not isinstance(d, dict):
+            return Response({'error': 'جسم الطلب غير صالح'}, status=status.HTTP_400_BAD_REQUEST)
         try:
             plan = les.preview_line_plan(claim, d.get('docno', ''), d.get('branch', ''), d.get('ops') or [],
                                          user=request.user, doccode=str(d.get('doccode', '115')))
         except RepriceError as e:
-            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': _safe_err(e)}, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return Response({'error': f'تعذّرت المعاينة: {public_error(request, e)}'},
                             status=status.HTTP_502_BAD_GATEWAY)
@@ -1414,12 +1416,12 @@ class InsuranceClaimViewSet(viewsets.ModelViewSet):
         docno = request.query_params.get('docno')
         branch = request.query_params.get('branch')
         if not docno or not branch:
-            return Response({'detail': 'docno و branch مطلوبان'}, status=400)
+            return Response({'error': 'docno و branch مطلوبان'}, status=400)
         try:
             return Response({'lines': reprice_service.list_receipt_lines(
                 str(docno), str(branch), request.query_params.get('doccode', '115'))})
         except Exception as e:
-            return Response({'detail': f'تعذّر جلب البنود: {public_error(request, e)}'}, status=502)
+            return Response({'error': f'تعذّر جلب البنود: {public_error(request, e)}'}, status=502)
 
     @action(detail=True, methods=['post'], url_path='softech-lineedit/plan/(?P<plan_id>[0-9]+)/apply')
     def softech_lineedit_plan_apply(self, request, pk=None, plan_id=None):
@@ -1431,12 +1433,14 @@ class InsuranceClaimViewSet(viewsets.ModelViewSet):
         plan = SoftechWritePlan.objects.filter(pk=plan_id, claim=claim, source='lineedit').first()
         if not plan:
             return Response({'error': 'المعاينة غير موجودة'}, status=status.HTTP_404_NOT_FOUND)
+        if not isinstance(request.data, dict):
+            return Response({'error': 'جسم الطلب غير صالح'}, status=status.HTTP_400_BAD_REQUEST)
         reason = request.data.get('reason') or ''
         try:
             res = les.apply_line_plan(plan, user=request.user,
                                       confirm_text=request.data.get('confirm_text') or '', reason=reason)
         except RepriceError as e:
-            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': _safe_err(e)}, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return Response({'error': f'تعذّر التطبيق: {public_error(request, e)}'},
                             status=status.HTTP_502_BAD_GATEWAY)
@@ -1456,7 +1460,7 @@ class InsuranceClaimViewSet(viewsets.ModelViewSet):
             'id': r.pk, 'docnumber': r.docnumber, 'branch': r.branchcode, 'status': r.status,
             'overlay_active': r.overlay_active, 'ops': r.ops, 'net_delta': str(r.net_delta),
             'applied_at': _iso(r.applied_at), 'softech_reverted_at': _iso(r.softech_reverted_at),
-            'overlay_reverted_at': _iso(r.overlay_reverted_at), 'error': r.error, 'reason': r.reason,
+            'overlay_reverted_at': _iso(r.overlay_reverted_at), 'error': _safe_err(r.error, 500) if r.error else '', 'reason': r.reason,
             'sequence': seq.get((r.docnumber, r.branchcode)),
         } for r in SoftechLineEditRun.objects.filter(claim=claim).order_by('-applied_at')])
 
@@ -1467,6 +1471,8 @@ class InsuranceClaimViewSet(viewsets.ModelViewSet):
         from .models import SoftechLineEditRun
         from . import line_edit_service as les
         from .reprice_service import RepriceError
+        if not isinstance(request.data, dict):
+            return Response({'error': 'جسم الطلب غير صالح'}, status=status.HTTP_400_BAD_REQUEST)
         target = request.data.get('target') or 'both'
         if target not in ('softech', 'both'):
             return Response({'error': 'target يجب أن يكون softech أو both'}, status=status.HTTP_400_BAD_REQUEST)
@@ -1476,7 +1482,7 @@ class InsuranceClaimViewSet(viewsets.ModelViewSet):
         try:
             res = les.revert_line_edit(run, target=target, user=request.user)
         except RepriceError as e:
-            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': _safe_err(e)}, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return Response({'error': f'تعذّر الاسترجاع: {public_error(request, e)}'},
                             status=status.HTTP_502_BAD_GATEWAY)
@@ -1499,7 +1505,7 @@ class InsuranceClaimViewSet(viewsets.ModelViewSet):
         try:
             res = les.revert_overlay(run, user=request.user)
         except RepriceError as e:
-            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': _safe_err(e)}, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return Response({'error': f'تعذّر إلغاء العرض: {public_error(request, e)}'},
                             status=status.HTTP_502_BAD_GATEWAY)
@@ -3407,3 +3413,8 @@ class InsuranceClaimBillingGroupViewSet(viewsets.ModelViewSet):
 
 def _iso(v):
     return v.isoformat() if v else None
+
+
+def _safe_err(e, n=300):
+    from core.errors import redact
+    return redact(str(e))[:n]

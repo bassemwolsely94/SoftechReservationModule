@@ -148,6 +148,13 @@ WRITE_SITES = {
                     'every line statement must hit exactly one row',
         audit='SoftechLineEditRun (full HQ + branch before_image saved before SOFTECH is touched) + SoftechWritePlan',
         trigger='via apply_line_plan (insurance line edit; no stkbal/stkbalexpiry, no ledger shift)'),
+    'apps/insurance/line_edit_service.py::_revert_write_node': WriteSite(
+        tables=('stktrans', 'stktransm', 'branchesales', 'motalba'), flag='INSURANCE_SOFTECH_LINE_EDIT_ENABLED',
+        dry_run_default=True,
+        idempotency='only via revert_line_edit→_revert_softech_locked: LOCK_LINE_EDIT per-receipt lock + run status must be '
+                    'applied + current-lines drift check against the applied image',
+        audit='SoftechLineEditRun status/softech_reverted_at/softech_reverted_by + insurance audit event',
+        trigger='via revert_line_edit (POST insurance claims <pk>/softech-lineedit/runs/<id>/revert/)'),
     'apps/insurance/management/commands/backfill_bonusqty.py::Command.handle': WriteSite(
         tables=('stktrans',), flag='INSURANCE_SOFTECH_WRITE_ENABLED', dry_run_default=True,
         idempotency='writes only drifted lines', audit='SoftechRepriceRun/Edit (no user)',

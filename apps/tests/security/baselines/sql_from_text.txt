@@ -33,6 +33,10 @@ apps/finance/recon_writer.py::fix_due_before._work
 apps/insurance/date_service.py::_set_docdate
 # column names come only from the fixed _LINE_WRITE_COLS/_HDR_WRITE_COLS tuples and the node's own
 # stktrans cursor.description (each checked against an identifier regex); all values are bound '?'
+# revert (Task 6): same rule — names from _LINE_WRITE_COLS/_HDR_WRITE_COLS or the node's cursor.description
+#   (_IDENT-checked); stored written_cols must be a subset of those checked cols; values bound '?'
+apps/insurance/line_edit_service.py::_revert_check_node
+apps/insurance/line_edit_service.py::_revert_write_node
 apps/insurance/line_edit_service.py::_write_line_node
 apps/insurance/reprice_service.py::_write_receipt
 apps/insurance/reprice_service.py::_revert_locked

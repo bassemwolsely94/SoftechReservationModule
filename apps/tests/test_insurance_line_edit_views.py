@@ -132,6 +132,39 @@ class LineEditViewTests(InsuranceR7Base):
         self.assertIn(403, codes)
         prev.assert_not_called(); rv.assert_not_called()
 
+    def test_runs_error_is_redacted(self):
+        self._run(error='connect failed password=Sup3rS3cret host=10.0.0.5')
+        err = self.api.get(f'{self.base}runs/').json()[0]['error']
+        self.assertNotIn('Sup3rS3cret', err)
+        self.assertLessEqual(len(err), 500)
+        with mock.patch(f'{SVC}.revert_overlay', side_effect=RepriceError('x password=Sup3rS3cret')):
+            r = self.api.post(f'{self.base}runs/{self._run().pk}/revert-overlay/', {}, format='json')
+        self.assertNotIn('Sup3rS3cret', r.json()['error'])
+
+    def test_cross_claim_isolation_and_audit(self):
+        other = mk_claim(self.sub, number='R7-B2')
+        foreign = SoftechLineEditRun.objects.create(claim=other, docnumber='7777', branchcode='160')
+        own = self._run()
+        self.assertEqual([x['id'] for x in self.api.get(f'{self.base}runs/').json()], [own.pk])
+        with mock.patch(f'{SVC}.revert_line_edit') as rv, mock.patch(f'{SVC}.revert_overlay') as ro:
+            self.assertEqual(self.api.post(f'{self.base}runs/{foreign.pk}/revert/', {},
+                                           format='json').status_code, 404)
+            self.assertEqual(self.api.post(f'{self.base}runs/{foreign.pk}/revert-overlay/', {},
+                                           format='json').status_code, 404)
+        rv.assert_not_called(); ro.assert_not_called()
+        with mock.patch(f'{SVC}.revert_line_edit', return_value={}), \
+                mock.patch(f'{SVC}.revert_overlay', return_value={}):
+            self.api.post(f'{self.base}runs/{own.pk}/revert/', {'target': 'softech'}, format='json')
+            self.api.post(f'{self.base}runs/{own.pk}/revert-overlay/', {}, format='json')
+        acts = set(m.InsuranceAuditEvent.objects.filter(claim=self.claim).values_list('action', flat=True))
+        self.assertTrue({'softech_line_edit_revert', 'softech_line_overlay_revert'} <= acts, acts)
+
+    def test_non_dict_body_is_400(self):
+        run = self._run()
+        plan = self._plan()
+        for url in (f'{self.base}plan/', f'{self.base}plan/{plan.pk}/apply/', f'{self.base}runs/{run.pk}/revert/'):
+            self.assertEqual(self.api.post(url, [1, 2], format='json').status_code, 400, url)
+
 
 class LineEditRunsBudgetTests(InsuranceR7Base):
 

@@ -275,7 +275,7 @@ def preview_line_plan(claim, docno, branch, ops, user=None, doccode=_DOCCODE):
             _nl, h, diffs, net = compute_line_edit(lines, header, ops, item_master)
             new_docvalue = str(r2(h['docvalue']))
         except RepriceError as e:
-            issues.append(guard._issue('block', 'engine', str(e)))
+            issues.append(guard._issue('block', 'engine', _safe(e, 300)))
 
     # receipt guard: prices typed for add/replace targets, referenced against SOFTECH's
     # price for the line being replaced (a new item has no SOFTECH line, so it is
@@ -590,7 +590,7 @@ def apply_line_plan(plan, user=None, confirm_text='', reason=''):
         # refused / failed after the flip: the plan stays consumed (a fresh preview is
         # required) and records why — it is never marked APPLIED
         plan.status = SoftechWritePlan.STATUS_FAILED
-        plan.preview = {**(plan.preview or {}), 'apply_error': str(e)[:500]}
+        plan.preview = {**(plan.preview or {}), 'apply_error': _safe(e, 500)}
         plan.save(update_fields=['status', 'preview'])
         raise
     finally:
@@ -632,7 +632,7 @@ def _apply_line_locked(plan, user, reason):
         try:
             bconn = _open_branch(branch, charset='cp1256')
         except Exception as e:
-            raise RepriceError(f'عُقدة الفرع غير متاحة — التطبيق محظور: {str(e)[:80]}')
+            raise RepriceError(f'عُقدة الفرع غير متاحة — التطبيق محظور: {_safe(e, 80)}')
         bcur = bconn.cursor()
         _bl, b_header = _read_receipt(bcur, docno, branch, doccode)
         if not b_header or r2(_d(b_header['docvalue'])) != r2(_d(header['docvalue'])):
@@ -748,7 +748,7 @@ def _apply_line_locked(plan, user, reason):
         except Exception:
             pass
         run.status = SoftechLineEditRun.STATUS_FAILED
-        run.error = str(e)[:2000]
+        run.error = _safe(e, 2000)
         run.save(update_fields=['status', 'error'])
         raise
     finally:
@@ -764,7 +764,7 @@ def _apply_line_locked(plan, user, reason):
             clear_overlay_cache(claim)
             recalculate_claim_final_totals(claim)      # overlay-aware: header = printed motalba
     except Exception as e:
-        warning = f'post-commit: {str(e)[:500]}'
+        warning = f'post-commit: {_safe(e, 500)}'
         logger.exception('line-edit run #%s: SOFTECH committed but overlay/totals step failed', run.pk)
         SoftechLineEditRun.objects.filter(pk=run.pk).update(error=warning)
     finally:
@@ -913,6 +913,8 @@ def _revert_write_node(cur, run, img, node, hq=False):
     for code, flag in img['added']:                                  # undo add
         ex(f"DELETE FROM SOFTECHDB9.dbo.stktrans {key_where}", p + [code, int(flag)])
     wcols = img.get('written_cols') or list(_LINE_WRITE_COLS)
+    if not all(c in cols for c in wcols):                            # stored names must be live, checked cols
+        raise RepriceError(f'أعمدة صورة التعديل لا تطابق العقدة {node} — لا يمكن الاسترجاع.')
     for u in img['updated']:                                         # undo replace / qty change
         o = orig(u['from'])
         sets, sp = _sets([(c, o[c]) for c in wcols])
@@ -958,7 +960,7 @@ def _recompute_after(run):
         recalculate_claim_final_totals(claim)
         return None
     except Exception as e:
-        warning = f'post-commit: {str(e)[:500]}'
+        warning = f'post-commit: {_safe(e, 500)}'
         logger.exception('line-edit run #%s: overlay/totals step failed after revert', run.pk)
         SoftechLineEditRun.objects.filter(pk=run.pk).update(error=warning)
         return warning
@@ -1020,7 +1022,7 @@ def _revert_softech_locked(run, user=None):
         try:
             bconn = _open_branch(branch, charset='cp1256')
         except Exception as e:
-            raise RepriceError(f'عُقدة الفرع غير متاحة — الاسترجاع محظور: {str(e)[:80]}')
+            raise RepriceError(f'عُقدة الفرع غير متاحة — الاسترجاع محظور: {_safe(e, 80)}')
         bcur = bconn.cursor()
         _revert_check_node(bcur, run, branch, img)
         try:
@@ -1037,7 +1039,7 @@ def _revert_softech_locked(run, user=None):
                     c.rollback()
                 except Exception:
                     pass
-            SoftechLineEditRun.objects.filter(pk=run.pk).update(error=f'revert: {str(e)[:1900]}')
+            SoftechLineEditRun.objects.filter(pk=run.pk).update(error=f'revert: {_safe(e, 1900)}')
             run.refresh_from_db()
             raise
         run.status = SoftechLineEditRun.STATUS_REVERTED
@@ -1066,3 +1068,9 @@ def revert_overlay(run, user=None):
     if warning:
         res['warning'] = warning
     return res
+
+
+def _safe(e, n):
+    """Error text safe to store / show: credentials masked (core.errors.redact), capped."""
+    from core.errors import redact
+    return redact(str(e))[:n]
