@@ -536,7 +536,17 @@ def revert_run(run, user=None):
         if not got:
             raise RepriceError('هذه العملية قيد التنفيذ من طلب آخر — أعد المحاولة بعد لحظات.')
         run.refresh_from_db()
+        _refuse_under_line_edit(run)
         return _revert_locked(run, user)
+
+
+def _refuse_under_line_edit(run):
+    """A line edit applied on this receipt AFTER the re-price replaced/omitted lines — putting
+    this run's `before` values back would corrupt the receipt (cross-edit guard)."""
+    from .date_service import line_edit_blocking, line_edit_block_message
+    le = line_edit_blocking(run.docnumber, run.branchcode, run.doccode)
+    if le is not None:
+        raise RepriceError(line_edit_block_message(le, 'تعديل السعر'))
 
 
 def _revert_locked(run, user=None):
@@ -898,7 +908,8 @@ def revert_plan(plan, user=None):
             revert_run(run, user=user)
             out.append({'run_id': run.pk, 'docno': run.docnumber, 'ok': True})
         except Exception as e:
-            out.append({'run_id': run.pk, 'docno': run.docnumber, 'ok': False, 'error': str(e)[:200]})
+            from core.errors import redact
+            out.append({'run_id': run.pk, 'docno': run.docnumber, 'ok': False, 'error': redact(str(e))[:200]})
     if not plan.runs.filter(status=SoftechRepriceRun.STATUS_APPLIED).exists():
         plan.status = SoftechWritePlan.STATUS_REVERTED
         plan.save(update_fields=['status'])

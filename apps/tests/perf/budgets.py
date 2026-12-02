@@ -42,6 +42,8 @@ BUDGETS: dict[str, Budget] = {
                                                   'bought-in-cart order + its lines prefetch + the matrix '
                                                   'check); lower it to CI\'s measure + 2'),
     'insurance/claims': Budget('list', 10, 'measured 8 on 2026-11-19'),
+    'insurance/claims/softech-lineedit/runs': Budget('list', 15, 'line-edit runs, 2026-12-02: measured 13 (claim get_object + '
+                                                                   'runs + prescriptions map (+ auth)'),
     'purchasing/metrics': Budget('list', 7, 'measured 5 on 2026-11-19'),
     'purchasing/filter-options': Budget('list', 14, 'measured 12 on 2026-11-19'),
     'delivery/payouts/rides': Budget('list', 12, 'C22, 2026-11-20: estimate (scope + count + one joined page); '

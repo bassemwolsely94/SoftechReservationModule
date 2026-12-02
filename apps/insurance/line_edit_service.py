@@ -1,0 +1,1145 @@
+"""
+apps/insurance/line_edit_service.py
+
+SOFTECH insurance-receipt LINE edit (replace / omit / add) — READ-ONLY compute core.
+
+Pure over line/header dicts shaped like `reprice_service._read_receipt` output.  No
+SOFTECH writes, no DB models here.  Money math reuses `reprice.recompute_line`; the
+header is re-footed INCREMENTALLY (old value + summed line deltas), never as an
+absolute sum, exactly like `reprice_service._compute`, and quirk lines
+(`transprice_total != transprice*transqty`, i.e. partial-pack / bonus) are refused.
+"""
+import re as _re
+import zlib as _zlib
+from collections import Counter
+from datetime import date as _date, datetime as _datetime
+from decimal import Decimal
+import logging
+
+from django.utils import timezone
+
+from .reprice import recompute_line, _d, r2
+from .models import SoftechLineEditRun, SoftechWritePlan
+from .reprice_service import (RepriceError, _hq_conn, _open_branch, _read_receipt,
+                              _reference_prices, write_enabled)
+from . import softech_guard as guard
+
+_DOCCODE = '115'
+logger = logging.getLogger(__name__)
+
+_AMBIGUOUS = 'الصنف {code} مكرَّر ببنود غير قابلة للتمييز فى هذا الإيصال — عدّله يدوياً.'
+
+
+def read_item_master(cur, itemcode) -> dict:
+    """READ-ONLY, parameterized: the item-master columns an added/replaced line needs.
+    Returns {name, packing, vat_rate, cost}; raises RepriceError when the item is unknown."""
+    cur.execute("SELECT itemname, packqty, itemsalestaxp, itemcostprice "
+                "FROM SOFTECHDB9.dbo.items WHERE itemcode = ?", [str(itemcode).strip()])
+    r = cur.fetchone()
+    if not r:
+        raise RepriceError(f'الصنف {itemcode} غير موجود فى سوفتك.')
+    name = r[0].strip() if isinstance(r[0], str) else r[0]
+    return {'name': name, 'packing': _d(r[1], '1'), 'vat_rate': _d(r[2]), 'cost': _d(r[3])}
+
+
+def _key(ln):
+    return (str(ln['itemcode']).strip(), int(_d(ln.get('dblitemflag'))))
+
+
+def _is_quirk(ln):
+    return r2(_d(ln['transprice']) * _d(ln['transqty'])) != r2(_d(ln['transprice_total']))
+
+
+def _contrib(ln):
+    """(gross, net, vat) a line contributes to the header."""
+    q = _d(ln['transqty'])
+    return (_d(ln['itemsaleprice']) * q, _d(ln['transprice_total']),
+            _d(ln['itemsalestax']) * q)
+
+
+def _master(item_master, code):
+    m = (item_master or {}).get(code)
+    if m is None:
+        raise RepriceError(f'بيانات الصنف {code} غير متاحة.')
+    return m
+
+
+def _fresh_flag(lines, code):
+    flags = [int(_d(l.get('dblitemflag'))) for l in lines if str(l['itemcode']).strip() == code]
+    return (max(flags) + 1) if flags else 1
+
+
+def _bonus_for(price, packing, had_bonus):
+    """Per-strip receipt price (SOFTECH keeps itemsaleprice/packing) for pack-split items."""
+    if had_bonus and _d(packing) > 1:
+        return r2(_d(price) / _d(packing))
+    return Decimal('0')
+
+
+def compute_line_edit(lines, header, ops, item_master):
+    """
+    Apply replace / omit / add ops to a receipt.
+    ops: {'op':'replace','from':code,['dblitemflag':n],'to':code,'qty':q,'price':p}
+         {'op':'omit','itemcode':code,'dblitemflag':n}
+         {'op':'add','itemcode':code,'qty':q,'price':p}
+    `replace` with from == to is a qty/price change.
+    Returns (new_lines, header_new{docvalue1,docvalue,docvalue3}, diffs, net_delta).
+    """
+    working = [dict(l) for l in lines]           # never mutate the caller's rows
+    template = next((l for l in working if not _is_quirk(l)), None)
+    d_gross = d_net = d_vat = Decimal('0')
+    diffs = []
+
+    def locate(code, flag):
+        code = str(code).strip()
+        cands = [l for l in working if str(l['itemcode']).strip() == code
+                 and (flag is None or int(_d(l.get('dblitemflag'))) == int(flag))]
+        if not cands:
+            raise RepriceError(f'الصنف {code} غير موجود فى الإيصال.')
+        counts = Counter(_key(l) for l in working)     # against the CURRENT line set
+        if len(cands) > 1 or counts[_key(cands[0])] > 1:
+            raise RepriceError(_AMBIGUOUS.format(code=code))
+        ln = cands[0]
+        if _is_quirk(ln):
+            raise RepriceError(f'الصنف {code} بند عبوة جزئية/بونص (إجمالى غير قياسى) — '
+                               'لا يمكن تعديله بأمان.')
+        return ln
+
+    for op in ops:
+        kind = op.get('op')
+        if kind == 'omit':
+            ln = locate(op['itemcode'], op.get('dblitemflag'))
+            g, n, v = _contrib(ln)
+            d_gross -= g; d_net -= n; d_vat -= v
+            working.remove(ln)
+            diffs.append({'op': 'omit', 'itemcode': str(ln['itemcode']).strip(),
+                          'qty': str(_d(ln['transqty'])), 'net_delta': str(-n)})
+        elif kind == 'replace':
+            old = locate(op['from'], op.get('dblitemflag'))
+            old_code = str(old['itemcode']).strip()
+            to = str(op['to']).strip()
+            same = (to == old_code)
+            m = ((item_master or {}).get(to) or {}) if same else _master(item_master, to)
+            qty, price = _d(op['qty']), _d(op['price'])
+            vat = _d(m['vat_rate']) if 'vat_rate' in m else _d(old['additionaldiscp'])
+            rc = recompute_line(new_price=price, transqty=qty,
+                                custdiscp=old['custdiscp'], vat_rate=vat)
+            new = dict(old); new.update(rc)
+            new['itemcode'] = to
+            if 'cost' in m:
+                new['newcostprice'] = _d(m['cost'])
+            if same:
+                ob, oprice = _d(old.get('bonusqty')), _d(old['itemsaleprice'])
+                new['bonusqty'] = r2(ob * price / oprice) if ob > 0 and oprice > 0 else ob
+            else:
+                new['bonusqty'] = _bonus_for(price, m.get('packing', 1),
+                                             _d(old.get('bonusqty')) > 0)
+                others = [l for l in working if l is not old]
+                if any(str(l['itemcode']).strip() == to for l in others):
+                    new['dblitemflag'] = _fresh_flag(others, to)
+            if 'name' in m:
+                new['itemname'] = m['name']
+            if 'packing' in m:
+                new['packing'] = m['packing']
+            og, on, ov = _contrib(old)
+            ng, nn, nv = _contrib(new)
+            d_gross += ng - og; d_net += nn - on; d_vat += nv - ov
+            working[working.index(old)] = new
+            diffs.append({'op': 'replace', 'from': old_code, 'to': to,
+                          'old_qty': str(_d(old['transqty'])), 'qty': str(qty),
+                          'old_price': str(_d(old['itemsaleprice'])), 'price': str(r2(price)),
+                          'net_delta': str(nn - on)})
+        elif kind == 'add':
+            code = str(op['itemcode']).strip()
+            m = _master(item_master, code)
+            if template is None:
+                raise RepriceError('لا يوجد بند مرجعى سليم فى الإيصال لبناء بند جديد منه.')
+            qty, price = _d(op['qty']), _d(op['price'])
+            rc = recompute_line(new_price=price, transqty=qty,
+                                custdiscp=template['custdiscp'], vat_rate=m['vat_rate'])
+            new = dict(template); new.update(rc)
+            new.pop('_src', None)       # apply's origin tag: an added line has no source row
+            new.update({'itemcode': code, 'newcostprice': _d(m['cost']),
+                        'bonusqty': Decimal('0'),
+                        'dblitemflag': _fresh_flag(working, code),
+                        'itemname': m.get('name'), 'packing': m.get('packing')})
+            g, n, v = _contrib(new)
+            d_gross += g; d_net += n; d_vat += v
+            working.append(new)
+            diffs.append({'op': 'add', 'itemcode': code, 'qty': str(qty),
+                          'price': str(r2(price)), 'net_delta': str(n)})
+        else:
+            raise RepriceError(f'عملية غير معروفة: {kind}')
+
+    h = {'docvalue1': r2(_d(header['docvalue1']) + d_gross),
+         'docvalue': r2(_d(header['docvalue']) + d_net),
+         'docvalue3': r2(_d(header['docvalue3']) + d_vat)}
+    return working, h, diffs, r2(d_net)
+
+
+# ── preview (READ-ONLY on SOFTECH) → stored SoftechWritePlan ──────────────────
+
+def _op_code(op):
+    """The item an add/replace op introduces (`to` for replace, `itemcode` for add)."""
+    return str(op.get('to' if op.get('op') == 'replace' else 'itemcode', '')).strip()
+
+
+def _structural_issues(lines, ops, unknown):
+    """Deterministic structural guards: refuse edits that can never be a valid receipt.
+    `unknown` = item codes the SOFTECH item master does not have."""
+    issues = []
+    keys = Counter(_key(l) for l in lines)
+    # two ops targeting one item code would overwrite each other in the receipt guard
+    # (new_prices is keyed by code) while compute_line_edit applies both: refuse it.
+    for code, n in Counter(_op_code(op) for op in ops
+                           if op.get('op') in ('add', 'replace')).items():
+        if code and n > 1:
+            issues.append(guard._issue('block', 'duplicate_target',
+                                       f'الصنف {code} مستهدف أكثر من مرة فى نفس التعديل — اجمع التعديلات فى بند واحد.', code))
+    live = len(lines)
+    for op in ops:
+        kind = op.get('op')
+        if kind not in ('add', 'replace', 'omit'):
+            issues.append(guard._issue('block', 'unknown_op', f'عملية غير معروفة: {kind}'))
+            continue
+        if kind in ('add', 'replace'):
+            code = _op_code(op)
+            qty, price = guard._dec(op.get('qty')), guard._dec(op.get('price'))
+            if qty is None or qty <= 0:
+                issues.append(guard._issue('block', 'qty_not_positive',
+                                           f'الكمية «{op.get("qty")}» للصنف {code} يجب أن تكون أكبر من صفر.', code))
+            if price is None or price <= 0:
+                issues.append(guard._issue('block', 'price_not_positive',
+                                           f'السعر «{op.get("price")}» للصنف {code} يجب أن يكون أكبر من صفر.', code))
+            if code in unknown:
+                issues.append(guard._issue('block', 'unknown_item',
+                                           f'الصنف {code} غير موجود فى سوفتك.', code))
+        if kind == 'add':
+            live += 1
+            continue
+        if kind == 'omit' and live <= 1:
+            issues.append(guard._issue('block', 'omit_last',
+                                       'لا يمكن حذف آخر بند فى الإيصال — يجب أن يبقى بند واحد على الأقل.'))
+        if kind == 'omit':
+            live -= 1
+        # omit / replace must address exactly one line by (itemcode, dblitemflag)
+        code = str(op.get('itemcode' if kind == 'omit' else 'from', '')).strip()
+        flag = op.get('dblitemflag')
+        cands = [l for l in lines if str(l['itemcode']).strip() == code
+                 and (flag is None or int(_d(l.get('dblitemflag'))) == int(_d(flag)))]
+        if not cands:
+            issues.append(guard._issue('block', 'not_on_receipt',
+                                       f'الصنف {code} غير موجود فى الإيصال.', code))
+        elif len(cands) > 1 or keys[_key(cands[0])] > 1:
+            issues.append(guard._issue('block', 'ambiguous_line', _AMBIGUOUS.format(code=code), code))
+    return issues
+
+
+def preview_line_plan(claim, docno, branch, ops, user=None, doccode=_DOCCODE):
+    """READ-ONLY on SOFTECH: read the receipt, compute the line edit in memory, run the
+    structural and receipt guards, and store the result as a SoftechWritePlan
+    (source='lineedit') that a later apply may use once.  No writes, no run rows."""
+    docno, branch = str(docno).strip(), str(branch).strip()
+    if not docno or not branch:
+        raise RepriceError('أدخل رقم الإيصال والفرع.')
+    ops = [dict(op) for op in (ops or [])]
+    if not ops:
+        raise RepriceError('لا توجد تعديلات فى البنود.')
+
+    hq = _hq_conn(charset='cp1256'); cur = None
+    try:
+        cur = hq.cursor()
+        lines, header = _read_receipt(cur, docno, branch, doccode)
+        if not lines or not header:
+            raise RepriceError(f'الإيصال #{docno} فرع {branch} غير موجود فى HQ.')
+        # a same-code replace (qty/price change) needs no master: the engine keeps the line's
+        # own name/packing/VAT (compute_line_edit), so only add ops and code-changing replaces look up
+        need = {_op_code(op) for op in ops if op.get('op') == 'add'}
+        need |= {_op_code(op) for op in ops if op.get('op') == 'replace'
+                 and str(op.get('from', '')).strip() != _op_code(op)}
+        item_master, unknown = {}, set()
+        for code in sorted(need - {''}):
+            try:
+                item_master[code] = read_item_master(cur, code)
+            except RepriceError:
+                unknown.add(code)
+    finally:
+        if cur is not None:
+            cur.close()
+        hq.close()
+
+    issues = _structural_issues(lines, ops, unknown)
+    diffs, net, new_docvalue = [], Decimal('0'), None
+    if not any(i['level'] == 'block' for i in issues):
+        try:
+            _nl, h, diffs, net = compute_line_edit(lines, header, ops, item_master)
+            new_docvalue = str(r2(h['docvalue']))
+        except RepriceError as e:
+            issues.append(guard._issue('block', 'engine', _safe(e, 300)))
+
+    # receipt guard: prices typed for add/replace targets, referenced against SOFTECH's
+    # price for the line being replaced (a new item has no SOFTECH line, so it is
+    # self-referenced and only the claim/catalog/number checks apply to it)
+    softech = {}
+    for ln in lines:
+        softech.setdefault(str(ln['itemcode']).strip(), _d(ln['itemsaleprice']))
+    ref, new_prices = dict(softech), {}
+    for op in ops:
+        if op.get('op') not in ('add', 'replace'):
+            continue
+        code, price = _op_code(op), guard._dec(op.get('price'))
+        if not code or price is None or price <= 0:
+            continue                      # already refused by the structural guards
+        new_prices[code] = str(price)
+        if code not in ref:
+            if op.get('op') == 'replace':
+                ref[code] = softech.get(str(op.get('from', '')).strip(), price)
+            else:
+                ref[code] = price
+    claim_px, catalog, numbers = _reference_prices(claim, [(docno, branch)])
+    issues += guard.check_receipt(
+        docno=docno, new_prices=new_prices, softech_prices=ref,
+        claim_prices=claim_px.get((docno, branch), {}), catalog_prices=catalog,
+        net_delta=net, known_numbers=numbers)
+    issues += guard.check_plan_total(net)
+
+    open_run = SoftechLineEditRun.objects.filter(
+        docnumber=docno, branchcode=branch, doccode=doccode,
+        status=SoftechLineEditRun.STATUS_APPLIED).first()
+    if open_run:
+        issues.append(guard._issue('block', 'line_open',
+                                   f'بنود هذا الإيصال مُعدَّلة بالفعل (العملية #{open_run.pk}) — استرجعها أولاً.'))
+
+    from .models import SoftechDateEditRun, SoftechRepriceRun
+    rcpt = {'docnumber': docno, 'branchcode': branch, 'doccode': doccode}
+    older = ([f'تعديل سعر #{r}' for r in SoftechRepriceRun.objects.filter(
+                 status=SoftechRepriceRun.STATUS_APPLIED, **rcpt).values_list('pk', flat=True)]
+             + [f'تعديل تاريخ #{r}' for r in SoftechDateEditRun.objects.filter(
+                 status=SoftechDateEditRun.STATUS_APPLIED, **rcpt).values_list('pk', flat=True)])
+    if older:
+        issues.append(guard._issue(
+            'warn', 'older_edit_open',
+            f'على هذا الإيصال تعديلات سابقة مُطبَّقة ({"، ".join(older)}) — لن يمكن استرجاعها '
+            'حتى يُسترجع تعديل البنود هذا أولاً.'))
+
+    summ = guard.summarize(issues)
+    return SoftechWritePlan.objects.create(
+        claim=claim, source='lineedit',
+        plan=[{'docno': docno, 'branch': branch, 'ops': ops}],
+        preview={'docno': docno, 'branch': branch, 'doccode': doccode, 'diff': diffs,
+                 'net_delta': str(r2(net)),
+                 'current_docvalue': str(r2(_d(header['docvalue']))),
+                 'new_docvalue': new_docvalue, 'issues': issues,
+                 'user_id': getattr(user, 'pk', None)},
+        blocked=summ['blocked'], needs_reason=summ['needs_reason'], receipt_count=1,
+        net_delta=r2(net),
+        created_by=getattr(user, 'staff_profile', None) if user else None)
+
+
+def list_line_edit_receipt_lines(docno, branch, doccode=_DOCCODE):
+    """READ-ONLY on SOFTECH: the receipt's lines for the line-edit picker, from the same
+    reader the preview uses, so each line carries its dblitemflag (duplicate-item receipts
+    address one physical line).  The re-price endpoint's reader is left untouched."""
+    docno, branch = str(docno).strip(), str(branch).strip()
+    hq = _hq_conn(charset='cp1256'); cur = None
+    try:
+        cur = hq.cursor()
+        lines, _header = _read_receipt(cur, docno, branch, doccode)
+        codes = sorted({str(l['itemcode']).strip() for l in lines})
+        names = {}
+        if codes:
+            cur.execute("SELECT itemcode, itemname FROM SOFTECHDB9.dbo.items WHERE itemcode IN ("  # nosec B608 - only "?" placeholders are joined; item codes are bound params
+                        + ",".join("?" * len(codes)) + ")", codes)
+            names = {str(c).strip(): n for c, n in cur.fetchall()}
+    finally:
+        if cur is not None:
+            cur.close()
+        hq.close()
+    return [{'itemcode': str(l['itemcode']).strip(),
+             'dblitemflag': int(_d(l.get('dblitemflag'))),
+             'item_name': str(names.get(str(l['itemcode']).strip()) or '').strip(),
+             'qty': str(_d(l['transqty'])),
+             'itemsaleprice': str(_d(l['itemsaleprice'])),
+             'transprice_total': str(_d(l['transprice_total']))} for l in lines]
+
+
+def line_plan_payload(plan):
+    age = (timezone.now() - plan.created_at).total_seconds()
+    item = plan.plan[0]
+    return {'id': plan.pk, 'status': plan.status, 'blocked': plan.blocked,
+            'needs_reason': plan.needs_reason, 'reason_min_chars': guard.REASON_MIN_CHARS,
+            'expires_in': max(0, guard.PREVIEW_TTL_SECONDS - int(age)),
+            'write_enabled': write_enabled(), **plan.preview,
+            'docno': item['docno'], 'branch': item['branch'], 'ops': item['ops']}
+
+
+# ── GATED apply (SOFTECH write, HQ + branch, full before-image) ───────────────
+#
+# Writes ONLY: stktrans (the receipt's lines), stktransm (docvalue/docvalue1/docvalue3 + THIS
+# receipt's personnewbal on HQ), branchesales.paymentvalue, motalba payable/grand-total (HQ).
+# Never stkbal / stkbalexpiry (no physical stock move).  Only this receipt's own personnewbal
+# (HQ) moves by net; no ledger-wide shift (owner decision 2026-12-01; formula to be confirmed
+# at the dry-run).  Gated by INSURANCE_SOFTECH_LINE_EDIT_ENABLED, NOT the re-price flag.
+
+LOCK_LINE_EDIT = 7_301_009      # pg advisory lock (x 1e6 + receipt no.): one line apply/revert per receipt
+_LOCK_LINE_EDIT = LOCK_LINE_EDIT
+_LINE_FLAG = 'INSURANCE_SOFTECH_LINE_EDIT_ENABLED'
+
+# The EXACT stktrans columns the writer sets on a replaced line and on an added line (after the
+# template copy).  Kept in one list so the office dry-run can review every column written.
+_LINE_WRITE_COLS = ('itemcode', 'dblitemflag', 'transqty', 'itemsaleprice', 'itemsaleprice_tax',
+                    'itemsalestax', 'transprice', 'transprice_total', 'additionaldiscp',
+                    'newcostprice', 'bonusqty')
+_HDR_WRITE_COLS = ('docvalue1', 'docvalue', 'docvalue3')
+# UNVERIFIED (spec §8): stktrans may carry its own item-name / barcode / packing columns.  Their
+# real names are not confirmed on the office box, so NOTHING is written to them (an added line
+# keeps the template's values in such columns, a replaced line keeps the old item's).  Fill this
+# tuple only after the dry-run confirms the names.
+_UNVERIFIED_STKTRANS_ITEM_COLS = ()
+# An added line is first copied server-side from the template sibling (INSERT ... SELECT, so no
+# datetime is ever bound through jConnect) under a temporary dblitemflag (999, 998, ... one per
+# added line) BEFORE any delete (so an omitted template can still be copied), then re-keyed by an
+# ordinary UPDATE after the deletes/updates.  Refused if any live line already uses one of them.
+_STAGING_FLAG = 999
+_RECEIPT = "docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=?"
+_IDENT = _re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
+_SPLIT_FIELD = {'local': 'local_before', 'imported': 'imported_before', 'tarsia': 'tarsia_before'}
+
+
+def line_write_enabled() -> bool:
+    from config.writers import writer_allowed
+    return writer_allowed(_LINE_FLAG)
+
+
+def _line_lock(docno):
+    from apps.vouchers.coupon_dashboard import pg_lock
+    s = str(docno).strip()
+    n = int(s) if s.isdigit() and len(s) <= 6 else _zlib.crc32(s.encode()) % 1_000_000
+    return pg_lock(LOCK_LINE_EDIT * 1_000_000 + n)
+
+
+def _enc(v):
+    """JSON-safe, type-tagged value for the before-image (Task 6 decodes it for a verbatim restore)."""
+    if isinstance(v, Decimal):
+        return {'$d': str(v)}
+    if isinstance(v, _datetime):
+        return {'$dt': v.isoformat()}
+    if isinstance(v, _date):
+        return {'$date': v.isoformat()}
+    if isinstance(v, (bytes, bytearray)):
+        return {'$b': bytes(v).hex()}
+    return v
+
+
+def _snapshot_node(cur, docno, branch, doccode):
+    """Every stktrans line (ALL columns, verbatim) + header money fields + personnewbal +
+    branchesales rows of ONE node.  Returns (raw, encoded)."""
+    p = [docno, branch, doccode]
+    cur.execute(f"SELECT * FROM SOFTECHDB9.dbo.stktrans WHERE {_RECEIPT}", p)  # nosec B608 - only the fixed _RECEIPT where-clause constant is interpolated; values are bound params
+    cols = [d[0] for d in cur.description]
+    rows = [list(r) for r in cur.fetchall()]
+    cur.execute("SELECT docvalue, docvalue1, docvalue3, personnewbal FROM SOFTECHDB9.dbo.stktransm "  # nosec B608 - only the fixed _RECEIPT where-clause constant is interpolated; values are bound params
+                f"WHERE {_RECEIPT}", p)
+    h = cur.fetchone()
+    header = dict(zip(('docvalue', 'docvalue1', 'docvalue3', 'personnewbal'), h)) if h else None
+    cur.execute(f"SELECT paymentvalue FROM SOFTECHDB9.dbo.branchesales WHERE {_RECEIPT}", p)  # nosec B608 - only the fixed _RECEIPT where-clause constant is interpolated; values are bound params
+    sales = [r[0] for r in cur.fetchall()]
+    raw = {'cols': cols, 'rows': rows, 'header': header, 'branchesales': sales}
+    enc = {'lines': {'cols': cols, 'rows': [[_enc(v) for v in r] for r in rows]},
+           'header': {k: _enc(v) for k, v in (header or {}).items()},
+           'branchesales': [_enc(v) for v in sales]}
+    return raw, enc
+
+
+# One line key for every write: SOFTECH may store dblitemflag as NULL, which every reader here
+# normalises to 0 (_d(None) == 0), so the WHERE must treat NULL as 0 too - a bare
+# "dblitemflag=?" bound to 0 would match no row and abort the apply/revert.
+_LINE_KEY_WHERE = f"WHERE {_RECEIPT} AND itemcode=? AND isnull(dblitemflag,0)=?"
+
+
+def _row_keys(snap):
+    ci, fi = snap['cols'].index('itemcode'), snap['cols'].index('dblitemflag')
+    return [(str(r[ci]).strip(), int(_d(r[fi]))) for r in snap['rows']]
+
+
+def _read_classif(cur, code):
+    """READ-ONLY: (importedorigin, itemstoreclassif) - the classifier inputs, as the importer reads them."""
+    cur.execute("SELECT io.importedorigin, i.itemstoreclassif FROM SOFTECHDB9.dbo.items i "
+                "LEFT JOIN SOFTECHDB9.dbo.itemsorigin io ON io.itemorigincode = i.itemorigincode "
+                "WHERE i.itemcode = ?", [code])
+    r = cur.fetchone()
+
+    def s(v):
+        return str(v).strip() if v is not None else None
+    return (s(r[0]), s(r[1])) if r else (None, None)
+
+
+def _changed(old, new):
+    if str(old['itemcode']).strip() != str(new['itemcode']).strip():
+        return True
+    return any(_d(old.get(c)) != _d(new.get(c)) for c in _LINE_WRITE_COLS if c != 'itemcode')
+
+
+def _line_sql_plan(lines, new_lines):
+    """From compute_line_edit's output (lines tagged `_src` = index in `lines`):
+    (deletes [(code, flag)], updates [((old_code, old_flag), new_line)], inserts [new_line])."""
+    seen = {nl['_src'] for nl in new_lines if '_src' in nl}
+    deletes = [_key(l) for i, l in enumerate(lines) if i not in seen]
+    updates = [(_key(lines[nl['_src']]), nl) for nl in new_lines
+               if '_src' in nl and _changed(lines[nl['_src']], nl)]
+    inserts = [nl for nl in new_lines if '_src' not in nl]
+    return deletes, updates, inserts
+
+
+def _amount(ln):
+    """Public-price line total, exactly as the importer builds the category splits."""
+    return (_d(ln['itemsaleprice']) * _d(ln['transqty'])).quantize(Decimal('0.01'))
+
+
+def _overlay_values(claim, docno, branch, lines, deletes, updates, inserts, category):
+    """Our-system overlay (Task 2 ruling R-A): the prescription's stored splits moved by each
+    edited line's category delta; net by the Power-Query formula on the claim's rates."""
+    from .classifier import powerquery_totals_from_splits
+    rx = claim.prescriptions.filter(softech_docnumber=docno, softech_branchcode=branch).first() \
+        if claim else None
+    if rx is None:
+        return {}
+    sp = {f: _d(getattr(rx, f)) for f in _SPLIT_FIELD.values()}
+    by_key = {_key(l): l for l in lines}
+    for k in deletes:                                        # omit: -amount@cat
+        old = by_key[k]
+        sp[_SPLIT_FIELD[category(old['itemcode'])]] -= _amount(old)
+    for k, nl in updates:                                    # replace: -old@old_cat +new@new_cat
+        old = by_key[k]
+        sp[_SPLIT_FIELD[category(old['itemcode'])]] -= _amount(old)
+        sp[_SPLIT_FIELD[category(nl['itemcode'])]] += _amount(nl)
+    for nl in inserts:                                       # add: +amount@cat
+        sp[_SPLIT_FIELD[category(nl['itemcode'])]] += _amount(nl)
+    t = powerquery_totals_from_splits(sp['local_before'], sp['imported_before'], sp['tarsia_before'],
+                                      claim.applied_local_disc_pct, claim.applied_imported_disc_pct,
+                                      claim.applied_tarsia_disc_pct)
+    q = Decimal('0.01')
+    vals = {f: str(v.quantize(q)) for f, v in sp.items()}
+    vals['net'] = str(_d(t['net_after']).quantize(q))
+    return {f'{docno}|{branch}': vals}
+
+
+def _line_params(nl):
+    out = []
+    for c in _LINE_WRITE_COLS:
+        if c == 'itemcode':
+            out.append(str(nl[c]).strip())
+        elif c == 'dblitemflag':
+            out.append(int(_d(nl[c])))
+        else:
+            out.append(float(_d(nl.get(c))))
+    return out
+
+
+def _write_line_node(cur, docno, branch, doccode, cols, deletes, updates, inserts, template_key,
+                     header_new, personnewbal_new=None, motalba=False):
+    """ALL SOFTECH writes of a line edit on ONE node's open (autocommit-off) cursor.
+    personnewbal_new / motalba only on HQ.  Every line statement must hit exactly one row."""
+    p = [docno, branch, doccode]
+
+    def ex(sql, params, one=True):
+        cur.execute(sql, params)
+        if not one:
+            return
+        # a driver that cannot report the count (-1/None) is a failure too: the
+        # exactly-one-row protection must never silently vanish
+        rc = getattr(cur, 'rowcount', None)
+        if not isinstance(rc, int) or rc != 1:
+            raise RepriceError(f'تعديل البنود أصاب {rc} صفاً بدل صف واحد — أُلغى التطبيق.')
+
+    key_where = _LINE_KEY_WHERE
+    sets = ', '.join(f'{c}=?' for c in _LINE_WRITE_COLS)
+    staged = []
+    if inserts:                     # add, step 1: copy the template verbatim under a staging flag
+        if not all(_IDENT.match(c) for c in cols) or 'dblitemflag' not in cols:
+            raise RepriceError('أعمدة stktrans غير متوقعة — أُلغى التطبيق.')
+        tcode, tflag = template_key
+        for i, nl in enumerate(inserts):
+            sflag = _STAGING_FLAG - i
+            sel_list = ', '.join(str(sflag) if c == 'dblitemflag' else c for c in cols)
+            ex(f"INSERT INTO SOFTECHDB9.dbo.stktrans ({', '.join(cols)}) SELECT {sel_list} "  # nosec B608 - table/column names are fixed constants or _IDENT-validated SOFTECH columns; all values are bound params
+               f"FROM SOFTECHDB9.dbo.stktrans {key_where}", p + [tcode, tflag])
+            staged.append((sflag, nl))
+    for code, flag in deletes:                                   # omit
+        ex(f"DELETE FROM SOFTECHDB9.dbo.stktrans {key_where}", p + [code, flag])  # nosec B608 - table/column names are fixed constants or _IDENT-validated SOFTECH columns; all values are bound params
+    for (code, flag), nl in updates:                             # replace / qty-price change
+        ex(f"UPDATE SOFTECHDB9.dbo.stktrans SET {sets} {key_where}", _line_params(nl) + p + [code, flag])  # nosec B608 - table/column names are fixed constants or _IDENT-validated SOFTECH columns; all values are bound params
+    for sflag, nl in staged:        # add, step 2: re-key + price the staged copy
+        ex(f"UPDATE SOFTECHDB9.dbo.stktrans SET {sets} {key_where}",  # nosec B608 - table/column names are fixed constants or _IDENT-validated SOFTECH columns; all values are bound params
+           _line_params(nl) + p + [template_key[0], sflag])
+    hsets = [f'{c}=?' for c in _HDR_WRITE_COLS]
+    hvals = [float(header_new[c]) for c in _HDR_WRITE_COLS]
+    if personnewbal_new is not None:
+        hsets.append('personnewbal=?')
+        hvals.append(float(personnewbal_new))
+    ex(f"UPDATE SOFTECHDB9.dbo.stktransm SET {', '.join(hsets)} WHERE {_RECEIPT}", hvals + p)  # nosec B608 - table/column names are fixed constants or _IDENT-validated SOFTECH columns; all values are bound params
+    ex(f"UPDATE SOFTECHDB9.dbo.branchesales SET paymentvalue=? WHERE {_RECEIPT}",  # nosec B608 - table/column names are fixed constants or _IDENT-validated SOFTECH columns; all values are bound params
+       [float(header_new['docvalue'])] + p, one=False)
+    if motalba:                                                  # motalba lives on HQ only
+        ex(f"UPDATE SOFTECHDB9.dbo.motalba SET docvaluerequired=?, docvalue_grandtotal=? WHERE {_RECEIPT}",  # nosec B608 - table/column names are fixed constants or _IDENT-validated SOFTECH columns; all values are bound params
+           [float(header_new['docvalue']), float(header_new['docvalue1'])] + p, one=False)
+
+
+def apply_line_plan(plan, user=None, confirm_text='', reason=''):
+    """GATED: apply a previewed line-edit plan once (typed receipt number, reason on warnings,
+    atomic previewed->applying flip).  Returns {'run_id', 'net_delta'}."""
+    from .models import InsuranceClaim
+    if plan.source != 'lineedit':
+        raise RepriceError('ليست معاينة تعديل بنود.')
+    if not line_write_enabled():
+        raise RepriceError(f'الكتابة إلى سوفتك لتعديل البنود معطّلة ({_LINE_FLAG}=False).')
+    if plan.claim.status not in (InsuranceClaim.STATUS_DRAFT, InsuranceClaim.STATUS_READY):
+        raise RepriceError('لا يمكن تعديل البنود إلا لمطالبة مسودة/جاهزة.')
+    if plan.status != SoftechWritePlan.STATUS_PREVIEWED:
+        raise RepriceError('هذه المعاينة طُبِّقت أو أُلغيت — أعد المعاينة.')
+    if (timezone.now() - plan.created_at).total_seconds() > guard.PREVIEW_TTL_SECONDS:
+        raise RepriceError('انتهت صلاحية المعاينة (10 دقائق) — أعد المعاينة.')
+    if plan.preview.get('user_id') != getattr(user, 'pk', None):
+        raise RepriceError('المعاينة أُعدّت بواسطة مستخدم آخر — أعد المعاينة بنفسك.')
+    if plan.blocked:
+        raise RepriceError('المعاينة بها أخطاء مانعة — صحّحها وأعد المعاينة.')
+    item = plan.plan[0]
+    if str(confirm_text or '').strip().lstrip('#') != item['docno']:
+        raise RepriceError(f'اكتب رقم الإيصال ({item["docno"]}) للتأكيد.')
+    if plan.needs_reason and not guard.reason_ok(reason):
+        raise RepriceError(f'اكتب سبب التجاوز ({guard.REASON_MIN_CHARS} أحرف على الأقل).')
+    if not SoftechWritePlan.objects.filter(pk=plan.pk, status=SoftechWritePlan.STATUS_PREVIEWED) \
+            .update(status=SoftechWritePlan.STATUS_APPLYING, reason=(reason or '').strip()):
+        raise RepriceError('هذه المعاينة قيد التطبيق أو طُبِّقت بالفعل.')
+    plan.refresh_from_db()
+    ok = False
+    try:
+        docno = item['docno']
+        with _line_lock(docno) as got:
+            if not got:
+                raise RepriceError('تعديل بنود آخر على هذا الإيصال قيد التنفيذ — أعد المحاولة بعد لحظات.')
+            # an applied run's revert restores ITS before-image: a second edit on top would be
+            # silently undone (or restore the wrong state) — revert first.  An in-flight run
+            # (any status but reverted/failed) refuses too.
+            open_run = (SoftechLineEditRun.objects
+                        .filter(docnumber=docno, branchcode=item['branch'],
+                                doccode=plan.preview.get('doccode') or _DOCCODE)
+                        .exclude(status__in=[SoftechLineEditRun.STATUS_REVERTED,
+                                             SoftechLineEditRun.STATUS_FAILED]).first())
+            if open_run:
+                raise RepriceError(f'بنود هذا الإيصال مُعدَّلة بالفعل (العملية #{open_run.pk}) — '
+                                   'استرجعها أولاً.')
+            res = _apply_line_locked(plan, user, reason)
+            ok = True
+            return res
+    except Exception as e:
+        # refused / failed after the flip: the plan stays consumed (a fresh preview is
+        # required) and records why — it is never marked APPLIED
+        plan.status = SoftechWritePlan.STATUS_FAILED
+        plan.preview = {**(plan.preview or {}), 'apply_error': _safe(e, 500)}
+        plan.save(update_fields=['status', 'preview'])
+        raise
+    finally:
+        if ok:
+            plan.status = SoftechWritePlan.STATUS_APPLIED
+            plan.applied_at = timezone.now()
+            plan.save(update_fields=['status', 'applied_at'])
+
+
+def retire_older_overlays(model, run, user=None):
+    """A newly APPLIED run supersedes every older overlay-active run of the same kind on the
+    same receipt: otherwise a softech-reverted older run would resurrect its overlay once the
+    new run is reverted 'both'.  Returns the number of runs retired."""
+    fields = {'overlay_active': False, 'overlay_reverted_at': timezone.now()}
+    if any(f.name == 'overlay_reverted_by' for f in model._meta.get_fields()):
+        fields['overlay_reverted_by'] = getattr(user, 'staff_profile', None) if user else None
+    return (model.objects.filter(docnumber=run.docnumber, branchcode=run.branchcode,
+                                 doccode=run.doccode, overlay_active=True, pk__lt=run.pk)
+            .update(**fields))
+
+
+def _apply_line_locked(plan, user, reason):
+    from .classifier import classify_item, load_classification_overrides
+    from .importer import recalculate_claim_final_totals
+    from .line_overlay import clear_overlay_cache
+    item, claim = plan.plan[0], plan.claim
+    docno, branch = item['docno'], item['branch']
+    doccode = plan.preview.get('doccode') or _DOCCODE
+    ops = [dict(op) for op in item['ops']]
+
+    hq = _hq_conn(charset='cp1256')
+    hcur = hq.cursor()
+    bconn = bcur = None
+
+    def close_all():
+        for x in (hcur, bcur, hq, bconn):
+            if x is not None:
+                try:
+                    x.close()
+                except Exception:
+                    pass
+
+    try:
+        lines, header = _read_receipt(hcur, docno, branch, doccode)
+        if not lines or not header:
+            raise RepriceError(f'الإيصال #{docno} فرع {branch} غير موجود فى HQ.')
+        expected = plan.preview.get('current_docvalue')
+        if expected is None or r2(_d(header['docvalue'])) != r2(_d(expected)):
+            raise RepriceError(f'الإيصال #{docno} تغيّر فى سوفتك منذ المعاينة '
+                               f'({expected} → {r2(_d(header["docvalue"]))}) — أعد المعاينة.')
+        try:
+            bconn = _open_branch(branch, charset='cp1256')
+        except Exception as e:
+            raise RepriceError(f'عُقدة الفرع غير متاحة — التطبيق محظور: {_safe(e, 80)}')
+        bcur = bconn.cursor()
+        _bl, b_header = _read_receipt(bcur, docno, branch, doccode)
+        if not b_header or r2(_d(b_header['docvalue'])) != r2(_d(header['docvalue'])):
+            raise RepriceError(f'إيصال الفرع #{docno} لا يطابق HQ — التطبيق محظور.')
+
+        # recompute on the LIVE receipt (never trust the stored preview for money)
+        need = {_op_code(op) for op in ops if op.get('op') == 'add'}
+        need |= {_op_code(op) for op in ops if op.get('op') == 'replace'
+                 and str(op.get('from', '')).strip() != _op_code(op)}
+        item_master, unknown = {}, set()
+        for code in sorted(need - {''}):
+            try:
+                item_master[code] = read_item_master(hcur, code)
+            except RepriceError:
+                unknown.add(code)
+        blocks = [i['message'] for i in _structural_issues(lines, ops, unknown) if i['level'] == 'block']
+        if blocks:
+            raise RepriceError('مرفوض: ' + ' · '.join(blocks))
+        tagged = [dict(l, _src=i) for i, l in enumerate(lines)]
+        new_lines, h, _diffs, net = compute_line_edit(tagged, header, ops, item_master)
+        if r2(net) != r2(_d(plan.net_delta)):
+            raise RepriceError(f'فرق الصافى تغيّر منذ المعاينة ({plan.net_delta} → {r2(net)}) — أعد المعاينة.')
+        deletes, updates, inserts = _line_sql_plan(lines, new_lines)
+        template_key = next((_key(l) for l in lines if not _is_quirk(l)), None)
+
+        # full before-image, each node read separately
+        hq_raw, hq_enc = _snapshot_node(hcur, docno, branch, doccode)
+        br_raw, br_enc = _snapshot_node(bcur, docno, branch, doccode)
+        if not hq_raw['header'] or not br_raw['header']:
+            raise RepriceError(f'تعذّرت قراءة رأس الإيصال #{docno} — التطبيق محظور.')
+        targets = list(deletes) + [k for k, _nl in updates] + ([template_key] if inserts else [])
+        added_keys = [_key(nl) for nl in inserts]
+        for raw, node in ((hq_raw, 'HQ'), (br_raw, branch)):
+            keys = _row_keys(raw)
+            # an added line's final key must be free on THIS node once the deletes and the
+            # re-keyed updates are applied (live keys − deleted − update sources + update targets)
+            final = [k for k in keys if k not in set(deletes) | {k0 for k0, _nl in updates}]
+            final += [_key(nl) for _k0, nl in updates]
+            clash = [k for k in added_keys if k in final or added_keys.count(k) > 1]
+            if clash:
+                raise RepriceError(f'رقم البند الجديد {clash[0][0]}/{clash[0][1]} مستخدم فى العقدة {node} '
+                                   '— التطبيق محظور.')
+            missing = [k for k in targets if keys.count(k) != 1]
+            if missing:
+                raise RepriceError(f'بنود العقدة {node} لا تطابق HQ ({missing[0][0]}) — التطبيق محظور.')
+            staging = {_STAGING_FLAG - i for i in range(len(inserts))}
+            if any(f in staging for _c, f in keys):
+                raise RepriceError(f'رقم البند المؤقت ({_STAGING_FLAG}…) مستخدم فى الإيصال — التطبيق محظور.')
+        if inserts and hq_raw['cols'] != br_raw['cols']:
+            raise RepriceError('أعمدة stktrans تختلف بين HQ والفرع — التطبيق محظور.')
+        hcur.execute("SELECT motalbano, docvaluerequired, docvalue_grandtotal FROM SOFTECHDB9.dbo.motalba "  # nosec B608 - only the fixed _RECEIPT where-clause constant is interpolated; values are bound params
+                     f"WHERE {_RECEIPT}", [docno, branch, doccode])
+        motalba = [{'motalbano': str(r[0]).strip(), 'docvaluerequired': _enc(r[1]),
+                    'docvalue_grandtotal': _enc(r[2])} for r in hcur.fetchall()]
+
+        # our-system overlay values (classifier on the SOFTECH itemcodes)
+        overrides, cache = load_classification_overrides(), {}
+
+        def category(code):
+            code = str(code).strip()
+            if code not in cache:
+                origin, classif = _read_classif(hcur, code)
+                cache[code] = classify_item(imported_origin=origin, store_classif=classif,
+                                            item_code=code, overrides=overrides)
+            return cache[code]
+        overlay = _overlay_values(claim, docno, branch, lines, deletes, updates, inserts, category)
+    except Exception:
+        close_all()
+        raise
+
+    try:
+        pnb_new = r2(_d(hq_raw['header']['personnewbal']) + r2(net))
+        before_image = {
+            'nodes': {'HQ': hq_enc, branch: br_enc},
+            'motalba': motalba,
+            'deleted': [list(k) for k in deletes],
+            'updated': [{'from': list(k), 'to': list(_key(nl))} for k, nl in updates],
+            'added': [list(_key(nl)) for nl in inserts],
+            'template': list(template_key) if template_key else None,
+            'written_cols': list(_LINE_WRITE_COLS),
+            'header_new': {k: str(v) for k, v in h.items()},
+            'personnewbal_new': str(pnb_new),
+            # the after-state apply writes on each updated/added line (revert drift check)
+            'written_lines': [[_key(nl)[0], _key(nl)[1],
+                               dict(zip(_LINE_WRITE_COLS, [str(v) for v in _line_params(nl)]))]
+                              for nl in [nl for _k, nl in updates] + list(inserts)],
+        }
+    except Exception as e:
+        # SOFTECH untouched: close the connections and record the attempt as FAILED
+        close_all()
+        SoftechLineEditRun.objects.create(
+            claim=claim, docnumber=docno, branchcode=branch, doccode=doccode, nodes=['HQ', branch],
+            ops=ops, before_image={}, net_delta=r2(net), status=SoftechLineEditRun.STATUS_FAILED,
+            overlay_active=False, plan=plan, reason=(reason or '').strip(), error=_safe(e, 2000),
+            applied_by=getattr(user, 'staff_profile', None) if user else None)
+        raise
+    # the audit row (with the full before-image) is saved BEFORE SOFTECH is touched
+    run = SoftechLineEditRun.objects.create(
+        claim=claim, docnumber=docno, branchcode=branch, doccode=doccode, nodes=['HQ', branch],
+        ops=ops, before_image=before_image, net_delta=r2(net),
+        status=SoftechLineEditRun.STATUS_APPLYING, overlay_active=False, plan=plan,
+        reason=(reason or '').strip(),
+        applied_by=getattr(user, 'staff_profile', None) if user else None)
+    try:
+        hq.begin()
+        bconn.begin()
+        _write_line_node(hcur, docno, branch, doccode, hq_raw['cols'], deletes, updates, inserts,
+                         template_key, h, personnewbal_new=pnb_new, motalba=bool(motalba))
+        # branch nodes keep personnewbal at 0 (HQ-only ledger, reprice_service) — not written there
+        _write_line_node(bcur, docno, branch, doccode, br_raw['cols'], deletes, updates, inserts,
+                         template_key, h)
+        bconn.commit()
+        hq.commit()
+        run.status = SoftechLineEditRun.STATUS_APPLIED
+        run.save(update_fields=['status'])
+    except Exception as e:
+        try:
+            hq.rollback()
+        except Exception:
+            pass
+        try:
+            bconn.rollback()
+        except Exception:
+            pass
+        run.status = SoftechLineEditRun.STATUS_FAILED
+        run.error = _safe(e, 2000)
+        run.save(update_fields=['status', 'error'])
+        raise
+    finally:
+        close_all()
+
+    # SOFTECH is committed: from here a failure is a warning on an APPLIED run, never a failed apply
+    warning = None
+    try:
+        run.overlay_rx_values = overlay
+        run.overlay_active = True
+        run.save(update_fields=['overlay_rx_values', 'overlay_active'])
+        retire_older_overlays(SoftechLineEditRun, run, user)
+        if claim is not None:
+            clear_overlay_cache(claim)
+            recalculate_claim_final_totals(claim)      # overlay-aware: header = printed motalba
+    except Exception as e:
+        warning = f'post-commit: {_safe(e, 500)}'
+        logger.exception('line-edit run #%s: SOFTECH committed but overlay/totals step failed', run.pk)
+        SoftechLineEditRun.objects.filter(pk=run.pk).update(error=warning)
+    finally:
+        if claim is not None:
+            clear_overlay_cache(claim)
+    res = {'run_id': run.pk, 'net_delta': str(r2(net))}
+    if warning:
+        res['warning'] = warning
+    return res
+
+
+# ── revert (Task 6, spec §5.4 / §5.9) ─────────────────────────────────────────
+# Wholesale restore of ONE receipt from the run's before_image on HQ + branch, under the same
+# per-receipt lock as apply.  Values go back as SQL literals for exact numerics (no float
+# rounding), CONVERT(datetime, <string>) for dates (jConnect cannot bind a datetime) and 0x..
+# for binary; strings / ints are bound.  Never stkbal / stkbalexpiry; personnewbal + motalba on
+# HQ only (branch nodes keep personnewbal 0, exactly as apply leaves them).
+
+_REVERT_TARGETS = ('softech', 'both')
+_NUM_LIT = _re.compile(r'^-?\d+(\.\d+)?$')
+
+
+def _dec(v):
+    """Inverse of _enc."""
+    if isinstance(v, dict) and len(v) == 1:
+        k, x = next(iter(v.items()))
+        if k == '$d':
+            return Decimal(x)
+        if k == '$dt':
+            return _datetime.fromisoformat(x)
+        if k == '$date':
+            return _date.fromisoformat(x)
+        if k == '$b':
+            return bytes.fromhex(x)
+    return v
+
+
+def _sql_val(v):
+    """(SQL expression, bound params) restoring `v` exactly."""
+    if v is None:
+        return 'NULL', []
+    if isinstance(v, bool):
+        return '?', [int(v)]
+    if isinstance(v, Decimal):
+        lit = format(v, 'f')
+        if not _NUM_LIT.match(lit):
+            raise RepriceError(f'قيمة رقمية غير صالحة فى صورة الإيصال ({lit}) — أُلغى الاسترجاع.')
+        return lit, []
+    if isinstance(v, _datetime):
+        return 'CONVERT(datetime,?)', [v.strftime('%Y%m%d %H:%M:%S:') + f'{v.microsecond // 1000:03d}']
+    if isinstance(v, _date):
+        return 'CONVERT(datetime,?)', [v.strftime('%Y%m%d')]
+    if isinstance(v, (bytes, bytearray)):
+        return '0x' + bytes(v).hex(), []
+    if isinstance(v, (int, float, str)):
+        return '?', [v]
+    raise RepriceError(f'نوع قيمة غير متوقع فى صورة الإيصال ({type(v).__name__}) — أُلغى الاسترجاع.')
+
+
+def _sets(pairs):
+    exprs, params = [], []
+    for c, v in pairs:
+        if not _IDENT.match(c):
+            raise RepriceError('أعمدة غير متوقعة فى صورة الإيصال — أُلغى الاسترجاع.')
+        e, p = _sql_val(v)
+        exprs.append(f'{c}={e}')
+        params += p
+    return ', '.join(exprs), params
+
+
+def _node_image(img, node):
+    snap = (img.get('nodes') or {}).get(node)
+    if not snap or 'lines' not in snap or 'header' not in snap or 'branchesales' not in snap:
+        raise RepriceError(f'صورة الإيصال قبل التعديل ناقصة للعقدة {node} — لا يمكن الاسترجاع.')
+    cols = snap['lines']['cols']
+    rows = [[_dec(v) for v in r] for r in snap['lines']['rows']]
+    by_key = {}
+    ci, fi = cols.index('itemcode'), cols.index('dblitemflag')
+    for r in rows:
+        by_key.setdefault((str(r[ci]).strip(), int(_d(r[fi]))), []).append(r)
+    header = {k: _dec(v) for k, v in snap['header'].items()}
+    sales = [_dec(v) for v in snap['branchesales']]
+    return cols, by_key, header, sales
+
+
+def _revert_check_node(cur, run, node, img):
+    """Refuse on drift: the receipt must still be exactly as apply left it."""
+    docno, branch, doccode = run.docnumber, run.branchcode, run.doccode
+    lines, header = _read_receipt(cur, docno, branch, doccode)
+    if not header:
+        raise RepriceError(f'الإيصال #{docno} غير موجود فى العقدة {node} — الاسترجاع محظور.')
+    applied = _d(img['header_new']['docvalue'])
+    if r2(_d(header['docvalue'])) != r2(applied):
+        raise RepriceError(f'الإيصال #{docno} تغيّر فى العقدة {node} بعد التعديل '
+                           f'({r2(applied)} → {r2(_d(header["docvalue"]))}) — الاسترجاع محظور.')
+    keys = [_key(l) for l in (lines or [])]
+    must = [(str(k[0]).strip(), int(k[1])) for k in img['added']] + \
+           [(str(u['to'][0]).strip(), int(u['to'][1])) for u in img['updated']]
+    gone = [k for k in must if keys.count(k) != 1]
+    if gone:
+        raise RepriceError(f'البند {gone[0][0]}/{gone[0][1]} لم يعد كما تركه التعديل فى العقدة {node} '
+                           '— الاسترجاع محظور.')
+    written = img.get('written_lines') or []
+    if written:
+        wcols = [c for c in _LINE_WRITE_COLS if c not in ('itemcode', 'dblitemflag')]
+        cur.execute(f"SELECT itemcode, dblitemflag, {', '.join(wcols)} FROM SOFTECHDB9.dbo.stktrans "  # nosec B608 - columns come from the fixed _LINE_WRITE_COLS constant; values are bound params
+                    f"WHERE {_RECEIPT}", [docno, branch, doccode])
+        live = {(str(r[0]).strip(), int(_d(r[1]))): dict(zip(wcols, r[2:])) for r in cur.fetchall()}
+        q = Decimal('0.0001')
+        for code, flag, vals in written:
+            now = live.get((str(code).strip(), int(flag)))
+            bad = now is None or any(_d(now[c]).quantize(q) != _d(vals[c]).quantize(q) for c in wcols)
+            if bad:
+                raise RepriceError(f'البند {code}/{flag} تغيّر فى العقدة {node} بعد التعديل — الاسترجاع محظور.')
+    final_keys = set(keys) - set(must)
+    clash = [k for k in img['deleted'] if (str(k[0]).strip(), int(k[1])) in final_keys]
+    if clash:
+        raise RepriceError(f'البند المحذوف {clash[0][0]}/{clash[0][1]} موجود حالياً فى العقدة {node} '
+                           '— الاسترجاع محظور.')
+    return header
+
+
+def _revert_write_node(cur, run, img, node, hq=False):
+    """ALL SOFTECH writes of a revert on ONE node's open (autocommit-off) cursor."""
+    p = [run.docnumber, run.branchcode, run.doccode]
+    cols, by_key, header, sales = _node_image(img, node)
+    if not all(_IDENT.match(c) for c in cols):
+        raise RepriceError('أعمدة stktrans غير متوقعة فى صورة الإيصال — أُلغى الاسترجاع.')
+
+    def ex(sql, params, one=True):
+        cur.execute(sql, params)
+        if not one:
+            return
+        rc = getattr(cur, 'rowcount', None)
+        if not isinstance(rc, int) or rc != 1:
+            raise RepriceError(f'استرجاع البنود أصاب {rc} صفاً بدل صف واحد — أُلغى الاسترجاع.')
+
+    def orig(k):
+        rows = by_key.get((str(k[0]).strip(), int(k[1]))) or []
+        if len(rows) != 1:
+            raise RepriceError(f'البند {k[0]}/{k[1]} غير موجود مرة واحدة فى صورة العقدة {node} — '
+                               'لا يمكن الاسترجاع.')
+        return dict(zip(cols, rows[0]))
+
+    key_where = _LINE_KEY_WHERE
+    for code, flag in img['added']:                                  # undo add
+        ex(f"DELETE FROM SOFTECHDB9.dbo.stktrans {key_where}", p + [code, int(flag)])  # nosec B608 - table/column names are fixed constants or _IDENT-validated SOFTECH columns; all values are bound params
+    wcols = img.get('written_cols') or list(_LINE_WRITE_COLS)
+    if not all(c in cols for c in wcols):                            # stored names must be live, checked cols
+        raise RepriceError(f'أعمدة صورة التعديل لا تطابق العقدة {node} — لا يمكن الاسترجاع.')
+    for u in img['updated']:                                         # undo replace / qty change
+        o = orig(u['from'])
+        sets, sp = _sets([(c, o[c]) for c in wcols])
+        ex(f"UPDATE SOFTECHDB9.dbo.stktrans SET {sets} {key_where}",  # nosec B608 - table/column names are fixed constants or _IDENT-validated SOFTECH columns; all values are bound params
+           sp + p + [u['to'][0], int(u['to'][1])])
+    for k in img['deleted']:                                         # undo omit: verbatim row
+        o = orig(k)
+        exprs, vp = [], []
+        for c in cols:
+            e, pp = _sql_val(o[c])
+            exprs.append(e)
+            vp += pp
+        ex(f"INSERT INTO SOFTECHDB9.dbo.stktrans ({', '.join(cols)}) VALUES ({', '.join(exprs)})", vp)  # nosec B608 - table/column names are fixed constants or _IDENT-validated SOFTECH columns; all values are bound params
+    hpairs = [(c, header[c]) for c in _HDR_WRITE_COLS]
+    if hq:
+        hpairs.append(('personnewbal', header['personnewbal']))
+    sets, sp = _sets(hpairs)
+    ex(f"UPDATE SOFTECHDB9.dbo.stktransm SET {sets} WHERE {_RECEIPT}", sp + p)  # nosec B608 - table/column names are fixed constants or _IDENT-validated SOFTECH columns; all values are bound params
+    if sales:
+        if len({_d(v) for v in sales}) != 1:
+            raise RepriceError(f'صفوف branchesales فى العقدة {node} كانت بقيم مختلفة — لا يمكن '
+                               'استرجاعها بدقة، أُلغى الاسترجاع.')
+        sets, sp = _sets([('paymentvalue', sales[0])])
+        ex(f"UPDATE SOFTECHDB9.dbo.branchesales SET {sets} WHERE {_RECEIPT}", sp + p, one=False)  # nosec B608 - table/column names are fixed constants or _IDENT-validated SOFTECH columns; all values are bound params
+    if hq:                                                           # motalba lives on HQ only
+        for row in img.get('motalba') or []:
+            sets, sp = _sets([('docvaluerequired', _dec(row['docvaluerequired'])),
+                              ('docvalue_grandtotal', _dec(row['docvalue_grandtotal']))])
+            ex(f"UPDATE SOFTECHDB9.dbo.motalba SET {sets} WHERE {_RECEIPT} AND motalbano=?",  # nosec B608 - table/column names are fixed constants or _IDENT-validated SOFTECH columns; all values are bound params
+               sp + p + [row['motalbano']])
+
+
+def _recompute_after(run):
+    """Overlay-aware claim totals + cache clear after an overlay/SOFTECH change.  A failure is a
+    logged + recorded warning, never a failed revert."""
+    from .importer import recalculate_claim_final_totals
+    from .line_overlay import clear_overlay_cache
+    claim = run.claim
+    if claim is None:
+        return None
+    try:
+        clear_overlay_cache(claim)
+        recalculate_claim_final_totals(claim)
+        return None
+    except Exception as e:
+        warning = f'post-commit: {_safe(e, 500)}'
+        logger.exception('line-edit run #%s: overlay/totals step failed after revert', run.pk)
+        SoftechLineEditRun.objects.filter(pk=run.pk).update(error=warning)
+        return warning
+    finally:
+        clear_overlay_cache(claim)
+
+
+def _overlay_off(run, user=None):
+    run.overlay_active = False
+    run.overlay_reverted_at = timezone.now()
+    run.overlay_reverted_by = getattr(user, 'staff_profile', None) if user else None
+    run.save(update_fields=['overlay_active', 'overlay_reverted_at', 'overlay_reverted_by'])
+    return _recompute_after(run)
+
+
+def revert_line_edit(run, target='both', user=None):
+    """GATED: restore the receipt EXACTLY to its before-image on HQ + branch.  target='softech'
+    keeps our overlay active; 'both' also deactivates it."""
+    if target not in _REVERT_TARGETS:
+        raise RepriceError('اختر: سوفتك فقط أو النظامين معاً.')
+    if not line_write_enabled():
+        raise RepriceError(f'الكتابة إلى سوفتك لتعديل البنود معطّلة ({_LINE_FLAG}=False).')
+    with _line_lock(run.docnumber) as got:
+        if not got:
+            raise RepriceError('تعديل بنود آخر على هذا الإيصال قيد التنفيذ — أعد المحاولة بعد لحظات.')
+        run.refresh_from_db()
+        if run.status != SoftechLineEditRun.STATUS_APPLIED:
+            raise RepriceError('لا يمكن استرجاع سوفتك إلا لعملية مُطبَّقة.')
+        _revert_softech_locked(run, user)
+    # SOFTECH is committed: from here a failure is a warning on a REVERTED run
+    if target == 'both' and run.overlay_active:
+        warning = _overlay_off(run, user)
+    else:
+        warning = _recompute_after(run)
+    res = {'run_id': run.pk, 'reverted': True, 'target': target, 'overlay_active': run.overlay_active}
+    if warning:
+        res['warning'] = warning
+    return res
+
+
+def _revert_softech_locked(run, user=None):
+    img = run.before_image or {}
+    for k in ('nodes', 'header_new', 'personnewbal_new', 'added', 'updated', 'deleted'):
+        if k not in img:
+            raise RepriceError('صورة الإيصال قبل التعديل ناقصة — لا يمكن الاسترجاع.')
+    branch = run.branchcode
+    _node_image(img, 'HQ')
+    _node_image(img, branch)
+    hq = _hq_conn(charset='cp1256')
+    hcur = hq.cursor()
+    bconn = bcur = None
+    try:
+        _revert_check_node(hcur, run, 'HQ', img)
+        hcur.execute(f"SELECT personnewbal FROM SOFTECHDB9.dbo.stktransm WHERE {_RECEIPT}",  # nosec B608 - only the fixed _RECEIPT where-clause constant is interpolated; values are bound params
+                     [run.docnumber, branch, run.doccode])
+        pr = hcur.fetchone()
+        if not pr or r2(_d(pr[0])) != r2(_d(img['personnewbal_new'])):
+            raise RepriceError('رصيد الإيصال (personnewbal) تغيّر بعد التعديل — الاسترجاع محظور.')
+        try:
+            bconn = _open_branch(branch, charset='cp1256')
+        except Exception as e:
+            raise RepriceError(f'عُقدة الفرع غير متاحة — الاسترجاع محظور: {_safe(e, 80)}')
+        bcur = bconn.cursor()
+        _revert_check_node(bcur, run, branch, img)
+        try:
+            hq.begin()
+            bconn.begin()
+            _revert_write_node(hcur, run, img, 'HQ', hq=True)
+            # branch nodes keep personnewbal at 0 and carry no motalba — not written there
+            _revert_write_node(bcur, run, img, branch)
+            bconn.commit()
+            hq.commit()
+        except Exception as e:
+            for c in (hq, bconn):
+                try:
+                    c.rollback()
+                except Exception:
+                    pass
+            SoftechLineEditRun.objects.filter(pk=run.pk).update(error=f'revert: {_safe(e, 1900)}')
+            run.refresh_from_db()
+            raise
+        run.status = SoftechLineEditRun.STATUS_REVERTED
+        run.softech_reverted_at = timezone.now()
+        run.softech_reverted_by = getattr(user, 'staff_profile', None) if user else None
+        run.save(update_fields=['status', 'softech_reverted_at', 'softech_reverted_by'])
+    finally:
+        for x in (hcur, bcur, hq, bconn):
+            if x is not None:
+                try:
+                    x.close()
+                except Exception:
+                    pass
+
+
+def revert_overlay(run, user=None):
+    """Deactivate the our-system overlay only (no SOFTECH I/O) — for an applied or an already
+    SOFTECH-reverted run whose overlay is still on."""
+    run.refresh_from_db()
+    if run.status not in (SoftechLineEditRun.STATUS_APPLIED, SoftechLineEditRun.STATUS_REVERTED):
+        raise RepriceError('لا يمكن إلغاء العرض إلا لعملية مُطبَّقة أو مُسترجعة فى سوفتك.')
+    if not run.overlay_active:
+        raise RepriceError('عرض التعديل غير مفعّل بالفعل.')
+    warning = _overlay_off(run, user)
+    res = {'run_id': run.pk, 'overlay_active': False}
+    if warning:
+        res['warning'] = warning
+    return res
+
+
+def _safe(e, n):
+    """Error text safe to store / show: credentials masked (core.errors.redact), capped."""
+    from core.errors import redact
+    return redact(str(e))[:n]
