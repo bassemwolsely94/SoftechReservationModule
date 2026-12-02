@@ -1228,9 +1228,11 @@ class SoftechWritePlan(models.Model):
     STATUS_APPLYING  = 'applying'
     STATUS_APPLIED   = 'applied'
     STATUS_REVERTED  = 'reverted'
+    STATUS_FAILED    = 'failed'      # apply refused/failed after the flip: consumed, re-preview
     STATUS_CHOICES = [
         (STATUS_PREVIEWED, 'معاينة'), (STATUS_APPLYING, 'جارٍ التطبيق'),
         (STATUS_APPLIED, 'مُطبَّق'), (STATUS_REVERTED, 'مُتراجَع'),
+        (STATUS_FAILED, 'فشل'),
     ]
 
     claim        = models.ForeignKey('InsuranceClaim', on_delete=models.CASCADE,
@@ -1411,11 +1413,12 @@ class SoftechLineEditRun(models.Model):
     INSURANCE_SOFTECH_LINE_EDIT_ENABLED, per-receipt, confirmed, revertible.  `before_image`
     holds the receipt's lines as they were so the edit can be reverted exactly.
     """
+    STATUS_APPLYING = 'applying'     # audit row saved, SOFTECH write not yet committed on both nodes
     STATUS_APPLIED  = 'applied'
     STATUS_REVERTED = 'reverted'
     STATUS_FAILED   = 'failed'
-    STATUS_CHOICES  = [(STATUS_APPLIED, 'مُطبَّق'), (STATUS_REVERTED, 'مُتراجَع'),
-                       (STATUS_FAILED, 'فشل')]
+    STATUS_CHOICES  = [(STATUS_APPLYING, 'جارٍ التطبيق'), (STATUS_APPLIED, 'مُطبَّق'),
+                       (STATUS_REVERTED, 'مُتراجَع'), (STATUS_FAILED, 'فشل')]
 
     claim       = models.ForeignKey('InsuranceClaim', on_delete=models.SET_NULL, null=True,
                                     blank=True, related_name='softech_line_runs')

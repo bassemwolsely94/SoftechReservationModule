@@ -14,6 +14,7 @@ import zlib as _zlib
 from collections import Counter
 from datetime import date as _date, datetime as _datetime
 from decimal import Decimal
+import logging
 
 from django.utils import timezone
 
@@ -24,6 +25,7 @@ from .reprice_service import (RepriceError, _hq_conn, _open_branch, _read_receip
 from . import softech_guard as guard
 
 _DOCCODE = '115'
+logger = logging.getLogger(__name__)
 
 _AMBIGUOUS = 'الصنف {code} مكرَّر ببنود غير قابلة للتمييز فى هذا الإيصال — عدّله يدوياً.'
 
@@ -496,8 +498,12 @@ def _write_line_node(cur, docno, branch, doccode, cols, deletes, updates, insert
 
     def ex(sql, params, one=True):
         cur.execute(sql, params)
-        rc = getattr(cur, 'rowcount', -1)
-        if one and isinstance(rc, int) and rc >= 0 and rc != 1:
+        if not one:
+            return
+        # a driver that cannot report the count (-1/None) is a failure too: the
+        # exactly-one-row protection must never silently vanish
+        rc = getattr(cur, 'rowcount', None)
+        if not isinstance(rc, int) or rc != 1:
             raise RepriceError(f'تعديل البنود أصاب {rc} صفاً بدل صف واحد — أُلغى التطبيق.')
 
     key_where = f"WHERE {_RECEIPT} AND itemcode=? AND dblitemflag=?"
@@ -560,6 +566,7 @@ def apply_line_plan(plan, user=None, confirm_text='', reason=''):
             .update(status=SoftechWritePlan.STATUS_APPLYING, reason=(reason or '').strip()):
         raise RepriceError('هذه المعاينة قيد التطبيق أو طُبِّقت بالفعل.')
     plan.refresh_from_db()
+    ok = False
     try:
         docno = item['docno']
         with _line_lock(docno) as got:
@@ -576,11 +583,21 @@ def apply_line_plan(plan, user=None, confirm_text='', reason=''):
             if open_run:
                 raise RepriceError(f'بنود هذا الإيصال مُعدَّلة بالفعل (العملية #{open_run.pk}) — '
                                    'استرجعها أولاً.')
-            return _apply_line_locked(plan, user, reason)
+            res = _apply_line_locked(plan, user, reason)
+            ok = True
+            return res
+    except Exception as e:
+        # refused / failed after the flip: the plan stays consumed (a fresh preview is
+        # required) and records why — it is never marked APPLIED
+        plan.status = SoftechWritePlan.STATUS_FAILED
+        plan.preview = {**(plan.preview or {}), 'apply_error': str(e)[:500]}
+        plan.save(update_fields=['status', 'preview'])
+        raise
     finally:
-        plan.status = SoftechWritePlan.STATUS_APPLIED
-        plan.applied_at = timezone.now()
-        plan.save(update_fields=['status', 'applied_at'])
+        if ok:
+            plan.status = SoftechWritePlan.STATUS_APPLIED
+            plan.applied_at = timezone.now()
+            plan.save(update_fields=['status', 'applied_at'])
 
 
 def _apply_line_locked(plan, user, reason):
@@ -647,8 +664,17 @@ def _apply_line_locked(plan, user, reason):
         if not hq_raw['header'] or not br_raw['header']:
             raise RepriceError(f'تعذّرت قراءة رأس الإيصال #{docno} — التطبيق محظور.')
         targets = list(deletes) + [k for k, _nl in updates] + ([template_key] if inserts else [])
+        added_keys = [_key(nl) for nl in inserts]
         for raw, node in ((hq_raw, 'HQ'), (br_raw, branch)):
             keys = _row_keys(raw)
+            # an added line's final key must be free on THIS node once the deletes and the
+            # re-keyed updates are applied (live keys − deleted − update sources + update targets)
+            final = [k for k in keys if k not in set(deletes) | {k0 for k0, _nl in updates}]
+            final += [_key(nl) for _k0, nl in updates]
+            clash = [k for k in added_keys if k in final or added_keys.count(k) > 1]
+            if clash:
+                raise RepriceError(f'رقم البند الجديد {clash[0][0]}/{clash[0][1]} مستخدم فى العقدة {node} '
+                                   '— التطبيق محظور.')
             missing = [k for k in targets if keys.count(k) != 1]
             if missing:
                 raise RepriceError(f'بنود العقدة {node} لا تطابق HQ ({missing[0][0]}) — التطبيق محظور.')
@@ -693,7 +719,7 @@ def _apply_line_locked(plan, user, reason):
     run = SoftechLineEditRun.objects.create(
         claim=claim, docnumber=docno, branchcode=branch, doccode=doccode, nodes=['HQ', branch],
         ops=ops, before_image=before_image, net_delta=r2(net),
-        status=SoftechLineEditRun.STATUS_APPLIED, overlay_active=False, plan=plan,
+        status=SoftechLineEditRun.STATUS_APPLYING, overlay_active=False, plan=plan,
         reason=(reason or '').strip(),
         applied_by=getattr(user, 'staff_profile', None) if user else None)
     try:
@@ -706,6 +732,8 @@ def _apply_line_locked(plan, user, reason):
                          template_key, h)
         bconn.commit()
         hq.commit()
+        run.status = SoftechLineEditRun.STATUS_APPLIED
+        run.save(update_fields=['status'])
     except Exception as e:
         try:
             hq.rollback()
@@ -722,11 +750,23 @@ def _apply_line_locked(plan, user, reason):
     finally:
         close_all()
 
-    run.overlay_rx_values = overlay
-    run.overlay_active = True
-    run.save(update_fields=['overlay_rx_values', 'overlay_active'])
-    if claim is not None:
-        clear_overlay_cache(claim)
-        recalculate_claim_final_totals(claim)          # overlay-aware: header = printed motalba
-        clear_overlay_cache(claim)
-    return {'run_id': run.pk, 'net_delta': str(r2(net))}
+    # SOFTECH is committed: from here a failure is a warning on an APPLIED run, never a failed apply
+    warning = None
+    try:
+        run.overlay_rx_values = overlay
+        run.overlay_active = True
+        run.save(update_fields=['overlay_rx_values', 'overlay_active'])
+        if claim is not None:
+            clear_overlay_cache(claim)
+            recalculate_claim_final_totals(claim)      # overlay-aware: header = printed motalba
+    except Exception as e:
+        warning = f'post-commit: {str(e)[:500]}'
+        logger.exception('line-edit run #%s: SOFTECH committed but overlay/totals step failed', run.pk)
+        SoftechLineEditRun.objects.filter(pk=run.pk).update(error=warning)
+    finally:
+        if claim is not None:
+            clear_overlay_cache(claim)
+    res = {'run_id': run.pk, 'net_delta': str(r2(net))}
+    if warning:
+        res['warning'] = warning
+    return res

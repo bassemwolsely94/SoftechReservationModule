@@ -52,6 +52,8 @@ class FakeNode:
                           'docvalue_grandtotal': self.header['docvalue1']}] if name == 'HQ' else [])
         self.statements, self.committed, self.rolled_back = [], False, False
         self.fail_on = None          # regex: execute raises when it matches
+        self.probe = None            # callable run just before a fail_on raise
+        self.write_rowcount = 1      # what the driver reports for UPDATE/DELETE/INSERT
 
     def writes(self):
         return [(s, p) for s, p in self.statements
@@ -68,10 +70,13 @@ class FakeCursor:
     def execute(self, sql, params=None):
         self.node.statements.append((sql, list(params or [])))
         if self.node.fail_on and re.search(self.node.fail_on, sql):
+            if self.node.probe:
+                self.node.probe()
             raise RuntimeError('fake SOFTECH failure')
         s = ' '.join(sql.split())
         self.description, self._rows, self.rowcount = None, [], 1
         if not s.upper().startswith('SELECT'):
+            self.rowcount = self.node.write_rowcount
             return
         cols = [c.strip() for c in s[7:s.upper().index(' FROM ')].split(',')]
         if 'itemsorigin' in s:
@@ -313,3 +318,70 @@ class LineApplyTests(TestCase):
         self.assertEqual(self.claim.final_net_after, Decimal('228.00'))
         self.rx.refresh_from_db()
         self.assertEqual(self.rx.imported_before, Decimal('50'))           # stored row untouched
+
+    # ── review fixes ──────────────────────────────────────────────────────────
+
+    @override_settings(**ON)
+    def test_run_not_applied_while_writing_or_on_failure(self):
+        seen = []
+        self.br.probe = lambda: seen.append(m.SoftechLineEditRun.objects.get().status)
+        self.br.fail_on = r'^UPDATE SOFTECHDB9\.dbo\.stktransm'
+        with self.assertRaises(RuntimeError):
+            self._apply(self._plan(self.REPLACE))
+        self.assertEqual(seen, ['applying'])                     # not applied before commit
+        self.assertEqual(m.SoftechLineEditRun.objects.get().status, 'failed')
+
+    @override_settings(**ON)
+    def test_plan_not_marked_applied_on_refusal(self):
+        plan = self._plan(self.REPLACE, preview={'current_docvalue': '1.00'})
+        with self.assertRaises(RepriceError):
+            self._apply(plan)
+        plan.refresh_from_db()
+        self.assertEqual(plan.status, m.SoftechWritePlan.STATUS_FAILED)
+        self.assertIsNone(plan.applied_at)
+        self.assertIn('apply_error', plan.preview)
+        with self.assertRaises(RepriceError):                    # consumed: fresh preview needed
+            self._apply(plan)
+
+    @override_settings(**ON)
+    def test_unknown_rowcount_fails_and_rolls_back(self):
+        self.hq.write_rowcount = -1
+        with self.assertRaises(RepriceError):
+            self._apply(self._plan(self.REPLACE))
+        self.assertTrue(self.hq.rolled_back and self.br.rolled_back)
+        self.assertFalse(self.hq.committed or self.br.committed)
+        self.assertEqual(m.SoftechLineEditRun.objects.get().status, 'failed')
+
+    @override_settings(**ON)
+    def test_omit_then_add_same_code_is_allowed(self):
+        ops = [{'op': 'omit', 'itemcode': 'X', 'dblitemflag': 1},
+               {'op': 'add', 'itemcode': 'X', 'qty': '1', 'price': '55'}]
+        MASTER['X'] = {'name': 'X', 'packing': Decimal('1'), 'vat_rate': Decimal('0'), 'cost': Decimal('5')}
+        try:
+            res = self._apply(self._plan(ops))
+        finally:
+            MASTER.pop('X')
+        run = m.SoftechLineEditRun.objects.get(pk=res['run_id'])
+        self.assertEqual(run.status, 'applied')
+        self.assertEqual(run.before_image['added'], [['X', 1]])
+
+    @override_settings(**ON)
+    def test_added_key_collision_on_branch_refused(self):
+        # the branch holds a line B/1 that HQ does not: the new B line (flag 1 on HQ) would clash
+        self.br.lines.append(_row('B', 1, '1'))
+        self.br.header['docvalue'] = self.hq.header['docvalue']
+        ops = [{'op': 'add', 'itemcode': 'B', 'qty': '2', 'price': '30'}]
+        with self.assertRaises(RepriceError):
+            self._apply(self._plan(ops))
+        self.assertFalse(self.hq.writes() or self.br.writes())
+
+    @override_settings(**ON)
+    def test_post_commit_failure_keeps_run_applied(self):
+        with mock.patch('apps.insurance.importer.recalculate_claim_final_totals',
+                        side_effect=RuntimeError('totals boom')):
+            res = self._apply(self._plan(self.REPLACE))
+        self.assertIn('totals boom', res['warning'])
+        run = m.SoftechLineEditRun.objects.get(pk=res['run_id'])
+        self.assertEqual(run.status, 'applied')
+        self.assertIn('totals boom', run.error)
+        self.assertEqual(m.SoftechWritePlan.objects.get().status, m.SoftechWritePlan.STATUS_APPLIED)
