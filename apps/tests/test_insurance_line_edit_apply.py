@@ -235,6 +235,21 @@ class LineApplyTests(TestCase):
         self.assertEqual(run.before_image['added'], [['B', 1]])
 
     @override_settings(**ON)
+    def test_null_flag_line_matches_op_flag_zero(self):
+        # SOFTECH stored NULL; the lines reader shows 0, so the op says 0 - preview + write must match
+        for node in (self.hq, self.br):
+            node.lines[1]['dblitemflag'] = None
+        ops = [{'op': 'replace', 'from': 'X', 'dblitemflag': 0, 'to': 'B', 'qty': '1', 'price': '60'}]
+        self.assertFalse([i for i in les._structural_issues(self.hq.lines, ops, set())
+                          if i.get('level') == 'block'])
+        self._apply(self._plan(ops))
+        for node in (self.hq, self.br):
+            ups = [(s, p) for s, p in node.writes() if 'UPDATE SOFTECHDB9.dbo.stktrans ' in s]
+            self.assertEqual(len(ups), 1)
+            self.assertIn('isnull(dblitemflag,0)=?', ups[0][0])
+            self.assertEqual(ups[0][1][-2:], ['X', 0])
+
+    @override_settings(**ON)
     def test_apply_refuses_open_run(self):
         m.SoftechLineEditRun.objects.create(claim=self.claim, docnumber=DOCNO, branchcode=BRANCH)
         with self.assertRaises(RepriceError):

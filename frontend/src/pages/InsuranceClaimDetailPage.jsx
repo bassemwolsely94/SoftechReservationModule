@@ -3703,7 +3703,22 @@ function SoftechLineEditCard({ claimId, claim, inp }) {
   const [choosing, setChoosing] = useState(null)  // run id showing the revert-target choice
 
   const loadRuns = () => insuranceApi.lineEditRuns(claimId).then(r => setRuns(r.data || [])).catch(() => {})
-  useEffect(() => { loadRuns() }, [claimId])   // eslint-disable-line
+  useEffect(() => { loadRuns() }, [claimId])   // eslint-disable-line -- loadRuns is re-created each render; refetch on claim change only
+
+  // the preview expires server-side after plan.expires_in seconds: count down, then go back to edit mode
+  const [left, setLeft] = useState(null)
+  useEffect(() => {
+    if (!plan || plan.expires_in == null) { setLeft(null); return undefined }
+    const deadline = Date.now() + plan.expires_in * 1000
+    const tick = () => {
+      const s = Math.max(0, Math.round((deadline - Date.now()) / 1000))
+      setLeft(s)
+      if (s === 0) { setPlan(null); setTyped(''); setReason(''); setMsg({ warn: 'انتهت صلاحية المعاينة — اضغط «معاينة» من جديد.' }) }
+    }
+    tick()
+    const t = setInterval(tick, 1000)
+    return () => clearInterval(t)
+  }, [plan])
 
   const reset = () => { setLines(null); setEdits({}); setAdds([]); setPicking(null); setPlan(null); setTyped(''); setReason('') }
   const back = () => { setPlan(null); setTyped(''); setReason('') }
@@ -3919,6 +3934,10 @@ function SoftechLineEditCard({ claimId, claim, inp }) {
             <span className="font-mono">فرق الصافى <b>{plan.net_delta}</b></span>
             <button onClick={back} disabled={busy} className="mr-auto text-blue-600 hover:underline">← رجوع للتعديل</button>
           </div>
+          {left != null && (
+            <div className="text-[11px] text-gray-500" data-tour="insurance-claim-lineedit-expires">
+              تنتهى صلاحية المعاينة خلال {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}</div>
+          )}
           {(plan.diff || []).length > 0 && (
             <table className="w-full text-[11px] border border-gray-100">
               <thead className="bg-gray-50 text-gray-600"><tr>

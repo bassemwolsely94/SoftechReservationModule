@@ -438,6 +438,12 @@ def _snapshot_node(cur, docno, branch, doccode):
     return raw, enc
 
 
+# One line key for every write: SOFTECH may store dblitemflag as NULL, which every reader here
+# normalises to 0 (_d(None) == 0), so the WHERE must treat NULL as 0 too - a bare
+# "dblitemflag=?" bound to 0 would match no row and abort the apply/revert.
+_LINE_KEY_WHERE = f"WHERE {_RECEIPT} AND itemcode=? AND isnull(dblitemflag,0)=?"
+
+
 def _row_keys(snap):
     ci, fi = snap['cols'].index('itemcode'), snap['cols'].index('dblitemflag')
     return [(str(r[ci]).strip(), int(_d(r[fi]))) for r in snap['rows']]
@@ -533,7 +539,7 @@ def _write_line_node(cur, docno, branch, doccode, cols, deletes, updates, insert
         if not isinstance(rc, int) or rc != 1:
             raise RepriceError(f'تعديل البنود أصاب {rc} صفاً بدل صف واحد — أُلغى التطبيق.')
 
-    key_where = f"WHERE {_RECEIPT} AND itemcode=? AND dblitemflag=?"
+    key_where = _LINE_KEY_WHERE
     sets = ', '.join(f'{c}=?' for c in _LINE_WRITE_COLS)
     staged = []
     if inserts:                     # add, step 1: copy the template verbatim under a staging flag
@@ -936,7 +942,7 @@ def _revert_write_node(cur, run, img, node, hq=False):
                                'لا يمكن الاسترجاع.')
         return dict(zip(cols, rows[0]))
 
-    key_where = f"WHERE {_RECEIPT} AND itemcode=? AND dblitemflag=?"
+    key_where = _LINE_KEY_WHERE
     for code, flag in img['added']:                                  # undo add
         ex(f"DELETE FROM SOFTECHDB9.dbo.stktrans {key_where}", p + [code, int(flag)])
     wcols = img.get('written_cols') or list(_LINE_WRITE_COLS)
