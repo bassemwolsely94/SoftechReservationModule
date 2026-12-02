@@ -1412,13 +1412,13 @@ class InsuranceClaimViewSet(viewsets.ModelViewSet):
     def softech_lineedit_receipt_lines(self, request, pk=None):
         """READ-ONLY: the receipt's item lines to edit (docno + branch)."""
         self.get_object()
-        from . import reprice_service
+        from . import line_edit_service as les
         docno = request.query_params.get('docno')
         branch = request.query_params.get('branch')
         if not docno or not branch:
             return Response({'error': 'docno و branch مطلوبان'}, status=400)
         try:
-            return Response({'lines': reprice_service.list_receipt_lines(
+            return Response({'lines': les.list_line_edit_receipt_lines(
                 str(docno), str(branch), request.query_params.get('doccode', '115'))})
         except Exception as e:
             return Response({'error': f'تعذّر جلب البنود: {public_error(request, e)}'}, status=502)

@@ -50,10 +50,30 @@ class LineEditViewTests(InsuranceR7Base):
             self.assertEqual(self.api.post(f'{self.base}plan/', {}, format='json').status_code, 502)
 
     def test_receipt_lines_endpoint(self):
-        with mock.patch('apps.insurance.reprice_service.list_receipt_lines', return_value=[{'itemcode': 'A'}]):
+        with mock.patch(f'{SVC}.list_line_edit_receipt_lines', return_value=[{'itemcode': 'A'}]):
             r = self.api.get(f'{self.base}receipt-lines/', {'docno': '9001', 'branch': '160'})
         self.assertEqual(r.json(), {'lines': [{'itemcode': 'A'}]})
         self.assertEqual(self.api.get(f'{self.base}receipt-lines/').status_code, 400)
+
+    def test_receipt_lines_carry_dblitemflag(self):
+        """Duplicate-item receipts: each line comes back with its own dblitemflag."""
+        def ln(flag, qty):
+            return {'itemcode': 'A ', 'transqty': qty, 'itemsaleprice': Decimal('10'),
+                    'transprice_total': Decimal('9.5'), 'dblitemflag': flag}
+        cur = mock.MagicMock()
+        cur.fetchall.return_value = [('A', 'Panadol')]
+        conn = mock.MagicMock(); conn.cursor.return_value = cur
+        with mock.patch(f'{SVC}._hq_conn', return_value=conn), \
+                mock.patch(f'{SVC}._read_receipt', return_value=([ln(1, 2), ln(2, 1)], {'docvalue': 1})), \
+                mock.patch('apps.insurance.reprice_service.list_receipt_lines') as old:
+            r = self.api.get(f'{self.base}receipt-lines/', {'docno': '9001', 'branch': '160'})
+        self.assertEqual(r.status_code, 200, r.content)
+        lines = r.json()['lines']
+        self.assertEqual([(x['itemcode'], x['dblitemflag'], x['qty']) for x in lines],
+                         [('A', 1, '2'), ('A', 2, '1')])
+        self.assertEqual(lines[0]['item_name'], 'Panadol')
+        old.assert_not_called()
+        conn.close.assert_called_once()
 
     def test_apply_endpoint_requires_confirm(self):
         plan = self._plan()

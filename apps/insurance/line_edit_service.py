@@ -324,6 +324,33 @@ def preview_line_plan(claim, docno, branch, ops, user=None, doccode=_DOCCODE):
         created_by=getattr(user, 'staff_profile', None) if user else None)
 
 
+def list_line_edit_receipt_lines(docno, branch, doccode=_DOCCODE):
+    """READ-ONLY on SOFTECH: the receipt's lines for the line-edit picker, from the same
+    reader the preview uses, so each line carries its dblitemflag (duplicate-item receipts
+    address one physical line).  The re-price endpoint's reader is left untouched."""
+    docno, branch = str(docno).strip(), str(branch).strip()
+    hq = _hq_conn(charset='cp1256'); cur = None
+    try:
+        cur = hq.cursor()
+        lines, _header = _read_receipt(cur, docno, branch, doccode)
+        codes = sorted({str(l['itemcode']).strip() for l in lines})
+        names = {}
+        if codes:
+            cur.execute("SELECT itemcode, itemname FROM SOFTECHDB9.dbo.items WHERE itemcode IN ("
+                        + ",".join("?" * len(codes)) + ")", codes)
+            names = {str(c).strip(): n for c, n in cur.fetchall()}
+    finally:
+        if cur is not None:
+            cur.close()
+        hq.close()
+    return [{'itemcode': str(l['itemcode']).strip(),
+             'dblitemflag': int(_d(l.get('dblitemflag'))),
+             'item_name': str(names.get(str(l['itemcode']).strip()) or '').strip(),
+             'qty': str(_d(l['transqty'])),
+             'itemsaleprice': str(_d(l['itemsaleprice'])),
+             'transprice_total': str(_d(l['transprice_total']))} for l in lines]
+
+
 def line_plan_payload(plan):
     age = (timezone.now() - plan.created_at).total_seconds()
     item = plan.plan[0]

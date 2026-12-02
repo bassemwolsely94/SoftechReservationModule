@@ -3726,8 +3726,9 @@ function SoftechLineEditCard({ claimId, claim, inp }) {
     const ops = []
     Object.entries(edits).forEach(([i, e]) => {
       const ln = lines[Number(i)]
-      if (e.op === 'omit') ops.push({ op: 'omit', itemcode: ln.itemcode })
-      else if (e.op === 'replace' && e.to) ops.push({ op: 'replace', from: ln.itemcode, to: e.to, qty: e.qty, price: e.price })
+      const flag = ln.dblitemflag != null ? { dblitemflag: ln.dblitemflag } : {}
+      if (e.op === 'omit') ops.push({ op: 'omit', itemcode: ln.itemcode, ...flag })
+      else if (e.op === 'replace' && e.to) ops.push({ op: 'replace', from: ln.itemcode, ...flag, to: e.to, qty: e.qty, price: e.price })
     })
     adds.forEach(a => ops.push({ op: 'add', itemcode: a.itemcode, qty: a.qty, price: a.price }))
     return ops
@@ -3857,6 +3858,7 @@ function SoftechLineEditCard({ claimId, claim, inp }) {
                 <div key={i} className={`p-2 text-xs border-b border-gray-100 ${e?.op === 'omit' ? 'bg-red-50/50' : e ? 'bg-purple-50/40' : ''}`}>
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className={`font-mono ${e?.op === 'omit' ? 'line-through text-gray-400' : ''}`}>{ln.itemcode}</span>
+                    {lines.filter(o => o.itemcode === ln.itemcode).length > 1 && <span className="px-1 rounded bg-gray-100 text-gray-500">سطر {ln.dblitemflag}</span>}
                     <span className={e?.op === 'omit' ? 'line-through text-gray-400' : 'text-gray-800'}>{ln.item_name}</span>
                     <span className="text-gray-500">كمية {ln.qty} · سعر {ln.itemsaleprice} · صافى {ln.transprice_total}</span>
                     <span className="mr-auto flex gap-1">
