@@ -1291,7 +1291,7 @@ class SoftechRepriceRun(models.Model):
     rebalanced  = models.BooleanField(default=False, verbose_name='أُعيد ضبط الرصيد')
     rebalance_count = models.PositiveIntegerField(default=0)
     # our stored softech_net was shifted by net_delta for this run (softech_net_sync)
-    payable_adjusted = models.BooleanField(default=False)
+    payable_adjusted = models.BooleanField(default=False, db_default=False)
     applied_by  = models.ForeignKey('users.StaffProfile', on_delete=models.SET_NULL, null=True,
                                     blank=True, related_name='+')
     applied_at  = models.DateTimeField(auto_now_add=True)
@@ -1436,7 +1436,7 @@ class SoftechLineEditRun(models.Model):
                                    default=STATUS_APPLIED, db_index=True)
     overlay_active = models.BooleanField(default=True)
     # our stored softech_net was shifted by net_delta for this run (softech_net_sync)
-    payable_adjusted = models.BooleanField(default=False)
+    payable_adjusted = models.BooleanField(default=False, db_default=False)
     # Precomputed per-receipt splits+net substituted on read (see line_overlay.py):
     # {"<docno>|<branch>": {"local_before","imported_before","tarsia_before","net"}} string decimals.
     overlay_rx_values = models.JSONField(default=dict, db_default={}, blank=True)
