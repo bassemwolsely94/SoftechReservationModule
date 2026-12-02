@@ -74,7 +74,9 @@ class StatefulCursor(base.FakeCursor):
         rec = 'docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=?'
 
         def keymatch(rows, code, flag):
-            return [r for r in rows if str(r['itemcode']).strip() == code and int(r['dblitemflag']) == int(flag)]
+            # isnull(dblitemflag,0)=? like the real WHERE: a NULL flag matches 0
+            return [r for r in rows if str(r['itemcode']).strip() == code
+                    and int(r['dblitemflag'] or 0) == int(flag)]
 
         if s.startswith('INSERT INTO SOFTECHDB9.dbo.stktrans') and ' SELECT ' in s:
             cols = _split_top(s[s.index('(') + 1:s.index(')')])
@@ -125,7 +127,7 @@ class StatefulConn(base.FakeConn):
 
 
 def _state(node):
-    key = lambda r: (str(r['itemcode']), int(r['dblitemflag']))   # noqa: E731 (local sort key)
+    key = lambda r: (str(r['itemcode']), int(r['dblitemflag'] or 0))   # noqa: E731 (local sort key)
     return {'lines': sorted((copy.deepcopy(r) for r in node.lines), key=key),
             'header': dict(node.header), 'branchesales': copy.deepcopy(node.branchesales),
             'motalba': copy.deepcopy(node.motalba)}
@@ -274,6 +276,22 @@ class LineRevertTests(base.LineApplyTests):
         for node in (self.hq, self.br):
             for s, p in node.writes():
                 self.assertFalse([v for v in p if isinstance(v, (date, datetime))])
+
+    @override_settings(**ON)
+    def test_revert_null_flag_line_uses_isnull_key(self):
+        # SOFTECH stored NULL on the replaced line; the revert's re-key must match it via isnull(...,0)
+        for node in (self.hq, self.br):
+            node.lines[1]['dblitemflag'] = None
+        before = (_state(self.hq), _state(self.br))
+        ops = [{'op': 'replace', 'from': 'X', 'dblitemflag': 0, 'to': 'B', 'qty': '1', 'price': '60'}]
+        run = self._applied(ops)
+        les.revert_line_edit(run, target='both')
+        for node in (self.hq, self.br):
+            ups = [(s, p) for s, p in node.writes() if 'UPDATE SOFTECHDB9.dbo.stktrans ' in s]
+            self.assertEqual(len(ups), 1)
+            self.assertIn('isnull(dblitemflag,0)=?', ups[0][0])
+            self.assertEqual(ups[0][1][-2:], ['B', 0])
+        self.assertEqual((_state(self.hq), _state(self.br)), before)
 
     @override_settings(**ON)
     def test_revert_refuses_on_drift(self):
