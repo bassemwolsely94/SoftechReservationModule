@@ -234,7 +234,9 @@ class ForgedBranchOnCreate(TestCase):
                     'channel': 'cash', 'doc_kind': 'sale', 'customer_name': 'FORGED'}),
         ('pharmacist', {'cheques': ['create']}, '/api/cheques/plans/', 'cheques.ChequePlan',
          lambda b: {'branch': b.pk, 'title': 'FORGED', 'payee_name': 'FORGED', 'total_amount': '100.00',
-                    'cheque_count': 1, 'first_due_date': '2026-12-01'}),
+                    'cheque_count': 1,
+                    # dynamic future date — a hardcoded one goes stale and breaks the positive control
+                    'first_due_date': (datetime.date.today() + datetime.timedelta(days=30)).isoformat()}),
         ('pharmacist', {}, '/api/delivery/', 'delivery.DeliveryOrder',
          lambda b: {'branch': b.pk, 'customer_name': 'FORGED'}),
         ('pharmacist', {}, '/api/reservations/', 'reservations.Reservation',
