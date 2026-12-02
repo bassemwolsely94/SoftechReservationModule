@@ -369,11 +369,13 @@ def apply_reprice(claim, docno, branch, new_prices, user=None, confirm=False, do
         for no, req_n, grand_n, _r, _g in mot_new:   # motalba lives on HQ only; per row
             hcur.execute("UPDATE SOFTECHDB9.dbo.motalba SET docvaluerequired=?, docvalue_grandtotal=? "
                          "WHERE docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=? "
-                         "AND motalbano=CONVERT(int,?)",
-                         [float(req_n), float(grand_n), docno, branch, doccode, no])
+                         "AND motalbano=CONVERT(int,?) AND docvaluerequired=? AND docvalue_grandtotal=?",
+                         [float(req_n), float(grand_n), docno, branch, doccode, no,
+                          float(_r), float(_g)])     # compare-and-set on the values read
             rc = getattr(hcur, 'rowcount', None)
-            if isinstance(rc, int) and rc > 1:
-                raise RepriceError(f'تحديث المطالبة {no} أصاب {rc} صفاً — أُلغى التطبيق.')
+            if not isinstance(rc, int) or rc != 1:
+                raise RepriceError(f'تحديث المطالبة {no} أصاب {rc} صفاً بدل صف واحد (تغيّرت فى سوفتك؟) '
+                                   '— أُلغى التطبيق.')
         bconn.commit(); hq.commit()
 
         SoftechRepriceEdit.objects.bulk_create(edits, batch_size=500)

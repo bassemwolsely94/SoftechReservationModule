@@ -586,11 +586,13 @@ def _write_line_node(cur, docno, branch, doccode, cols, deletes, updates, insert
     ex(f"UPDATE SOFTECHDB9.dbo.branchesales SET paymentvalue=? WHERE {_RECEIPT}",
        [float(header_new['docvalue'])] + p, one=False)
     if motalba:                                                  # motalba lives on HQ only
-        for no, req_n, grand_n in motalba_new_values(motalba, header_old, header_new):
-            # each row moves by the receipt's change (old + Δ): a genuine co-pay is preserved
+        for row, (no, req_n, grand_n) in zip(motalba, motalba_new_values(motalba, header_old, header_new)):
+            # each row moves by the receipt's change (old + Δ): a genuine co-pay is preserved;
+            # compare-and-set on the values read, so a row changed since fails the one-row check
             ex(f"UPDATE SOFTECHDB9.dbo.motalba SET docvaluerequired=?, docvalue_grandtotal=? "
-               f"WHERE {_RECEIPT} AND motalbano=CONVERT(int,?)",
-               [float(req_n), float(grand_n)] + p + [no])
+               f"WHERE {_RECEIPT} AND motalbano=CONVERT(int,?) AND docvaluerequired=? AND docvalue_grandtotal=?",
+               [float(req_n), float(grand_n)] + p + [no, float(_d(_dec(row['docvaluerequired']))),
+                                                     float(_d(_dec(row['docvalue_grandtotal'])))])
 
 
 def motalba_new_values(motalba, header_old, header_new):

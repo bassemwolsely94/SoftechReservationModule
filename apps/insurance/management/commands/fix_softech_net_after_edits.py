@@ -1,10 +1,15 @@
-"""One-off backfill: shift our stored SOFTECH payable (InsuranceClaimPrescription.softech_net) by
-the net change of every still-APPLIED re-price / line-edit run that has not yet been reflected
-(payable_adjusted=False).  Our Postgres only — no SOFTECH I/O.  Dry-run by default.
+"""One-off backfill: bring our stored SOFTECH payable (InsuranceClaimPrescription.softech_net) in
+step with every still-APPLIED re-price / line-edit run not yet reflected (payable_adjusted=False).
+Our Postgres only — no SOFTECH I/O.  Dry-run by default; --apply writes exactly what it prints.
 
-Idempotent: each run is adjusted once (flag), so re-running does nothing.  A receipt whose stored
-payable already equals the run's recorded new motalba payable (e.g. re-imported after the edit)
-is only marked, not shifted.
+Per prescription row, per run (oldest first):
+  * claim imported AFTER the run            -> already includes the run's delta;
+  * run recorded the motalba payable it wrote and the row equals it -> already current;
+  * run recorded motalba rows               -> shift by delta (own old + delta, co-pay kept);
+  * run recorded NO motalba rows: row equals the run's new receipt net -> current; otherwise
+    AMBIGUOUS -> listed under «للمراجعة اليدوية», and its whole receipt is left untouched.
+A receipt is applied (rows set + its runs flagged) only when none of its rows is ambiguous, so
+re-running never shifts twice.
 """
 from collections import defaultdict
 from decimal import Decimal
@@ -14,7 +19,6 @@ from django.db import transaction
 
 from apps.insurance.models import (InsuranceClaimPrescription, SoftechLineEditRun,
                                    SoftechRepriceEdit, SoftechRepriceRun)
-from apps.insurance.softech_net_sync import adjust_on_apply
 
 
 def _dec(v):
@@ -25,8 +29,8 @@ def _dec(v):
 
 
 def _after_required(run):
-    """Set of SOFTECH motalba payables this run wrote, when recorded (else empty).  Since
-    2026-12-02 each row = its own old + Δ; older line-edit runs wrote the full docvalue."""
+    """Set of SOFTECH motalba payables this run wrote (empty = no motalba row at edit time).
+    Since 2026-12-02 each row = its own old + delta; older runs wrote the full docvalue."""
     if isinstance(run, SoftechRepriceRun):
         return {_dec(a) for a in SoftechRepriceEdit.objects.filter(
             run=run, table='motalba', field='docvaluerequired').values_list('after', flat=True) if a}
@@ -39,6 +43,33 @@ def _after_required(run):
                                                            img['header_new'])}
     hdr = img.get('header_new') or {}
     return {_dec(hdr['docvalue'])} if 'docvalue' in hdr else set()
+
+
+def _new_docvalue(run):
+    """The receipt's net after the run, as recorded (None when unknown)."""
+    if isinstance(run, SoftechRepriceRun):
+        a = (SoftechRepriceEdit.objects.filter(run=run, node='HQ', table='stktransm', field='docvalue')
+             .values_list('after', flat=True).first())
+        return _dec(a) if a else None
+    hdr = (run.before_image or {}).get('header_new') or {}
+    return _dec(hdr['docvalue']) if 'docvalue' in hdr else None
+
+
+def plan_row(old, imported_at, runs):
+    """(new value, ambiguous reason or None) for one prescription row."""
+    new = Decimal(str(old))
+    for r in runs:
+        if imported_at and r.applied_at and imported_at > r.applied_at:
+            continue
+        after = _after_required(r)
+        if after:
+            if new not in after:
+                new += Decimal(str(r.net_delta or 0))
+            continue
+        if _new_docvalue(r) == new:
+            continue
+        return new, f'{type(r).__name__}#{r.pk}: no motalba row recorded and payable != new net'
+    return new, None
 
 
 class Command(BaseCommand):
@@ -59,38 +90,44 @@ class Command(BaseCommand):
         for r in runs:
             by_receipt[(str(r.docnumber).strip(), str(r.branchcode).strip())].append(r)
 
-        changed = marked = 0
-        total = Decimal('0')
+        shifted, manual, total = 0, [], Decimal('0')
         for (doc, br), rs in sorted(by_receipt.items()):
             rows = list(InsuranceClaimPrescription.objects.filter(
                 softech_docnumber=doc, softech_branchcode=br, softech_net__isnull=False)
-                .values_list('id', 'claim_id', 'softech_net'))
-            if not rows:
-                continue
-            for rid, cid, old in rows:
-                new = Decimal(str(old))
-                for r in rs:
-                    after = _after_required(r)
-                    if new in after:
-                        continue                      # already reflects this run
-                    new += Decimal(str(r.net_delta or 0))
+                .values_list('id', 'claim_id', 'softech_net', 'claim__imported_at'))
+            labels = [f'{type(r).__name__[7:11]}#{r.pk}' for r in rs]
+            planned, ambiguous = [], False
+            for rid, cid, old, imp in rows:
+                new, why = plan_row(old, imp, rs)
+                if why:
+                    ambiguous = True
+                    manual.append(f'{doc}/{br} claim {cid} rx {rid}: {old}  - {why}')
+                    continue
+                planned.append((rid, cid, old, new))
+            held = '  [held: receipt has a row for manual review]' if ambiguous else ''
+            for rid, cid, old, new in planned:
                 tag = '' if new != old else '  (already current)'
-                self.stdout.write(f'{doc}/{br} claim {cid} rx {rid}: {old} → {new}{tag}  '
-                                  f'runs {[f"{type(r).__name__[7:11]}#{r.pk}" for r in rs]}')
-                total += new - Decimal(str(old))
+                self.stdout.write(f'{doc}/{br} claim {cid} rx {rid}: {old} → {new}{tag}  runs {labels}{held}')
+            if ambiguous:
+                continue
+            total += sum((Decimal(str(n)) - Decimal(str(o)) for _r, _c, o, n in planned), Decimal('0'))
             if do:
                 with transaction.atomic():
-                    for r in rs:
-                        after = _after_required(r)
-                        current = {Decimal(str(x)) for x in InsuranceClaimPrescription.objects.filter(
-                            softech_docnumber=doc, softech_branchcode=br, softech_net__isnull=False)
-                            .values_list('softech_net', flat=True)}
-                        if after and current <= after:
-                            type(r).objects.filter(pk=r.pk).update(payable_adjusted=True)
-                            marked += 1
-                        else:
-                            adjust_on_apply(r)
-                            changed += 1
+                    flips = sum(type(r).objects.filter(pk=r.pk, payable_adjusted=False)
+                                .update(payable_adjusted=True) for r in rs)
+                    if flips != len(rs):        # another process got here first - leave it
+                        transaction.set_rollback(True)
+                        continue
+                    for rid, _c, old, new in planned:
+                        if new != old:
+                            InsuranceClaimPrescription.objects.filter(pk=rid, softech_net=old).update(
+                                softech_net=new)
+                            shifted += 1
+        if manual:
+            self.stdout.write('للمراجعة اليدوية (not applied):')
+            for line in manual:
+                self.stdout.write('  ' + line)
         mode = 'APPLIED' if do else 'DRY-RUN (nothing written; use --apply)'
         self.stdout.write(f'{mode}: {len(by_receipt)} receipt(s), {len(runs)} run(s), '
-                          f'total payable shift {total}; shifted {changed}, marked-current {marked}')
+                          f'total payable shift {total}; rows shifted {shifted}, '
+                          f'manual review {len(manual)}')

@@ -1,7 +1,7 @@
 """Stored SOFTECH payable (rx.softech_net) follows OUR SOFTECH edits by net delta, so a re-priced
 receipt shows no fake patient share while a genuine co-pay is kept.  No SOFTECH I/O anywhere."""
 import io
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from unittest import mock
 
@@ -78,8 +78,13 @@ class SoftechNetRefreshTests(TestCase):
         self.assertEqual(res['status'], m.SoftechRepriceRun.STATUS_REVERTED)
         self.assertEqual(self._net(self.zero), D('100'))
 
+    def _motalba_edit(self, run, before, after):
+        m.SoftechRepriceEdit.objects.create(run=run, node='HQ', table='motalba', row_key={},
+                                            field='docvaluerequired', before=str(before), after=str(after))
+
     def test_command_dry_run_then_apply(self):
-        self._run(self.zero)                     # stale: applied before this fix, never adjusted
+        stale = self._run(self.zero)             # applied before this fix, never adjusted
+        self._motalba_edit(stale, '100', '120')
         self._run(self.copay, status=m.SoftechRepriceRun.STATUS_REVERTED)   # untouched
         out = io.StringIO()
         call_command('fix_softech_net_after_edits', stdout=out)
@@ -88,8 +93,40 @@ class SoftechNetRefreshTests(TestCase):
         self.assertEqual(self._net(self.zero), D('100'))
         call_command('fix_softech_net_after_edits', '--apply', stdout=io.StringIO())
         self.assertEqual((self._net(self.zero), self._net(self.copay)), (D('120'), D('90')))
+        self.assertTrue(m.SoftechRepriceRun.objects.get(pk=stale.pk).payable_adjusted)
         call_command('fix_softech_net_after_edits', '--apply', stdout=io.StringIO())   # idempotent
         self.assertEqual(self._net(self.zero), D('120'))
+
+    def test_command_two_claims_only_stale_row_moves(self):
+        stale = self._run(self.zero)
+        self._motalba_edit(stale, '100', '120')
+        other = _claim(_sub('جهة 2'), date(2026, 11, 1), date(2026, 11, 30))
+        current = _rx(other, net=120, softech_net=120, docno=945668)      # already reflects the run
+        call_command('fix_softech_net_after_edits', '--apply', stdout=io.StringIO())
+        self.assertEqual((self._net(self.zero), self._net(current)), (D('120'), D('120')))
+
+    def test_command_imported_after_run_is_current(self):
+        stale = self._run(self.copay)            # no motalba row recorded at edit time
+        m.InsuranceClaim.objects.filter(pk=self.claim.pk).update(
+            imported_at=stale.applied_at + timedelta(hours=1))
+        out = io.StringIO()
+        call_command('fix_softech_net_after_edits', '--apply', stdout=out)
+        self.assertEqual(self._net(self.copay), D('90'))
+        self.assertIn('already current', out.getvalue())
+
+    def test_command_no_motalba_compares_new_docvalue_else_manual(self):
+        cur = self._run(self.zero)               # no motalba row; payable == new receipt net → current
+        m.SoftechRepriceEdit.objects.create(run=cur, node='HQ', table='stktransm', row_key={},
+                                            field='docvalue', before='80', after='100')
+        amb = self._run(self.copay)              # no motalba row, payable ≠ new net → manual review
+        m.SoftechRepriceEdit.objects.create(run=amb, node='HQ', table='stktransm', row_key={},
+                                            field='docvalue', before='100', after='120')
+        out = io.StringIO()
+        call_command('fix_softech_net_after_edits', '--apply', stdout=out)
+        self.assertIn('للمراجعة اليدوية', out.getvalue())
+        self.assertEqual((self._net(self.zero), self._net(self.copay)), (D('100'), D('90')))
+        self.assertTrue(m.SoftechRepriceRun.objects.get(pk=cur.pk).payable_adjusted)
+        self.assertFalse(m.SoftechRepriceRun.objects.get(pk=amb.pk).payable_adjusted)
 
 
 # ── SOFTECH motalba payable = own old + Δ (co-pay preserved), recording fakes only ──────────
@@ -110,6 +147,7 @@ class RepriceMotalbaCopayTests(TestCase):
 
     def _apply(self, rows):
         self.hq.cursor.return_value.fetchall.return_value = rows
+        self.hq.cursor.return_value.rowcount = 1
         rs.apply_reprice(self.claim, '931120', '160', {'111062': '240'}, confirm=True,
                          reason='تصحيح السعر للمرجع المعتمد')
         calls = self.hq.cursor.return_value.execute.call_args_list
@@ -123,12 +161,27 @@ class RepriceMotalbaCopayTests(TestCase):
         nd = D(hdr.after) - D(hdr.before)          # the receipt's own net change
         self.assertNotEqual(nd, 0)
         self.assertEqual(len(ups), 2)
-        by_no = {p[-1]: p for p in ups}
+        by_no = {p[-3]: p for p in ups}
         self.assertAlmostEqual(by_no['5'][0], float(D('2000') + nd), places=2)   # co-pay kept
         self.assertAlmostEqual(by_no['6'][0], float(D('2435.63') + nd), places=2)  # == new docvalue
         edits = run.edits.filter(table='motalba', field='docvaluerequired')
         self.assertEqual({(e.row_key['motalbano'], e.before) for e in edits},
                          {('5', '2000'), ('6', '2435.63')})
+
+    def test_compare_and_set_params_and_refusal(self):
+        ups = self._apply([('5', D('2000'), D('2851'))])
+        self.assertEqual(ups[0][-2:], [2000.0, 2851.0])          # values read, in the WHERE
+        m.SoftechRepriceRun.objects.all().delete()
+        self.hq.cursor.return_value.fetchall.return_value = [('5', D('2000'), D('2851'))]
+
+        def ex(sql, params=None):                # the row changed in SOFTECH since it was read
+            self.hq.cursor.return_value.rowcount = 0 if 'UPDATE SOFTECHDB9.dbo.motalba' in sql else 1
+        self.hq.cursor.return_value.execute.side_effect = ex
+        with self.assertRaises(rs.RepriceError):
+            rs.apply_reprice(self.claim, '931120', '160', {'111062': '240'}, confirm=True,
+                             reason='تصحيح السعر للمرجع المعتمد')
+        self.assertTrue(self.hq.rollback.called)
+        self.assertEqual(m.SoftechRepriceRun.objects.get().status, m.SoftechRepriceRun.STATUS_FAILED)
 
     def test_revert_restores_each_row(self):
         self._apply([('5', D('2000'), D('2851')), ('6', D('2435.63'), D('2851'))])
@@ -161,13 +214,14 @@ class LineEditMotalbaCopayTests(TestCase):
         res = self._apply(self._plan(self.REPLACE), confirm='#' + le_base.DOCNO)
         run = m.SoftechLineEditRun.objects.get(pk=res['run_id'])
         nd = run.net_delta
-        ups = {p[-1]: p for p in _mot_updates(self.hq.statements)}
+        ups = {p[-3]: p for p in _mot_updates(self.hq.statements)}
         self.assertEqual(set(ups), {'77', '78'})
         new_dv = float(D(run.before_image['header_new']['docvalue']))
         self.assertAlmostEqual(ups['78'][0], new_dv, places=2)                 # zero co-pay
         self.assertAlmostEqual(ups['77'][0], new_dv - 10, places=2)            # co-pay of 10 kept
         self.assertAlmostEqual(ups['77'][0], float(h['docvalue'] - 10 + nd), places=2)
         self.assertEqual(run.before_image['motalba_rule'], 'old_plus_delta')
-        self.assertTrue(all('motalbano=CONVERT(int,?)' in s
+        self.assertTrue(all('motalbano=CONVERT(int,?) AND docvaluerequired=?' in s
                             for s, p in self.hq.statements if 'UPDATE' in s and 'motalba' in s))
+        self.assertEqual(ups['77'][-2:], [float(h['docvalue'] - 10), float(h['docvalue1'])])  # CAS
         self.assertIsNotNone(les.motalba_new_values)
