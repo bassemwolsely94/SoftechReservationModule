@@ -1842,6 +1842,17 @@ export default function InsuranceClaimDetailPage() {
     return () => { cancelled = true; clearTimeout(t) }
   }, [rxFilter, id])
 
+  // «تعديل نشط»: any temporary receipt line-edit still shown on our documents (overlay_active)
+  const [lineEditActive, setLineEditActive] = useState(0)
+  useEffect(() => {
+    const refresh = () => insuranceApi.lineEditRuns(id)
+      .then(r => setLineEditActive((r.data || []).filter(x => x.overlay_active).length))
+      .catch(() => {})
+    refresh()
+    window.addEventListener(LINE_EDIT_CHANGED, refresh)
+    return () => window.removeEventListener(LINE_EDIT_CHANGED, refresh)
+  }, [id])
+
   if (loading) return <div className="p-8 text-center text-gray-400">جارٍ التحميل...</div>
   if (!claim)  return <div className="p-8 text-center text-red-500">المطالبة غير موجودة</div>
 
@@ -1989,6 +2000,16 @@ export default function InsuranceClaimDetailPage() {
           </div>
         </div>
       </div>
+
+      {lineEditActive > 0 && (
+        <div className="bg-amber-50 border-b border-amber-300 px-6 py-1.5 text-xs text-amber-800 flex items-center gap-2" dir="rtl">
+          <span data-tour="insurance-claim-lineedit-active-badge"
+            className="px-2 py-0.5 rounded-full bg-amber-500 text-white font-semibold">✎ تعديل نشط</span>
+          <span>{lineEditActive} إيصال ببنود مُعدَّلة مؤقتاً — مستنداتنا تطبع بالتعديل حتى الاسترجاع.</span>
+          <button onClick={() => setTab('softech_reprice')} className="text-blue-600 hover:underline"
+            data-tour="insurance-claim-lineedit-active-open">عرض فى «تعديلات سوفتك»</button>
+        </div>
+      )}
 
       {/* Tabs */}
       <div className="bg-white border-b border-gray-200 px-6">
@@ -3649,6 +3670,319 @@ function SoftechDateEditCard({ claimId, claim, inp }) {
   )
 }
 
+// ── Temporary SOFTECH receipt line-edit (replace / omit / add — print, then revert) ──
+// The backend computes every total and runs every guard; this card only collects the
+// ops, displays the read-only preview and the typed confirmation.
+const LINE_EDIT_CHANGED = 'insurance-lineedit-changed'
+const _notifyLineEdit = () => window.dispatchEvent(new Event(LINE_EDIT_CHANGED))
+
+function LineItemPicker({ onPick, onCancel }) {
+  return (
+    <div className="mt-1 p-2 border border-blue-200 rounded bg-blue-50/40" data-tour="insurance-claim-lineedit-item-search">
+      <ItemSearchWidget mode="single" autoFocus placeholder="ابحث بالاسم أو الكود…"
+        onSelect={(it) => { if (it?.softech_id) onPick(it) }} />
+      <button onClick={onCancel} className="mt-1 text-[11px] text-gray-500 hover:underline">إلغاء</button>
+    </div>
+  )
+}
+
+function SoftechLineEditCard({ claimId, claim, inp }) {
+  const { confirm: confirmInline, ui: confirmUi } = useConfirm()
+  const [docno, setDocno]   = useState('')
+  const [branch, setBranch] = useState('')
+  const [lines, setLines]   = useState(null)      // receipt lines (loaded read-only)
+  const [edits, setEdits]   = useState({})        // line index → {op:'omit'} | {op:'replace', to, name, qty, price}
+  const [adds, setAdds]     = useState([])        // [{itemcode, name, qty, price}]
+  const [picking, setPicking] = useState(null)    // line index | 'add'
+  const [plan, setPlan]     = useState(null)
+  const [typed, setTyped]   = useState('')
+  const [reason, setReason] = useState('')
+  const [runs, setRuns]     = useState([])
+  const [busy, setBusy]     = useState(false)
+  const [msg, setMsg]       = useState(null)
+  const [choosing, setChoosing] = useState(null)  // run id showing the revert-target choice
+
+  const loadRuns = () => insuranceApi.lineEditRuns(claimId).then(r => setRuns(r.data || [])).catch(() => {})
+  useEffect(() => { loadRuns() }, [claimId])   // eslint-disable-line
+
+  const reset = () => { setLines(null); setEdits({}); setAdds([]); setPicking(null); setPlan(null); setTyped(''); setReason('') }
+  const back = () => { setPlan(null); setTyped(''); setReason('') }
+
+  const loadLines = async () => {
+    if (!docno.trim() || !branch.trim()) return
+    setBusy(true); setMsg(null)
+    try {
+      const { data } = await insuranceApi.lineEditReceiptLines(claimId, docno.trim(), branch.trim())
+      setLines(data.lines || []); setEdits({}); setAdds([]); setPlan(null)
+    } catch (e) { setMsg({ err: e.response?.data?.error || 'تعذّر جلب البنود' }) }
+    finally { setBusy(false) }
+  }
+
+  const setEdit = (i, v) => setEdits(p => { const n = { ...p }; if (v) n[i] = v; else delete n[i]; return n })
+  const patchEdit = (i, k, v) => setEdits(p => ({ ...p, [i]: { ...p[i], [k]: v } }))
+  const patchAdd = (k, i, v) => setAdds(p => p.map((a, j) => j === k ? { ...a, [i]: v } : a))
+
+  const buildOps = () => {
+    const ops = []
+    Object.entries(edits).forEach(([i, e]) => {
+      const ln = lines[Number(i)]
+      if (e.op === 'omit') ops.push({ op: 'omit', itemcode: ln.itemcode })
+      else if (e.op === 'replace' && e.to) ops.push({ op: 'replace', from: ln.itemcode, to: e.to, qty: e.qty, price: e.price })
+    })
+    adds.forEach(a => ops.push({ op: 'add', itemcode: a.itemcode, qty: a.qty, price: a.price }))
+    return ops
+  }
+  const ops = lines ? buildOps() : []
+
+  const preview = async () => {
+    if (!ops.length) return
+    setBusy(true); setMsg(null)
+    try {
+      const { data } = await insuranceApi.lineEditPlan(claimId, { docno: docno.trim(), branch: branch.trim(), ops })
+      setPlan(data); setTyped(''); setReason('')
+    } catch (e) { setMsg({ err: e.response?.data?.error || 'تعذّرت المعاينة' }) }
+    finally { setBusy(false) }
+  }
+  const apply = async () => {
+    setBusy(true); setMsg(null)
+    try {
+      const { data } = await insuranceApi.lineEditApply(claimId, plan.id, { confirm_text: typed.trim(), reason })
+      setMsg({ ok: `تم تعديل بنود الإيصال #${plan.docno} (فرق الصافى ${data.net_delta}). أعد طباعة الإيصال من سوفتك الآن — ومستنداتنا تطبع بالتعديل أيضاً — ثم استرجع من السجل بالأسفل.`,
+               warn: data.warning })
+      reset(); loadRuns(); _notifyLineEdit()
+    } catch (e) { setMsg({ err: e.response?.data?.error || 'تعذّر التطبيق' }) }
+    finally { setBusy(false) }
+  }
+  const revert = async (run, target) => {
+    const what = target === 'softech'
+      ? `استرجاع بنود الإيصال #${run.docnumber} فى سوفتك فقط؟ يبقى التعديل ظاهراً فى مستنداتنا حتى تلغيه.`
+      : `استرجاع بنود الإيصال #${run.docnumber} فى سوفتك وإلغاء التعديل من مستنداتنا؟`
+    if (!await confirmInline(what)) return
+    setChoosing(null); setBusy(true); setMsg(null)
+    try { await insuranceApi.lineEditRevert(claimId, run.id, target); setMsg({ ok: 'تم الاسترجاع.' }); loadRuns(); _notifyLineEdit() }
+    catch (e) { setMsg({ err: e.response?.data?.error || 'تعذّر الاسترجاع' }) }
+    finally { setBusy(false) }
+  }
+  const revertOverlay = async (run) => {
+    if (!await confirmInline(`إلغاء تعديل الإيصال #${run.docnumber} من مستنداتنا؟ (لا كتابة على سوفتك)`)) return
+    setBusy(true); setMsg(null)
+    try { await insuranceApi.lineEditRevertOverlay(claimId, run.id); setMsg({ ok: 'أُلغى التعديل من مستنداتنا.' }); loadRuns(); _notifyLineEdit() }
+    catch (e) { setMsg({ err: e.response?.data?.error || 'تعذّر الإلغاء' }) }
+    finally { setBusy(false) }
+  }
+
+  const open = runs.filter(r => r.status === 'applied' || r.overlay_active)
+  const issues = plan?.issues || []
+  const typedOk = plan && typed.trim().replace(/^#/, '') === String(plan.docno)
+  const reasonOk = !plan?.needs_reason || reason.trim().length >= (plan?.reason_min_chars || 10)
+  const editable = ['draft', 'ready'].includes(claim?.status)
+  const canApply = plan && !plan.blocked && plan.write_enabled && editable && typedOk && reasonOk && !busy
+  const pill = (done, current) => done ? 'done' : current ? 'current' : 'todo'
+  const opLabel = { replace: 'استبدال', omit: 'حذف', add: 'إضافة' }
+  const statusBadge = (r) => {
+    if (r.status === 'applied') return <span className="px-1.5 rounded bg-amber-100 text-amber-800">مُطبَّق على سوفتك</span>
+    if (r.status === 'failed') return <span className="px-1.5 rounded bg-red-100 text-red-700" title={r.error}>فشل</span>
+    if (r.overlay_active) return <span className="px-1.5 rounded bg-blue-100 text-blue-800">سوفتك مُسترجَع — التعديل ظاهر بمستنداتنا</span>
+    return <span className="px-1.5 rounded bg-gray-100 text-gray-500">مُسترجَع</span>
+  }
+  const runOps = (r) => (r.ops || []).map(o => o.op === 'replace' ? `${o.from} ${fa()} ${o.to}` : `${opLabel[o.op] || o.op} ${o.itemcode}`).join('، ')
+
+  return (
+    <div className="bg-white border border-purple-200 rounded-xl p-4" data-tour="insurance-claim-lineedit-card">
+      {confirmUi}
+      <div className="text-sm font-medium text-purple-800 mb-1">✎ تعديل بنود الإيصال — مؤقت للطباعة ثم الاسترجاع</div>
+      <p className="text-[11px] text-gray-500 mb-3">
+        استبدل صنفاً أو احذف بنداً أو أضف صنفاً على إيصال سوفتك، اطبع النسخة المعدّلة، ثم استرجع.
+        كل الإجماليات تُحسب على الخادم وتُعرض للمعاينة قبل أى كتابة.
+        <br/>الاسترجاع يتيح الاختيار: <b>سوفتك فقط</b> (يبقى التعديل فى مستنداتنا) أو <b>النظامين</b>.
+      </p>
+
+      {open.length > 0 && (
+        <div className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-2.5" data-tour="insurance-claim-lineedit-open-edits">
+          <div className="text-xs font-semibold text-amber-800 mb-1">⚠ {open.length} إيصال ببنود مُعدَّلة لم يُسترجع بالكامل</div>
+          {open.map(r => (
+            <div key={r.id} className="text-xs py-1 border-b border-amber-100 last:border-0">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span>
+                  {r.sequence ? <span className="font-mono text-gray-500">م {r.sequence} · </span> : null}
+                  <span className="font-mono">#{r.docnumber}</span> فرع {r.branch} · {runOps(r)} · Δ <span className="font-mono">{r.net_delta}</span> · {statusBadge(r)}
+                </span>
+                <span className="flex items-center gap-1">
+                  {r.status === 'applied' && choosing !== r.id && (
+                    <button data-tour="insurance-claim-lineedit-revert" onClick={() => setChoosing(r.id)} disabled={busy}
+                      className="text-[11px] px-2 py-0.5 rounded border border-red-300 text-red-600 hover:bg-red-50">↩ استرجاع</button>
+                  )}
+                  {r.status !== 'applied' && r.overlay_active && (
+                    <button data-tour="insurance-claim-lineedit-revert-overlay" onClick={() => revertOverlay(r)} disabled={busy}
+                      className="text-[11px] px-2 py-0.5 rounded border border-blue-300 text-blue-700 hover:bg-blue-50">إلغاء التعديل من مستنداتنا</button>
+                  )}
+                </span>
+              </div>
+              {choosing === r.id && (
+                <div className="mt-1 flex items-center gap-1.5 flex-wrap" data-tour="insurance-claim-lineedit-revert-choice">
+                  <span className="text-gray-600">استرجاع من:</span>
+                  <button data-tour="insurance-claim-lineedit-revert-softech" onClick={() => revert(r, 'softech')} disabled={busy}
+                    className="text-[11px] px-2 py-0.5 rounded border border-red-300 text-red-600 hover:bg-red-50">استرجاع سوفتك فقط</button>
+                  <button data-tour="insurance-claim-lineedit-revert-both" onClick={() => revert(r, 'both')} disabled={busy}
+                    className="text-[11px] px-2 py-0.5 rounded bg-red-600 text-white hover:bg-red-700">استرجاع النظامين</button>
+                  <button onClick={() => setChoosing(null)} className="text-[11px] text-gray-500 hover:underline">إلغاء</button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      <StepPills steps={[
+        { label: 'الإيصال والبنود', state: pill(!!plan, !plan) },
+        { label: 'معاينة', state: pill(plan && !plan.blocked, !!plan && plan.blocked) },
+        { label: 'تأكيد', state: pill(false, !!plan && !plan.blocked) },
+      ]} />
+      <fieldset disabled={!!plan || busy} className="space-y-2">
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="text-xs text-gray-500">رقم الإيصال<input className={`${inp} w-32 block mt-0.5`} dir="ltr" value={docno}
+            data-tour="insurance-claim-lineedit-docno" onChange={e => { setDocno(e.target.value); setLines(null) }} /></label>
+          <label className="text-xs text-gray-500">الفرع<input className={`${inp} w-24 block mt-0.5`} dir="ltr" value={branch}
+            data-tour="insurance-claim-lineedit-branch" onChange={e => { setBranch(e.target.value); setLines(null) }} /></label>
+          <button onClick={loadLines} disabled={!docno.trim() || !branch.trim()} data-tour="insurance-claim-lineedit-load"
+            className="px-3 py-1.5 border border-gray-300 text-sm rounded hover:bg-gray-50 disabled:opacity-50">عرض بنود الإيصال</button>
+        </div>
+
+        {lines && (
+          <div className="border border-gray-200 rounded-lg overflow-hidden" data-tour="insurance-claim-lineedit-lines">
+            {lines.length === 0 && <div className="p-2 text-xs text-gray-500">لا توجد بنود على هذا الإيصال.</div>}
+            {lines.map((ln, i) => {
+              const e = edits[i]
+              return (
+                <div key={i} className={`p-2 text-xs border-b border-gray-100 ${e?.op === 'omit' ? 'bg-red-50/50' : e ? 'bg-purple-50/40' : ''}`}>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className={`font-mono ${e?.op === 'omit' ? 'line-through text-gray-400' : ''}`}>{ln.itemcode}</span>
+                    <span className={e?.op === 'omit' ? 'line-through text-gray-400' : 'text-gray-800'}>{ln.item_name}</span>
+                    <span className="text-gray-500">كمية {ln.qty} · سعر {ln.itemsaleprice} · صافى {ln.transprice_total}</span>
+                    <span className="mr-auto flex gap-1">
+                      <button data-tour="insurance-claim-lineedit-replace" onClick={() => setPicking(i)}
+                        className={`px-2 py-0.5 rounded border ${e?.op === 'replace' ? 'bg-purple-600 text-white border-purple-600' : 'border-purple-300 text-purple-700 hover:bg-purple-50'}`}>استبدال</button>
+                      <button data-tour="insurance-claim-lineedit-omit" onClick={() => setEdit(i, e?.op === 'omit' ? null : { op: 'omit' })}
+                        className={`px-2 py-0.5 rounded border ${e?.op === 'omit' ? 'bg-red-600 text-white border-red-600' : 'border-red-300 text-red-600 hover:bg-red-50'}`}>حذف</button>
+                      {e && <button onClick={() => setEdit(i, null)} className="px-2 py-0.5 text-gray-500 hover:underline">تراجع</button>}
+                    </span>
+                  </div>
+                  {e?.op === 'replace' && (
+                    <div className="mt-1 flex items-end gap-2 flex-wrap">
+                      <span className="text-purple-800">{fa()} <span className="font-mono">{e.to}</span> {e.name}</span>
+                      <label className="text-gray-500">الكمية<input className={`${inp} w-20 block`} dir="ltr" value={e.qty}
+                        data-tour="insurance-claim-lineedit-qty" onChange={ev => patchEdit(i, 'qty', ev.target.value)} /></label>
+                      <label className="text-gray-500">السعر<input className={`${inp} w-24 block`} dir="ltr" value={e.price}
+                        data-tour="insurance-claim-lineedit-price" onChange={ev => patchEdit(i, 'price', ev.target.value)} /></label>
+                    </div>
+                  )}
+                  {picking === i && (
+                    <LineItemPicker onCancel={() => setPicking(null)}
+                      onPick={(it) => { setEdit(i, { op: 'replace', to: String(it.softech_id), name: it.name, qty: ln.qty, price: it.pack_price != null ? String(it.pack_price) : '' }); setPicking(null) }} />
+                  )}
+                </div>
+              )
+            })}
+            {adds.map((a, k) => (
+              <div key={`a${k}`} className="p-2 text-xs border-b border-gray-100 bg-green-50/50 flex items-end gap-2 flex-wrap">
+                <span className="text-green-800">+ <span className="font-mono">{a.itemcode}</span> {a.name}</span>
+                <label className="text-gray-500">الكمية<input className={`${inp} w-20 block`} dir="ltr" value={a.qty}
+                  data-tour="insurance-claim-lineedit-add-qty" onChange={ev => patchAdd(k, 'qty', ev.target.value)} /></label>
+                <label className="text-gray-500">السعر<input className={`${inp} w-24 block`} dir="ltr" value={a.price}
+                  data-tour="insurance-claim-lineedit-add-price" onChange={ev => patchAdd(k, 'price', ev.target.value)} /></label>
+                <button onClick={() => setAdds(p => p.filter((_, j) => j !== k))} className="text-gray-500 hover:underline">إزالة</button>
+              </div>
+            ))}
+            <div className="p-2 flex items-center gap-2">
+              <button data-tour="insurance-claim-lineedit-add" onClick={() => setPicking('add')}
+                className="text-xs px-2 py-0.5 rounded border border-green-300 text-green-700 hover:bg-green-50">+ إضافة صنف</button>
+              <button onClick={preview} disabled={!ops.length} data-tour="insurance-claim-lineedit-preview"
+                className="mr-auto px-3 py-1.5 bg-gray-800 text-white text-sm rounded disabled:opacity-50">معاينة — قراءة فقط ({ops.length})</button>
+            </div>
+            {picking === 'add' && (
+              <div className="px-2 pb-2">
+                <LineItemPicker onCancel={() => setPicking(null)}
+                  onPick={(it) => { setAdds(p => [...p, { itemcode: String(it.softech_id), name: it.name, qty: '1', price: it.pack_price != null ? String(it.pack_price) : '' }]); setPicking(null) }} />
+              </div>
+            )}
+          </div>
+        )}
+      </fieldset>
+
+      {plan && (
+        <div className="mt-3 rounded-lg border-2 border-purple-200 p-3 space-y-2 text-xs" data-tour="insurance-claim-lineedit-plan">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="px-2 py-0.5 rounded bg-gray-100"><span className="font-mono">#{plan.docno}</span> فرع {plan.branch}</span>
+            <span className="font-mono text-gray-800">الإجمالى {plan.current_docvalue} {fa()} <b>{plan.new_docvalue ?? '—'}</b></span>
+            <span className="font-mono">فرق الصافى <b>{plan.net_delta}</b></span>
+            <button onClick={back} disabled={busy} className="mr-auto text-blue-600 hover:underline">← رجوع للتعديل</button>
+          </div>
+          {(plan.diff || []).length > 0 && (
+            <table className="w-full text-[11px] border border-gray-100">
+              <thead className="bg-gray-50 text-gray-600"><tr>
+                <th className="p-1 text-right">العملية</th><th className="p-1 text-right">الصنف</th>
+                <th className="p-1 text-right">الكمية</th><th className="p-1 text-right">السعر</th><th className="p-1 text-right">Δ صافى</th></tr></thead>
+              <tbody>
+                {plan.diff.map((d, k) => (
+                  <tr key={k} className="border-t border-gray-100">
+                    <td className="p-1">{opLabel[d.op] || d.op}</td>
+                    <td className="p-1 font-mono">{d.op === 'replace' ? <>{d.from} {fa()} {d.to}</> : d.itemcode}</td>
+                    <td className="p-1 font-mono">{d.old_qty != null ? <>{d.old_qty} {fa()} {d.qty}</> : d.qty}</td>
+                    <td className="p-1 font-mono">{d.old_price != null ? <>{d.old_price} {fa()} {d.price}</> : (d.price ?? '—')}</td>
+                    <td className="p-1 font-mono">{d.net_delta}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {issues.length === 0
+            ? <div className="text-green-600">✓ لا ملاحظات</div>
+            : issues.map((i, k) => <div key={k} className={`border rounded px-2 py-1 ${_issueCls(i.level)}`}>{i.message}</div>)}
+          {plan.blocked ? (
+            <div className="rounded border border-red-300 bg-red-50 p-2 text-red-700">⛔ لا يمكن التطبيق — ارجع للتعديل وصحّح.</div>
+          ) : (
+            <div className="rounded border border-purple-200 bg-purple-50/40 p-2 space-y-2" data-tour="insurance-claim-lineedit-confirm">
+              <div className="text-purple-900">ستتغيّر بنود الإيصال وإجمالياته على HQ والفرع وفى المطالبة (motalba)، مؤقتاً حتى الاسترجاع.</div>
+              {!plan.write_enabled && <div className="text-red-700">الكتابة إلى سوفتك معطّلة على هذا السيرفر — المعاينة متاحة فقط.</div>}
+              {!editable && <div className="text-red-700">المطالبة ليست مسودة/جاهزة — التعديل محظور.</div>}
+              {plan.needs_reason && (
+                <label className="block text-amber-800">سبب تجاوز التحذيرات (إلزامى، {plan.reason_min_chars} أحرف على الأقل)
+                  <textarea rows={2} value={reason} onChange={e => setReason(e.target.value)} data-tour="insurance-claim-lineedit-reason"
+                    className="mt-1 w-full border border-amber-300 rounded px-2 py-1 text-sm" /></label>
+              )}
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="text-gray-700">للتأكيد اكتب رقم الإيصال: <b className="font-mono">{plan.docno}</b>
+                  <input value={typed} onChange={e => setTyped(e.target.value)} dir="ltr" inputMode="numeric"
+                    data-tour="insurance-claim-lineedit-confirm-docno"
+                    className={`block mt-1 w-32 border rounded px-2 py-1.5 text-sm text-center font-mono ${typed && !typedOk ? 'border-red-400' : 'border-gray-300'}`} /></label>
+                <button onClick={apply} disabled={!canApply} data-tour="insurance-claim-lineedit-apply"
+                  className="px-4 py-2 bg-purple-600 text-white text-sm rounded-lg hover:bg-purple-700 disabled:opacity-40">
+                  {busy ? 'جارٍ الكتابة…' : 'تطبيق التعديل على سوفتك'}</button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {msg?.ok && <div className="mt-2 text-xs text-green-700" data-tour="insurance-claim-lineedit-print-hint">🖨 {msg.ok}</div>}
+      {msg?.warn && <div className="mt-1 text-xs text-amber-700">⚠ {msg.warn}</div>}
+      {msg?.err && <div className="mt-2 text-xs text-red-600">{msg.err}</div>}
+      {runs.length > 0 && (
+        <details className="mt-3 border-t border-gray-100 pt-2" data-tour="insurance-claim-lineedit-runs">
+          <summary className="text-xs font-medium text-gray-600 cursor-pointer">سجل تعديلات البنود ({runs.length})</summary>
+          {runs.map(r => (
+            <div key={r.id} className="text-xs border-b border-gray-100 py-1">
+              {r.sequence ? <span className="font-mono text-gray-500">م {r.sequence} · </span> : null}
+              <span className="font-mono">#{r.docnumber}</span> فرع {r.branch} · {runOps(r)} · Δ <span className="font-mono">{r.net_delta}</span> · {statusBadge(r)}
+              {r.reason && <span className="text-gray-400" title={r.reason}> · ✎ سبب</span>}
+            </div>
+          ))}
+        </details>
+      )}
+    </div>
+  )
+}
+
 // ── SOFTECH re-price: step pills + the shared review → confirm → result panel ──
 function StepPills({ steps }) {
   return (
@@ -4015,6 +4349,7 @@ function SoftechRepriceTab({ claimId, claim }) {
       </div>
 
       <SoftechDateEditCard claimId={claimId} claim={claim} inp={inp} />
+      <SoftechLineEditCard claimId={claimId} claim={claim} inp={inp} />
 
       {/* ─── (1) Receipt-driven ─── */}
       <fieldset disabled={reviewing || busy} className={`bg-white border rounded-xl p-4 ${planFrom === 'receipt' && reviewing ? 'border-blue-300' : 'border-gray-200'} ${reviewing && planFrom !== 'receipt' ? 'opacity-50' : ''}`}>
