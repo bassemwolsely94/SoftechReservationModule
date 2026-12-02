@@ -150,12 +150,23 @@ def collect_reallocations(date_from, date_to, mode=MODE_ACTION, claim_ids=None) 
     if claim_ids:
         excl_qs = excl_qs.filter(prescription__claim_id__in=claim_ids)
         simple_qs = simple_qs.filter(claim_id__in=claim_ids)
+    # simple manual adds later dropped (is_excluded) -> «حُذف فقط». The manual-rx update view records
+    # no audit event for the drop, so the action time is added_at.
+    dropped_qs = InsuranceClaimManualRx.objects.filter(is_excluded=True)
+    if mode == MODE_ACTION:
+        dropped_qs = dropped_qs.filter(added_at__gte=start, added_at__lt=end)
+    else:
+        dropped_qs = dropped_qs.filter(claim_id__in=InsuranceClaim.objects.filter(overlap).values('pk'))
+    if claim_ids:
+        dropped_qs = dropped_qs.filter(claim_id__in=claim_ids)
         detailed_keys = {k for k in detailed_keys if k[0] in claim_ids}
 
     in_excl = set(excl_qs.values_list('pk', flat=True))
     in_simple = set(simple_qs.values_list('pk', flat=True))
+    in_dropped = set(dropped_qs.values_list('pk', flat=True))
     keys = set(excl_qs.values_list('prescription__softech_docnumber', 'prescription__softech_branchcode'))
     keys |= set(simple_qs.values_list('softech_docnumber', 'softech_branchcode'))
+    keys |= set(dropped_qs.values_list('softech_docnumber', 'softech_branchcode'))
     keys |= {(d, b) for _, d, b in detailed_keys}
     keys = {rx_key(d, b) for d, b in keys}
     docnos = {k[0] for k in keys}
@@ -177,6 +188,8 @@ def collect_reallocations(date_from, date_to, mode=MODE_ACTION, claim_ids=None) 
 
     detailed_rx = [r for r in rxs if r.is_manual and getattr(r, 'exclusion', None) is None]
     detailed_at = {}
+    # The manual_add audit event stores only the docnumber (target_ref), not the branch, so two
+    # same-numbered receipts of different branches added to ONE claim share the latest time.
     if detailed_rx:
         for claim_id, ref, at in (InsuranceAuditEvent.objects
                                   .filter(action='manual_add', target_type='prescription',
@@ -298,9 +311,17 @@ def collect_reallocations(date_from, date_to, mode=MODE_ACTION, claim_ids=None) 
             out['supplement'] = ' · '.join(labels)
         return out
 
+    dropped_rows = []
+    for mrx in simples:
+        if mrx.pk in in_dropped:
+            r = row(None, _Add(mrx, 'simple', mrx.added_at))
+            r['from'], r['to'] = r['to'], None
+            r['excluded_reason'] = 'أُضيفت يدوياً ثم أُلغيت'
+            r['excluded_at'] = mrx.added_at
+            dropped_rows.append(r)
     sections = {
         'moved': [row(x, a) for x, a in moved],
-        'removed': [row(x, None) for x, _ in removed],
+        'removed': [row(x, None) for x, _ in removed] + dropped_rows,
         'added': [row(None, a) for _, a in added],
     }
     edits = _collect_edits(start, end, date_from, date_to, mode, claim_ids)
@@ -321,12 +342,14 @@ def _collect_edits(start, end, date_from, date_to, mode, claim_ids):
             qs = qs.filter(claim_id__in=claim_ids)
         return qs
 
-    reprice = list(scope(SoftechRepriceRun.objects.exclude(status=SoftechRepriceRun.STATUS_PREVIEW),
+    # both modes list only edits that reached SOFTECH: applied or reverted (no preview/applying/failed)
+    done = ['applied', 'reverted']
+    reprice = list(scope(SoftechRepriceRun.objects.filter(status__in=done),
                          ['reverted_at'])
                    .select_related('claim', 'applied_by__user').prefetch_related('edits').order_by('applied_at', 'id'))
-    dates = list(scope(SoftechDateEditRun.objects.all(), ['reverted_at', 'overlay_reverted_at'])
+    dates = list(scope(SoftechDateEditRun.objects.filter(status__in=done), ['reverted_at', 'overlay_reverted_at'])
                  .select_related('claim', 'applied_by__user').order_by('applied_at', 'id'))
-    lines = list(scope(SoftechLineEditRun.objects.all(), ['softech_reverted_at', 'overlay_reverted_at'])
+    lines = list(scope(SoftechLineEditRun.objects.filter(status__in=done), ['softech_reverted_at', 'overlay_reverted_at'])
                  .select_related('claim', 'applied_by__user', 'softech_reverted_by__user', 'overlay_reverted_by__user')
                  .order_by('applied_at', 'id'))
 

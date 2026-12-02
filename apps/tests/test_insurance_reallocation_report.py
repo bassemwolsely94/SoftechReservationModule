@@ -134,6 +134,18 @@ class ClassificationTests(_Base):
         self.assertEqual(r['softech_client'], 'جهة R7')
 
 
+class DroppedManualTests(_Base):
+
+    def test_manual_add_then_dropped_is_removed_only(self):
+        self.manual(self.b, '6161', at(4), is_excluded=True)
+        data = collect_reallocations(D1, D2)
+        self.assertEqual(data['added'] + data['moved'], [])
+        r = data['removed'][0]
+        self.assertEqual((r['docnumber'], r['from']['claim_number'], r['to']), ('6161', 'RA-B', None))
+        self.assertEqual(r['excluded_reason'], 'أُضيفت يدوياً ثم أُلغيت')
+        self.assertEqual(data['summary']['sections']['removed']['count'], 1)
+
+
 class ModeTests(_Base):
 
     def test_action_vs_claim_period(self):
@@ -183,6 +195,18 @@ class EditsAndSummaryTests(_Base):
         self.assertEqual(by_doc['5002']['overlay'], 'نشط')
         self.assertIn('222 دواء جديد', by_doc['5003']['before_after'])
         self.assertEqual(by_doc['5003']['net_delta'], Decimal('-1.00'))
+
+    def test_only_applied_or_reverted_edits_in_both_modes(self):
+        for st in ('applying', 'failed', 'applied'):
+            m.SoftechLineEditRun.objects.create(claim=self.b, docnumber=f'L-{st}', branchcode='160', status=st)
+        m.SoftechDateEditRun.objects.create(claim=self.b, docnumber='D-failed', branchcode='160', status='failed',
+                                            old_date=date(2026, 11, 1), new_date=date(2026, 11, 2))
+        m.SoftechRepriceRun.objects.create(claim=self.b, docnumber='R-failed', branchcode='160', status='failed')
+        for model in (m.SoftechLineEditRun, m.SoftechDateEditRun, m.SoftechRepriceRun):
+            model.objects.update(applied_at=at(7))
+        for mode in ('action', 'claim_period'):
+            docs = {e['docnumber'] for e in collect_reallocations(D1, D2, mode)['edits']}
+            self.assertEqual(docs, {'L-applied'}, mode)
 
     def test_summary_totals_equal_sections(self):
         self.exclude(add_rx(self.a, '1001', local='100'), at(3))
