@@ -91,3 +91,63 @@ class OverlayTests(TestCase):
         ds = build_invoice_dataset(c)
         self.assertEqual([d['date'] for d in ds['days']], ['2026-10-09'])
         self.assertEqual(ds['days'][0]['prescriptions'][0]['date'], '2026-10-09')
+
+
+def _reload(c):
+    c = m.InsuranceClaim.objects.get(pk=c.pk)
+    return c, c.prescriptions.get()
+
+
+class OverlayNetAndMismatchTests(TestCase):
+    def test_overlay_net_differing_from_split_net_reconciles(self):
+        c = _claim()
+        _rx(c)
+        _line_run(c, {'925046|160': {'local_before': '150.00', 'imported_before': '0',
+                                     'tarsia_before': '0', 'net': '120.00'}})
+        c, rx = _reload(c)
+        eff = _effective_rx_values(rx, c)
+        self.assertEqual(Decimal(str(eff['net_after'])), Decimal('120.00'))
+        self.assertEqual(Decimal(str(eff['gross_before'])), Decimal('150.00'))
+        self.assertEqual(Decimal(str(eff['total_discount'])), Decimal('30.00'))
+        # row discounts add up to the row total discount
+        self.assertEqual(Decimal(str(eff['local_discount'])) + Decimal(str(eff['imported_discount']))
+                         + Decimal(str(eff['tarsia_discount'])), Decimal('30.00'))
+        # same shape as the net_override branch; PQ net 135 -> 120 is a -15 delta
+        d = eff['_override_delta']
+        self.assertEqual(set(d), {'net_after', 'total_discount', 'local_discount',
+                                  'imported_discount', 'tarsia_discount'})
+        self.assertEqual(d['net_after'], Decimal('-15.00'))
+        self.assertEqual(d['total_discount'], Decimal('15.00'))
+        self.assertEqual(d['net_after'] + d['total_discount'], 0)
+        self.assertEqual(d['local_discount'] + d['imported_discount'] + d['tarsia_discount'],
+                         d['total_discount'])
+        # claim totals equal the printed row
+        ds = build_invoice_dataset(c)
+        self.assertEqual(Decimal(str(ds['claim_totals']['net_after'])), Decimal('120.00'))
+
+    def test_overlay_net_matching_split_net_has_no_delta(self):
+        c = _claim()
+        _rx(c)
+        _line_run(c, OV | {'925046|160': {**OV['925046|160'], 'net': '135.00'}})
+        c, rx = _reload(c)
+        self.assertIsNone(_effective_rx_values(rx, c)['_override_delta'])
+
+    def test_overlaid_rx_does_not_flag_softech_mismatch(self):
+        c = _claim()
+        rx = _rx(c)
+        rx.softech_net = Decimal('90')
+        rx.save()
+        c, rx = _reload(c)
+        self.assertFalse(_effective_rx_values(rx, c)['softech_mismatch'])
+        _line_run(c, OV)
+        c, rx = _reload(c)
+        eff = _effective_rx_values(rx, c)
+        self.assertEqual(Decimal(str(eff['net_after'])), Decimal('135.00'))
+        self.assertFalse(eff['softech_mismatch'])
+        self.assertIsNone(eff['softech_diff'])
+
+    def test_later_applied_run_wins_on_same_receipt(self):
+        c = _claim()
+        _line_run(c, {'925046|160': {'local_before': '1', 'net': '1'}})
+        _line_run(c, {'925046|160': {'local_before': '2', 'net': '2'}})
+        self.assertEqual(active_rx_value_overlays(c)[('925046', '160')]['net'], Decimal('2'))

@@ -191,6 +191,7 @@ def _effective_rx_values(rx: InsuranceClaimPrescription, claim: InsuranceClaim) 
 
     softech_net = rx.softech_net
     override_delta = None
+    overlaid = False
 
     try:
         adj = rx.adjustment
@@ -233,6 +234,7 @@ def _effective_rx_values(rx: InsuranceClaimPrescription, claim: InsuranceClaim) 
         # Active SOFTECH line-edit overlay (non-destructive; an adjustment above always wins).
         ov = rx_overlays.get(rx_key(rx.softech_docnumber, rx.softech_branchcode))
         if ov:
+            overlaid = True
             lb = ov.get('local_before', lb)
             ib = ov.get('imported_before', ib)
             tb = ov.get('tarsia_before', tb)
@@ -241,28 +243,39 @@ def _effective_rx_values(rx: InsuranceClaimPrescription, claim: InsuranceClaim) 
             gb, ld, id_, td = t['gross_before'], t['local_discount'], t['imported_discount'], t['tarsia_discount']
             disc, net = t['total_discount'], t['net_after']
             if ov.get('net') is not None and ov['net'] != net:
-                d_net = ov['net'] - net
-                net = ov['net']
+                # Agreed net differs from the split-computed one: allocate the discount
+                # exactly like the net_override branch above so rows and totals reconcile.
+                pq = t
+                net  = ov['net']
                 disc = gb - net
+                ld   = disc * Decimal(str(lb)) / gb if gb else Decimal('0')
+                id_  = disc * Decimal(str(ib)) / gb if gb else Decimal('0')
+                td   = disc - ld - id_
+                d_net = net - pq['net_after']
+                d_l = (ld - pq['local_discount']).quantize(Decimal('0.01'))
+                d_i = (id_ - pq['imported_discount']).quantize(Decimal('0.01'))
                 override_delta = {
                     'net_after': d_net, 'total_discount': -d_net,
-                    'local_discount': Decimal('0'), 'imported_discount': Decimal('0'),
-                    'tarsia_discount': -d_net,
+                    'local_discount': d_l, 'imported_discount': d_i,
+                    'tarsia_discount': -d_net - d_l - d_i,
                 }
 
     softech_diff = None
     softech_mismatch = False
-    if softech_net is not None:
+    # An overlaid receipt mirrors an edit already written to SOFTECH, while the stored
+    # softech_net is stale: the divergence is deliberate and transient, so never flag it.
+    if softech_net is not None and not overlaid:
         softech_diff = (Decimal(str(net)) - Decimal(str(softech_net))).quantize(Decimal('0.01'))
         softech_mismatch = abs(softech_diff) > Decimal('0.01')
 
+    docdate = effective_docdate(rx, date_overlays)
     return {
         'sequence':         rx.sequence,
         'patient_name':     rx.patient_name,
         # The prescription's OWN dispensing date — printed in تاريخ الصرف for
         # every row (essential for ملحق سابق/لاحق blocks that mix months; the
         # block itself only labels its SUBTOTAL "ملحق").
-        'date':             (lambda d: d.isoformat() if d else None)(effective_docdate(rx, date_overlays)),
+        'date':             docdate.isoformat() if docdate else None,
         'local_before':     lb,
         'imported_before':  ib,
         'tarsia_before':    tb,

@@ -8,7 +8,10 @@ are never mutated.  With no active overlay every function is a no-op.
 Overlay values are PRECOMPUTED when the edit is applied (SoftechLineEditRun.overlay_rx_values),
 so nothing here classifies items or does money math beyond reading decimals.
 """
+import logging
 from decimal import Decimal
+
+logger = logging.getLogger(__name__)
 
 
 def rx_key(docnumber, branchcode):
@@ -29,6 +32,8 @@ def active_rx_value_overlays(claim) -> dict:
             try:
                 out[rx_key(docno, branch)] = {k: Decimal(str(v)) for k, v in vals.items()}
             except Exception:
+                logger.warning('ignoring malformed overlay_rx_values entry %r on SoftechLineEditRun #%s',
+                               key, run.pk)
                 continue   # malformed entry: ignore rather than break documents
     return out
 
@@ -38,7 +43,7 @@ def active_date_overlays(claim) -> dict:
     from .models import SoftechDateEditRun
     out = {}
     runs = (SoftechDateEditRun.objects
-            .filter(claim=claim, overlay_active=True, status='applied')
+            .filter(claim=claim, overlay_active=True, status=SoftechDateEditRun.STATUS_APPLIED)
             .order_by('id'))
     for run in runs:
         out[rx_key(run.docnumber, run.branchcode)] = run.new_date
