@@ -375,11 +375,10 @@ def line_plan_payload(plan):
 
 # ── GATED apply (SOFTECH write, HQ + branch, full before-image) ───────────────
 #
-# Writes ONLY: stktrans (the receipt's lines), stktransm (docvalue/docvalue1/docvalue3 + THIS
-# receipt's personnewbal on HQ), branchesales.paymentvalue, motalba payable/grand-total (HQ).
-# Never stkbal / stkbalexpiry (no physical stock move).  Only this receipt's own personnewbal
-# (HQ) moves by net; no ledger-wide shift (owner decision 2026-12-01; formula to be confirmed
-# at the dry-run).  Gated by INSURANCE_SOFTECH_LINE_EDIT_ENABLED, NOT the re-price flag.
+# Writes ONLY: stktrans (the receipt's lines), stktransm (docvalue/docvalue1/docvalue3),
+# branchesales.paymentvalue, motalba payable/grand-total (HQ).  Never stkbal / stkbalexpiry, and
+# personnewbal is NOT touched (owner decision 2026-12-02 after the dry-run: SOFTECH's balance
+# formula is unconfirmed - the reprint's totals don't depend on it; revert only checks it for drift).  Gated by INSURANCE_SOFTECH_LINE_EDIT_ENABLED, NOT the re-price flag.
 
 LOCK_LINE_EDIT = 7_301_009      # pg advisory lock (x 1e6 + receipt no.): one line apply/revert per receipt
 _LOCK_LINE_EDIT = LOCK_LINE_EDIT
@@ -762,7 +761,7 @@ def _apply_line_locked(plan, user, reason):
         raise
 
     try:
-        pnb_new = r2(_d(hq_raw['header']['personnewbal']) + r2(net))
+        pnb_new = r2(_d(hq_raw['header']['personnewbal']))   # unchanged - never written (owner 2026-12-02)
         before_image = {
             'nodes': {'HQ': hq_enc, branch: br_enc},
             'motalba': motalba,
@@ -798,7 +797,7 @@ def _apply_line_locked(plan, user, reason):
         hq.begin()
         bconn.begin()
         _write_line_node(hcur, docno, branch, doccode, hq_raw['cols'], deletes, updates, inserts,
-                         template_key, h, personnewbal_new=pnb_new, motalba=bool(motalba))
+                         template_key, h, personnewbal_new=None, motalba=bool(motalba))
         # branch nodes keep personnewbal at 0 (HQ-only ledger, reprice_service) — not written there
         _write_line_node(bcur, docno, branch, doccode, br_raw['cols'], deletes, updates, inserts,
                          template_key, h)
@@ -849,7 +848,7 @@ def _apply_line_locked(plan, user, reason):
 # Wholesale restore of ONE receipt from the run's before_image on HQ + branch, under the same
 # per-receipt lock as apply.  Values go back as SQL literals for exact numerics (no float
 # rounding), CONVERT(datetime, <string>) for dates (jConnect cannot bind a datetime) and 0x..
-# for binary; strings / ints are bound.  Never stkbal / stkbalexpiry; personnewbal + motalba on
+# for binary; strings / ints are bound.  Never stkbal / stkbalexpiry; personnewbal never written; motalba on
 # HQ only (branch nodes keep personnewbal 0, exactly as apply leaves them).
 
 _REVERT_TARGETS = ('softech', 'both')
@@ -998,8 +997,6 @@ def _revert_write_node(cur, run, img, node, hq=False):
             vp += pp
         ex(f"INSERT INTO SOFTECHDB9.dbo.stktrans ({', '.join(cols)}) VALUES ({', '.join(exprs)})", vp)  # nosec B608 - table/column names are fixed constants or _IDENT-validated SOFTECH columns; all values are bound params
     hpairs = [(c, header[c]) for c in _HDR_WRITE_COLS]
-    if hq:
-        hpairs.append(('personnewbal', header['personnewbal']))
     sets, sp = _sets(hpairs)
     ex(f"UPDATE SOFTECHDB9.dbo.stktransm SET {sets} WHERE {_RECEIPT}", sp + p)  # nosec B608 - table/column names are fixed constants or _IDENT-validated SOFTECH columns; all values are bound params
     if sales:
@@ -1012,8 +1009,8 @@ def _revert_write_node(cur, run, img, node, hq=False):
         for row in img.get('motalba') or []:
             sets, sp = _sets([('docvaluerequired', _dec(row['docvaluerequired'])),
                               ('docvalue_grandtotal', _dec(row['docvalue_grandtotal']))])
-            ex(f"UPDATE SOFTECHDB9.dbo.motalba SET {sets} WHERE {_RECEIPT} AND motalbano=?",  # nosec B608 - table/column names are fixed constants or _IDENT-validated SOFTECH columns; all values are bound params
-               sp + p + [row['motalbano']])
+            ex(f"UPDATE SOFTECHDB9.dbo.motalba SET {sets} WHERE {_RECEIPT} AND motalbano=CONVERT(int,?)",  # nosec B608 - table/column names are fixed constants or _IDENT-validated SOFTECH columns; all values are bound params
+               sp + p + [str(row['motalbano']).strip()])
 
 
 def _recompute_after(run):

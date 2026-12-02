@@ -300,8 +300,10 @@ class LineRevertTests(base.LineApplyTests):
         self.assertEqual(_state(self.hq), before[0])
         self.assertEqual(_state(self.br), before[1])
         self.assertTrue(self.hq.committed and self.br.committed)
-        # personnewbal + motalba restored on HQ only
-        self.assertTrue([s for s, p in self.hq.writes() if 'personnewbal' in s])
+        # personnewbal never written (owner 2026-12-02); motalba restored on HQ only, motalbano cast to int
+        self.assertFalse([s for s, p in self.hq.writes() if 'personnewbal' in s])
+        mot = [s for s, p in self.hq.writes() if 'motalba' in s]
+        self.assertTrue(mot and all('motalbano=CONVERT(int,?)' in s for s in mot))
         self.assertFalse([s for s, p in self.br.writes() if 'personnewbal' in s or 'motalba' in s])
         # dates never bound as datetime objects
         for node in (self.hq, self.br):

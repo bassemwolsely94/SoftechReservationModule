@@ -201,10 +201,10 @@ class LineApplyTests(TestCase):
             self.assertEqual(len(ups), 1)
             self.assertEqual(ups[0][1][-2:], ['X', 1])
             self.assertIn('B', ups[0][1])
-        # personnewbal written on HQ only, as an absolute value
-        pb = [p for s, p in self.hq.writes() if 'personnewbal' in s]
-        self.assertEqual(Decimal(str(pb[0][3])), Decimal('1000') + run.net_delta)
+        # personnewbal is never written on any node (owner 2026-12-02); stored unchanged for drift check
+        self.assertFalse([s for s, p in self.hq.writes() if 'personnewbal' in s])
         self.assertFalse([s for s, p in self.br.writes() if 'personnewbal' in s])
+        self.assertEqual(Decimal(img['personnewbal_new']), Decimal('1000'))
         self.assertTrue([s for s, p in self.hq.writes() if 'motalba' in s])
         self.assertFalse([s for s, p in self.br.writes() if 'motalba' in s])
         plan = m.SoftechWritePlan.objects.get(source='lineedit')
