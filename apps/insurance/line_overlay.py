@@ -20,11 +20,13 @@ def rx_key(docnumber, branchcode):
 
 def active_rx_value_overlays(claim) -> dict:
     """{(docnumber, branchcode): {'local_before','imported_before','tarsia_before','net'}} (Decimals).
-    Active = overlay_active and status applied; later runs win on the same receipt."""
+    Active = overlay_active on an applied OR SOFTECH-reverted run (spec 5.4: a "SOFTECH only"
+    revert keeps our overlay printing); later runs win on the same receipt."""
     from .models import SoftechLineEditRun
     out = {}
     runs = (SoftechLineEditRun.objects
-            .filter(claim=claim, overlay_active=True, status=SoftechLineEditRun.STATUS_APPLIED)
+            .filter(claim=claim, overlay_active=True,
+                    status__in=[SoftechLineEditRun.STATUS_APPLIED, SoftechLineEditRun.STATUS_REVERTED])
             .order_by('applied_at', 'id'))
     for run in runs:
         for key, vals in (run.overlay_rx_values or {}).items():

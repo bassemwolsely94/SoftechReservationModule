@@ -770,3 +770,281 @@ def _apply_line_locked(plan, user, reason):
     if warning:
         res['warning'] = warning
     return res
+
+
+# ── revert (Task 6, spec §5.4 / §5.9) ─────────────────────────────────────────
+# Wholesale restore of ONE receipt from the run's before_image on HQ + branch, under the same
+# per-receipt lock as apply.  Values go back as SQL literals for exact numerics (no float
+# rounding), CONVERT(datetime, <string>) for dates (jConnect cannot bind a datetime) and 0x..
+# for binary; strings / ints are bound.  Never stkbal / stkbalexpiry; personnewbal + motalba on
+# HQ only (branch nodes keep personnewbal 0, exactly as apply leaves them).
+
+_REVERT_TARGETS = ('softech', 'both')
+_NUM_LIT = _re.compile(r'^-?\d+(\.\d+)?$')
+
+
+def _dec(v):
+    """Inverse of _enc."""
+    if isinstance(v, dict) and len(v) == 1:
+        k, x = next(iter(v.items()))
+        if k == '$d':
+            return Decimal(x)
+        if k == '$dt':
+            return _datetime.fromisoformat(x)
+        if k == '$date':
+            return _date.fromisoformat(x)
+        if k == '$b':
+            return bytes.fromhex(x)
+    return v
+
+
+def _sql_val(v):
+    """(SQL expression, bound params) restoring `v` exactly."""
+    if v is None:
+        return 'NULL', []
+    if isinstance(v, bool):
+        return '?', [int(v)]
+    if isinstance(v, Decimal):
+        lit = format(v, 'f')
+        if not _NUM_LIT.match(lit):
+            raise RepriceError(f'قيمة رقمية غير صالحة فى صورة الإيصال ({lit}) — أُلغى الاسترجاع.')
+        return lit, []
+    if isinstance(v, _datetime):
+        return 'CONVERT(datetime,?)', [v.strftime('%Y%m%d %H:%M:%S:') + f'{v.microsecond // 1000:03d}']
+    if isinstance(v, _date):
+        return 'CONVERT(datetime,?)', [v.strftime('%Y%m%d')]
+    if isinstance(v, (bytes, bytearray)):
+        return '0x' + bytes(v).hex(), []
+    if isinstance(v, (int, float, str)):
+        return '?', [v]
+    raise RepriceError(f'نوع قيمة غير متوقع فى صورة الإيصال ({type(v).__name__}) — أُلغى الاسترجاع.')
+
+
+def _sets(pairs):
+    exprs, params = [], []
+    for c, v in pairs:
+        if not _IDENT.match(c):
+            raise RepriceError('أعمدة غير متوقعة فى صورة الإيصال — أُلغى الاسترجاع.')
+        e, p = _sql_val(v)
+        exprs.append(f'{c}={e}')
+        params += p
+    return ', '.join(exprs), params
+
+
+def _node_image(img, node):
+    snap = (img.get('nodes') or {}).get(node)
+    if not snap or 'lines' not in snap or 'header' not in snap or 'branchesales' not in snap:
+        raise RepriceError(f'صورة الإيصال قبل التعديل ناقصة للعقدة {node} — لا يمكن الاسترجاع.')
+    cols = snap['lines']['cols']
+    rows = [[_dec(v) for v in r] for r in snap['lines']['rows']]
+    by_key = {}
+    ci, fi = cols.index('itemcode'), cols.index('dblitemflag')
+    for r in rows:
+        by_key.setdefault((str(r[ci]).strip(), int(_d(r[fi]))), []).append(r)
+    header = {k: _dec(v) for k, v in snap['header'].items()}
+    sales = [_dec(v) for v in snap['branchesales']]
+    return cols, by_key, header, sales
+
+
+def _revert_check_node(cur, run, node, img):
+    """Refuse on drift: the receipt must still be exactly as apply left it."""
+    docno, branch, doccode = run.docnumber, run.branchcode, run.doccode
+    lines, header = _read_receipt(cur, docno, branch, doccode)
+    if not header:
+        raise RepriceError(f'الإيصال #{docno} غير موجود فى العقدة {node} — الاسترجاع محظور.')
+    applied = _d(img['header_new']['docvalue'])
+    if r2(_d(header['docvalue'])) != r2(applied):
+        raise RepriceError(f'الإيصال #{docno} تغيّر فى العقدة {node} بعد التعديل '
+                           f'({r2(applied)} → {r2(_d(header["docvalue"]))}) — الاسترجاع محظور.')
+    keys = [_key(l) for l in (lines or [])]
+    must = [(str(k[0]).strip(), int(k[1])) for k in img['added']] + \
+           [(str(u['to'][0]).strip(), int(u['to'][1])) for u in img['updated']]
+    gone = [k for k in must if keys.count(k) != 1]
+    if gone:
+        raise RepriceError(f'البند {gone[0][0]}/{gone[0][1]} لم يعد كما تركه التعديل فى العقدة {node} '
+                           '— الاسترجاع محظور.')
+    final_keys = set(keys) - set(must)
+    clash = [k for k in img['deleted'] if (str(k[0]).strip(), int(k[1])) in final_keys]
+    if clash:
+        raise RepriceError(f'البند المحذوف {clash[0][0]}/{clash[0][1]} موجود حالياً فى العقدة {node} '
+                           '— الاسترجاع محظور.')
+    return header
+
+
+def _revert_write_node(cur, run, img, node, hq=False):
+    """ALL SOFTECH writes of a revert on ONE node's open (autocommit-off) cursor."""
+    p = [run.docnumber, run.branchcode, run.doccode]
+    cols, by_key, header, sales = _node_image(img, node)
+    if not all(_IDENT.match(c) for c in cols):
+        raise RepriceError('أعمدة stktrans غير متوقعة فى صورة الإيصال — أُلغى الاسترجاع.')
+
+    def ex(sql, params, one=True):
+        cur.execute(sql, params)
+        if not one:
+            return
+        rc = getattr(cur, 'rowcount', None)
+        if not isinstance(rc, int) or rc != 1:
+            raise RepriceError(f'استرجاع البنود أصاب {rc} صفاً بدل صف واحد — أُلغى الاسترجاع.')
+
+    def orig(k):
+        rows = by_key.get((str(k[0]).strip(), int(k[1]))) or []
+        if len(rows) != 1:
+            raise RepriceError(f'البند {k[0]}/{k[1]} غير موجود مرة واحدة فى صورة العقدة {node} — '
+                               'لا يمكن الاسترجاع.')
+        return dict(zip(cols, rows[0]))
+
+    key_where = f"WHERE {_RECEIPT} AND itemcode=? AND dblitemflag=?"
+    for code, flag in img['added']:                                  # undo add
+        ex(f"DELETE FROM SOFTECHDB9.dbo.stktrans {key_where}", p + [code, int(flag)])
+    wcols = img.get('written_cols') or list(_LINE_WRITE_COLS)
+    for u in img['updated']:                                         # undo replace / qty change
+        o = orig(u['from'])
+        sets, sp = _sets([(c, o[c]) for c in wcols])
+        ex(f"UPDATE SOFTECHDB9.dbo.stktrans SET {sets} {key_where}",
+           sp + p + [u['to'][0], int(u['to'][1])])
+    for k in img['deleted']:                                         # undo omit: verbatim row
+        o = orig(k)
+        exprs, vp = [], []
+        for c in cols:
+            e, pp = _sql_val(o[c])
+            exprs.append(e)
+            vp += pp
+        ex(f"INSERT INTO SOFTECHDB9.dbo.stktrans ({', '.join(cols)}) VALUES ({', '.join(exprs)})", vp)
+    hpairs = [(c, header[c]) for c in _HDR_WRITE_COLS]
+    if hq:
+        hpairs.append(('personnewbal', header['personnewbal']))
+    sets, sp = _sets(hpairs)
+    ex(f"UPDATE SOFTECHDB9.dbo.stktransm SET {sets} WHERE {_RECEIPT}", sp + p)
+    if sales:
+        if len({_d(v) for v in sales}) != 1:
+            raise RepriceError(f'صفوف branchesales فى العقدة {node} كانت بقيم مختلفة — لا يمكن '
+                               'استرجاعها بدقة، أُلغى الاسترجاع.')
+        sets, sp = _sets([('paymentvalue', sales[0])])
+        ex(f"UPDATE SOFTECHDB9.dbo.branchesales SET {sets} WHERE {_RECEIPT}", sp + p, one=False)
+    if hq:                                                           # motalba lives on HQ only
+        for row in img.get('motalba') or []:
+            sets, sp = _sets([('docvaluerequired', _dec(row['docvaluerequired'])),
+                              ('docvalue_grandtotal', _dec(row['docvalue_grandtotal']))])
+            ex(f"UPDATE SOFTECHDB9.dbo.motalba SET {sets} WHERE {_RECEIPT} AND motalbano=?",
+               sp + p + [row['motalbano']])
+
+
+def _recompute_after(run):
+    """Overlay-aware claim totals + cache clear after an overlay/SOFTECH change.  A failure is a
+    logged + recorded warning, never a failed revert."""
+    from .importer import recalculate_claim_final_totals
+    from .line_overlay import clear_overlay_cache
+    claim = run.claim
+    if claim is None:
+        return None
+    try:
+        clear_overlay_cache(claim)
+        recalculate_claim_final_totals(claim)
+        return None
+    except Exception as e:
+        warning = f'post-commit: {str(e)[:500]}'
+        logger.exception('line-edit run #%s: overlay/totals step failed after revert', run.pk)
+        SoftechLineEditRun.objects.filter(pk=run.pk).update(error=warning)
+        return warning
+    finally:
+        clear_overlay_cache(claim)
+
+
+def _overlay_off(run):
+    run.overlay_active = False
+    run.overlay_reverted_at = timezone.now()
+    run.save(update_fields=['overlay_active', 'overlay_reverted_at'])
+    return _recompute_after(run)
+
+
+def revert_line_edit(run, target='both', user=None):
+    """GATED: restore the receipt EXACTLY to its before-image on HQ + branch.  target='softech'
+    keeps our overlay active; 'both' also deactivates it."""
+    if target not in _REVERT_TARGETS:
+        raise RepriceError('اختر: سوفتك فقط أو النظامين معاً.')
+    if not line_write_enabled():
+        raise RepriceError(f'الكتابة إلى سوفتك لتعديل البنود معطّلة ({_LINE_FLAG}=False).')
+    with _line_lock(run.docnumber) as got:
+        if not got:
+            raise RepriceError('تعديل بنود آخر على هذا الإيصال قيد التنفيذ — أعد المحاولة بعد لحظات.')
+        run.refresh_from_db()
+        if run.status != SoftechLineEditRun.STATUS_APPLIED:
+            raise RepriceError('لا يمكن استرجاع سوفتك إلا لعملية مُطبَّقة.')
+        _revert_softech_locked(run)
+    # SOFTECH is committed: from here a failure is a warning on a REVERTED run
+    if target == 'both' and run.overlay_active:
+        warning = _overlay_off(run)
+    else:
+        warning = _recompute_after(run)
+    res = {'run_id': run.pk, 'reverted': True, 'target': target, 'overlay_active': run.overlay_active}
+    if warning:
+        res['warning'] = warning
+    return res
+
+
+def _revert_softech_locked(run):
+    img = run.before_image or {}
+    for k in ('nodes', 'header_new', 'personnewbal_new', 'added', 'updated', 'deleted'):
+        if k not in img:
+            raise RepriceError('صورة الإيصال قبل التعديل ناقصة — لا يمكن الاسترجاع.')
+    branch = run.branchcode
+    _node_image(img, 'HQ')
+    _node_image(img, branch)
+    hq = _hq_conn(charset='cp1256')
+    hcur = hq.cursor()
+    bconn = bcur = None
+    try:
+        _revert_check_node(hcur, run, 'HQ', img)
+        hcur.execute(f"SELECT personnewbal FROM SOFTECHDB9.dbo.stktransm WHERE {_RECEIPT}",
+                     [run.docnumber, branch, run.doccode])
+        pr = hcur.fetchone()
+        if not pr or r2(_d(pr[0])) != r2(_d(img['personnewbal_new'])):
+            raise RepriceError('رصيد الإيصال (personnewbal) تغيّر بعد التعديل — الاسترجاع محظور.')
+        try:
+            bconn = _open_branch(branch, charset='cp1256')
+        except Exception as e:
+            raise RepriceError(f'عُقدة الفرع غير متاحة — الاسترجاع محظور: {str(e)[:80]}')
+        bcur = bconn.cursor()
+        _revert_check_node(bcur, run, branch, img)
+        try:
+            hq.begin()
+            bconn.begin()
+            _revert_write_node(hcur, run, img, 'HQ', hq=True)
+            # branch nodes keep personnewbal at 0 and carry no motalba — not written there
+            _revert_write_node(bcur, run, img, branch)
+            bconn.commit()
+            hq.commit()
+        except Exception as e:
+            for c in (hq, bconn):
+                try:
+                    c.rollback()
+                except Exception:
+                    pass
+            SoftechLineEditRun.objects.filter(pk=run.pk).update(error=f'revert: {str(e)[:1900]}')
+            run.refresh_from_db()
+            raise
+        run.status = SoftechLineEditRun.STATUS_REVERTED
+        run.softech_reverted_at = timezone.now()
+        run.save(update_fields=['status', 'softech_reverted_at'])
+    finally:
+        for x in (hcur, bcur, hq, bconn):
+            if x is not None:
+                try:
+                    x.close()
+                except Exception:
+                    pass
+
+
+def revert_overlay(run, user=None):
+    """Deactivate the our-system overlay only (no SOFTECH I/O) — for an applied or an already
+    SOFTECH-reverted run whose overlay is still on."""
+    run.refresh_from_db()
+    if run.status not in (SoftechLineEditRun.STATUS_APPLIED, SoftechLineEditRun.STATUS_REVERTED):
+        raise RepriceError('لا يمكن إلغاء العرض إلا لعملية مُطبَّقة أو مُسترجعة فى سوفتك.')
+    if not run.overlay_active:
+        raise RepriceError('عرض التعديل غير مفعّل بالفعل.')
+    warning = _overlay_off(run)
+    res = {'run_id': run.pk, 'overlay_active': False}
+    if warning:
+        res['warning'] = warning
+    return res
