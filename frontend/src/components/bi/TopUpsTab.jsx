@@ -138,9 +138,18 @@ export default function TopUpsTab() {
                 <td className="px-3 py-1.5">{r.month ? MONTHS_AR[r.month - 1] : 'السنة كلها'}</td>
                 <td className="px-3 py-1.5 whitespace-nowrap">{r.line_label || labelOf(r.line)}</td>
                 <td className="px-3 py-1">
-                  <InlineInput type="number" value={r.amount} className="text-end tabular-nums"
-                    onSave={v => patch(r, { amount: v })} />
-                  <div className="text-xs text-gray-400 text-end">{money(r.amount)}</div>
+                  {r.rule === 'fixed' ? (
+                    <>
+                      <div className="text-end tabular-nums px-2 py-1">{money(r.amount)}</div>
+                      <div className="text-xs text-gray-400 text-end">توزيع ثابت: احذف السطر وأضفه بالمبلغ والتوزيع الجديدين</div>
+                    </>
+                  ) : (
+                    <>
+                      <InlineInput type="number" value={r.amount} className="text-end tabular-nums"
+                        onSave={v => patch(r, { amount: v })} />
+                      <div className="text-xs text-gray-400 text-end">{money(r.amount)}</div>
+                    </>
+                  )}
                 </td>
                 <td className="px-3 py-1">
                   <select value={r.rule} disabled={r.rule === 'fixed'}

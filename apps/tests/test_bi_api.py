@@ -69,6 +69,19 @@ class LinesApiTests(BiApiBase):
                      {'code': 'x_tot', 'kind': 'bs', 'label_ar': 'س', 'bs_side': 'asset', 'is_total': True}):
             self.assertEqual(self.acc.post(API + 'lines/', body, format='json').status_code, 400, body)
 
+    def test_code_of_is_and_driver_lines_never_changes(self):
+        # unused, but referenced by code in the calculations (with_totals, recon SALES, drivers)
+        for code in ('net_profit', 'net_sales', 'branch_count', 'capital_gains'):
+            line = BiLine.objects.get(code=code)
+            r = self.acc.patch(f'{API}lines/{line.pk}/', {'code': f'{code}_x'}, format='json')
+            self.assertEqual(r.status_code, 400, code)
+            self.assertIn('code', r.json())
+            self.assertTrue(BiLine.objects.filter(code=code).exists())
+        # an unused balance-sheet line may still be recoded
+        line = BiLine.objects.get(code='other_assets')
+        r = self.acc.patch(f'{API}lines/{line.pk}/', {'code': 'other_assets2'}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+
     def test_code_immutable_once_used(self):
         line = BiLine.objects.get(code='cash')
         OfficialFigure.objects.create(year=2024, period='FY', line=line, amount=D('5'))
@@ -225,6 +238,20 @@ class OfficialApiTests(BiApiBase):
         self.assertFalse(OfficialFigure.objects.exists())
         self.assertEqual(self.acc.post(API + 'official/upload/', {}, format='multipart').status_code, 400)
 
+    def test_upload_over_cap_400(self):
+        from unittest import mock
+        with mock.patch('apps.bi.views.BI_UPLOAD_MAX_BYTES', 10),                 mock.patch('apps.bi.official.openpyxl.load_workbook') as load:
+            r = self.acc.post(API + 'official/upload/', {'file': self._book(1)}, format='multipart')
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json()['rows'], [])
+        self.assertTrue(r.json()['detail'])
+        load.assert_not_called()
+
+    def test_put_figures_must_be_a_dict(self):
+        for bad in (['net_sales', '1'], 'x', 5):
+            r = self.acc.put(API + 'official/?year=2023', {'period': 'FY', 'figures': bad}, format='json')
+            self.assertEqual(r.status_code, 400, bad)
+
     def test_balance(self):
         r = self.acc.get(API + 'official/balance/', {'year': 2023})
         self.assertEqual(r.status_code, 200)
@@ -285,6 +312,30 @@ class TopUpApiTests(BiApiBase):
         self.assertEqual(self._post(year=1800).status_code, 400)
         self.assertEqual(self._post(amount='x').status_code, 400)
         self.assertEqual(self._post(rule='fixed', fixed_split={str(self.b1.pk): '100'}).status_code, 400)
+        self.assertFalse(TopUp.objects.exists())
+
+    def test_fixed_row_amount_alone_refused_with_clear_message(self):
+        r = self._post(rule='fixed', fixed_split={str(self.b1.pk): '600', str(self.b2.pk): '300'})
+        tid = r.json()['id']
+        r = self.acc.patch(f'{API}topups/{tid}/', {'amount': '1000'}, format='json')
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('fixed split: change the split together with the amount', str(r.json()))
+        self.assertEqual(TopUp.objects.get(pk=tid).amount, D('900'))
+        # amount and split together: accepted and rebuilt
+        r = self.acc.patch(f'{API}topups/{tid}/', {'amount': '1000', 'fixed_split': {
+            str(self.b1.pk): '700', str(self.b2.pk): '300'}}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(ActualMonth.objects.get(year=2024, month=3, source='topup', branch=self.b1).amount,
+                         D('700.00'))
+
+    def test_concurrent_rebuild_conflict_is_409(self):
+        from unittest import mock
+
+        from django.db import IntegrityError
+        with mock.patch('apps.bi.actuals.build_month', side_effect=IntegrityError('dup key detail')):
+            r = self._post()
+        self.assertEqual(r.status_code, 409)
+        self.assertNotIn('dup key detail', r.json()['detail'])
         self.assertFalse(TopUp.objects.exists())
 
     def test_fixed_split(self):

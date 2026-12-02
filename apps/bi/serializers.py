@@ -44,8 +44,14 @@ class BiLineSerializer(serializers.ModelSerializer):
         v = (v or '').strip()
         if not CODE_RE.match(v):
             raise serializers.ValidationError('الكود: حروف إنجليزية صغيرة وأرقام و _ (2–40)')
-        if self.instance is not None and v != self.instance.code and line_in_use(self.instance):
-            raise serializers.ValidationError('لا يمكن تغيير كود بند مستخدم في أرقام')
+        if self.instance is not None and v != self.instance.code:
+            # income-statement lines, totals and drivers are referenced by code in the calculations
+            # (actuals.with_totals, recon SALES, build_month drivers): renaming one would blank the grid
+            if self.instance.kind != 'bs':
+                raise serializers.ValidationError('لا يمكن تغيير كود بنود قائمة الدخل والمحركات — '
+                                                  'the code of income-statement and driver lines cannot change')
+            if line_in_use(self.instance):
+                raise serializers.ValidationError('لا يمكن تغيير كود بند مستخدم في أرقام')
         return v
 
     def validate(self, attrs):
@@ -145,6 +151,12 @@ class TopUpSerializer(serializers.ModelSerializer):
         split = attrs.get('fixed_split', getattr(self.instance, 'fixed_split', None) or {})
         amount = attrs.get('amount', getattr(self.instance, 'amount', None))
         if rule == 'fixed':
+            if (self.instance is not None and self.instance.rule == 'fixed' and 'amount' in attrs
+                    and 'fixed_split' not in attrs
+                    and Decimal(attrs['amount']).quantize(Decimal('0.01')) != Decimal(self.instance.amount)):
+                # no automatic rescaling of money: the accountant re-enters the split with the new amount
+                raise serializers.ValidationError({'amount': 'التوزيع الثابت: غيّر توزيع الفروع مع المبلغ — '
+                                                             'fixed split: change the split together with the amount'})
             if not split:
                 raise serializers.ValidationError({'fixed_split': 'أدخل مبلغ كل فرع للتوزيع الثابت'})
             total = sum((Decimal(v) for v in split.values()), Decimal('0.00'))

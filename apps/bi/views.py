@@ -41,6 +41,7 @@ from .serializers import (YEAR_MAX, YEAR_MIN, BiLineSerializer, BranchHistorySer
 BI = [IsAuthenticated, matrix_permission('bi'), BiAccessPermission]
 BI_EXPORT = [IsAuthenticated, matrix_permission('bi', get=('export',)), BiAccessPermission]
 XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+BI_UPLOAD_MAX_BYTES = 5 * 1024 * 1024
 
 
 def _deny():
@@ -258,7 +259,7 @@ def official_figures(request):
         return _bad(str(e))
     if request.method == 'GET':
         return Response(_official_json(year, period))
-    figures = request.data.get('figures') or {}
+    figures = request.data.get('figures', {})
     if not isinstance(figures, dict):
         return _bad('figures: {code: amount}')
     note = request.data.get('note')
@@ -311,6 +312,9 @@ def official_upload(request):
     f = request.FILES.get('file')
     if f is None:
         return Response({'detail': 'اختر ملف إكسل', 'rows': []}, status=status.HTTP_400_BAD_REQUEST)
+    if f.size > upload_max_bytes():      # before openpyxl reads it into memory
+        return Response({'detail': f'الملف أكبر من {upload_max_bytes() // (1024 * 1024)} ميجا — file too large',
+                         'rows': []}, status=status.HTTP_400_BAD_REQUEST)
     result = official.load_xlsx(f, by=request.user.staff_profile)
     if result['errors']:
         rows = [{'row': e.get('row'), 'col': e.get('col'), 'error': e.get('message')} for e in result['errors']]
@@ -334,6 +338,18 @@ def official_balance(request):
 
 
 # ── top-ups ─────────────────────────────────────────────────────────────────────────────────────────
+
+def upload_max_bytes() -> int:
+    """The official-figures workbook cap: BI_UPLOAD_MAX_BYTES (5 MB), never above MAX_UPLOAD_FILE_SIZE."""
+    from core.upload_safety import max_upload_bytes
+    return min(BI_UPLOAD_MAX_BYTES, max_upload_bytes())
+
+
+def _conflict(request, exc):
+    """A concurrent rebuild of the same month won a unique constraint: nothing was saved, try again."""
+    return Response({'detail': f'تعديل متزامن على نفس الأشهر — أعد المحاولة ({public_error(request, exc)})'},
+                    status=status.HTTP_409_CONFLICT)
+
 
 def _rebuild_failed(request, exc):
     return _bad(f'تعذّر إعادة حساب الأشهر — لم يُحفظ التعديل ({public_error(request, exc)})')
@@ -360,6 +376,8 @@ def topups(request):
             months = _topup_months(t)
             _rebuild(months)
             _topup_audit(profile, t, None, topup_snapshot(t), 'create', months)
+    except IntegrityError as exc:
+        return _conflict(request, exc)
     except ValueError as exc:
         return _rebuild_failed(request, exc)
     return Response(TopUpSerializer(t).data, status=status.HTTP_201_CREATED)
@@ -379,6 +397,8 @@ def topup_detail(request, pk):
                 _topup_audit(profile, t, before, None, 'delete', old_months)
                 t.delete()
                 _rebuild(old_months)
+        except IntegrityError as exc:
+            return _conflict(request, exc)
         except ValueError as exc:
             return _rebuild_failed(request, exc)
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -390,6 +410,8 @@ def topup_detail(request, pk):
             months = old_months | _topup_months(t)
             _rebuild(months)
             _topup_audit(profile, t, before, topup_snapshot(t), 'update', months)
+    except IntegrityError as exc:
+        return _conflict(request, exc)
     except ValueError as exc:
         return _rebuild_failed(request, exc)
     return Response(TopUpSerializer(t).data)
@@ -423,6 +445,8 @@ def branch_history_detail(request, pk):
                          new_data=history_snapshot(h),
                          extra={'branch_id': h.branch_id, 'months': _months_text(months)},
                          note=f'branch {h.branch.softech_branch_id}')
+    except IntegrityError as exc:
+        return _conflict(request, exc)
     except ValueError as exc:
         return _rebuild_failed(request, exc)
     return Response(BranchHistorySerializer(h).data)

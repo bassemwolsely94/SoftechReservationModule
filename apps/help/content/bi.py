@@ -92,10 +92,12 @@ SCREENS = [
             {'key': 'topups', 'title': T('مصروفات خارج سوفتيك', 'Off-SOFTECH expenses'),
              'body': T('مصروفات يسجّلها المحاسب ولا توجد في SOFTECH. اختر السنة والشهر (فارغ = السنة كلها) والبند والمبلغ وقاعدة التوزيع: '
                        'حسب حصة المبيعات، المركز الرئيسي فقط، بالتساوي على الفروع العاملة، أو توزيع ثابت لكل فرع. '
-                       'كل تعديل أو حذف يُعيد حساب الأشهر المتأثرة فوراً. البنود الإجمالية لا تُضاف عليها مصروفات.',
+                       'كل تعديل أو حذف يُعيد حساب الأشهر المتأثرة فوراً. البنود الإجمالية لا تُضاف عليها مصروفات. '
+                       'مبلغ سطر «توزيع ثابت» لا يُعدَّل وحده: احذف السطر وأضفه بالمبلغ والتوزيع الجديدين.',
                        'Expenses the accountant records that are not in SOFTECH. Pick the year and month (blank = whole year), the line, the amount and the spreading rule: '
                        'by sales share, head office only, equally across live branches, or a fixed amount per branch. '
-                       'Every change or delete rebuilds the affected months at once. Total lines take no top-ups.')},
+                       'Every change or delete rebuilds the affected months at once. Total lines take no top-ups. '
+                       'The amount of a "fixed split" row is not edited alone: delete the row and add it again with the new amount and split.')},
             {'key': 'recon', 'title': T('المطابقة', 'Reconciliation'),
              'body': T('لكل بند في السنة المختارة: النظام، الرسمي، والفرق (الرسمي − النظام). اكتب تفسير الفرق في الخانة. '
                        'لو تغيّر الفرق بعد كتابة الملاحظة تُظلَّل وتظهر «الملاحظة قديمة» لتراجعها.',

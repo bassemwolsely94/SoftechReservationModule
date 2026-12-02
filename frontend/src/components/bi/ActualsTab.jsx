@@ -82,7 +82,7 @@ export default function ActualsTab() {
             </thead>
             <tbody>
               {(d.lines || []).map(l => {
-                const bold = l.is_total || ['gross_profit', 'operating_expenses', 'net_profit'].includes(l.code)
+                const bold = Boolean(l.is_total)   // the server decides which lines are totals
                 return (
                   <tr key={l.code} className={`border-t border-gray-100 ${bold ? 'font-bold bg-gray-50' : ''}`}>
                     <td className="px-3 py-1.5 sticky start-0 bg-inherit whitespace-nowrap">{l.label}</td>
