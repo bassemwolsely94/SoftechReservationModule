@@ -329,7 +329,7 @@ def _revert_locked(run, user=None):
         for row in (run.motalba_old_dates or []):
             hcur.execute(
                 "UPDATE SOFTECHDB9.dbo.motalba SET docdate=CONVERT(datetime,?,112) "
-                "WHERE motalbano=? AND docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=?",
+                "WHERE motalbano=CONVERT(int,?) AND docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=?",
                 [row['docdate'].replace('-', ''), row['motalbano'], run.docnumber, run.branchcode, run.doccode])
             restored += 1
         bconn.commit(); hq.commit()
