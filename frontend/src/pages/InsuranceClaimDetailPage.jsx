@@ -157,7 +157,7 @@ function PatientNameAutocomplete({ claimId, value, onChange, onCommit, className
   )
 }
 
-export function RxRow({ rx, claimId, discPcts, onRefresh, sug, selected, onToggleSelect }) {
+export function RxRow({ rx, claimId, discPcts, onRefresh, sug, selected, onToggleSelect, overlayDate }) {
   const toast = useToast()
   const { confirm: confirmInline, ask, ui: confirmUi } = useConfirm()
   const [showAdjust, setShowAdjust] = useState(false)
@@ -291,7 +291,12 @@ export function RxRow({ rx, claimId, discPcts, onRefresh, sug, selected, onToggl
         </td>
         <td className="px-3 py-2 text-gray-400 text-xs">{rx.sequence}</td>
         <td className="px-3 py-2 text-xs text-gray-500">
-          {rx.softech_docdate}
+          {overlayDate && overlayDate !== rx.softech_docdate ? (
+            <span title={`تاريخ مؤقت (تعديل تاريخ نشط) — التاريخ المخزَّن ${rx.softech_docdate}`}>
+              <span className="text-amber-700 font-medium">{overlayDate}</span>
+              <span className="mr-1 px-1 rounded bg-amber-100 text-amber-800 text-[10px]">معدّل</span>
+            </span>
+          ) : rx.softech_docdate}
         </td>
         <td className="px-3 py-2 text-xs font-mono text-gray-500">{rx.softech_docnumber || '—'}</td>
         <td className="px-3 py-2 text-xs text-center text-gray-500">{rx.softech_branchcode || '—'}</td>
@@ -1852,12 +1857,17 @@ export default function InsuranceClaimDetailPage() {
   }, [rxFilter, id])
 
   // «تعديل نشط»: any temporary receipt line-edit still shown on our documents (overlay_active)
-  const [lineEditActive, setLineEditActive] = useState(0)
+  const [lineEditActive, setLineEditActive] = useState({ line: 0, date: 0 })
+  const [dateOverlays, setDateOverlays] = useState({})   // "docno|branch" -> effective date (display only)
   useEffect(() => {
     const refresh = () => Promise.all([
       insuranceApi.lineEditRuns(id).then(r => r.data || []).catch(() => []),
       insuranceApi.dateEditRuns(id).then(r => r.data || []).catch(() => []),
-    ]).then(([le, de]) => setLineEditActive([...le, ...de].filter(_overlayOn).length))
+    ]).then(([le, de]) => {
+      const dOn = de.filter(_overlayOn)
+      setLineEditActive({ line: le.filter(_overlayOn).length, date: dOn.length })
+      setDateOverlays(Object.fromEntries(dOn.map(r => [`${r.docnumber}|${r.branch}`, r.new_date])))
+    })
     refresh()
     window.addEventListener(LINE_EDIT_CHANGED, refresh)
     return () => window.removeEventListener(LINE_EDIT_CHANGED, refresh)
@@ -2011,11 +2021,13 @@ export default function InsuranceClaimDetailPage() {
         </div>
       </div>
 
-      {lineEditActive > 0 && (
+      {(lineEditActive.line + lineEditActive.date) > 0 && (
         <div className="bg-amber-50 border-b border-amber-300 px-6 py-1.5 text-xs text-amber-800 flex items-center gap-2" dir="rtl">
           <span data-tour="insurance-claim-lineedit-active-badge"
             className="px-2 py-0.5 rounded-full bg-amber-500 text-white font-semibold">✎ تعديل نشط</span>
-          <span>{lineEditActive} إيصال ببنود مُعدَّلة مؤقتاً — مستنداتنا تطبع بالتعديل حتى الاسترجاع.</span>
+          <span>{[lineEditActive.line > 0 && `${lineEditActive.line} إيصال ببنود مُعدَّلة مؤقتاً`,
+                  lineEditActive.date > 0 && `${lineEditActive.date} إيصال بتاريخ مُعدَّل مؤقتاً`]
+                  .filter(Boolean).join(' · ')} — مستنداتنا تطبع بالتعديل حتى الاسترجاع.</span>
           <button onClick={() => setTab('softech_reprice')} className="text-blue-600 hover:underline"
             data-tour="insurance-claim-lineedit-active-open">عرض فى «تعديلات سوفتك»</button>
         </div>
@@ -2134,6 +2146,7 @@ export default function InsuranceClaimDetailPage() {
                 <tbody>
                   {sortedRx.map(rx => (
                     <RxRow key={rx.id} rx={rx} claimId={id} discPcts={discPcts} onRefresh={load} sug={nameSug[rx.id]}
+                      overlayDate={dateOverlays[`${rx.softech_docnumber}|${rx.softech_branchcode}`]}
                       selected={selRx.has(rx.id)} onToggleSelect={() => toggleSelRx(rx.id)} />
                   ))}
                   {sortedManual.map(m => (
