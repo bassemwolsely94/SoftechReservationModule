@@ -1056,6 +1056,7 @@ function ManualRxTab({ claimId, claim, onRefresh }) {
   const { confirm: confirmInline, ui: confirmUi } = useConfirm()
   const [manualRx, setManualRx] = useState([])
   const [docnumber, setDocnumber] = useState('')
+  const [branch, setBranch] = useState('')   // receipt numbers repeat across branches — branch disambiguates + keeps the lookup fast
   const [lookupResult, setLookupResult] = useState(null)
   const [lookupLoading, setLookupLoading] = useState(false)
   const [lookupError, setLookupError] = useState(null)
@@ -1075,7 +1076,7 @@ function ManualRxTab({ claimId, claim, onRefresh }) {
     if (!docnumber) return
     setLookupLoading(true); setLookupError(null); setLookupResult(null); setAddError(null)
     try {
-      const { data } = await insuranceApi.lookupRx(claimId, docnumber)
+      const { data } = await insuranceApi.lookupRx(claimId, docnumber, branch)
       setLookupResult(data)
       setPatientName(data.patient_name || '')
       setOverride(''); setPrintDate('')
@@ -1107,7 +1108,7 @@ function ManualRxTab({ claimId, claim, onRefresh }) {
         patient_name: (patientName || '').trim() || undefined,  // override → exact ID-card spelling
         reason: '',
       })
-      setDocnumber(''); setLookupResult(null); setOverride(''); setPrintDate(''); setPatientName('')
+      setDocnumber(''); setBranch(''); setLookupResult(null); setOverride(''); setPrintDate(''); setPatientName('')
       load(); onRefresh()
     } catch (e) {
       setAddError(e.response?.data?.error || 'تعذّرت الإضافة')
@@ -1140,6 +1141,14 @@ function ManualRxTab({ claimId, claim, onRefresh }) {
               value={docnumber} onChange={e => setDocnumber(e.target.value)}
               onKeyDown={e => e.key === 'Enter' && lookup()}
               placeholder="أدخل رقم الفاتورة..." />
+          </div>
+          <div className="w-28">
+            <label className="text-xs text-gray-600 mb-1 block">الفرع</label>
+            <input type="text"
+              className="w-full border border-gray-300 rounded px-3 py-2 text-sm"
+              value={branch} onChange={e => setBranch(e.target.value)}
+              onKeyDown={e => e.key === 'Enter' && lookup()}
+              placeholder="مثال: 150" />
           </div>
           <div className="self-end">
             <Btn onClick={lookup} disabled={lookupLoading} size="md" data-tour="insurance-claim-manual-lookup">

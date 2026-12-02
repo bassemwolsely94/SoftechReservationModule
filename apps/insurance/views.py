@@ -1754,12 +1754,23 @@ class InsuranceClaimViewSet(viewsets.ModelViewSet):
     def lookup_rx(self, request, pk=None):
         claim     = self.get_object()
         docnumber = request.query_params.get('docnumber', '').strip()
+        branch    = (request.query_params.get('branch') or '').strip()
         if not docnumber:
             return Response({'error': 'أدخل رقم الفاتورة'}, status=status.HTTP_400_BAD_REQUEST)
         try:
-            rx_data = fetch_single_rx_from_softech(docnumber, claim)
+            # branch given → fast indexed lookup; omitted → resolve from caches, and
+            # fall back to a (slow) docnumber-only scan that can time out when the
+            # receipt's branch isn't cached. Receipt numbers repeat across branches,
+            # so the branch is what makes this both correct and fast.
+            rx_data = fetch_single_rx_from_softech(docnumber, claim, branchcode=branch or None)
         except InsuranceImportError as e:
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            # A docnumber-only lookup with no branch can time out on a full-table scan.
+            # Guide the user to add the branch rather than surfacing a raw 502.
+            msg = ('تعذّر العثور على الفاتورة بدون تحديد الفرع — من فضلك أدخل كود الفرع ثم أعد البحث.'
+                   if not branch else f'تعذّر البحث: {public_error(request, e)}')
+            return Response({'error': msg}, status=status.HTTP_400_BAD_REQUEST)
         # Same-month double-billing warning (does NOT block the lookup).
         from .importer import find_duplicate_receipt
         rx_data['duplicate_in'] = find_duplicate_receipt(

@@ -2655,7 +2655,7 @@ export const insuranceApi = {
   findPatientReceipts: (patient)            => api.get('/insurance/claims/find-receipt/', { params: { patient } }),
 
   // Manual Rx
-  lookupRx:           (claimId, docnumber)  => api.get(`/insurance/claims/${claimId}/lookup-rx/`, { params: { docnumber } }),
+  lookupRx:           (claimId, docnumber, branch) => api.get(`/insurance/claims/${claimId}/lookup-rx/`, { params: { docnumber, branch: branch || undefined } }),
   addManualRx:        (claimId, data)       => api.post(`/insurance/claims/${claimId}/manual-rx/`, data),
   updateManualRx:     (claimId, mrxId, data) => api.patch(`/insurance/claims/${claimId}/manual-rx/${mrxId}/`, data),
   removeManualRx:     (claimId, mrxId)      => api.delete(`/insurance/claims/${claimId}/manual-rx/${mrxId}/`),

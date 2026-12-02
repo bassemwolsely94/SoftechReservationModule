@@ -136,7 +136,7 @@ MODULE = {
              'open_hint': T('افتح المطالبة ← تبويب «فصل الأسماء».', 'Open the claim → the "Name separation" tab.')},
             {'screen': 'insurance.claim', 'target': 'insurance-claim-manual-lookup', 'perm': 'insurance',
              'label': T('بحث', 'Search'),
-             'text': T('في مطالبة الجهة الصحيحة: ابحث برقم الفاتورة في سوفتك.', 'In the right payer\'s claim: search by the SOFTECH invoice number.'),
+             'text': T('في مطالبة الجهة الصحيحة: ابحث برقم الفاتورة فى سوفتك وحدّد الفرع (رقم الفاتورة يتكرر بين الفروع).', 'In the right payer\'s claim: search by the SOFTECH invoice number and set the branch (receipt numbers repeat across branches).'),
              'open_hint': T('افتح المطالبة الصحيحة ← تبويب «إضافة يدوية».', 'Open the right claim → the "Manual add" tab.')},
             {'screen': 'insurance.claim', 'target': 'insurance-claim-manual-add', 'perm': 'insurance',
              'label': T('إضافة للمطالبة', 'Add to claim'),
