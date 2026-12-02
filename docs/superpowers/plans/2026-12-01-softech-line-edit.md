@@ -55,27 +55,29 @@
 
 ---
 
-### Task 2: Our-system overlay resolver + wire into totals/documents
+### Task 2: Our-system overlay resolver + wire into `_effective_rx_values`
+
+> **Re-scoped 2026-12-02 (ledger "Task 2 re-scope rulings").** Documents/totals are NOT line-driven. The chokepoint is `invoice_builder._effective_rx_values(rx, claim)` (line 176), which yields per-prescription CATEGORY SPLITS (`local_before`, `imported_before`, `tarsia_before`, `net`, `date`). The overlay stores PRECOMPUTED post-edit splits per prescription (Task 5 computes them); the resolver just substitutes them. No line-level resolver.
 
 **Files:**
 - Create: `apps/insurance/line_overlay.py`
-- Modify: `apps/insurance/invoice_builder.py` (apply overlays where it assembles per-prescription lines + totals)
-- Modify: `apps/insurance/models.py::InsuranceClaim.refresh_totals` (~line 883) to use effective lines
+- Modify: `apps/insurance/models.py` (add `overlay_rx_values` JSONField to `SoftechLineEditRun`)
+- Create: `apps/insurance/migrations/0039_lineeditrun_overlay_rx_values.py` (makemigrations)
+- Modify: `apps/insurance/invoice_builder.py` (`_effective_rx_values` substitution + date; day-grouping key line 369)
 - Test: `apps/tests/test_insurance_line_overlay.py`
 
 **Interfaces:**
-- Consumes: `SoftechLineEditRun` (Task 1) — active overlays = `SoftechLineEditRun.objects.filter(claim=claim, overlay_active=True)`.
-- Produces: `active_overlays(claim) -> dict[(docnumber, branchcode) -> list[op]]` (from active `SoftechLineEditRun`).
-- Produces: `active_date_overlays(claim) -> dict[(docnumber, branchcode) -> date]` — effective printed date per receipt from active `SoftechDateEditRun` (`overlay_active=True`, `status=applied`) → its `new_date` (Task 10 consumes this; harmless no-op until then).
-- Produces: `apply_ops_to_lines(lines: list[dict], ops: list[dict]) -> list[dict]` — pure function applying `replace`/`omit`/`add` to a prescription's line dicts (keys: `softech_itemcode`, `item_name`, `quantity`, `unit_price`, `line_net`). `replace` swaps code/name + sets qty + unit_price (and recomputes `line_net = qty*unit_price`), `omit` drops the line, `add` appends one.
-- Produces: `effective_lines(prescription, overlays) -> list[dict]`.
-- Produces: `effective_docdate(prescription, date_overlays) -> date` — the overlaid date if present, else `prescription.softech_docdate`.
+- Produces: `SoftechLineEditRun.overlay_rx_values` JSONField (default dict) — `{"<docno>|<branch>": {"local_before":str,"imported_before":str,"tarsia_before":str,"net":str}}`.
+- Produces: `active_rx_value_overlays(claim) -> dict[(docno,branch) -> {local_before,imported_before,tarsia_before,net}]` from `SoftechLineEditRun.objects.filter(claim=claim, overlay_active=True, status='applied')` merging each run's `overlay_rx_values`.
+- Produces: `active_date_overlays(claim) -> dict[(docno,branch) -> date]` from `SoftechDateEditRun.objects.filter(claim=claim, overlay_active=True, status='applied')` → its `new_date`.
+- Produces: `effective_docdate(rx, date_overlays) -> date` — overlaid date if present, else `rx.softech_docdate`.
+- Wiring (in `_effective_rx_values`): in the **no-adjustment branch** (`InsuranceClaimAdjustment.DoesNotExist`), if an active rx-value overlay exists for `(rx.softech_docnumber, rx.softech_branchcode)`, substitute its `local_before/imported_before/tarsia_before/net`; else use the stored rx values. An `InsuranceClaimAdjustment` row (incl. `net_override`) takes precedence — overlay ignored for that rx. The `date` field (line 244) uses `effective_docdate`; the day-grouping key (line 369) uses it too.
 
-- [ ] **Step 1: Write the failing test** — `test_apply_ops_replace_changes_item_and_net`, `test_apply_ops_omit_drops_line`, `test_apply_ops_add_appends_line`, `test_refresh_totals_reflects_active_overlay` (a claim with one active overlay replacing an item at a higher catalog price has `net_amount` increased by the delta; deactivating the overlay restores it), and `test_effective_docdate_prefers_overlay`. Pure-function tests use SimpleTestCase; the totals test uses the DB.
-- [ ] **Step 2: Run to verify it fails** — `pytest apps/tests/test_insurance_line_overlay.py -v` → FAIL.
-- [ ] **Step 3: Implement** `apply_ops_to_lines`, `active_overlays`, `active_date_overlays`, `effective_lines`, `effective_docdate` in `line_overlay.py`; route `invoice_builder.build_invoice_dataset`'s per-prescription line list + printed date and `InsuranceClaim.refresh_totals` through the resolver when overlays are active (no-op when none).
+- [ ] **Step 1: Write the failing test** (`apps/tests/test_insurance_line_overlay.py`) — `test_active_rx_value_overlays_reads_runs`, `test_effective_docdate_prefers_overlay` (SimpleTestCase ok), `test_effective_rx_values_substitutes_overlay` (DB: a prescription with an active overlay run returns the overlaid splits+net from `_effective_rx_values`; deactivating restores stored), `test_effective_rx_values_overlay_ignored_when_adjustment_present`, `test_day_grouping_uses_effective_date`.
+- [ ] **Step 2: Run to verify it fails** — `PYTHONPATH="$PWD" "<venv python>" manage.py test apps.tests.test_insurance_line_overlay -v` → FAIL.
+- [ ] **Step 3: Implement** the model field + migration (0039), the three resolver functions in `line_overlay.py`, and the `_effective_rx_values` substitution + date wiring per Interfaces. No-op when no active overlays. Do NOT mutate stored rows.
 - [ ] **Step 4: Run to verify it passes** — → PASS.
-- [ ] **Step 5: Commit** — `feat(insurance): non-destructive line-edit overlay on claim documents/totals`.
+- [ ] **Step 5: Commit** — `feat(insurance): non-destructive line-edit overlay substituted in claim totals/documents`.
 
 ---
 
@@ -126,7 +128,7 @@
 
 **Interfaces:**
 - Consumes: `preview_line_plan`, `compute_line_edit`, the re-price connection/lock helpers, `write_enabled`.
-- Produces: `apply_line_plan(plan, user=None, confirm_text='', reason='') -> dict` — validates fresh/same-user/unblocked/typed-receipt-number/reason-on-warning; atomic `previewed→applying` flip; re-reads the live receipt and refuses on staleness (`docvalue` changed) or an **open applied run** for the receipt (advisory lock, per-receipt); snapshots the full `before_image` (HQ + branch lines, header money fields + this receipt's `personnewbal`, `branchesales`, `motalba` rows); writes line mutations + re-foot + `branchesales` + this receipt's `personnewbal` + `motalba` on HQ & branch transactionally; creates `SoftechLineEditRun(status=applied, overlay_active=True)`; returns `{run_id, net_delta}`. Writer-gated by `INSURANCE_SOFTECH_LINE_EDIT_ENABLED`.
+- Produces: `apply_line_plan(plan, user=None, confirm_text='', reason='') -> dict` — validates fresh/same-user/unblocked/typed-receipt-number/reason-on-warning; atomic `previewed→applying` flip; re-reads the live receipt and refuses on staleness (`docvalue` changed) or an **open applied run** for the receipt (advisory lock, per-receipt); snapshots the full `before_image` (HQ + branch lines, header money fields + this receipt's `personnewbal`, `branchesales`, `motalba` rows); writes line mutations + re-foot + `branchesales` + this receipt's `personnewbal` + `motalba` on HQ & branch transactionally; creates `SoftechLineEditRun(status=applied, overlay_active=True)`; returns `{run_id, net_delta}`. Writer-gated by `INSURANCE_SOFTECH_LINE_EDIT_ENABLED`. **Also computes and stores `overlay_rx_values`** (Task 2 ruling R-A): for the affected prescription, the post-edit `{local_before, imported_before, tarsia_before, net}` — start from the rx's stored splits and apply each op's category delta (`classify_item` on the SOFTECH itemcode → local/imported/tarsia; replace = −old_amount@old_cat +new_amount@new_cat; omit = −amount@cat; add = +amount@cat), keyed `"<docno>|<branch>"`. This is the our-system overlay the resolver substitutes.
 - Produces: `_LOCK_LINE_EDIT` advisory-lock constant (distinct from date/reprice locks).
 
 - [ ] **Step 1: Write the failing test** — with SOFTECH I/O monkeypatched to an in-memory fake: `test_apply_writes_and_creates_run` (run `applied`, `overlay_active True`, before_image populated), `test_apply_refuses_open_run`, `test_apply_refuses_stale_preview`, `test_apply_requires_typed_receipt_number`, `test_apply_blocked_when_writer_off` (flag OFF → `RepriceError`).
