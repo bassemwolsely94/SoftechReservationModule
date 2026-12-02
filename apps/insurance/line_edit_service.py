@@ -9,15 +9,18 @@ header is re-footed INCREMENTALLY (old value + summed line deltas), never as an
 absolute sum, exactly like `reprice_service._compute`, and quirk lines
 (`transprice_total != transprice*transqty`, i.e. partial-pack / bonus) are refused.
 """
+import re as _re
+import zlib as _zlib
 from collections import Counter
+from datetime import date as _date, datetime as _datetime
 from decimal import Decimal
 
 from django.utils import timezone
 
 from .reprice import recompute_line, _d, r2
 from .models import SoftechLineEditRun, SoftechWritePlan
-from .reprice_service import (RepriceError, _hq_conn, _read_receipt, _reference_prices,
-                              write_enabled)
+from .reprice_service import (RepriceError, _hq_conn, _open_branch, _read_receipt,
+                              _reference_prices, write_enabled)
 from . import softech_guard as guard
 
 _DOCCODE = '115'
@@ -153,6 +156,7 @@ def compute_line_edit(lines, header, ops, item_master):
             rc = recompute_line(new_price=price, transqty=qty,
                                 custdiscp=template['custdiscp'], vat_rate=m['vat_rate'])
             new = dict(template); new.update(rc)
+            new.pop('_src', None)       # apply's origin tag: an added line has no source row
             new.update({'itemcode': code, 'newcostprice': _d(m['cost']),
                         'bonusqty': Decimal('0'),
                         'dblitemflag': _fresh_flag(working, code),
@@ -326,3 +330,403 @@ def line_plan_payload(plan):
             'expires_in': max(0, guard.PREVIEW_TTL_SECONDS - int(age)),
             'write_enabled': write_enabled(), **plan.preview,
             'docno': item['docno'], 'branch': item['branch'], 'ops': item['ops']}
+
+
+# ── GATED apply (SOFTECH write, HQ + branch, full before-image) ───────────────
+#
+# Writes ONLY: stktrans (the receipt's lines), stktransm (docvalue/docvalue1/docvalue3 + THIS
+# receipt's personnewbal on HQ), branchesales.paymentvalue, motalba payable/grand-total (HQ).
+# Never stkbal / stkbalexpiry (no physical stock move) and no downstream personnewbal shift
+# (owner decision 2026-12-01).  Gated by INSURANCE_SOFTECH_LINE_EDIT_ENABLED, NOT the re-price flag.
+
+LOCK_LINE_EDIT = 7_301_009      # pg advisory lock (x 1e6 + receipt no.): one line apply/revert per receipt
+_LOCK_LINE_EDIT = LOCK_LINE_EDIT
+_LINE_FLAG = 'INSURANCE_SOFTECH_LINE_EDIT_ENABLED'
+
+# The EXACT stktrans columns the writer sets on a replaced line and on an added line (after the
+# template copy).  Kept in one list so the office dry-run can review every column written.
+_LINE_WRITE_COLS = ('itemcode', 'dblitemflag', 'transqty', 'itemsaleprice', 'itemsaleprice_tax',
+                    'itemsalestax', 'transprice', 'transprice_total', 'additionaldiscp',
+                    'newcostprice', 'bonusqty')
+_HDR_WRITE_COLS = ('docvalue1', 'docvalue', 'docvalue3')
+# UNVERIFIED (spec §8): stktrans may carry its own item-name / barcode / packing columns.  Their
+# real names are not confirmed on the office box, so NOTHING is written to them (an added line
+# keeps the template's values in such columns, a replaced line keeps the old item's).  Fill this
+# tuple only after the dry-run confirms the names.
+_UNVERIFIED_STKTRANS_ITEM_COLS = ()
+# An added line is first copied server-side from the template sibling (INSERT ... SELECT, so no
+# datetime is ever bound through jConnect) under a temporary dblitemflag (999, 998, ... one per
+# added line) BEFORE any delete (so an omitted template can still be copied), then re-keyed by an
+# ordinary UPDATE after the deletes/updates.  Refused if any live line already uses one of them.
+_STAGING_FLAG = 999
+_RECEIPT = "docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=?"
+_IDENT = _re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
+_SPLIT_FIELD = {'local': 'local_before', 'imported': 'imported_before', 'tarsia': 'tarsia_before'}
+
+
+def line_write_enabled() -> bool:
+    from config.writers import writer_allowed
+    return writer_allowed(_LINE_FLAG)
+
+
+def _line_lock(docno):
+    from apps.vouchers.coupon_dashboard import pg_lock
+    s = str(docno).strip()
+    n = int(s) if s.isdigit() and len(s) <= 6 else _zlib.crc32(s.encode()) % 1_000_000
+    return pg_lock(LOCK_LINE_EDIT * 1_000_000 + n)
+
+
+def _enc(v):
+    """JSON-safe, type-tagged value for the before-image (Task 6 decodes it for a verbatim restore)."""
+    if isinstance(v, Decimal):
+        return {'$d': str(v)}
+    if isinstance(v, _datetime):
+        return {'$dt': v.isoformat()}
+    if isinstance(v, _date):
+        return {'$date': v.isoformat()}
+    if isinstance(v, (bytes, bytearray)):
+        return {'$b': bytes(v).hex()}
+    return v
+
+
+def _snapshot_node(cur, docno, branch, doccode):
+    """Every stktrans line (ALL columns, verbatim) + header money fields + personnewbal +
+    branchesales rows of ONE node.  Returns (raw, encoded)."""
+    p = [docno, branch, doccode]
+    cur.execute(f"SELECT * FROM SOFTECHDB9.dbo.stktrans WHERE {_RECEIPT}", p)
+    cols = [d[0] for d in cur.description]
+    rows = [list(r) for r in cur.fetchall()]
+    cur.execute("SELECT docvalue, docvalue1, docvalue3, personnewbal FROM SOFTECHDB9.dbo.stktransm "
+                f"WHERE {_RECEIPT}", p)
+    h = cur.fetchone()
+    header = dict(zip(('docvalue', 'docvalue1', 'docvalue3', 'personnewbal'), h)) if h else None
+    cur.execute(f"SELECT paymentvalue FROM SOFTECHDB9.dbo.branchesales WHERE {_RECEIPT}", p)
+    sales = [r[0] for r in cur.fetchall()]
+    raw = {'cols': cols, 'rows': rows, 'header': header, 'branchesales': sales}
+    enc = {'lines': {'cols': cols, 'rows': [[_enc(v) for v in r] for r in rows]},
+           'header': {k: _enc(v) for k, v in (header or {}).items()},
+           'branchesales': [_enc(v) for v in sales]}
+    return raw, enc
+
+
+def _row_keys(snap):
+    ci, fi = snap['cols'].index('itemcode'), snap['cols'].index('dblitemflag')
+    return [(str(r[ci]).strip(), int(_d(r[fi]))) for r in snap['rows']]
+
+
+def _read_classif(cur, code):
+    """READ-ONLY: (importedorigin, itemstoreclassif) - the classifier inputs, as the importer reads them."""
+    cur.execute("SELECT io.importedorigin, i.itemstoreclassif FROM SOFTECHDB9.dbo.items i "
+                "LEFT JOIN SOFTECHDB9.dbo.itemsorigin io ON io.itemorigincode = i.itemorigincode "
+                "WHERE i.itemcode = ?", [code])
+    r = cur.fetchone()
+
+    def s(v):
+        return str(v).strip() if v is not None else None
+    return (s(r[0]), s(r[1])) if r else (None, None)
+
+
+def _changed(old, new):
+    if str(old['itemcode']).strip() != str(new['itemcode']).strip():
+        return True
+    return any(_d(old.get(c)) != _d(new.get(c)) for c in _LINE_WRITE_COLS if c != 'itemcode')
+
+
+def _line_sql_plan(lines, new_lines):
+    """From compute_line_edit's output (lines tagged `_src` = index in `lines`):
+    (deletes [(code, flag)], updates [((old_code, old_flag), new_line)], inserts [new_line])."""
+    seen = {nl['_src'] for nl in new_lines if '_src' in nl}
+    deletes = [_key(l) for i, l in enumerate(lines) if i not in seen]
+    updates = [(_key(lines[nl['_src']]), nl) for nl in new_lines
+               if '_src' in nl and _changed(lines[nl['_src']], nl)]
+    inserts = [nl for nl in new_lines if '_src' not in nl]
+    return deletes, updates, inserts
+
+
+def _amount(ln):
+    """Public-price line total, exactly as the importer builds the category splits."""
+    return (_d(ln['itemsaleprice']) * _d(ln['transqty'])).quantize(Decimal('0.01'))
+
+
+def _overlay_values(claim, docno, branch, lines, deletes, updates, inserts, category):
+    """Our-system overlay (Task 2 ruling R-A): the prescription's stored splits moved by each
+    edited line's category delta; net by the Power-Query formula on the claim's rates."""
+    from .classifier import powerquery_totals_from_splits
+    rx = claim.prescriptions.filter(softech_docnumber=docno, softech_branchcode=branch).first() \
+        if claim else None
+    if rx is None:
+        return {}
+    sp = {f: _d(getattr(rx, f)) for f in _SPLIT_FIELD.values()}
+    by_key = {_key(l): l for l in lines}
+    for k in deletes:                                        # omit: -amount@cat
+        old = by_key[k]
+        sp[_SPLIT_FIELD[category(old['itemcode'])]] -= _amount(old)
+    for k, nl in updates:                                    # replace: -old@old_cat +new@new_cat
+        old = by_key[k]
+        sp[_SPLIT_FIELD[category(old['itemcode'])]] -= _amount(old)
+        sp[_SPLIT_FIELD[category(nl['itemcode'])]] += _amount(nl)
+    for nl in inserts:                                       # add: +amount@cat
+        sp[_SPLIT_FIELD[category(nl['itemcode'])]] += _amount(nl)
+    t = powerquery_totals_from_splits(sp['local_before'], sp['imported_before'], sp['tarsia_before'],
+                                      claim.applied_local_disc_pct, claim.applied_imported_disc_pct,
+                                      claim.applied_tarsia_disc_pct)
+    q = Decimal('0.01')
+    vals = {f: str(v.quantize(q)) for f, v in sp.items()}
+    vals['net'] = str(_d(t['net_after']).quantize(q))
+    return {f'{docno}|{branch}': vals}
+
+
+def _line_params(nl):
+    out = []
+    for c in _LINE_WRITE_COLS:
+        if c == 'itemcode':
+            out.append(str(nl[c]).strip())
+        elif c == 'dblitemflag':
+            out.append(int(_d(nl[c])))
+        else:
+            out.append(float(_d(nl.get(c))))
+    return out
+
+
+def _write_line_node(cur, docno, branch, doccode, cols, deletes, updates, inserts, template_key,
+                     header_new, personnewbal_new=None, motalba=False):
+    """ALL SOFTECH writes of a line edit on ONE node's open (autocommit-off) cursor.
+    personnewbal_new / motalba only on HQ.  Every line statement must hit exactly one row."""
+    p = [docno, branch, doccode]
+
+    def ex(sql, params, one=True):
+        cur.execute(sql, params)
+        rc = getattr(cur, 'rowcount', -1)
+        if one and isinstance(rc, int) and rc >= 0 and rc != 1:
+            raise RepriceError(f'تعديل البنود أصاب {rc} صفاً بدل صف واحد — أُلغى التطبيق.')
+
+    key_where = f"WHERE {_RECEIPT} AND itemcode=? AND dblitemflag=?"
+    sets = ', '.join(f'{c}=?' for c in _LINE_WRITE_COLS)
+    staged = []
+    if inserts:                     # add, step 1: copy the template verbatim under a staging flag
+        if not all(_IDENT.match(c) for c in cols) or 'dblitemflag' not in cols:
+            raise RepriceError('أعمدة stktrans غير متوقعة — أُلغى التطبيق.')
+        tcode, tflag = template_key
+        for i, nl in enumerate(inserts):
+            sflag = _STAGING_FLAG - i
+            sel_list = ', '.join(str(sflag) if c == 'dblitemflag' else c for c in cols)
+            ex(f"INSERT INTO SOFTECHDB9.dbo.stktrans ({', '.join(cols)}) SELECT {sel_list} "
+               f"FROM SOFTECHDB9.dbo.stktrans {key_where}", p + [tcode, tflag])
+            staged.append((sflag, nl))
+    for code, flag in deletes:                                   # omit
+        ex(f"DELETE FROM SOFTECHDB9.dbo.stktrans {key_where}", p + [code, flag])
+    for (code, flag), nl in updates:                             # replace / qty-price change
+        ex(f"UPDATE SOFTECHDB9.dbo.stktrans SET {sets} {key_where}", _line_params(nl) + p + [code, flag])
+    for sflag, nl in staged:        # add, step 2: re-key + price the staged copy
+        ex(f"UPDATE SOFTECHDB9.dbo.stktrans SET {sets} {key_where}",
+           _line_params(nl) + p + [template_key[0], sflag])
+    hsets = [f'{c}=?' for c in _HDR_WRITE_COLS]
+    hvals = [float(header_new[c]) for c in _HDR_WRITE_COLS]
+    if personnewbal_new is not None:
+        hsets.append('personnewbal=?')
+        hvals.append(float(personnewbal_new))
+    ex(f"UPDATE SOFTECHDB9.dbo.stktransm SET {', '.join(hsets)} WHERE {_RECEIPT}", hvals + p)
+    ex(f"UPDATE SOFTECHDB9.dbo.branchesales SET paymentvalue=? WHERE {_RECEIPT}",
+       [float(header_new['docvalue'])] + p, one=False)
+    if motalba:                                                  # motalba lives on HQ only
+        ex(f"UPDATE SOFTECHDB9.dbo.motalba SET docvaluerequired=?, docvalue_grandtotal=? WHERE {_RECEIPT}",
+           [float(header_new['docvalue']), float(header_new['docvalue1'])] + p, one=False)
+
+
+def apply_line_plan(plan, user=None, confirm_text='', reason=''):
+    """GATED: apply a previewed line-edit plan once (typed receipt number, reason on warnings,
+    atomic previewed->applying flip).  Returns {'run_id', 'net_delta'}."""
+    from .models import InsuranceClaim
+    if plan.source != 'lineedit':
+        raise RepriceError('ليست معاينة تعديل بنود.')
+    if not line_write_enabled():
+        raise RepriceError(f'الكتابة إلى سوفتك لتعديل البنود معطّلة ({_LINE_FLAG}=False).')
+    if plan.claim.status not in (InsuranceClaim.STATUS_DRAFT, InsuranceClaim.STATUS_READY):
+        raise RepriceError('لا يمكن تعديل البنود إلا لمطالبة مسودة/جاهزة.')
+    if plan.status != SoftechWritePlan.STATUS_PREVIEWED:
+        raise RepriceError('هذه المعاينة طُبِّقت أو أُلغيت — أعد المعاينة.')
+    if (timezone.now() - plan.created_at).total_seconds() > guard.PREVIEW_TTL_SECONDS:
+        raise RepriceError('انتهت صلاحية المعاينة (10 دقائق) — أعد المعاينة.')
+    if plan.preview.get('user_id') != getattr(user, 'pk', None):
+        raise RepriceError('المعاينة أُعدّت بواسطة مستخدم آخر — أعد المعاينة بنفسك.')
+    if plan.blocked:
+        raise RepriceError('المعاينة بها أخطاء مانعة — صحّحها وأعد المعاينة.')
+    item = plan.plan[0]
+    if str(confirm_text or '').strip().lstrip('#') != item['docno']:
+        raise RepriceError(f'اكتب رقم الإيصال ({item["docno"]}) للتأكيد.')
+    if plan.needs_reason and not guard.reason_ok(reason):
+        raise RepriceError(f'اكتب سبب التجاوز ({guard.REASON_MIN_CHARS} أحرف على الأقل).')
+    if not SoftechWritePlan.objects.filter(pk=plan.pk, status=SoftechWritePlan.STATUS_PREVIEWED) \
+            .update(status=SoftechWritePlan.STATUS_APPLYING, reason=(reason or '').strip()):
+        raise RepriceError('هذه المعاينة قيد التطبيق أو طُبِّقت بالفعل.')
+    plan.refresh_from_db()
+    try:
+        docno = item['docno']
+        with _line_lock(docno) as got:
+            if not got:
+                raise RepriceError('تعديل بنود آخر على هذا الإيصال قيد التنفيذ — أعد المحاولة بعد لحظات.')
+            # an applied run's revert restores ITS before-image: a second edit on top would be
+            # silently undone (or restore the wrong state) — revert first.  An in-flight run
+            # (any status but reverted/failed) refuses too.
+            open_run = (SoftechLineEditRun.objects
+                        .filter(docnumber=docno, branchcode=item['branch'],
+                                doccode=plan.preview.get('doccode') or _DOCCODE)
+                        .exclude(status__in=[SoftechLineEditRun.STATUS_REVERTED,
+                                             SoftechLineEditRun.STATUS_FAILED]).first())
+            if open_run:
+                raise RepriceError(f'بنود هذا الإيصال مُعدَّلة بالفعل (العملية #{open_run.pk}) — '
+                                   'استرجعها أولاً.')
+            return _apply_line_locked(plan, user, reason)
+    finally:
+        plan.status = SoftechWritePlan.STATUS_APPLIED
+        plan.applied_at = timezone.now()
+        plan.save(update_fields=['status', 'applied_at'])
+
+
+def _apply_line_locked(plan, user, reason):
+    from .classifier import classify_item, load_classification_overrides
+    from .importer import recalculate_claim_final_totals
+    from .line_overlay import clear_overlay_cache
+    item, claim = plan.plan[0], plan.claim
+    docno, branch = item['docno'], item['branch']
+    doccode = plan.preview.get('doccode') or _DOCCODE
+    ops = [dict(op) for op in item['ops']]
+
+    hq = _hq_conn(charset='cp1256')
+    hcur = hq.cursor()
+    bconn = bcur = None
+
+    def close_all():
+        for x in (hcur, bcur, hq, bconn):
+            if x is not None:
+                try:
+                    x.close()
+                except Exception:
+                    pass
+
+    try:
+        lines, header = _read_receipt(hcur, docno, branch, doccode)
+        if not lines or not header:
+            raise RepriceError(f'الإيصال #{docno} فرع {branch} غير موجود فى HQ.')
+        expected = plan.preview.get('current_docvalue')
+        if expected is None or r2(_d(header['docvalue'])) != r2(_d(expected)):
+            raise RepriceError(f'الإيصال #{docno} تغيّر فى سوفتك منذ المعاينة '
+                               f'({expected} → {r2(_d(header["docvalue"]))}) — أعد المعاينة.')
+        try:
+            bconn = _open_branch(branch, charset='cp1256')
+        except Exception as e:
+            raise RepriceError(f'عُقدة الفرع غير متاحة — التطبيق محظور: {str(e)[:80]}')
+        bcur = bconn.cursor()
+        _bl, b_header = _read_receipt(bcur, docno, branch, doccode)
+        if not b_header or r2(_d(b_header['docvalue'])) != r2(_d(header['docvalue'])):
+            raise RepriceError(f'إيصال الفرع #{docno} لا يطابق HQ — التطبيق محظور.')
+
+        # recompute on the LIVE receipt (never trust the stored preview for money)
+        need = {_op_code(op) for op in ops if op.get('op') == 'add'}
+        need |= {_op_code(op) for op in ops if op.get('op') == 'replace'
+                 and str(op.get('from', '')).strip() != _op_code(op)}
+        item_master, unknown = {}, set()
+        for code in sorted(need - {''}):
+            try:
+                item_master[code] = read_item_master(hcur, code)
+            except RepriceError:
+                unknown.add(code)
+        blocks = [i['message'] for i in _structural_issues(lines, ops, unknown) if i['level'] == 'block']
+        if blocks:
+            raise RepriceError('مرفوض: ' + ' · '.join(blocks))
+        tagged = [dict(l, _src=i) for i, l in enumerate(lines)]
+        new_lines, h, _diffs, net = compute_line_edit(tagged, header, ops, item_master)
+        if r2(net) != r2(_d(plan.net_delta)):
+            raise RepriceError(f'فرق الصافى تغيّر منذ المعاينة ({plan.net_delta} → {r2(net)}) — أعد المعاينة.')
+        deletes, updates, inserts = _line_sql_plan(lines, new_lines)
+        template_key = next((_key(l) for l in lines if not _is_quirk(l)), None)
+
+        # full before-image, each node read separately
+        hq_raw, hq_enc = _snapshot_node(hcur, docno, branch, doccode)
+        br_raw, br_enc = _snapshot_node(bcur, docno, branch, doccode)
+        if not hq_raw['header'] or not br_raw['header']:
+            raise RepriceError(f'تعذّرت قراءة رأس الإيصال #{docno} — التطبيق محظور.')
+        targets = list(deletes) + [k for k, _nl in updates] + ([template_key] if inserts else [])
+        for raw, node in ((hq_raw, 'HQ'), (br_raw, branch)):
+            keys = _row_keys(raw)
+            missing = [k for k in targets if keys.count(k) != 1]
+            if missing:
+                raise RepriceError(f'بنود العقدة {node} لا تطابق HQ ({missing[0][0]}) — التطبيق محظور.')
+            staging = {_STAGING_FLAG - i for i in range(len(inserts))}
+            if any(f in staging for _c, f in keys):
+                raise RepriceError(f'رقم البند المؤقت ({_STAGING_FLAG}…) مستخدم فى الإيصال — التطبيق محظور.')
+        if inserts and hq_raw['cols'] != br_raw['cols']:
+            raise RepriceError('أعمدة stktrans تختلف بين HQ والفرع — التطبيق محظور.')
+        hcur.execute("SELECT motalbano, docvaluerequired, docvalue_grandtotal FROM SOFTECHDB9.dbo.motalba "
+                     f"WHERE {_RECEIPT}", [docno, branch, doccode])
+        motalba = [{'motalbano': str(r[0]).strip(), 'docvaluerequired': _enc(r[1]),
+                    'docvalue_grandtotal': _enc(r[2])} for r in hcur.fetchall()]
+
+        # our-system overlay values (classifier on the SOFTECH itemcodes)
+        overrides, cache = load_classification_overrides(), {}
+
+        def category(code):
+            code = str(code).strip()
+            if code not in cache:
+                origin, classif = _read_classif(hcur, code)
+                cache[code] = classify_item(imported_origin=origin, store_classif=classif,
+                                            item_code=code, overrides=overrides)
+            return cache[code]
+        overlay = _overlay_values(claim, docno, branch, lines, deletes, updates, inserts, category)
+    except Exception:
+        close_all()
+        raise
+
+    pnb_new = r2(_d(hq_raw['header']['personnewbal']) + r2(net))
+    before_image = {
+        'nodes': {'HQ': hq_enc, branch: br_enc},
+        'motalba': motalba,
+        'deleted': [list(k) for k in deletes],
+        'updated': [{'from': list(k), 'to': list(_key(nl))} for k, nl in updates],
+        'added': [list(_key(nl)) for nl in inserts],
+        'template': list(template_key) if template_key else None,
+        'written_cols': list(_LINE_WRITE_COLS),
+        'header_new': {k: str(v) for k, v in h.items()},
+        'personnewbal_new': str(pnb_new),
+    }
+    # the audit row (with the full before-image) is saved BEFORE SOFTECH is touched
+    run = SoftechLineEditRun.objects.create(
+        claim=claim, docnumber=docno, branchcode=branch, doccode=doccode, nodes=['HQ', branch],
+        ops=ops, before_image=before_image, net_delta=r2(net),
+        status=SoftechLineEditRun.STATUS_APPLIED, overlay_active=False, plan=plan,
+        reason=(reason or '').strip(),
+        applied_by=getattr(user, 'staff_profile', None) if user else None)
+    try:
+        hq.begin()
+        bconn.begin()
+        _write_line_node(hcur, docno, branch, doccode, hq_raw['cols'], deletes, updates, inserts,
+                         template_key, h, personnewbal_new=pnb_new, motalba=bool(motalba))
+        # branch nodes keep personnewbal at 0 (HQ-only ledger, reprice_service) — not written there
+        _write_line_node(bcur, docno, branch, doccode, br_raw['cols'], deletes, updates, inserts,
+                         template_key, h)
+        bconn.commit()
+        hq.commit()
+    except Exception as e:
+        try:
+            hq.rollback()
+        except Exception:
+            pass
+        try:
+            bconn.rollback()
+        except Exception:
+            pass
+        run.status = SoftechLineEditRun.STATUS_FAILED
+        run.error = str(e)[:2000]
+        run.save(update_fields=['status', 'error'])
+        raise
+    finally:
+        close_all()
+
+    run.overlay_rx_values = overlay
+    run.overlay_active = True
+    run.save(update_fields=['overlay_rx_values', 'overlay_active'])
+    if claim is not None:
+        clear_overlay_cache(claim)
+        recalculate_claim_final_totals(claim)          # overlay-aware: header = printed motalba
+        clear_overlay_cache(claim)
+    return {'run_id': run.pk, 'net_delta': str(r2(net))}

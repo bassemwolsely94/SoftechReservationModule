@@ -140,6 +140,14 @@ WRITE_SITES = {
                     'one UPDATE per recorded motalbano — round-2 Q1 follow-up (owner 2026-11-05)',
         audit='SoftechDateEditRun status/reverted_at + motalba_old_dates it restores',
         trigger='POST insurance claims <pk>/softech-date/runs/<id>/revert/ (insurance edit)'),
+    'apps/insurance/line_edit_service.py::_write_line_node': WriteSite(
+        tables=('stktrans', 'stktransm', 'branchesales', 'motalba'), flag='INSURANCE_SOFTECH_LINE_EDIT_ENABLED',
+        dry_run_default=True,
+        idempotency='only via apply_line_plan: previewed→applying atomic flip + LOCK_LINE_EDIT 7_301_009 '
+                    '(per receipt) + open/in-flight run refusal + preview docvalue & net re-check; '
+                    'every line statement must hit exactly one row',
+        audit='SoftechLineEditRun (full HQ + branch before_image saved before SOFTECH is touched) + SoftechWritePlan',
+        trigger='via apply_line_plan (insurance line edit; no stkbal/stkbalexpiry, no ledger shift)'),
     'apps/insurance/management/commands/backfill_bonusqty.py::Command.handle': WriteSite(
         tables=('stktrans',), flag='INSURANCE_SOFTECH_WRITE_ENABLED', dry_run_default=True,
         idempotency='writes only drifted lines', audit='SoftechRepriceRun/Edit (no user)',

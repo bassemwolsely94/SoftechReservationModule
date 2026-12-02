@@ -917,6 +917,9 @@ INVOICE_SUPPLIER_ITEM_WRITE_ENABLED = config('INVOICE_SUPPLIER_ITEM_WRITE_ENABLE
 # every apply is per-receipt, confirm-gated, draft-only, and blocked if the branch
 # node is unreachable. See docs/architecture/21_SOFTECH_INSURANCE_REPRICE_WRITEBACK.md.
 INSURANCE_SOFTECH_WRITE_ENABLED = config('INSURANCE_SOFTECH_WRITE_ENABLED', default=False, cast=bool)
+# Insurance receipt LINE edit (replace/omit/add an item) — its own switch, separate from the
+# re-price one; OFF until the office dry-run + owner go-live (spec 2026-12-01 §6).
+INSURANCE_SOFTECH_LINE_EDIT_ENABLED = config('INSURANCE_SOFTECH_LINE_EDIT_ENABLED', default=False, cast=bool)
 
 # ── Switches read from .env (same defaults as the code's getattr fallbacks) ─────
 # Gift-coupon POS guard (apps/vouchers/coupon_guard.py) — off until verified with the guard-test panel.
