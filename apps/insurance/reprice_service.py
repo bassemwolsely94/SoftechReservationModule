@@ -908,7 +908,8 @@ def revert_plan(plan, user=None):
             revert_run(run, user=user)
             out.append({'run_id': run.pk, 'docno': run.docnumber, 'ok': True})
         except Exception as e:
-            out.append({'run_id': run.pk, 'docno': run.docnumber, 'ok': False, 'error': str(e)[:200]})
+            from core.errors import redact
+            out.append({'run_id': run.pk, 'docno': run.docnumber, 'ok': False, 'error': redact(str(e))[:200]})
     if not plan.runs.filter(status=SoftechRepriceRun.STATUS_APPLIED).exists():
         plan.status = SoftechWritePlan.STATUS_REVERTED
         plan.save(update_fields=['status'])

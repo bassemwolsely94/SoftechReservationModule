@@ -36,6 +36,8 @@ class _Cur:
         elif s.startswith('SELECT motalbano'):
             self._row = None
         else:
+            if self.node.get('fail'):
+                raise RuntimeError('fake SOFTECH failure password=hunter2')
             self.node['writes'].append((s, list(params or [])))
 
     def fetchone(self):
@@ -132,6 +134,42 @@ class DateOverlayServiceTests(TestCase):
         with self.assertRaises(RepriceError):
             ds.revert_date_overlay(run)
 
+    def test_failed_apply_never_overlays(self):
+        self.br['fail'] = True
+        with self.assertRaises(RuntimeError):
+            ds.apply_date_edit(self.claim, DOCNO, BRANCH, NEW.isoformat(), user=self.user, confirm=True)
+        run = m.SoftechDateEditRun.objects.get()
+        self.assertEqual(run.status, 'failed')
+        self.assertFalse(run.overlay_active)
+        self.assertNotIn('hunter2', run.error)
+        self.assertEqual(active_date_overlays(self.claim), {})
+
+    def test_legacy_migration_turns_overlay_off_then_new_apply_overlays(self):
+        import importlib
+        from django.apps import apps as global_apps
+        mig = importlib.import_module('apps.insurance.migrations.0042_legacy_date_runs_overlay_off')
+        mk = m.SoftechDateEditRun.objects.create
+        applied = mk(claim=self.claim, docnumber='1', branchcode=BRANCH, old_date=OLD, new_date=NEW)
+        rev_at = timezone.now()
+        reverted = mk(claim=self.claim, docnumber='2', branchcode=BRANCH, old_date=OLD, new_date=NEW,
+                      status='reverted', reverted_at=rev_at)
+        failed = mk(claim=self.claim, docnumber='3', branchcode=BRANCH, old_date=OLD, new_date=NEW,
+                    status='failed')
+        line = m.SoftechLineEditRun.objects.create(claim=self.claim, docnumber='4', branchcode=BRANCH,
+                                                   ops=[], before_image={}, status='applied')
+        mig.legacy_overlay_off(global_apps, None)
+        for r in (applied, reverted, failed):
+            r.refresh_from_db()
+            self.assertFalse(r.overlay_active)
+        self.assertEqual(reverted.overlay_reverted_at, rev_at)
+        self.assertIsNone(applied.overlay_reverted_at)
+        line.refresh_from_db()
+        self.assertTrue(line.overlay_active)                                  # date runs only
+        self.assertEqual(active_date_overlays(self.claim), {})
+        run = self._apply()                                                    # post-deploy apply
+        self.assertTrue(run.overlay_active)
+        self.assertEqual(active_date_overlays(self.claim), {(DOCNO, BRANCH): NEW})
+
     def test_revert_bad_target_refused(self):
         run = self._apply()
         with self.assertRaises(RepriceError):
@@ -198,6 +236,7 @@ class RepriceRevertGuardTests(TestCase):
             hq.assert_not_called()
         self.assertEqual(res['reverted'], 0)
         self.assertEqual(res['failed'], 1)
+        self.assertIn('#', res['results'][0]['error'])
         plan.refresh_from_db()
         self.assertEqual(plan.status, m.SoftechWritePlan.STATUS_APPLIED)
 

@@ -1848,7 +1848,7 @@ export default function InsuranceClaimDetailPage() {
     const refresh = () => Promise.all([
       insuranceApi.lineEditRuns(id).then(r => r.data || []).catch(() => []),
       insuranceApi.dateEditRuns(id).then(r => r.data || []).catch(() => []),
-    ]).then(([le, de]) => setLineEditActive([...le, ...de].filter(x => x.overlay_active).length))
+    ]).then(([le, de]) => setLineEditActive([...le, ...de].filter(_overlayOn).length))
     refresh()
     window.addEventListener(LINE_EDIT_CHANGED, refresh)
     return () => window.removeEventListener(LINE_EDIT_CHANGED, refresh)
@@ -3571,7 +3571,7 @@ function SoftechDateEditCard({ claimId, claim, inp }) {
     finally { setBusy(false) }
   }
 
-  const open = runs.filter(r => r.status === 'applied' || r.overlay_active)
+  const open = runs.filter(r => r.status === 'applied' || _overlayOn(r))
   const daysOpen = (r) => Math.floor((Date.now() - new Date(r.applied_at).getTime()) / 86400000)
   const issues = plan?.issues || []
   const typedOk = plan && typed.trim().replace(/^#/, '') === String(plan.docno)
@@ -3610,7 +3610,7 @@ function SoftechDateEditCard({ claimId, claim, inp }) {
                     <button data-tour="insurance-claim-date-revert" onClick={() => setChoosing(r.id)} disabled={busy}
                       className="text-[11px] px-2 py-0.5 rounded border border-red-300 text-red-600 hover:bg-red-50">↩ استرجاع التاريخ</button>
                   )}
-                  {r.status !== 'applied' && r.overlay_active && (
+                  {r.status === 'reverted' && _overlayOn(r) && (
                     <button data-tour="insurance-claim-date-revert-overlay" onClick={() => revertOverlay(r)} disabled={busy}
                       className="text-[11px] px-2 py-0.5 rounded border border-blue-300 text-blue-700 hover:bg-blue-50">إلغاء التعديل من مستنداتنا</button>
                   )}
@@ -3709,6 +3709,8 @@ function SoftechDateEditCard({ claimId, claim, inp }) {
 // The backend computes every total and runs every guard; this card only collects the
 // ops, displays the read-only preview and the typed confirmation.
 const LINE_EDIT_CHANGED = 'insurance-lineedit-changed'
+// an overlay counts only on an applied or SOFTECH-reverted run (never a failed/applying one)
+const _overlayOn = (r) => !!r.overlay_active && ['applied', 'reverted'].includes(r.status)
 const _notifyLineEdit = () => window.dispatchEvent(new Event(LINE_EDIT_CHANGED))
 
 function LineItemPicker({ onPick, onCancel }) {
@@ -3822,7 +3824,7 @@ function SoftechLineEditCard({ claimId, claim, inp }) {
     finally { setBusy(false) }
   }
 
-  const open = runs.filter(r => r.status === 'applied' || r.overlay_active)
+  const open = runs.filter(r => r.status === 'applied' || _overlayOn(r))
   const issues = plan?.issues || []
   const typedOk = plan && typed.trim().replace(/^#/, '') === String(plan.docno)
   const reasonOk = !plan?.needs_reason || reason.trim().length >= (plan?.reason_min_chars || 10)
@@ -3833,7 +3835,7 @@ function SoftechLineEditCard({ claimId, claim, inp }) {
   const statusBadge = (r) => {
     if (r.status === 'applied') return <span className="px-1.5 rounded bg-amber-100 text-amber-800">مُطبَّق على سوفتك</span>
     if (r.status === 'failed') return <span className="px-1.5 rounded bg-red-100 text-red-700" title={r.error}>فشل</span>
-    if (r.overlay_active) return <span className="px-1.5 rounded bg-blue-100 text-blue-800">سوفتك مُسترجَع — التعديل ظاهر بمستنداتنا</span>
+    if (_overlayOn(r)) return <span className="px-1.5 rounded bg-blue-100 text-blue-800">سوفتك مُسترجَع — التعديل ظاهر بمستنداتنا</span>
     return <span className="px-1.5 rounded bg-gray-100 text-gray-500">مُسترجَع</span>
   }
   const runOps = (r) => (r.ops || []).map(o => o.op === 'replace' ? `${o.from} ${fa()} ${o.to}` : `${opLabel[o.op] || o.op} ${o.itemcode}`).join('، ')
@@ -3863,7 +3865,7 @@ function SoftechLineEditCard({ claimId, claim, inp }) {
                     <button data-tour="insurance-claim-lineedit-revert" onClick={() => setChoosing(r.id)} disabled={busy}
                       className="text-[11px] px-2 py-0.5 rounded border border-red-300 text-red-600 hover:bg-red-50">↩ استرجاع</button>
                   )}
-                  {r.status !== 'applied' && r.overlay_active && (
+                  {r.status === 'reverted' && _overlayOn(r) && (
                     <button data-tour="insurance-claim-lineedit-revert-overlay" onClick={() => revertOverlay(r)} disabled={busy}
                       className="text-[11px] px-2 py-0.5 rounded border border-blue-300 text-blue-700 hover:bg-blue-50">إلغاء التعديل من مستنداتنا</button>
                   )}

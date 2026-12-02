@@ -200,8 +200,9 @@ def _apply_locked(claim, docno, branch, nd, user, doccode, expected_old=None, re
         try: bconn.rollback()
         except Exception: pass
         run.status = SoftechDateEditRun.STATUS_FAILED
-        run.error = str(e)[:2000]
-        run.save(update_fields=['status', 'error'])
+        run.error = _safe(e, 2000)
+        run.overlay_active = False          # a failed run never overlays our documents
+        run.save(update_fields=['status', 'error', 'overlay_active'])
         raise
     finally:
         hcur.close(); bcur.close(); hq.close(); bconn.close()
