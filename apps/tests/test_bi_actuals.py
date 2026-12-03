@@ -349,6 +349,95 @@ class BuildMonthTests(TestCase):
         self.assertEqual(ActualMonth.objects.filter(year=2024, month=2).count(), len(first))
 
 
+def _legacy_cc():
+    """The legacy call-centre branch (a crew since PR 176; kind closed), found by legacy_cc_branch()."""
+    return Branch.objects.create(softech_branch_id='C' + 'C', code='C' + 'C', name='Call Center',
+                                 name_ar='الكول سنتر', is_operational=False, kind=Branch.KIND_CLOSED)
+
+
+class CallCentreIsNotABranchTests(TestCase):
+    """Owner ruling: the call centre is a crew, not a branch — in BI it is treated exactly like HQ."""
+
+    def setUp(self):
+        self.a, self.b = make_branch('A', 'A1'), make_branch('B', 'B1')
+        self.cc = _legacy_cc()
+        for br in (self.a, self.b, self.cc):
+            _hist(br)                                   # even a covering history must not make it live
+
+    def test_cc_snapshot_lands_at_company_level(self):
+        _snap(self.a, 2025, 3, sales='600', cogs='400', exp='60')
+        _snap(self.b, 2025, 3, sales='200', cogs='150', exp='20')
+        _snap(self.cc, 2025, 3, sales='100', cogs='70', exp='15')
+        _snap(None, 2025, 3, sales='900', cogs='620', exp='105')       # company total incl. the call centre
+        line = lambda c: BiLine.objects.get(code=c)  # noqa: E731
+        TopUp.objects.create(year=2025, month=3, line=line('other_revenue'), amount=D('80'), rule='sales_share')
+        TopUp.objects.create(year=2025, month=3, line=line('selling_expenses'), amount=D('10'), rule='equal_live')
+        TopUp.objects.create(year=2025, month=3, line=line('depreciation'), amount=D('4'), rule='fixed',
+                             fixed_split={str(self.cc.pk): '4'})
+        actuals.build_month(2025, 3)
+        self.assertFalse(ActualMonth.objects.filter(branch=self.cc).exists())
+        src = ActualMonth.objects.filter(year=2025, month=3, source='softech')
+        for code, want in (('net_sales', '900'), ('cost_of_sales', '620'), ('general_expenses', '105')):
+            with self.subTest(code=code):   # company total unchanged
+                self.assertEqual(sum(src.filter(line__code=code).values_list('amount', flat=True)), D(want))
+        rows = _rows(2025, 3)
+        self.assertEqual(rows[(None, 'net_sales', 'softech')], D('100.00'))
+        self.assertEqual(rows[(None, 'general_expenses', 'softech')], D('15.00'))
+        # shares: sales basis and equal spread cover A and B only; a fixed CC share → company level
+        self.assertEqual(rows[(self.a.pk, 'other_revenue', 'topup')], D('60.00'))
+        self.assertEqual(rows[(self.b.pk, 'other_revenue', 'topup')], D('20.00'))
+        self.assertEqual(rows[(self.a.pk, 'selling_expenses', 'topup')], D('5.00'))
+        self.assertEqual(rows[(self.b.pk, 'selling_expenses', 'topup')], D('5.00'))
+        self.assertEqual(rows[(None, 'depreciation', 'topup')], D('4.00'))
+        self.assertNotIn((None, 'other_revenue', 'topup'), rows)
+        # drivers: 2 live branches, (600 + 200) / 2 — the call centre in neither part
+        self.assertEqual(rows[(None, 'branch_count', 'softech')], D('2'))
+        self.assertEqual(rows[(None, 'sales_per_branch_month', 'softech')], D('400.00'))
+        self.assertEqual(actuals.live_branches(2025, 3), [self.a, self.b])
+
+    def test_cc_without_company_row_and_no_cc_configured(self):
+        _snap(self.a, 2025, 4, sales='10')
+        _snap(self.cc, 2025, 4, sales='7')
+        actuals.build_month(2025, 4)
+        self.assertEqual(_rows(2025, 4)[(None, 'net_sales', 'softech')], D('7.00'))
+        self.assertFalse(ActualMonth.objects.filter(branch=self.cc).exists())
+        FinancialSnapshot.objects.filter(branch=self.cc).delete()    # none configured: nothing breaks
+        BranchHistory.objects.filter(branch=self.cc).delete()
+        self.cc.delete()
+        self.assertIsNone(actuals._legacy_cc_id())
+        self.assertEqual(actuals.company_level_ids(), set())
+        actuals.build_month(2025, 4)
+        self.assertEqual(_rows(2025, 4)[(self.a.pk, 'net_sales', 'softech')], D('10.00'))
+
+    def test_gl_call_centre_column_goes_to_company_level(self):
+        p = month_period(date(2026, 3, 1))
+        p.status = 'closed'
+        p.save()
+        cols = [{'branch_id': None, 'is_hq': True, 'is_total': False, 'after': {'net_sales': D('5')}},
+                {'branch_id': self.a.pk, 'is_hq': False, 'is_total': False, 'after': {'net_sales': D('300')}},
+                {'branch_id': self.cc.pk, 'is_hq': False, 'is_total': False, 'after': {'net_sales': D('40')}},
+                {'branch_id': None, 'is_hq': False, 'is_total': True, 'after': {'net_sales': D('345')}}]
+        with mock.patch(BRANCH_PL, return_value=cols):
+            actuals.build_month(2026, 3)
+        rows = _rows(2026, 3)
+        self.assertEqual(rows[(None, 'net_sales', 'gl')], D('45.00'))     # HQ 5 + call centre 40
+        self.assertFalse(ActualMonth.objects.filter(branch=self.cc).exists())
+        self.assertEqual(rows[(None, 'sales_per_branch_month', 'gl')], D('150.00'))   # 300 / 2 live (A, B)
+
+    def test_sales_per_branch_excludes_branches_not_live(self):
+        z = make_branch('Z', 'Z9')
+        Branch.objects.filter(pk=z.pk).update(kind=Branch.KIND_CLOSED, is_active=False)
+        _hist(z, opened=date(2020, 1, 1), closed=date(2024, 12, 1))     # closed before the month
+        _snap(self.a, 2025, 5, sales='500')
+        _snap(self.b, 2025, 5, sales='300')
+        _snap(z, 2025, 5, sales='1000')                                 # back-fill-created closed branch
+        actuals.build_month(2025, 5)
+        rows = _rows(2025, 5)
+        self.assertEqual(rows[(None, 'branch_count', 'softech')], D('2'))
+        self.assertEqual(rows[(None, 'sales_per_branch_month', 'softech')], D('400.00'))   # (500 + 300) / 2
+        self.assertEqual(rows[(z.pk, 'net_sales', 'softech')], D('1000.00'))               # still stored
+
+
 class RebuildCommandTests(TestCase):
 
     def setUp(self):

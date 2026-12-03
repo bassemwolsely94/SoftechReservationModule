@@ -108,8 +108,10 @@ SCREENS = [
                        'For each line of the chosen year: system, official and the difference (official − system). Type the explanation of the difference in the cell. '
                        'If the difference changed after you wrote the note it is highlighted and shows "Note is out of date" so you review it.')},
             {'key': 'branches', 'title': T('الفروع', 'Branches'),
-             'body': T('شهر افتتاح وإغلاق كل فرع، ويحدد عدد الفروع العاملة والتوزيع بالتساوي. التعديل هنا يضع المصدر «يدوي» ويُعيد حساب الأشهر المتأثرة.',
-                       'The opening and closing month of each branch; it sets the live-branch count and the equal spreads. Editing here sets the source to "Manual" and rebuilds the affected months.')},
+             'body': T('شهر افتتاح وإغلاق كل فرع، ويحدد عدد الفروع العاملة والتوزيع بالتساوي. التعديل هنا يضع المصدر «يدوي» ويُعيد حساب الأشهر المتأثرة. '
+                       'أرقام الكول سنتر تظهر على مستوى الشركة لا كفرع، لأنه طاقم وليس فرعاً.',
+                       'The opening and closing month of each branch; it sets the live-branch count and the equal spreads. Editing here sets the source to "Manual" and rebuilds the affected months. '
+                       'The call centre\'s figures show at company level, not as a branch, because it is a crew, not a branch.')},
             {'key': 'access', 'title': T('الصلاحيات', 'Access'),
              'body': T('من يملك إذناً مسمّى بفتح الشاشة. اختر الموظف واكتب سبب المنح ثم «منح الوصول»، و«سحب» لإلغائه. يبقى الإذن المسحوب في السجل. للمدير ومن يدير الأذونات فقط.',
                        'Who holds a named grant to open the screen. Pick the employee, type the reason and press "Grant access", and "Revoke" to remove it. A revoked grant stays in the log. Only for the manager and those who manage grants.')},

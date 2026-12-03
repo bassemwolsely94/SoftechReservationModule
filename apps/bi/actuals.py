@@ -9,7 +9,8 @@ Sources, per month (S1 Task 4):
 * Top-ups — accountant amounts spread by allocation.spread (source 'topup').
 * Drivers — branch_count and sales_per_branch_month at company level, carrying the month's source.
 
-A branch of kind hq is never stored as a branch. Only component income-statement lines are stored;
+A branch of kind hq, and the legacy call-centre branch (a crew since PR 176, found only through
+apps.crews.cc_legacy.legacy_cc_branch), are never stored as branches: their figures go to company level. Only component income-statement lines are stored;
 the totals (gross_profit, net_profit — rulings R4/R4b) come from with_totals() at read time. Expenses are stored positive. Read-only on SOFTECH and on the ledger: this writes BI rows only."""
 from __future__ import annotations
 
@@ -62,14 +63,36 @@ def _first(year: int, month: int) -> date:
     return date(year, month, 1)
 
 
+def _legacy_cc_id() -> int | None:
+    """The legacy call-centre branch's id, or None when none is configured (the one lookup)."""
+    from apps.crews.cc_legacy import legacy_cc_branch
+    cc = legacy_cc_branch()
+    return cc.pk if cc is not None else None
+
+
+def company_level_ids() -> set[int]:
+    """Branch ids whose figures BI keeps at company level (branch NULL): every HQ-kind branch and the
+    legacy call-centre branch (a crew, not a branch)."""
+    from apps.branches.models import Branch
+    ids = set(Branch.objects.filter(kind=Branch.KIND_HQ).values_list('pk', flat=True))
+    cc = _legacy_cc_id()
+    if cc is not None:
+        ids.add(cc)
+    return ids
+
+
 def live_branches(year: int, month: int) -> list:
     """Branches whose BranchHistory covers the month (opened ≤ month, closed null or ≥ month),
-    HQ and call centre excluded; ordered by id."""
+    HQ, call-centre kinds and the legacy call-centre branch excluded; ordered by id."""
     from apps.branches.models import Branch
     day = _first(year, month)
-    return list(Branch.objects.filter(bi_history__opened__lte=day)
-                .filter(Q(bi_history__closed__isnull=True) | Q(bi_history__closed__gte=day))
-                .exclude(kind__in=EXCLUDED_KINDS).order_by('pk'))
+    qs = (Branch.objects.filter(bi_history__opened__lte=day)
+          .filter(Q(bi_history__closed__isnull=True) | Q(bi_history__closed__gte=day))
+          .exclude(kind__in=EXCLUDED_KINDS))
+    cc = _legacy_cc_id()
+    if cc is not None:
+        qs = qs.exclude(pk=cc)
+    return list(qs.order_by('pk'))
 
 
 def _all_month_snapshots():
@@ -127,13 +150,11 @@ def _gl_closed(year: int, month: int) -> bool:
 def _gl_values(year: int, month: int, codes: set[str]) -> dict[int | None, dict[str, Decimal]]:
     from apps.finance.gl import statements
     last = date(year, month, calendar.monthrange(year, month)[1])
-    from apps.branches.models import Branch
     cols = [c for c in statements.branch_pl(_first(year, month), last) if not c.get('is_total')]
-    hq_ids = set(Branch.objects.filter(pk__in=[c['branch_id'] for c in cols if c.get('branch_id')],
-                                       kind=Branch.KIND_HQ).values_list('pk', flat=True))
+    company_ids = company_level_ids()   # HQ-kind columns and a call-centre column → company level
     out: dict[int | None, dict[str, Decimal]] = {}
     for col in cols:
-        key = None if col.get('is_hq') or col['branch_id'] in hq_ids else col['branch_id']
+        key = None if col.get('is_hq') or col['branch_id'] in company_ids else col['branch_id']
         after = col.get('after') or {}
         slot = out.setdefault(key, {})
         for code in codes:
@@ -148,16 +169,16 @@ def _snap_values(s) -> dict[str, Decimal]:
 
 
 def _softech_values(year: int, month: int) -> dict[int | None, dict[str, Decimal]]:
-    """Non-HQ branch snapshots per branch; company level = consolidated − Σ non-HQ branches (or,
-    with no consolidated row, Σ HQ-kind snapshots). {} when the month has no snapshot at all."""
-    from apps.branches.models import Branch
+    """Branch snapshots per branch (not HQ / call centre); company level = consolidated − Σ those
+    branches (or, with no consolidated row, Σ the HQ and call-centre snapshots). {} when the month has
+    no snapshot at all."""
+    company_ids = company_level_ids()
     out: dict[int | None, dict[str, Decimal]] = {}
     company, hq = None, []
-    for s in (_all_month_snapshots().filter(period__year=year, period__month=month)
-              .select_related('branch').order_by('pk')):
+    for s in (_all_month_snapshots().filter(period__year=year, period__month=month).order_by('pk')):
         if s.branch_id is None:
             company = _snap_values(s)
-        elif s.branch.kind == Branch.KIND_HQ:
+        elif s.branch_id in company_ids:
             hq.append(_snap_values(s))
         else:
             out[s.branch_id] = _snap_values(s)
@@ -238,30 +259,31 @@ def build_month(year: int, month: int) -> dict:
                 if amount:
                     add(bid, code, amount, source, provisional)
 
-        # branch sales basis: non-HQ branches only (HQ / company level is never in it)
+        # branch sales basis: BI branches only (HQ, call centre and company level are never in it)
         sales = {bid: q(v.get('net_sales', ZERO)) for bid, v in values.items() if bid is not None}
         tops = list(TopUp.objects.filter(year=year).filter(Q(month=month) | Q(month__isnull=True))
                     .select_related('line').order_by('pk'))
         year_sales = _year_weights(year) if any(t.month is None for t in tops) else None
         topped: dict[tuple[int | None, str], Decimal] = {}
-        from apps.branches.models import Branch
-        hq_ids = set(Branch.objects.filter(kind=Branch.KIND_HQ).values_list('pk', flat=True)) if tops else set()
+        company_ids = company_level_ids() if tops else set()
         for top in tops:
             if top.line.is_total or top.line.kind != 'is':
                 raise ValueError(f'top-up {top.pk} is on {top.line.code}, not a component '
                                  f'income-statement line')
             for bid, amount in _topup_split(top, year, month, sales, year_sales).items():
-                bid = None if bid in hq_ids else bid   # an HQ id in a fixed split → company level
+                bid = None if bid in company_ids else bid   # HQ / call-centre id in a fixed split → company
                 topped[(bid, top.line.code)] = topped.get((bid, top.line.code), ZERO) + amount
         for (bid, code), amount in sorted(topped.items(), key=lambda kv: (kv[0][0] or 0, kv[0][1])):
             if amount:
                 add(bid, code, amount, 'topup', provisional)
 
         if values:   # drivers only for a month with source data (R2)
-            live = len(live_branches(year, month))
-            add(None, 'branch_count', Decimal(live), source, provisional)
-            if live:   # sum of non-HQ branch source net_sales (no company level, no top-ups) / live branches
-                add(None, 'sales_per_branch_month', q(sum(sales.values(), ZERO) / live), source, provisional)
+            live_ids = [b.pk for b in live_branches(year, month)]
+            add(None, 'branch_count', Decimal(len(live_ids)), source, provisional)
+            if live_ids:   # live branches' source net_sales (no HQ / call centre / closed / company level,
+                # no top-ups) ÷ live branches, so numerator and denominator cover the same branches
+                live_sales = sum((sales.get(bid, ZERO) for bid in live_ids), ZERO)
+                add(None, 'sales_per_branch_month', q(live_sales / len(live_ids)), source, provisional)
         ActualMonth.objects.bulk_create(rows)
     return counts
 
