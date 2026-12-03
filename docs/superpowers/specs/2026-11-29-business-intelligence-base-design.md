@@ -1,6 +1,6 @@
 # Owner's Business Intelligence — the base (ذكاء الأعمال للملاك)
 
-Date: 2026-11-29 · Status: DRAFT for owner approval (owner answers folded in) · Branch `claude/bi-base-design`
+Date: 2026-11-29 · Status: S1 BUILT (2026-12-03) — Stage 1 Actuals · Branch `claude/bi-base-design`
 
 ## 1. Why
 

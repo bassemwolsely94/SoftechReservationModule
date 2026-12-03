@@ -345,6 +345,28 @@ Every module in the platform is registered here with its purpose, status, and de
 
 ---
 
+## BI (Owner Business Intelligence — ذكاء الأعمال)
+
+| Field | Value |
+|-------|-------|
+| App | `apps/bi` |
+| Purpose | Owner-only monthly actual P&L by branch (S1 Actuals). Spec: `docs/superpowers/specs/2026-11-29-business-intelligence-base-design.md` |
+| Status | **S1 BUILT** (2026-12-03) |
+| Access | Two locks: RBAC module `bi` + an active `BiAccess` grant (granted by admin/owners; `manage.py bi_grant`; «الصلاحيات» tab) |
+| Models | `BiAccess`, `BiLine`, `OfficialFigure`, `TopUp`, `BranchHistory`, `BackfillMonth`, `ActualMonth`, `ReconNote`, `ReferencePlan` |
+| Lines | Totals are never stored: only `gross_profit` and `net_profit` are totals (`BiLine.is_total`); `operating_expenses` and unclassified «حسابات بدون بند» are normal lines; HQ is company-level (branch null), never a branch |
+| SOFTECH | Read-only via the existing `FinanceSyncEngine`; back-fill `bi_backfill` (one month per run, `BackfillMonth` ledger, night window `bi_backfill_window`); nothing is ever written to SOFTECH |
+| Engine | `backfill.py`, `allocation.py` (branch allocation), `actuals.py` (`ActualMonth` rebuild; nightly `bi_rebuild_recent` 06:15 for the last 3 months), `official.py` (official figures + Excel template/upload), `recon.py` (reconciliation + notes; a note goes stale when the difference moves by more than 1.00 EGP), `grid.py` |
+| Top-ups | Rules `sales` / `equal_live` / `fixed`; a whole-year split by sales only when all 12 months have data, else 1/12 |
+| Branch history | Open/close dates derived or manual (`BranchHistory`) |
+| Commands | `bi_backfill`, `bi_rebuild`, `bi_import_workbook`, `bi_grant` |
+| Key APIs | `/api/bi/` — `access/`, `grants/`, `lines/`, `actuals/` (+`export/`), `official/` (+`template/`, `upload/`, `balance/`), `topups/`, `branch-history/`, `recon/`, `backfill/`, `reference-plans/` |
+| Screens | `BiPage` (`/bi` «ذكاء الأعمال») — tabs actuals, official, topups, recon, branches, access |
+| Help | `apps/help/content/bi.py` |
+| Rollout (owner) | `bi_grant` for Bassem, Admin, Dr Fady, Magy (an owner grants the accountant from «الصلاحيات») → `bi_import_workbook` (2020–2023, H1 2024, reference plan) → accountant uploads official 2024–2025 income statements and 2020–2025 balance sheets → `bi_backfill --max-months 1` nightly in the window until 2020-01…2025-12 are done/no_source → `bi_rebuild` |
+
+---
+
 ## POS ORDERS (Indirect-POS Writeback)
 
 | Field | Value |
