@@ -424,6 +424,21 @@ class CallCentreIsNotABranchTests(TestCase):
         self.assertFalse(ActualMonth.objects.filter(branch=self.cc).exists())
         self.assertEqual(rows[(None, 'sales_per_branch_month', 'gl')], D('150.00'))   # 300 / 2 live (A, B)
 
+    def test_derive_history_skips_call_centre_and_hq(self):
+        BranchHistory.objects.all().delete()
+        hq = make_hq('100', testcase=self)
+        for br in (self.a, self.cc, hq):
+            _snap(br, 2022, 3, sales='10')
+        changes = actuals.derive_branch_history()
+        self.assertEqual(set(changes), {self.a.pk})
+        self.assertEqual(set(BranchHistory.objects.values_list('branch_id', flat=True)), {self.a.pk})
+        # an existing row for either is never updated (manual or derived)
+        _hist(self.cc, opened=date(2019, 1, 1), source='manual')
+        _hist(hq, opened=date(2018, 1, 1), source='derived')
+        self.assertEqual(actuals.derive_branch_history(), {})
+        self.assertEqual(BranchHistory.objects.get(branch=self.cc).opened, date(2019, 1, 1))
+        self.assertEqual(BranchHistory.objects.get(branch=hq).opened, date(2018, 1, 1))
+
     def test_sales_per_branch_excludes_branches_not_live(self):
         z = make_branch('Z', 'Z9')
         Branch.objects.filter(pk=z.pk).update(kind=Branch.KIND_CLOSED, is_active=False)

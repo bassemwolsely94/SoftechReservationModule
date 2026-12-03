@@ -425,6 +425,23 @@ class BranchHistoryApiTests(BiApiBase):
         self.assertEqual(log.old_data['opened'], '2024-01-01')
         self.assertEqual(log.new_data['opened'], '2024-03-01')
 
+    def test_list_hides_derived_rows_of_hq_and_call_centre(self):
+        from apps.branches.models import Branch
+        from apps.tests.factories import make_hq
+        hq = make_hq('100', testcase=self)
+        cc = Branch.objects.create(softech_branch_id='C' + 'C', code='C' + 'C', name='Call Center',
+                                   kind=Branch.KIND_CLOSED, is_operational=False)
+        mine = BranchHistory.objects.create(branch=self.b1, opened=date(2024, 1, 1))
+        BranchHistory.objects.create(branch=hq, opened=date(2020, 1, 1))                  # derived → hidden
+        BranchHistory.objects.create(branch=cc, opened=date(2020, 1, 1))                  # derived → hidden
+        kept = BranchHistory.objects.create(branch=self.b2, opened=date(2021, 1, 1), source='manual')
+        r = self.acc.get(API + 'branch-history/')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(sorted(row['id'] for row in r.json()['rows']), sorted([mine.pk, kept.pk]))
+        BranchHistory.objects.filter(branch=cc).update(source='manual')                   # manual rows stay
+        ids = {row['id'] for row in self.acc.get(API + 'branch-history/').json()['rows']}
+        self.assertIn(BranchHistory.objects.get(branch=cc).pk, ids)
+
     def test_dates_first_of_month(self):
         h = BranchHistory.objects.create(branch=self.b1, opened=date(2024, 1, 1))
         self.assertEqual(self.acc.patch(f'{API}branch-history/{h.pk}/', {'opened': '2024-03-05'},

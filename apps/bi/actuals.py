@@ -112,7 +112,8 @@ def _span(opened, closed) -> dict:
 def derive_branch_history() -> dict[int, dict]:
     """opened = first month with net_revenue ≠ 0; closed = last such month when it is before the
     latest done back-fill month and the branch kind is closed (else open). Rows with
-    source='manual' are left alone. Returns {branch_id: {'before': {opened, closed} | None,
+    source='manual' are left alone. HQ and the legacy call-centre branch are not BI branches: no row is
+    created or updated for them. Returns {branch_id: {'before': {opened, closed} | None,
     'after': {opened, closed}}} for every row created or changed (ISO dates; for the audit row)."""
     from apps.branches.models import Branch
     latest = (BackfillMonth.objects.filter(status='done').order_by('-year', '-month')
@@ -120,6 +121,7 @@ def derive_branch_history() -> dict[int, dict]:
     latest_day = _first(*latest) if latest else None
     months: dict[int, list[date]] = {}
     for bid, y, m in (_month_snapshots().exclude(net_revenue=0)
+                      .exclude(branch_id__in=company_level_ids())
                       .values_list('branch_id', 'period__year', 'period__month')):
         months.setdefault(bid, []).append(_first(y, m))
     kinds = dict(Branch.objects.filter(pk__in=months).values_list('pk', 'kind'))

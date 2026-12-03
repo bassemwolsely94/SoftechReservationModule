@@ -424,7 +424,10 @@ def topup_detail(request, pk):
 @api_view(['GET'])
 @permission_classes(BI)
 def branch_history(request):
-    qs = BranchHistory.objects.select_related('branch').order_by('branch__softech_branch_id', 'pk')
+    # HQ and the legacy call-centre branch are not BI branches: hide their derived rows (manual rows stay)
+    qs = (BranchHistory.objects.select_related('branch')
+          .exclude(branch_id__in=actuals.company_level_ids(), source='derived')
+          .order_by('branch__softech_branch_id', 'pk'))
     return Response({'rows': BranchHistorySerializer(qs, many=True).data})
 
 
