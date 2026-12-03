@@ -45,7 +45,8 @@ def _month_values(lines, sums: dict, has_rows: bool, branch) -> dict:
 
 def year_grid(year: int, *, view: str = 'system', branch=None) -> dict:
     """{year, view, branch, months, lines: [{code, kind, label, label_en, is_total, values[12], total}],
-    provisional_months, reconciliation (official view only): [{code, label, values[12], total}]}."""
+    provisional_months, official_months (months shown from the official statements — a no-source year in the
+    official view), reconciliation (official view only): [{code, label, values[12], total}]}."""
     lines = list(BiLine.objects.filter(kind__in=('is', 'driver')).order_by('order'))
     year_rows = ActualMonth.objects.filter(year=year)
     months_with_rows = set(year_rows.values_list('month', flat=True).distinct())
@@ -55,6 +56,16 @@ def year_grid(year: int, *, view: str = 'system', branch=None) -> dict:
     for r in qs.values('month', 'line__code').annotate(t=Sum('amount')):
         sums[r['month']][r['line__code']] = Decimal(r['t'])
     per_month = {m: _month_values(lines, sums[m], m in months_with_rows, branch) for m in MONTHS}
+    official_months: list[int] = []
+    if view == 'official' and branch is None and not months_with_rows:
+        # a year with no source data at all: the official statements spread over the months (recon.official_spread)
+        spread = recon.official_spread(year)
+        if spread:
+            official_months = spread['months']
+            for m in MONTHS:
+                for ln in lines:
+                    if ln.kind == 'is':
+                        per_month[m][ln.code] = spread['values'].get(ln.code, {}).get(m)
     out_lines = []
     for ln in lines:
         values = [per_month[m][ln.code] for m in MONTHS]
@@ -63,7 +74,7 @@ def year_grid(year: int, *, view: str = 'system', branch=None) -> dict:
         out_lines.append({'code': ln.code, 'kind': ln.kind, 'label': ln.label_ar, 'label_en': ln.label_en,
                           'is_total': ln.is_total, 'values': [_s(v) for v in values], 'total': _s(total)})
     out = {'year': year, 'view': view, 'branch': getattr(branch, 'pk', None), 'months': MONTHS,
-           'lines': out_lines, 'provisional_months': provisional}
+           'lines': out_lines, 'provisional_months': provisional, 'official_months': official_months}
     if view == 'official':
         slices = recon.official_year_reconciliation(year, branch=branch)
         labels = {ln.code: ln.label_ar for ln in lines}
@@ -76,14 +87,16 @@ def year_grid(year: int, *, view: str = 'system', branch=None) -> dict:
     return out
 
 
-def branch_year_totals(year: int) -> list[dict]:
+def branch_year_totals(year: int, branch=None) -> list[dict]:
     """One row per branch with BI rows in the year (+ the company level, branch NULL): yearly totals of the
     income-statement lines, totals via with_totals. For the export's «الفروع» sheet."""
     from apps.branches.models import Branch
     lines = list(BiLine.objects.filter(kind='is').order_by('order'))
     sums: dict[int | None, dict] = defaultdict(dict)
-    for r in (ActualMonth.objects.filter(year=year, line__kind='is')
-              .values('branch_id', 'line__code').annotate(t=Sum('amount'))):
+    qs = ActualMonth.objects.filter(year=year, line__kind='is')
+    if branch is not None:     # the export's branch filter: that branch's row only
+        qs = qs.filter(branch=branch)
+    for r in qs.values('branch_id', 'line__code').annotate(t=Sum('amount')):
         sums[r['branch_id']][r['line__code']] = Decimal(r['t'])
     names = {b.pk: b for b in Branch.objects.filter(pk__in=[k for k in sums if k is not None])}
     rows = []
@@ -97,13 +110,13 @@ def branch_year_totals(year: int) -> list[dict]:
     return rows
 
 
-def export_xlsx(year: int, view: str) -> bytes:
+def export_xlsx(year: int, view: str, branch=None) -> bytes:
     import openpyxl
     from openpyxl.styles import Font
 
     from core.export_safety import neutralise_formulas
 
-    grid = year_grid(year, view=view)
+    grid = year_grid(year, view=view, branch=branch)
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = f'الفعلي {year}'
@@ -111,9 +124,14 @@ def export_xlsx(year: int, view: str) -> bytes:
     month_names = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر',
                    'أكتوبر', 'نوفمبر', 'ديسمبر']
     ws.append(['البند'] + month_names + ['الإجمالي'])
+    if branch is not None:
+        ws.append([f'الفرع: {branch.softech_branch_id} {branch.name_ar or branch.name}'])
     prov = set(grid['provisional_months'])
     if prov:
         ws.append(['(مبدئي)'] + ['مبدئي' if m in prov else '' for m in MONTHS] + [''])
+    off = set(grid['official_months'])
+    if off:
+        ws.append(['(من القوائم الرسمية)'] + ['رسمي' if m in off else '' for m in MONTHS] + [''])
 
     def num(v):
         return None if v is None else Decimal(v)
@@ -134,7 +152,7 @@ def export_xlsx(year: int, view: str) -> bytes:
     bs.sheet_view.rightToLeft = True
     is_lines = list(BiLine.objects.filter(kind='is').order_by('order'))
     bs.append(['كود الفرع', 'الفرع'] + [ln.label_ar for ln in is_lines])
-    for row in branch_year_totals(year):
+    for row in branch_year_totals(year, branch=branch):
         bs.append([row['branch_code'], row['branch_name']] + [row['values'][ln.code] for ln in is_lines])
     bs.column_dimensions['B'].width = 28
     buf = io.BytesIO()

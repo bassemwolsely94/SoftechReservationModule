@@ -233,9 +233,11 @@ def actuals_grid(request):
 def actuals_export(request):
     try:
         year, view = _grid_params(request)
+        branch = _branch(request.query_params.get('branch'))     # same filter as actuals/ (company-level module)
     except _BadParam as e:
         return _bad(str(e))
-    return _xlsx(grid.export_xlsx(year, view), f'bi-actuals-{year}-{view}.xlsx')
+    suffix = f'-branch{branch.pk}' if branch is not None else ''
+    return _xlsx(grid.export_xlsx(year, view, branch=branch), f'bi-actuals-{year}-{view}{suffix}.xlsx')
 
 
 # ── official figures ───────────────────────────────────────────────────────────────────────────────

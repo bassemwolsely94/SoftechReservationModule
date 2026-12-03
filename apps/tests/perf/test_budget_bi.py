@@ -2,12 +2,14 @@
 Query budgets for owner BI (/bi): the actuals grid, top-ups list, reconciliation and back-fill progress run
 the same number of queries with few or many rows (no per-row / per-month queries).
 """
+from datetime import date
 from decimal import Decimal as D
 
 from django.test import TestCase
 
 from apps.bi import access
-from apps.bi.models import ActualMonth, BackfillMonth, BiLine, OfficialFigure, ReconNote, TopUp
+from apps.bi.models import (ActualMonth, BackfillMonth, BiLine, BranchHistory, OfficialFigure, ReconNote,
+                            ReferencePlan, TopUp)
 
 from ..factories import make_branch, make_user
 from .budget import assert_budget
@@ -85,4 +87,45 @@ class BiBudgets(TestCase):
                     BackfillMonth.objects.create(year=yy, month=m, status='done' if m % 2 else 'pending')
         BackfillMonth.objects.create(year=2000, month=1, status='done')
         assert_budget(self, 'bi/backfill', self.client, '/api/bi/backfill/', grow=grow, min_rows=20,
+                      rows_of=_rows)
+
+    def test_grants(self):
+        _, admin_p, admin = make_user('perf_bi_admin', role='admin', branch=self.branch)
+        access.grant(admin_p, admin_p)
+
+        def grow(n=20):
+            for _ in range(n):
+                self.n += 1
+                _, p, _ = make_user(f'perf_bi_holder_{self.n}', role='accountant', branch=self.branch)
+                access.grant(p, admin_p)
+        assert_budget(self, 'bi/grants', admin, '/api/bi/grants/', grow=grow, min_rows=20, rows_of=_rows)
+
+    def test_lines(self):
+        def grow(n=20):
+            top = BiLine.objects.order_by('-order').values_list('order', flat=True).first()
+            for i in range(n):
+                self.n += 1
+                line = BiLine.objects.create(code=f'perf_bs_{self.n}', kind='bs', label_ar='بند', label_en='line',
+                                             order=top + 10 * (i + 1), bs_side='asset')
+                OfficialFigure.objects.create(year=YEAR, period='FY', line=line, amount=D('1'))
+        assert_budget(self, 'bi/lines', self.client, '/api/bi/lines/', grow=grow, min_rows=40, rows_of=_rows)
+
+    def test_branch_history(self):
+        def grow(n=20):
+            for i in range(n):
+                self.n += 1
+                b = make_branch(f'فرع تاريخ {self.n}', f'PH{self.n:03d}')
+                BranchHistory.objects.create(branch=b, opened=date(2020, 1, 1))
+        grow(1)
+        assert_budget(self, 'bi/branch-history', self.client, '/api/bi/branch-history/', grow=grow, min_rows=20,
+                      rows_of=_rows)
+
+    def test_reference_plans(self):
+        def grow(n=20):
+            for _ in range(n):
+                self.n += 1
+                ReferencePlan.objects.create(name=f'خطة {self.n}', years={'2025': {'net_sales': '1'}},
+                                             imported_by=self.profile)
+        grow(1)
+        assert_budget(self, 'bi/reference-plans', self.client, '/api/bi/reference-plans/', grow=grow, min_rows=20,
                       rows_of=_rows)

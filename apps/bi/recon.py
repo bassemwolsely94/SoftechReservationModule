@@ -14,7 +14,7 @@ from django.db.models import Sum
 
 from apps.audit.models import AuditLog
 from apps.bi.actuals import with_totals
-from apps.bi.allocation import ZERO, q
+from apps.bi.allocation import ZERO, _allocate, q
 from apps.bi.models import ActualMonth, BiLine, OfficialFigure, ReconNote
 
 STALE_TOLERANCE = Decimal('1.00')
@@ -129,7 +129,39 @@ def official_month(year: int, month: int, *, branch=None) -> dict:
     out['reconciliation'] = {
         code: q(_spread(year, month, diff, month_sales, year_sales) * share)
         for code, diff in diffs.items()}
+    out['from_official'] = False
+    if not has_rows and branch is None:
+        spread = official_spread(year)
+        if spread and month in spread['months']:
+            for code, by_month in spread['values'].items():
+                if month in by_month:
+                    out[code] = by_month[month]
+            out['from_official'] = True
     return out
+
+
+def official_spread(year: int) -> dict | None:
+    """Ruling (spec 11a / plan edge case 1): a year with NO ActualMonth row in any month (SOFTECH no longer
+    holds it) shows the official statements in the Official view. Each income-statement line's FY figure is
+    spread in twelfths over months 1–12 — or, with no FY, its H1 figure in sixths over months 1–6 — with exact
+    cents (allocation._allocate: the remainder cent goes to one month, the parts always add up to the figure).
+    Total lines are official figures here too (typed / uploaded, never computed). Company level only.
+    Returns {'months': [months that carry an official figure], 'values': {code: {month: Decimal}}}, or None
+    when the year has any ActualMonth row (then the system figures and the reconciliation apply)."""
+    if ActualMonth.objects.filter(year=year).exists():
+        return None
+    per_line: dict[str, dict] = {}
+    for f in OfficialFigure.objects.filter(year=year, line__kind='is').select_related('line'):
+        per_line.setdefault(f.line.code, {})[f.period] = Decimal(f.amount)
+    values, months = {}, set()
+    for code, periods in per_line.items():
+        if 'FY' in periods:
+            amount, span = periods['FY'], range(1, 13)
+        else:
+            amount, span = periods['H1'], range(1, 7)
+        values[code] = _allocate(q(amount), {m: Decimal(1) for m in span})
+        months |= set(span)
+    return {'months': sorted(months), 'values': values}
 
 
 def official_year_reconciliation(year: int, *, branch=None) -> dict[int, dict]:

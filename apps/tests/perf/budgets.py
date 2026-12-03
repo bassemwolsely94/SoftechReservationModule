@@ -62,6 +62,14 @@ BUDGETS: dict[str, Budget] = {
     'hr-attendance-lg-devices': Budget('list', 5, 'HR Linked Gates task 7, 2026-11-20: measured 3 (access + one joined '
                                                   'device query); CI confirms'),
     'bi/topups': Budget('list', 8, 'BI S1 T7, 2026-12-03: measured 6 (auth + grant + one joined top-up query)'),
+    'bi/grants': Budget('list', 10, 'BI final wave, 2026-12-04: auth + grant + manager check + one joined grant '
+                                   'query; not measured yet (no-tests window), set from the first run'),
+    'bi/lines': Budget('list', 12, 'BI final wave, 2026-12-04: auth + grant + lines + 4 used-line id sets; '
+                                  'not measured yet (no-tests window), set from the first run'),
+    'bi/branch-history': Budget('list', 8, 'BI final wave, 2026-12-04: auth + grant + one joined query; '
+                                           'not measured yet (no-tests window), set from the first run'),
+    'bi/reference-plans': Budget('list', 8, 'BI final wave, 2026-12-04: auth + grant + one query; '
+                                            'not measured yet (no-tests window), set from the first run'),
     'bi/backfill': Budget('list', 9, 'BI S1 T7, 2026-12-03: measured 7 (auth + grant + counts + one month query)'),
     # ── reports on screen ────────────────────────────────────────────────────────
     'hr-attendance-month': Budget('report', 16, 'HR Linked Gates final review, 2026-11-21: not measured yet '

@@ -1,5 +1,6 @@
 /** «الفعلي» — the 12-month grid of the chosen year: System view or Official view, optional branch filter.
- *  Figures come ready from GET /api/bi/actuals/; provisional months are marked «مبدئي». */
+ *  Figures come ready from GET /api/bi/actuals/; provisional months are marked «مبدئي», months spread from the
+ *  official statements «رسمي»; the Official view adds «فرق التسوية» rows under the lines. */
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { biApi, branchesApi } from '../../api/client'
@@ -21,13 +22,15 @@ export default function ActualsTab() {
 
   const d = q.data
   const provisional = new Set((d?.provisional_months || []).map(Number))
+  const fromOfficial = new Set((d?.official_months || []).map(Number))
+  const recon = d?.reconciliation || []
   const counts = backfill.data?.counts || {}
 
   const exportXlsx = async () => {
     setExportErr('')
     try {
-      const res = await biApi.exportActuals({ year, view })
-      saveBlob(res, `bi-actuals-${year}-${view}.xlsx`)
+      const res = await biApi.exportActuals(params)   // same year / view / branch as the grid
+      saveBlob(res, `bi-actuals-${year}-${view}${branch ? `-${branch}` : ''}.xlsx`)
     } catch (e) { setExportErr(errText(e, 'تعذّر التصدير')) }
   }
 
@@ -75,6 +78,7 @@ export default function ActualsTab() {
                   <th key={m} className="px-3 py-2 text-end whitespace-nowrap">
                     {MONTHS_AR[m - 1]}
                     {provisional.has(Number(m)) && <div><Badge tone="amber">مبدئي</Badge></div>}
+                    {fromOfficial.has(Number(m)) && <div><Badge tone="green">رسمي</Badge></div>}
                   </th>
                 ))}
                 <th className="px-3 py-2 text-end">الإجمالي</th>
@@ -93,14 +97,30 @@ export default function ActualsTab() {
                   </tr>
                 )
               })}
+              {recon.length > 0 && (
+                <tr className="border-t-2 border-gray-200 bg-amber-50/60" data-tour="bi-actuals-recon">
+                  <td colSpan={(d.months || []).length + 2} className="px-3 py-1.5 text-xs font-semibold text-amber-800">
+                    فرق التسوية — الرسمي − النظام، موزّع على الأشهر (يُعرض بجانب الأرقام ولا يُضاف إليها)
+                  </td>
+                </tr>
+              )}
+              {recon.map(r => (
+                <tr key={`recon-${r.code}`} className="border-t border-gray-100 bg-amber-50/40 text-amber-900">
+                  <td className="px-3 py-1.5 sticky start-0 bg-inherit whitespace-nowrap">فرق التسوية · {r.label}</td>
+                  {(r.values || []).map((v, i) => (
+                    <td key={i} className="px-3 py-1.5 text-end tabular-nums">{money(v)}</td>
+                  ))}
+                  <td className="px-3 py-1.5 text-end tabular-nums">{money(r.total)}</td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
       )}
 
-      {view === 'official' && d?.reconciliation?.length > 0 && (
+      {fromOfficial.size > 0 && (
         <div className="text-sm text-gray-600">
-          يوجد فروق بين الرسمي والنظام — راجع تبويب «المطابقة».
+          لا توجد بيانات من سوفتيك لهذه السنة — الأشهر المعلّمة «رسمي» موزّعة من القوائم الرسمية بالتساوي.
         </div>
       )}
     </div>

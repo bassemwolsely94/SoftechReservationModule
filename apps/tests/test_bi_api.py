@@ -162,6 +162,38 @@ class ActualsApiTests(BiApiBase):
         texts = [str(c) for ws in wb.worksheets for row in ws.iter_rows(values_only=True) for c in row if c]
         self.assertIn('B01', texts)
 
+    def test_export_honours_branch(self):
+        put_actual(2024, 1, 'net_sales', '1000', branch=self.b1)
+        put_actual(2024, 1, 'net_sales', '500', branch=self.b2)
+        r = self.acc.get(API + 'actuals/export/', {'year': 2024, 'view': 'system', 'branch': self.b2.pk})
+        self.assertEqual(r.status_code, 200)
+        wb = openpyxl.load_workbook(io.BytesIO(r.content))
+        grid_rows = list(wb.worksheets[0].iter_rows(values_only=True))
+        net_sales = next(row for row in grid_rows if row[0] == BiLine.objects.get(code='net_sales').label_ar)
+        self.assertEqual(D(str(net_sales[1])), D('500'))
+        codes = [row[0] for row in wb['الفروع'].iter_rows(min_row=2, values_only=True)]
+        self.assertEqual(codes, ['B02'])
+        self.assertEqual(self.acc.get(API + 'actuals/export/', {'year': 2024, 'branch': 999999}).status_code, 400)
+
+    def test_official_view_no_source_year_uses_official_spread(self):
+        OfficialFigure.objects.create(year=2019, period='FY', line=BiLine.objects.get(code='net_sales'),
+                                      amount=D('1000.01'))
+        OfficialFigure.objects.create(year=2019, period='FY', line=BiLine.objects.get(code='net_profit'),
+                                      amount=D('120'))
+        r = self.acc.get(API + 'actuals/', {'year': 2019, 'view': 'official'})
+        d = r.json()
+        self.assertEqual(d['official_months'], list(range(1, 13)))
+        lines = {x['code']: x for x in d['lines']}
+        self.assertEqual(sum(D(v) for v in lines['net_sales']['values']), D('1000.01'))
+        self.assertEqual(lines['net_sales']['total'], '1000.01')
+        self.assertEqual(lines['net_profit']['total'], '120.00')       # the official figure, not computed
+        self.assertIsNone(lines['cost_of_sales']['values'][0])
+        self.assertEqual(d['reconciliation'], [])
+        # system view stays empty for such a year
+        s = self.acc.get(API + 'actuals/', {'year': 2019, 'view': 'system'}).json()
+        self.assertEqual(s['official_months'], [])
+        self.assertTrue(all(v is None for x in s['lines'] for v in x['values']))
+
     def test_export_403_without_grant(self):
         self.assertEqual(self.nogrant.get(API + 'actuals/export/', {'year': 2024}).status_code, 403)
         self.assertEqual(self.nogrant.get(API + 'official/template/', {'years': '2024'}).status_code, 403)
@@ -197,6 +229,35 @@ class OfficialApiTests(BiApiBase):
         self.assertEqual(r.json()['note'], 'ميزانية')
         self.assertEqual(OfficialFigure.objects.get(year=2023, line__code='net_sales').amount, D('100'))
         self.assertTrue(AuditLog.objects.filter(action='bi_official_set', note__contains='cash').exists())
+
+    def test_put_without_note_keeps_period_note(self):
+        OfficialFigure.objects.create(year=2023, period='FY', line=BiLine.objects.get(code='net_sales'),
+                                      amount=D('100'), source_note='ميزانية مدققة')
+        r = self.acc.put(API + 'official/?year=2023', {'period': 'FY', 'figures': {'cost_of_sales': '5'}},
+                         format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()['note'], 'ميزانية مدققة')
+        self.assertEqual(set(OfficialFigure.objects.filter(year=2023).values_list('source_note', flat=True)),
+                         {'ميزانية مدققة'})
+
+    def test_put_total_line_is_an_official_figure(self):
+        r = self.acc.put(API + 'official/?year=2023', {'period': 'FY', 'figures': {'net_profit': '321.5'}},
+                         format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()['figures']['net_profit'], '321.50')
+
+    def test_put_huge_amount_400_not_500(self):
+        for big in ('1e30', '99999999999999999', '9999999999999999.999'):
+            r = self.acc.put(API + 'official/?year=2023', {'period': 'FY', 'figures': {'net_sales': big}},
+                             format='json')
+            self.assertEqual(r.status_code, 400, big)
+        self.assertFalse(OfficialFigure.objects.exists())
+
+    def test_upload_huge_amount_400_with_rows(self):
+        r = self.acc.post(API + 'official/upload/', {'file': self._book('1e30')}, format='multipart')
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json()['rows'][0]['row'], 2)
+        self.assertFalse(OfficialFigure.objects.exists())
 
     def test_put_bad_amount_400(self):
         r = self.acc.put(API + 'official/?year=2023', {'period': 'FY', 'figures': {'net_sales': 'abc'}},

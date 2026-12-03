@@ -50,8 +50,15 @@ def money(value) -> Decimal:
         raise FigureError('ليس رقماً')
     if not d.is_finite():
         raise FigureError('ليس رقماً')
-    d = d.quantize(TWO, rounding=ROUND_HALF_UP)
+    # check the size BEFORE quantize: 1e30 quantized to cents overflows the context precision
+    # (InvalidOperation → a 500); the model field is DecimalField(18, 2)
     if abs(d) > MAX_ABS:
+        raise FigureError('الرقم كبير جداً')
+    try:
+        d = d.quantize(TWO, rounding=ROUND_HALF_UP)
+    except InvalidOperation:
+        raise FigureError('الرقم كبير جداً')
+    if abs(d) > MAX_ABS:     # 9999999999999999.995 rounds up past the field
         raise FigureError('الرقم كبير جداً')
     return d
 

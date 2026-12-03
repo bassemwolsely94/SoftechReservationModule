@@ -40,9 +40,10 @@ export default function OfficialTab() {
     qc.invalidateQueries({ queryKey: ['bi', 'actuals'] })
   }
 
+  // a figure save never carries `note`: the server keeps the period note unchanged when it is absent, so a
+  // stale cached note can never overwrite a newer one. Only the note cell (edited by the user) sends it.
   const saveCell = async (year, code, value) => {
-    const cur = officials[years.indexOf(year)]?.data
-    await biApi.saveOfficial(year, { period, figures: { [code]: value }, note: cur?.note || '' })
+    await biApi.saveOfficial(year, { period, figures: { [code]: value } })
     refresh()
   }
   const saveNote = async (year, note) => {
@@ -138,10 +139,10 @@ export default function OfficialTab() {
                   const v = officials[i]?.data?.figures?.[l.code]
                   return (
                     <td key={y} className="px-2 py-1 w-36">
-                      {l.is_total
-                        ? <div className="text-end tabular-nums px-2">{money(v)}</div>
-                        : <InlineInput type="number" value={v ?? ''} className="text-end tabular-nums"
-                            onSave={val => saveCell(y, l.code, val)} />}
+                      {/* total lines are official figures too (typed, never computed here) — editable, bold */}
+                      <InlineInput type="number" value={v ?? ''}
+                        className={`text-end tabular-nums ${l.is_total ? 'font-bold' : ''}`}
+                        onSave={val => saveCell(y, l.code, val)} />
                     </td>
                   )
                 })}

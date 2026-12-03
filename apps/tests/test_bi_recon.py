@@ -59,10 +59,29 @@ class ReconTests(TestCase):
         ns = row(rows, 'net_sales')
         self.assertIsNone(ns['system'])
         self.assertIsNone(ns['difference'])
-        month = recon.official_month(2019, 3)
-        self.assertIsNone(month['net_sales'])
-        # system None: no difference to spread, nothing invented
-        self.assertNotIn('net_sales', month['reconciliation'])
+        # ruling (spec 11a / plan edge case 1): a year with no source data shows the official FY figure in
+        # twelfths, exact to the cent; no reconciliation (there is no system figure to differ from)
+        months = [recon.official_month(2019, m) for m in range(1, 13)]
+        self.assertEqual(sum(mo['net_sales'] for mo in months), D('1200.00'))
+        self.assertEqual({mo['net_sales'] for mo in months}, {D('100.00')})
+        self.assertTrue(all(mo['from_official'] for mo in months))
+        self.assertTrue(all('net_sales' not in mo['reconciliation'] for mo in months))
+        self.assertIsNone(months[0]['cost_of_sales'])                  # no official figure: nothing invented
+
+    def test_no_source_year_spread_exact_cents_and_h1_sixths(self):
+        official(2018, 'net_sales', '1000.01')                          # not divisible by 12
+        official(2018, 'cost_of_sales', '600.05', period='H1')          # H1 only → months 1–6
+        official(2018, 'net_profit', '77.77')                            # a total is an official figure too
+        spread = recon.official_spread(2018)
+        self.assertEqual(spread['months'], list(range(1, 13)))
+        self.assertEqual(sum(spread['values']['net_sales'].values()), D('1000.01'))
+        self.assertEqual(sorted(spread['values']['cost_of_sales']), [1, 2, 3, 4, 5, 6])
+        self.assertEqual(sum(spread['values']['cost_of_sales'].values()), D('600.05'))
+        self.assertEqual(sum(spread['values']['net_profit'].values()), D('77.77'))
+        self.assertIsNone(recon.official_month(2018, 9)['cost_of_sales'])
+        # any ActualMonth row in the year: no official spread (system + reconciliation instead)
+        put(2018, 1, 'net_sales', '5')
+        self.assertIsNone(recon.official_spread(2018))
 
     def test_zero_sales_year_difference_in_twelfths(self):
         # the year has rows elsewhere; net_sales system is a real 0, year sales 0 -> difference / 12

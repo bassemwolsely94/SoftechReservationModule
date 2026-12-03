@@ -77,17 +77,21 @@ SCREENS = [
         'tabs': [
             {'key': 'actuals', 'title': T('الفعلي', 'Actuals'),
              'body': T('جدول 12 شهراً لبنود قائمة الدخل. اختر السنة، وبدّل بين «النظام» (من SOFTECH والدفتر) و«الرسمي»، وفلتر الفرع أو «كل الشركة». '
-                       'الشهر غير المكتمل عليه شارة «مبدئي». البنود الإجمالية (مجمل الربح، مصاريف التشغيل، صافي الأرباح) بخط عريض لأن السيرفر يحسبها. '
-                       '«تصدير Excel» ينزّل الجدول. سطر صغير يبيّن تقدّم الاسترجاع التاريخي للأشهر القديمة.',
+                       'الشهر غير المكتمل عليه شارة «مبدئي». البنود الإجمالية (مجمل الربح، صافي الأرباح) بخط عريض لأن السيرفر يحسبها. '
+                       'في عرض «الرسمي» تظهر تحت البنود صفوف «فرق التسوية»: الرسمي − النظام موزّعاً على الأشهر، بجانب الأرقام ولا يُضاف إليها. '
+                       'سنة لا توجد لها بيانات في SOFTECH تُعرض في «الرسمي» من القوائم الرسمية موزّعة بالتساوي على الأشهر (النصف الأول على 6 أشهر) وعليها شارة «رسمي»؛ عرض «النظام» يبقى فارغاً لها. '
+                       '«تصدير Excel» ينزّل الجدول بنفس الفرع المختار. سطر صغير يبيّن تقدّم الاسترجاع التاريخي للأشهر القديمة.',
                        'A 12-month grid of the income-statement lines. Pick the year, switch between "System" (from SOFTECH and the ledger) and "Official", and filter by branch or "Whole company". '
-                       'A month that is not complete carries a "Provisional" badge. The total lines (gross profit, operating expenses, net profit) are bold because the server calculates them. '
-                       '"Export Excel" downloads the grid. A small line shows the progress of the historical back-fill of old months.')},
+                       'A month that is not complete carries a "Provisional" badge. The total lines (gross profit, net profit) are bold because the server calculates them. '
+                       'In the "Official" view, "Reconciliation difference" rows show under the lines: official − system spread over the months, next to the figures and never added to them. '
+                       'A year SOFTECH holds no data for is shown in "Official" from the official statements, spread evenly over the months (a first half over 6 months), with an "Official" badge; the "System" view stays empty for it. '
+                       '"Export Excel" downloads the grid for the branch you picked. A small line shows the progress of the historical back-fill of old months.')},
             {'key': 'official', 'title': T('القوائم الرسمية', 'Official statements'),
              'body': T('بنود × سنوات لقائمة الدخل والميزانية. اختر «السنة كاملة» أو «النصف الأول»، واكتب الرقم في الخانة فيُحفظ عند الخروج منها. '
-                       'البنود الإجمالية لا تُكتب، يحسبها السيرفر. في الميزانية تظهر شارة «متوازنة / غير متوازنة» لكل سنة. '
+                       'البنود الإجمالية (مجمل الربح، صافي الأرباح) أرقام رسمية أيضاً: تُكتب كما في القائمة المعتمدة وتظهر بخط عريض. في الميزانية تظهر شارة «متوازنة / غير متوازنة» لكل سنة. '
                        '«تنزيل القالب» ثم «رفع ملف» لإدخال عدة سنوات دفعة واحدة؛ لو فيه أخطاء تظهر أرقام السطور المرفوضة ولا يُحفظ شيء.',
                        'Lines × years for the income statement and the balance sheet. Pick "Full year" or "First half", then type a number in the cell and it saves when you leave it. '
-                       'Total lines are not typed, the server calculates them. On the balance sheet each year shows a "Balanced / Not balanced" badge. '
+                       'Total lines (gross profit, net profit) are official figures too: type them as in the approved statement; they show in bold. On the balance sheet each year shows a "Balanced / Not balanced" badge. '
                        '"Download template" then "Upload file" enters several years at once; if there are errors the rejected row numbers show and nothing is saved.')},
             {'key': 'topups', 'title': T('مصروفات خارج سوفتيك', 'Off-SOFTECH expenses'),
              'body': T('مصروفات يسجّلها المحاسب ولا توجد في SOFTECH. اختر السنة والشهر (فارغ = السنة كلها) والبند والمبلغ وقاعدة التوزيع: '
@@ -168,7 +172,7 @@ SCREENS = [
                        'Give an employee a grant in their name to open the screen. "Revoke" in the table removes it.'),
              'open_hint': _ACCESS_TAB},
         ],
-        'updated': '2026-12-03',
+        'updated': '2026-12-04',
         'change_note': T('شاشة جديدة: ذكاء الأعمال (الفعلي، القوائم الرسمية، المصروفات، المطابقة، الفروع، الصلاحيات)',
                          'New screen: business intelligence (actuals, official statements, expenses, reconciliation, branches, access)'),
     },
