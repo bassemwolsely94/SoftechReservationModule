@@ -1181,6 +1181,14 @@ class WorkflowHookTests(TestCase):
         self.assertEqual(r.status_code, 201, r.data)
         tr = TransferRequest.objects.get(pk=r.data['id'])
         TransferRequestItem.objects.create(request=tr, item=self.item, quantity=2)
+        # submit now needs the sending branch's lots to cover the line (prepare workflow)
+        import datetime
+        from decimal import Decimal
+        from apps.batches.models import StockExpiryBalance
+        StockExpiryBalance.objects.create(
+            branch_code=str(supplying.softech_branch_id), store_code=str(supplying.softech_branch_id),
+            item_code=self.item.softech_id, batch_no='B1', expiry_date=datetime.date(2028, 1, 31),
+            qty=Decimal('10'), store_role='live')
         return tr
 
     # reservations
@@ -1314,18 +1322,29 @@ class WorkflowHookTests(TestCase):
         self.assertEqual(fire('transfer_hq_submitted', tr), [])
 
     def test_approve_then_send_to_erp_sends_second_alert(self):
+        """Current contract: lots covered at submit, an approver who did not prepare lists every line with
+        vehicle 'manual', the sending side packs, then sends — each status change alerts."""
+        from unittest import mock
+        from apps.tests.factories import make_user
         BranchSettings.objects.create(branch=self.branch, alert_mobile='01000000621')
         tr = self._transfer(self.other, phone_alert=True)
-        self.pharm_client.post(f'/api/transfers/{tr.pk}/submit/')
-        from apps.transfers.models import TransferRequest
-        from apps.tests.factories import make_pharmacist
-        _, _, sup_client = make_pharmacist('pa6_sup', branch=self.other)
-        r = sup_client.post(f'/api/transfers/{tr.pk}/approve/', {}, format='json')
+        r = self.pharm_client.post(f'/api/transfers/{tr.pk}/submit/')
         self.assertEqual(r.status_code, 200, r.data)
-        r = sup_client.post(f'/api/transfers/{tr.pk}/send-to-erp/', {}, format='json')
+        _, _, approver = make_user('pa6_approver', role='admin', branch=self.other, access_all=True)
+        live = ({self.other.softech_branch_id: {self.item.softech_id: 10.0}}, [], {})
+        with mock.patch('apps.purchasing.isr_fulfillment._live_stock', return_value=live):
+            r = approver.post(f'/api/transfers/{tr.pk}/approve/', {
+                'vehicle': 'manual', 'items': [{'item_id': self.item.pk, 'approved_quantity': '2'}]}, format='json')
+        self.assertEqual(r.status_code, 200, r.data)
+        r = approver.post(f'/api/transfers/{tr.pk}/pack/', {
+            'lines': [{'item_id': self.item.pk, 'packed_quantity': '2'}]}, format='json')
+        self.assertEqual(r.status_code, 200, r.data)
+        r = approver.post(f'/api/transfers/{tr.pk}/send-to-erp/', {}, format='json')
         self.assertEqual(r.status_code, 200, r.data)
         rows = list(self._alerts('transfer_status').order_by('pk'))
-        self.assertEqual([a.status for a in rows], ['expired', 'queued'])
+        self.assertGreaterEqual(len(rows), 2)
+        self.assertEqual(rows[-1].status, 'queued')                    # the newest alert is the live one
+        self.assertTrue(all(a.status == 'expired' for a in rows[:-1]))   # each supersedes the previous
         self.assertEqual(TransferRequest.objects.get(pk=tr.pk).status, 'sent_to_erp')
 
     # assignment targets

@@ -55,6 +55,14 @@ class Command(BaseCommand):
             ItemStock.objects.update_or_create(
                 item=Item.objects.get(softech_id=code), branch=by_code[branch_code], softech_store_code=store,
                 defaults={'quantity_on_hand': qty})
+        import datetime
+        from decimal import Decimal
+        from apps.batches.models import StockExpiryBalance
+        for code, branch_code, store, batch, expiry, qty in getattr(settings, 'E2E_LOT_STOCK', []):
+            StockExpiryBalance.objects.update_or_create(
+                branch_code=branch_code, store_code=store, item_code=code, batch_no=batch,
+                expiry_date=datetime.date.fromisoformat(expiry),
+                defaults={'qty': Decimal(qty), 'store_role': 'live'})
         cust = getattr(settings, 'E2E_CUSTOMER', None)
         if cust:
             Customer.objects.update_or_create(phone=cust['phone'], defaults={

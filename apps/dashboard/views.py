@@ -20,6 +20,11 @@ from apps.catalog.models import ItemStock, exclude_unsellable
 from apps.sync.models import SyncRun
 from core.permissions import RouteModulePermission  # round 2, D6
 
+# Transfer statuses (apps/transfers). Accepted = approved or further along; inbound = what the SENDING
+# branch still has to act on or watch (approved -> pack -> SOFTECH entry).
+TRANSFER_ACCEPTED = ['approved', 'packed', 'writing', 'write_failed', 'sent_to_erp', 'completed']
+TRANSFER_INBOUND = ['approved', 'packed', 'writing', 'write_failed', 'sent_to_erp']
+
 
 def _profile(request):
     return getattr(request.user, 'staff_profile', None)
@@ -154,7 +159,7 @@ def dashboard_summary(request):
         # Branch-scoped incoming transfers for branch staff
         if profile and profile.branch and profile.role not in ('admin', 'call_center', 'purchasing'):
             counts['incoming_to_my_branch'] = Count('id', filter=Q(
-                supplying_branch=profile.branch, status__in=['approved', 'sent_to_erp']))
+                supplying_branch=profile.branch, status__in=TRANSFER_INBOUND))
         transfers.update(TR.objects.aggregate(**counts))
     except Exception:
         pass
@@ -266,7 +271,7 @@ def purchasing_dashboard(request):
 
     # ── KPIs ──────────────────────────────────────────────────────────────────
     total       = tr_win.count()
-    n_approved  = tr_win.filter(status__in=['approved', 'sent_to_erp', 'completed']).count()
+    n_approved  = tr_win.filter(status__in=TRANSFER_ACCEPTED).count()
     n_completed = tr_win.filter(status='completed').count()
     n_rejected  = tr_win.filter(status='rejected').count()
     n_pending   = TR.objects.filter(status='pending').count()
@@ -306,7 +311,7 @@ def purchasing_dashboard(request):
             total_qty      = Sum('quantity'),
             approved_count = Count(
                 'request',
-                filter=Q(request__status__in=['approved', 'sent_to_erp', 'completed']),
+                filter=Q(request__status__in=TRANSFER_ACCEPTED),
                 distinct=True,
             ),
             rejected_count = Count(
@@ -370,7 +375,7 @@ def purchasing_dashboard(request):
         .values('supplying_branch__id', 'supplying_branch__name_ar', 'supplying_branch__name')
         .annotate(
             count      = Count('id'),
-            n_approved = Count('id', filter=Q(status__in=['approved', 'sent_to_erp', 'completed'])),
+            n_approved = Count('id', filter=Q(status__in=TRANSFER_ACCEPTED)),
             n_rejected = Count('id', filter=Q(status='rejected')),
         )
         .order_by('-count')[:8]

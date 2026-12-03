@@ -35,6 +35,7 @@ WRITER_FLAGS = {
     'TAX_ETA_CODING_PRODUCTION_ENABLED':   {'protects': 'طلب أكواد الأصناف من منظومة المصلحة الفعلية (الإنتاج)'},
     'TAX_ETA_CODING_PRODUCTION_BATCH_OK':  {'protects': 'إرسال أكثر من طلب كود للمنظومة الفعلية قبل اعتماد أول طلب'},
     'ISR_WRITER_ENABLED':                  {'protects': 'طلبات التوريد ISR (stockisrm / stockisr)'},
+    'TRANSFER_125_WRITER_ENABLED':         {'protects': 'إذن صرف لفرع — تحويل مباشر (stktransm / stktrans doc 125)'},
     'SALES_RATE_WRITER_ENABLED':           {'protects': 'معدل البيع stkbal.monthlyqty'},
     'COVERAGE_WRITER_ENABLED':             {'protects': 'التغطية stkbal.maxnowqtymonths'},
     'COVERAGE_WRITE_MAXQTY':               {'protects': 'الحد الأقصى stkbal.maxnowqty'},

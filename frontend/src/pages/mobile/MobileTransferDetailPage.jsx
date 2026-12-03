@@ -24,7 +24,6 @@ function toLatin(s) {
 // action key → { label, color, needs: null | {field, label, required} }
 const ACTIONS = {
   submit:   { label: 'تقديم للموافقة', color: 'bg-orange-500', needs: null },
-  approve:  { label: 'اعتماد',          color: 'bg-green-600',  needs: null },
   reject:   { label: 'رفض',             color: 'bg-red-500',    needs: { field: 'rejection_reason', label: 'سبب الرفض', required: true } },
   revision: { label: 'طلب تعديل',       color: 'bg-yellow-500', needs: { field: 'revision_notes',   label: 'ملاحظات التعديل', required: true } },
   sendToERP:{ label: 'إرسال للـ ERP',   color: 'bg-purple-600', needs: { field: 'erp_reference',    label: 'مرجع ERP (اختياري)', required: false } },
@@ -60,7 +59,6 @@ export default function MobileTransferDetailPage() {
     try {
       const body = spec.needs ? { [spec.needs.field]: input } : undefined
       if (action === 'submit')        await transfersApi.submit(id)
-      else if (action === 'approve')  await transfersApi.approve(id)
       else if (action === 'reject')   await transfersApi.reject(id, body)
       else if (action === 'revision') await transfersApi.revision(id, body)
       else if (action === 'sendToERP')await transfersApi.sendToERP(id, body)
@@ -87,13 +85,16 @@ export default function MobileTransferDetailPage() {
   // Build the available action list from the can_* flags the API returned.
   const available = []
   if (t.can_submit)           available.push('submit')
-  if (t.can_approve)          available.push('approve')
   if (t.can_reject)           available.push('reject')
   if (t.can_request_revision) available.push('revision')
   if (t.can_send_to_erp)      available.push('sendToERP')
   if (t.can_dispatch)         available.push('dispatch')
   if (t.can_complete)         available.push('complete')
-  if (t.can_cancel)           available.push('cancel')
+  if (t.can_cancel && t.status !== 'packed') available.push('cancel')   // packed needs a reason: desktop
+  // Approve needs the prepare grid (an approved figure per line), packing the packed figures and cancelling a
+  // packed transfer a written reason:
+  // neither exists on the phone, so say where to do them instead of offering a button that would 400.
+  const desktopOnly = !!(t.can_approve || t.can_pack || (t.can_cancel && t.status === 'packed'))
 
   return (
     <div className="p-3 space-y-3">
@@ -133,6 +134,13 @@ export default function MobileTransferDetailPage() {
 
       {/* Chatter (log + composer) */}
       <div data-tour="transfers-detail-chatter"><MobileChatter messages={chatterMsgs} onSend={sendMessage} title="💬 المحادثة" /></div>
+
+      {desktopOnly && (
+        <div data-tour="transfers-detail-desktop-note"
+          className="bg-amber-50 border border-amber-200 text-amber-800 text-xs rounded-2xl p-3">
+          الاعتماد والتجهيز وإلغاء التحويل المجهّز من شاشة الكمبيوتر
+        </div>
+      )}
 
       {/* Actions */}
       {available.length > 0 ? (

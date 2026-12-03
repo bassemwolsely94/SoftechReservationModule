@@ -20,6 +20,8 @@ import useSortableRows from '../hooks/useSortableRows'
 import RemovedFileNote from '../components/RemovedFileNote'
 import { useToast } from '../components/ui'
 import { ConfirmButton } from '../components/InlineConfirm'
+import PreparePanel from '../components/transfers/PreparePanel'
+import PackPanel from '../components/transfers/PackPanel'
 
 // ── Status config ─────────────────────────────────────────────────────────────
 
@@ -29,6 +31,9 @@ const STATUS = {
   approved:       { label: 'معتمد',              dot: '#3b82f6', bg: '#eff6ff', text: '#1e40af',  border: '#bfdbfe'  },
   rejected:       { label: 'مرفوض',              dot: '#ef4444', bg: '#fef2f2', text: '#991b1b',  border: '#fecaca'  },
   needs_revision: { label: 'يحتاج تعديل',        dot: '#f59e0b', bg: '#fefce8', text: '#713f12',  border: '#fef08a'  },
+  packed:         { label: 'تم التجهيز',          dot: '#14b8a6', bg: '#f0fdfa', text: '#115e59',  border: '#99f6e4'  },
+  writing:        { label: 'جارٍ الإدخال في سوفتك', dot: '#f59e0b', bg: '#fffbeb', text: '#92400e',  border: '#fde68a'  },
+  write_failed:   { label: 'تعذّر الإدخال — يحتاج شخصاً', dot: '#ef4444', bg: '#fef2f2', text: '#991b1b',  border: '#fecaca'  },
   sent_to_erp:    { label: 'أُرسل للـ ERP',      dot: '#8b5cf6', bg: '#f5f3ff', text: '#5b21b6',  border: '#ddd6fe'  },
   completed:      { label: 'مكتمل',              dot: '#10b981', bg: '#f0fdf4', text: '#166534',  border: '#bbf7d0'  },
   cancelled:      { label: 'ملغي',               dot: '#d1d5db', bg: '#f9fafb', text: '#9ca3af',  border: '#e5e7eb'  },
@@ -73,37 +78,20 @@ function ActionButtons({ tr, onAction, loading }) {
   const [showRevisionForm, setShowRevisionForm] = useState(false)
   const [showErpForm, setShowErpForm] = useState(false)
   const [showDispatchForm, setShowDispatchForm] = useState(false)
-  const [showApproveForm, setShowApproveForm] = useState(false)
   const [showCompleteForm, setShowCompleteForm] = useState(false)
+  const [cancelReason, setCancelReason] = useState('')
   const [rejectionReason, setRejectionReason] = useState('')
   const [revisionNotes, setRevisionNotes] = useState('')
   const [erpRef, setErpRef] = useState('')
   const [deliveryPerson, setDeliveryPerson] = useState('')
-  const [approveQtys, setApproveQtys] = useState({})
   const [completeQtys, setCompleteQtys] = useState({})
 
   if (!tr) return null
 
-  function openApproveForm() {
-    const init = {}
-    ;(tr.items || []).forEach(l => { init[l.id] = String(l.quantity) })
-    setApproveQtys(init)
-    setShowApproveForm(true)
-  }
-
-  function submitApprove() {
-    const items = (tr.items || []).map(l => ({
-      item_id: l.item,
-      approved_quantity: Number(approveQtys[l.id] ?? l.quantity),
-    }))
-    onAction('approve', { items })
-    setShowApproveForm(false)
-  }
-
   function openCompleteForm() {
     const init = {}
     ;(tr.items || []).forEach(l => {
-      init[l.id] = String(l.approved_quantity ?? l.quantity)
+      init[l.id] = String(l.packed_quantity ?? l.approved_quantity ?? l.quantity)
     })
     setCompleteQtys(init)
     setShowCompleteForm(true)
@@ -112,7 +100,7 @@ function ActionButtons({ tr, onAction, loading }) {
   function submitComplete() {
     const items = (tr.items || []).map(l => ({
       item_id: l.item,
-      received_quantity: Number(completeQtys[l.id] ?? l.approved_quantity ?? l.quantity),
+      received_quantity: Number(completeQtys[l.id] ?? l.packed_quantity ?? l.approved_quantity ?? l.quantity),
     }))
     onAction('complete', { items })
     setShowCompleteForm(false)
@@ -120,45 +108,6 @@ function ActionButtons({ tr, onAction, loading }) {
 
   return (
     <>
-    {/* ── Partial-approval modal ─────────────────────────────────────────── */}
-    {showApproveForm && (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
-        onClick={e => { if (e.target === e.currentTarget) setShowApproveForm(false) }}>
-        <div className="bg-white rounded-2xl shadow-2xl p-5 w-[420px] max-w-full mx-4" dir="rtl">
-          <div className="font-bold text-blue-800 mb-1 text-sm">✅ اعتماد الطلب</div>
-          <div className="text-xs text-gray-500 mb-4">أدخل الكمية المعتمدة لكل صنف (يمكن اعتماد كمية جزئية)</div>
-          <div className="space-y-2 mb-5 max-h-64 overflow-y-auto">
-            {(tr.items || []).map(line => (
-              <div key={line.id} className="flex items-center gap-3 bg-blue-50 rounded-xl px-3 py-2.5">
-                <div className="flex-1 min-w-0">
-                  <div className="text-xs font-semibold text-gray-800 break-words">{line.item_name}</div>
-                  <div className="text-xs text-gray-400 mt-0.5">مطلوب: <span className="font-bold text-gray-600">{line.quantity}</span></div>
-                </div>
-                <div className="flex flex-col items-end gap-0.5">
-                  <span className="text-[10px] text-gray-400">معتمد</span>
-                  <input type="number" min="0" step="0.001"
-                    value={approveQtys[line.id] ?? line.quantity}
-                    onChange={e => setApproveQtys(prev => ({ ...prev, [line.id]: e.target.value }))}
-                    className="w-24 text-sm border border-blue-300 rounded-lg px-2 py-1 text-center focus:outline-none focus:border-blue-500 font-bold"
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-          <div className="flex gap-2">
-            <button data-tour="transfers-detail-approve-confirm" onClick={submitApprove} disabled={loading}
-              className="flex-1 bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold py-2.5 rounded-xl disabled:opacity-50">
-              تأكيد الاعتماد
-            </button>
-            <button onClick={() => setShowApproveForm(false)}
-              className="px-4 py-2 text-sm text-gray-500 hover:text-gray-700 rounded-xl hover:bg-gray-100">
-              إلغاء
-            </button>
-          </div>
-        </div>
-      </div>
-    )}
-
     {/* ── Received-quantity modal ────────────────────────────────────────── */}
     {showCompleteForm && (
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
@@ -168,7 +117,7 @@ function ActionButtons({ tr, onAction, loading }) {
           <div className="text-xs text-gray-500 mb-4">أدخل الكمية المستلمة فعلياً لكل صنف</div>
           <div className="space-y-2 mb-5 max-h-64 overflow-y-auto">
             {(tr.items || []).map(line => {
-              const expected = line.approved_quantity ?? line.quantity
+              const expected = line.packed_quantity ?? line.approved_quantity ?? line.quantity
               return (
                 <div key={line.id} className="flex items-center gap-3 bg-green-50 rounded-xl px-3 py-2.5">
                   <div className="flex-1 min-w-0">
@@ -215,20 +164,6 @@ function ActionButtons({ tr, onAction, loading }) {
             className="btn-primary text-sm disabled:opacity-50"
           >
             تقديم الطلب
-          </button>
-        )}
-      </CanDo>
-
-      {/* Approve — opens partial-quantity form */}
-      <CanDo module="transfers" action="approve">
-        {tr.can_approve && (
-          <button
-            data-tour="transfers-detail-approve"
-            onClick={openApproveForm}
-            disabled={loading}
-            className="text-sm px-4 py-2 rounded-lg font-semibold bg-blue-600 hover:bg-blue-700 text-white transition-colors disabled:opacity-50"
-          >
-            اعتماد
           </button>
         )}
       </CanDo>
@@ -363,8 +298,22 @@ function ActionButtons({ tr, onAction, loading }) {
         </button>
       )}
 
+      {/* Cancel a PACKED transfer: approvers only, the reason is required (owner M5) */}
+      {tr.can_cancel && tr.status === 'packed' && (
+        <div className="flex items-center gap-2 flex-wrap" data-tour="transfers-detail-cancel-packed">
+          <input value={cancelReason} onChange={e => setCancelReason(e.target.value)}
+            className="input-field text-xs w-56" placeholder="سبب الإلغاء (مطلوب)" aria-label="سبب الإلغاء" />
+          <ConfirmButton onConfirm={() => onAction('cancel-packed', { reason: cancelReason.trim() })}
+            disabled={!cancelReason.trim() || loading} confirmLabel="تأكيد إلغاء التحويل؟"
+            armedClassName="btn-ghost text-sm font-bold bg-red-600 text-white rounded-lg"
+            className="btn-ghost text-sm text-gray-500 hover:text-red-500">
+            إلغاء التحويل
+          </ConfirmButton>
+        </div>
+      )}
+
       {/* Cancel */}
-      {tr.can_cancel && (
+      {tr.can_cancel && tr.status !== 'packed' && (
         <ConfirmButton data-tour="transfers-detail-cancel" onConfirm={() => onAction('cancel')}
           confirmLabel="تأكيد إلغاء الطلب؟"
           armedClassName="btn-ghost text-sm font-bold bg-red-600 text-white rounded-lg"
@@ -878,9 +827,9 @@ function ItemsTab({ tr, onRefresh }) {
                   </td>
                   <td className="py-3 px-2 tabular-nums">
                     {line.received_quantity != null ? (
-                      <span className={`font-bold ${Number(line.received_quantity) < Number(line.approved_quantity ?? line.quantity) ? 'text-red-600' : 'text-green-700'}`}>
+                      <span className={`font-bold ${Number(line.received_quantity) < Number(line.packed_quantity ?? line.approved_quantity ?? line.quantity) ? 'text-red-600' : 'text-green-700'}`}>
                         {line.received_quantity}
-                        {Number(line.received_quantity) < Number(line.approved_quantity ?? line.quantity) && (
+                        {Number(line.received_quantity) < Number(line.packed_quantity ?? line.approved_quantity ?? line.quantity) && (
                           <span className="text-[10px] text-red-400 mr-1">نقص</span>
                         )}
                       </span>
@@ -1288,13 +1237,13 @@ export default function TransferDetailPage() {
     try {
       const actionMap = {
         'submit':       () => transfersApi.submit(id),
-        'approve':      () => transfersApi.approve(id, payload),
         'reject':       () => transfersApi.reject(id, payload),
         'revision':     () => transfersApi.revision(id, payload),
         'send-to-erp':  () => transfersApi.sendToERP(id, payload),
         'dispatch':     () => transfersApi.dispatch(id, payload),
         'complete':     () => transfersApi.complete(id, payload),
         'cancel':       () => transfersApi.cancel(id),
+        'cancel-packed': () => transfersApi.cancelPacked(id, payload),
       }
       await actionMap[actionName]?.()
       invalidate()
@@ -1398,6 +1347,16 @@ export default function TransferDetailPage() {
             <SectionHeading icon="📋" label="التفاصيل" />
             <DetailsTab tr={tr} />
           </div>
+
+          {/* ── «تجهيز التحويل» — prepare / approve (server decides who may) ── */}
+          {['draft', 'needs_revision', 'pending'].includes(tr.status) && (
+            <PreparePanel tr={tr} onChanged={() => { invalidate(); qc.invalidateQueries({ queryKey: ['transfers'] }) }} />
+          )}
+
+          {/* ── Packing, after approval, at the sending branch (tr.can_pack from the server) ── */}
+          {tr.can_pack && (
+            <PackPanel tr={tr} onChanged={() => { invalidate(); qc.invalidateQueries({ queryKey: ['transfers'] }) }} />
+          )}
 
           {/* ── ERP Match Verification ── */}
           <ERPMatchPanel tr={tr} onRefresh={invalidate} />

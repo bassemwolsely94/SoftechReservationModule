@@ -9,6 +9,7 @@ export const TRANSFER_STATUS_CLASS = {
   yellow: 'bg-yellow-100 text-yellow-700',
   purple: 'bg-purple-100 text-purple-700',
   green:  'bg-green-100 text-green-700',
+  teal:   'bg-teal-100 text-teal-700',
 }
 
 export function transferBadgeClass(color) {
@@ -21,6 +22,9 @@ export const TRANSFER_FILTERS = [
   { value: 'draft',          label: 'مسودة' },
   { value: 'approved',       label: 'معتمد' },
   { value: 'needs_revision', label: 'يحتاج تعديل' },
+  { value: 'packed',         label: 'تم التجهيز' },
+  { value: 'writing',        label: 'جارٍ الإدخال في سوفتك' },
+  { value: 'write_failed',   label: 'تعذّر الإدخال' },
   { value: 'sent_to_erp',    label: 'أُرسل للـ ERP' },
   { value: 'completed',      label: 'مكتمل' },
   { value: 'rejected',       label: 'مرفوض' },

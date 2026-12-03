@@ -37,6 +37,7 @@ const TransfersPage = lazy(() => import('./pages/TransfersPage'))
 const TransitsPage = lazy(() => import('./pages/TransitsPage'))
 const NewTransferPage = lazy(() => import('./pages/NewTransferPage'))
 const TransferDetailPage = lazy(() => import('./pages/TransferDetailPage'))
+const TransferRoutesPage = lazy(() => import('./pages/TransferRoutesPage'))
 const PurchasingDashboard = lazy(() => import('./pages/PurchasingDashboard'))
 const MarketShortagePage = lazy(() => import('./pages/MarketShortagePage'))
 const PhantomSalesPage = lazy(() => import('./pages/PhantomSalesPage'))
@@ -395,6 +396,7 @@ export default function App() {
             <Route path="transfers"          element={<TransfersPage />} />
             <Route path="transits"           element={<TransitsPage />} />
             <Route path="transfers/new"      element={<NewTransferPage />} />
+            <Route path="transfers/routes"   element={<TransferRoutesPage />} />
             <Route path="transfers/:id"      element={<TransferDetailPage />} />
             <Route path="delivery"           element={<DeliveryDashboard />} />
             <Route path="delivery/dispatch"  element={<DispatchBoard />} />

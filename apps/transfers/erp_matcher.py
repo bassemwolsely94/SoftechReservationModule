@@ -615,7 +615,7 @@ class ERPMatcher:
 
         for ti in transfer_items:
             itemcode  = str(ti.item.softech_id or '').strip()
-            req_qty   = float(ti.quantity)
+            req_qty   = float(ti.effective_qty)     # packed, else approved, else requested
             stk       = stk_map.get(itemcode)
 
             if stk:

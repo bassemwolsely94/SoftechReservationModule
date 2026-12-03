@@ -22,6 +22,9 @@ class TransferRequest(models.Model):
         ('draft',          'مسودة'),
         ('pending',        'بانتظار الموافقة'),
         ('approved',       'معتمد'),
+        ('packed',         'تم التجهيز'),
+        ('writing',        'جارٍ الإدخال في سوفتك'),
+        ('write_failed',   'تعذّر الإدخال — يحتاج شخصاً'),
         ('rejected',       'مرفوض'),
         ('needs_revision', 'يحتاج تعديل'),
         ('sent_to_erp',    'تم الإرسال للـ ERP'),
@@ -76,6 +79,59 @@ class TransferRequest(models.Model):
         null=True, blank=True,
         related_name='reviewed_transfer_requests',
         verbose_name='راجع بواسطة',
+    )
+
+    prepared_by = models.ForeignKey(
+        'users.StaffProfile',
+        on_delete=models.SET_NULL,
+        null=True, blank=True,
+        related_name='prepared_transfer_requests',
+        verbose_name='جهّزه',
+    )
+    prepared_at = models.DateTimeField(null=True, blank=True)
+    packed_by = models.ForeignKey(
+        'users.StaffProfile',
+        on_delete=models.SET_NULL,
+        null=True, blank=True,
+        related_name='packed_transfer_requests',
+        verbose_name='جهّز الشحنة',
+    )
+    packed_at = models.DateTimeField(null=True, blank=True)
+    # Two-person rule: staff-profile ids that saved lots (PUT lots/) or submitted in the CURRENT prepare
+    # cycle. Cleared when a revision is requested (a new cycle starts). None = a request submitted before
+    # this field existed: approval.py falls back to prepared_by.
+    preparer_ids = models.JSONField(null=True, blank=True, default=None, verbose_name='من شارك في التجهيز')
+
+    # ── Route (how the stock gets into SOFTECH) and origin ────────────────────
+    VEHICLE_CHOICES = [
+        ('manual', 'يدوي'),
+        ('direct', 'مباشر'),
+        ('robot',  'روبوت'),
+    ]
+    SOURCE_KIND_CHOICES = [
+        ('request',      'طلب فرع'),
+        ('distribution', 'توزيع'),
+        ('whatsapp',     'واتساب'),
+        ('shortage',     'نواقص'),
+        ('engine_pair',  'مطابقة المحرك'),
+    ]
+    vehicle = models.CharField(
+        max_length=10, choices=VEHICLE_CHOICES, blank=True,
+        db_default='', default='',
+        verbose_name='وسيلة الإدخال',
+    )
+    source_kind = models.CharField(
+        max_length=20, choices=SOURCE_KIND_CHOICES, blank=True,
+        db_default='', default='',
+        verbose_name='مصدر الطلب',
+    )
+    source_ref = models.CharField(
+        max_length=60, blank=True, db_default='', default='',
+        verbose_name='مرجع المصدر',
+    )
+    write_key = models.CharField(
+        max_length=40, blank=True, db_default='', default='',
+        verbose_name='مفتاح الإدخال',
     )
 
     # ── Notes ─────────────────────────────────────────────────────────────────
@@ -256,7 +312,16 @@ class TransferRequest(models.Model):
 
     @property
     def can_send_to_erp(self):
-        return self.status == 'approved'
+        # Packed + manual route; or a legacy transfer approved before the
+        # prepare/pack flow existed (no route chosen) keeps its old path.
+        return (
+            (self.status == 'packed' and self.vehicle == 'manual')
+            or (self.status == 'approved' and self.vehicle == '')
+        )
+
+    @property
+    def can_pack(self):
+        return self.status == 'approved' and self.vehicle != ''
 
     @property
     def can_dispatch(self):
@@ -264,7 +329,8 @@ class TransferRequest(models.Model):
 
     @property
     def can_cancel(self):
-        return self.status in ('draft', 'pending', 'needs_revision')
+        # packed: only an approver, with a reason (views.cancel / serializer decide who; owner M5)
+        return self.status in ('draft', 'pending', 'needs_revision', 'packed')
 
     @property
     def status_color(self):
@@ -285,6 +351,9 @@ _STATUS_COLORS = {
     'approved':       'blue',
     'rejected':       'red',
     'needs_revision': 'yellow',
+    'packed':         'teal',
+    'writing':        'purple',
+    'write_failed':   'red',
     'sent_to_erp':    'purple',
     'completed':      'green',
     'cancelled':      'gray',
@@ -318,6 +387,11 @@ class TransferRequestItem(models.Model):
         null=True, blank=True,
         verbose_name='الكمية المعتمدة',
     )
+    packed_quantity = models.DecimalField(
+        max_digits=10, decimal_places=3,
+        null=True, blank=True,
+        verbose_name='الكمية المجهّزة',
+    )
     received_quantity = models.DecimalField(
         max_digits=10, decimal_places=3,
         null=True, blank=True,
@@ -337,6 +411,14 @@ class TransferRequestItem(models.Model):
         return f'{self.item.name} × {self.quantity}'
 
     @property
+    def effective_qty(self):
+        """What actually moves for this line: packed, else approved, else requested."""
+        for v in (self.packed_quantity, self.approved_quantity):
+            if v is not None:
+                return v
+        return self.quantity
+
+    @property
     def available_stock_at_destination(self):
         """Live stock at the destination branch for this item."""
         from apps.catalog.models import ItemStock
@@ -345,6 +427,73 @@ class TransferRequestItem(models.Model):
             branch=self.request.supplying_branch,
         ).first()
         return float(stock.quantity_on_hand) if stock else 0.0
+
+
+class TransferLot(models.Model):
+    """One expiry lot taken for a transfer line (a line may span several lots)."""
+
+    UNIT_CHOICES = [('pack', 'علبة'), ('strip', 'شريط')]
+
+    line = models.ForeignKey(
+        TransferRequestItem,
+        on_delete=models.CASCADE,
+        related_name='lots',
+        verbose_name='السطر',
+    )
+    expiry = models.DateField(verbose_name='تاريخ الصلاحية')
+    storecode = models.CharField(max_length=10, verbose_name='المخزن')
+    batch = models.CharField(max_length=50, blank=True, verbose_name='التشغيلة')
+    qty = models.DecimalField(max_digits=12, decimal_places=5, verbose_name='الكمية')
+    unit = models.CharField(
+        max_length=6, choices=UNIT_CHOICES, default='pack', verbose_name='الوحدة',
+    )
+    # Always in PACKS (علبة), whatever `unit` the lot was entered in: scale_lots converts qty to packs
+    # before it fills this, and the SOFTECH writer reads it as packs.
+    packed_qty = models.DecimalField(
+        max_digits=12, decimal_places=5, null=True, blank=True,
+        verbose_name='الكمية المجهّزة',
+        help_text='دائماً بالعلبة (packs) مهما كانت وحدة التشغيلة المُدخلة',
+    )
+
+    class Meta:
+        verbose_name = 'تشغيلة في سطر النقل'
+        verbose_name_plural = 'تشغيلات سطور النقل'
+
+    def __str__(self):
+        return f'{self.line_id} {self.expiry} × {self.qty}'
+
+
+class TransferRoute(models.Model):
+    """How goods travel between one ordered branch pair: straight there, or through HQ. An unset
+    pair means via HQ (see routes.route_for). Owner-edited; nothing acts on the mode yet."""
+
+    MODE_DIRECT = 'direct'
+    MODE_VIA_HQ = 'via_hq'
+    MODE_CHOICES = [(MODE_DIRECT, 'مباشر'), (MODE_VIA_HQ, 'عبر المركز الرئيسي')]
+
+    from_branch = models.ForeignKey(
+        'branches.Branch', on_delete=models.CASCADE, related_name='routes_out',
+        verbose_name='من فرع')
+    to_branch = models.ForeignKey(
+        'branches.Branch', on_delete=models.CASCADE, related_name='routes_in',
+        verbose_name='إلى فرع')
+    mode = models.CharField(
+        max_length=10, choices=MODE_CHOICES, default=MODE_VIA_HQ, db_default=MODE_VIA_HQ,
+        verbose_name='المسار')
+    updated_by = models.ForeignKey(
+        'users.StaffProfile', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+', verbose_name='آخر تعديل بواسطة')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'مسار تحويل'
+        verbose_name_plural = 'مسارات التحويل'
+        constraints = [
+            models.UniqueConstraint(fields=['from_branch', 'to_branch'], name='uniq_transfer_route_pair'),
+        ]
+
+    def __str__(self):
+        return f'{self.from_branch_id}→{self.to_branch_id}: {self.mode}'
 
 
 class TransferRequestMessage(models.Model):

@@ -1,0 +1,170 @@
+"""
+S0 task 4 — the rollback-only doc-125 insert (apps/transfers/writer_125.py::_write_tx) and its command
+(manage.py probe_transfer_125_write). No SOFTECH connection: the batch runner is patched and the
+generated SQL is checked as text (doc 42 §4–§5: one unchained batch, counter lastdocnumberout holdlock).
+"""
+import io
+from datetime import date
+from decimal import Decimal
+from unittest import mock
+
+from django.core.management import CommandError, call_command
+from django.test import SimpleTestCase, override_settings
+
+from apps.transfers import writer_125 as W
+
+
+def _plan(n=2):
+    lines = [W.Doc125Line(itemcode=c, qty=Decimal('1'), unit='pack', packqty=1, expiry=date(2028, 12, 31),
+                          stock_before=Decimal('5'), cost=Decimal('187.5749'), saleprice=Decimal('230'),
+                          saletax=Decimal('0'), listcost=Decimal('202.4'))
+             for c in ('88792', '130983')[:n]]
+    return W.Doc125Plan(branchcode='150', storecode='150', to_branchcode='170', to_storecode='170',
+                        usercode='1509', lines=lines)
+
+
+def _status_sets(n_lines=2, verified=1):
+    """What the batch returns: the capture result sets, then the final status row."""
+    empty = {'cols': [], 'rows': []}
+    status = {'cols': ['docnumber', 'hdr', 'lines', 'err', 'verified'],
+              'rows': [['26162', '1', str(n_lines), '0', str(verified)]]}
+    return [empty] * len(W.CAPTURE_SETS) + [status]
+
+
+class BatchSqlTests(SimpleTestCase):
+    def test_probe_batch_never_commits(self):
+        sql = W.batch_sql(_plan(), commit=False)
+        low = sql.lower()
+        self.assertNotIn('commit tran', low)
+        self.assertIn('rollback tran', low)
+        self.assertIn('set chained off', low)
+
+    def test_docnumber_allocated_under_holdlock_in_same_tran(self):
+        low = W.batch_sql(_plan(), commit=False).lower()
+        begin, lock, first_insert = low.index('begin tran'), low.index('holdlock'), low.index('insert into')
+        self.assertLess(begin, lock)
+        self.assertLess(lock, first_insert)
+        self.assertIn("select @dn = lastdocnumberout + 1 from lastdocnumbers holdlock where branchcode = '150'", low)
+        # PROVEN by the rollback probe 2026-11-29: tr_stktransm writes lastdocnumberout itself; updating it
+        # ourselves makes the trigger refuse «Error On OUT S/No». So the default batch never touches it.
+        self.assertNotIn('update lastdocnumbers', low)
+        self.assertEqual(W.DEFAULT_COUNTER_MODE, 'none')
+
+    def test_inserts_use_the_allocated_number_and_native_columns(self):
+        low = W.batch_sql(_plan(), commit=False).lower()
+        self.assertEqual(low.count('insert into stktransm'), 1)
+        self.assertEqual(low.count('insert into stktrans '), 2)
+        self.assertIn('@dn', low.split('insert into stktransm')[1].split(')')[1])     # docnumber = @dn
+        self.assertIn('convert(datetime, convert(char(8), getdate(), 112))', low)       # docdate today midnight
+
+    @override_settings(WRITER_INSTANCE=True, TRANSFER_125_WRITER_ENABLED=True)
+    def test_commit_refused_even_with_switch_on_until_s2_guards(self):
+        with self.assertRaises(W.WriterDisabled) as cm:
+            W.batch_sql(_plan(2), commit=True)
+        self.assertIn('S2 guards not built yet', str(cm.exception))
+        W.batch_sql(_plan(2), commit=False)          # the probe still builds
+
+    @override_settings(WRITER_INSTANCE=True, TRANSFER_125_WRITER_ENABLED=True)
+    def test_commit_only_when_counts_match(self):
+        with mock.patch.object(W, 'S2_GUARDS_BUILT', True):      # the SQL shape, as S2 will use it
+            low = W.batch_sql(_plan(2), commit=True).lower()
+        self.assertIn('if @hdr = 1 and @lines = 2 commit tran', low)
+        self.assertIn('else rollback tran', low)
+
+    def test_counter_modes(self):
+        def order(mode):
+            low = W.batch_sql(_plan(), commit=False, counter_mode=mode).lower()
+            upd = low.find('update lastdocnumbers set lastdocnumberout')
+            return upd, low.index('insert into stktransm')
+        upd, ins = order('before')
+        self.assertLess(upd, ins)
+        upd, ins = order('after')
+        self.assertGreater(upd, ins)
+        upd, _ = order('none')
+        self.assertEqual(upd, -1)                                  # the trigger is left to write the counter
+        with self.assertRaises(ValueError):
+            W.batch_sql(_plan(), commit=False, counter_mode='sideways')
+
+    def test_table_dumped_now_and_stage_markers(self):
+        low = W.batch_sql(_plan(), commit=False, table_dumped_now=True, markers=True).lower()
+        header_values = low.split('insert into stktransm')[1].split('\n')[0]
+        self.assertIn('getdate()', header_values.split('table_dumped')[0] + header_values)  # table_dumped now
+        for s in ("select 'stage allocated'", "select 'stage header inserted'", "select 'stage line 2 inserted'"):
+            self.assertIn(s, low)
+        self.assertNotIn('commit tran', low)
+
+    def test_probe_variant_reports_stages_and_error(self):
+        sets = [{'cols': ['stage'], 'rows': [['stage allocated']]},
+                {'cols': ['stage'], 'rows': [['stage counter updated']]}]
+        with mock.patch.object(W, '_run_sets_partial', return_value=(sets, 'Error On OUT S/No')), \
+                mock.patch.object(W, '_safety_rollback') as safety:
+            res = W.probe_variant(object(), _plan(), counter_mode='before', table_dumped_now=False)
+        self.assertEqual(res['stages'], ['stage allocated', 'stage counter updated'])
+        self.assertEqual(res['error'], 'Error On OUT S/No')
+        safety.assert_called_once()
+
+    def test_commit_refused_while_switch_off(self):
+        with self.assertRaises(W.WriterDisabled):
+            W.batch_sql(_plan(), commit=True)
+
+    def test_itemcodes_must_be_plain(self):
+        bad = _plan(1)
+        bad.lines[0].itemcode = "88792'; drop table stktrans --"
+        with self.assertRaises(ValueError):
+            W.batch_sql(bad, commit=False)
+
+
+class WriteTxTests(SimpleTestCase):
+    def test_probe_never_commits_and_reports(self):
+        with mock.patch.object(W, '_run_sets', return_value=_status_sets()) as run, \
+                mock.patch.object(W, '_safety_rollback') as safety:
+            res = W._write_tx(object(), _plan(), commit=False)
+        self.assertFalse(res['committed'])
+        self.assertEqual((res['docnumber'], res['hdr'], res['lines'], res['verified']), (26162, 1, 2, True))
+        self.assertNotIn('commit tran', run.call_args[0][1].lower())
+        safety.assert_called_once()                      # always clears any open transaction afterwards
+
+    def test_rollback_on_exception(self):
+        with mock.patch.object(W, '_run_sets', side_effect=RuntimeError('trigger error 2732')), \
+                mock.patch.object(W, '_safety_rollback') as safety, self.assertRaises(RuntimeError):
+            W._write_tx(object(), _plan(), commit=False)
+        safety.assert_called_once()
+
+    @override_settings(WRITER_INSTANCE=True, TRANSFER_125_WRITER_ENABLED=True)
+    def test_commit_true_with_count_mismatch_is_not_committed(self):
+        with mock.patch.object(W, '_run_sets', return_value=_status_sets(n_lines=1, verified=0)), \
+                mock.patch.object(W, 'S2_GUARDS_BUILT', True), \
+                mock.patch.object(W, '_safety_rollback'):
+            res = W._write_tx(object(), _plan(2), commit=True)
+        self.assertFalse(res['committed'])
+
+
+class CommandTests(SimpleTestCase):
+    @override_settings(SOFTECH_PROBES_ENABLED=False)
+    def test_command_refuses_without_probe_switch(self):
+        with mock.patch('apps.transfers.management.commands.probe_transfer_125._connect') as connect, \
+                self.assertRaises(CommandError):
+            call_command('probe_transfer_125_write', branch='150', like_doc=26122, confirm=True, stdout=io.StringIO())
+        connect.assert_not_called()
+
+    @override_settings(SOFTECH_PROBES_ENABLED=True, WRITER_INSTANCE=True)
+    def test_command_needs_confirm(self):
+        with mock.patch('apps.transfers.management.commands.probe_transfer_125._connect') as connect, \
+                self.assertRaises(CommandError):
+            call_command('probe_transfer_125_write', branch='150', like_doc=26122, stdout=io.StringIO())
+        connect.assert_not_called()
+
+
+class ManifestTests(SimpleTestCase):
+    def test_manifest_registers_the_write_site(self):
+        from apps.tests.security.softech_write_manifest import WRITE_SITES
+        site = WRITE_SITES['apps/transfers/writer_125.py::batch_sql']       # the scanner finds the SQL here
+        self.assertEqual(site.flag, 'TRANSFER_125_WRITER_ENABLED')
+        self.assertTrue(site.dry_run_default)
+        self.assertIn('stktrans', site.tables)
+
+    def test_switch_registered_off_by_default(self):
+        from django.conf import settings
+        from config.writers import WRITER_FLAGS
+        self.assertIn('TRANSFER_125_WRITER_ENABLED', WRITER_FLAGS)
+        self.assertFalse(getattr(settings, 'TRANSFER_125_WRITER_ENABLED'))

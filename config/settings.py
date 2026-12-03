@@ -697,6 +697,9 @@ ISR_WRITER_ENABLED = config('ISR_WRITER_ENABLED', default=False, cast=bool)
 # Feature 2: allow scheduled/CLI generation to AUTO-APPROVE (stockisrm.israpp=1) without
 # a human review step in /supply. OFF by default (human-in-the-loop). Needs ISR_WRITER_ENABLED.
 ISR_AUTO_APPROVE_ENABLED = config('ISR_AUTO_APPROVE_ENABLED', default=False, cast=bool)
+# Branch transfers (spec 2026-11-29): write a SOFTECH doc 125 «إذن صرف لفرع» directly
+# (apps/transfers/writer_125.py). OFF by default; the S0 rollback probe never needs it.
+TRANSFER_125_WRITER_ENABLED = config('TRANSFER_125_WRITER_ENABLED', default=False, cast=bool)
 # Doc 24 Phase 4: send actionable supply-case alerts (new urgent case / supplier availability
 # matching waiting customers / unresolved 3-7 days) from the daily sweep to admin/supervisor/
 # purchasing. Once-per-case (dedup_once) + capped per sweep. OFF by default — enable after
@@ -722,6 +725,9 @@ COVERAGE_AUTO_TOPUP_ENABLED = config('COVERAGE_AUTO_TOPUP_ENABLED', default=Fals
 # apps/purchasing/access.py. Default: 10 Administrator, 19 مخزن, 21 كارت صنف,
 # 27 Internal Auditor (owner, 2026-10-02).
 SUPPLY_ERP_GROUPS = config('SUPPLY_ERP_GROUPS', default='10,19,21,27')
+# SOFTECH user groups whose members approve their own branch's outgoing branch transfers
+# (apps/transfers/approval.py). 11 = «مدير صيدلية».
+TRANSFER_APPROVER_ERP_GROUPS = config('TRANSFER_APPROVER_ERP_GROUPS', default='11')
 # Automatic demand-engine runs (owner, 2026-10-02: Sunday + Wednesday nights, Cairo).
 # The rates it produces still need a human to approve/execute in /supply; coverage is
 # topped up automatically afterwards. OFF by default.
