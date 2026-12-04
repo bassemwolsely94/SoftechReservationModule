@@ -118,3 +118,22 @@ class RuleTests(SimpleTestCase):
         plan.to_branchcode = '150'
         with self.assertRaises(ValueError):
             W.build_rows(plan, docnumber=1)
+
+
+class ReferenceStampTests(SimpleTestCase):
+    def test_vf2_stamp_on_header_only(self):
+        plan = _plan_from_fixture()
+        plan.reference = 'TR42'
+        rows = W.build_rows(plan, docnumber=26200)
+        self.assertEqual(rows['stktransm'][0]['vf2'], 'TR42')
+        self.assertTrue(all(r['vf2'] is None for r in rows['stktrans']))
+
+    def test_no_reference_leaves_vf2_none(self):
+        self.assertIsNone(W.build_rows(_plan_from_fixture(), docnumber=1)['stktransm'][0]['vf2'])
+
+    def test_reference_rejected(self):
+        for bad in ('X;drop', 'TR' + '1' * 14, 'tr5', 'TR'):
+            plan = _plan_from_fixture()
+            plan.reference = bad
+            with self.assertRaises(ValueError, msg=bad):
+                W.build_rows(plan, docnumber=1)

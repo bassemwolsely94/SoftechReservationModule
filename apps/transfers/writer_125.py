@@ -61,7 +61,7 @@ class Doc125Plan:
     to_storecode: str
     usercode: str
     lines: list = field(default_factory=list)
-    reference: str = ''           # write attempt key — its column is decided by the probe (doc 42 §8.6)
+    reference: str = ''           # write attempt key «TR<n>» → header vf2 (doc 42 §8.6); '' = none
 
 
 def _q(v, step):
@@ -75,7 +75,13 @@ def transqty(line: Doc125Line) -> Decimal:
     return _q(line.qty, Q5)
 
 
+_REFERENCE = re.compile(r'^TR\d{1,13}$')
+LOCK_WAIT_SECONDS = 30      # `set lock wait` at the top of the batch: a blocked counter holdlock fails, not hangs
+
+
 def _check(plan: Doc125Plan):
+    if plan.reference and not _REFERENCE.match(str(plan.reference)):
+        raise ValueError(f'مرجع الكتابة غير صالح: {plan.reference!r}')
     if not plan.lines:
         raise ValueError('إذن الصرف بلا أصناف.')
     if str(plan.branchcode) == str(plan.to_branchcode):
@@ -140,7 +146,8 @@ def build_rows(plan: Doc125Plan, *, docnumber: int) -> dict:
         'patientpayment': Decimal('0'), 'table_dumped': None, 'docvalue1': _q(total_sale, Q2), 'docvalue2': docvalue,
         'docvalue3': Decimal('0'), 'phcode': None, 'personnewbal': None, 'bcurrency': 1, 'docvaluebc': docvalue,
         'docvaluepaybc': Decimal('0'), 'bcrate': Decimal('1'), 'mitemsys': None, 'cashiercode': None,
-        'origdoc': None, 'refdoctorcode': None, 'docpaydue': None, 'vf1': None, 'vf2': None,
+        'origdoc': None, 'refdoctorcode': None, 'docpaydue': None, 'vf1': None,
+        'vf2': plan.reference or None,       # the attempt key, header only (lines keep vf2 NULL)
     }
     return {'stktransm': [header], 'stktrans': lines}
 
@@ -193,7 +200,7 @@ S2_GUARDS_BUILT = False
 
 
 def batch_sql(plan: Doc125Plan, *, commit: bool, counter_mode: str = DEFAULT_COUNTER_MODE,
-              table_dumped_now: bool = False, markers: bool = False) -> str:
+              table_dumped_now: bool = False, markers: bool = False, guard_echo: bool = False) -> str:
     """The one unchained batch for this document. commit=False → it can only roll back (the probe).
     commit=True needs TRANSFER_125_WRITER_ENABLED on the writer instance (and S2's guards around it).
 
@@ -203,6 +210,8 @@ def batch_sql(plan: Doc125Plan, *, commit: bool, counter_mode: str = DEFAULT_COU
     carry), markers (a «select 'stage …'» row after each step, so a refusal shows which statement it hit)."""
     from apps.invoices.writer import _NOW, _insert_sql
     from config.writers import writer_allowed
+    if guard_echo and commit:
+        raise ValueError('guard_echo is a probe-only option — it needs commit=False.')
     if commit and not writer_allowed(WRITER_FLAG):
         raise WriterDisabled(f'{WRITER_FLAG} is off — refusing a real doc-125 write.')
     if commit and not S2_GUARDS_BUILT:
@@ -225,19 +234,26 @@ def batch_sql(plan: Doc125Plan, *, commit: bool, counter_mode: str = DEFAULT_COU
             " and itemcode in (" + inn + ") order by itemcode, itemexpirydate")
     counter = "select lastdocnumberout from lastdocnumbers where branchcode = " + bc
     final = 'commit tran' if commit else 'rollback tran'
-    ok = "@hdr = 1 and @lines = " + str(n)
+    ok = "@exn = 0 and @hdr = 1 and @lines = " + str(n)
+    ref = str(plan.reference or '')       # already validated by _check (via _sql_rows → build_rows): TR<digits>
+    guard = ("select @exn = count(*), @ex = max(docnumber) from stktransm where branchcode = " + bc +
+             " and doccode = '" + DOC_ISSUE + "' and vf2 = '" + ref + "'") if ref else "select @exn = 0"
     bump = "update lastdocnumbers set lastdocnumberout = @dn where branchcode = " + bc
 
     def stage(name):
         return ["select 'stage " + name + "' as stage"] if markers else []
     # values are rendered by the invoice writer's _sql_literal (quotes escaped); every code above passed _code
     stmts = [
+        'set lock wait ' + str(LOCK_WAIT_SECONDS),
         'set chained off',
-        'declare @dn numeric(9,0), @lines int, @hdr int, @err int',
+        'declare @dn numeric(9,0), @lines int, @hdr int, @err int, @ex numeric(9,0), @exn int, @again int',
         'begin tran',
         "select @dn = lastdocnumberout + 1 from lastdocnumbers holdlock where branchcode = " + bc,
+        guard,      # after the counter lock: a concurrent attempt with the same key waits, then sees this one
         *([] if markers else [stkbal, lots, counter]),
         *stage('allocated'),
+        'if @exn = 0',
+        'begin',
         *([bump] + stage('counter updated') if counter_mode == 'before' else []),
         _insert_sql('stktransm', rows['stktransm'][0]),
         *stage('header inserted'),
@@ -245,6 +261,7 @@ def batch_sql(plan: Doc125Plan, *, commit: bool, counter_mode: str = DEFAULT_COU
     for i, r in enumerate(rows['stktrans'], start=1):
         stmts += [_insert_sql('stktrans', r), *stage(f'line {i} inserted')]
     stmts += [
+        'end',
         'select @err = @@error',
         *([] if markers else [counter]),
         *([bump] + stage('counter updated') if counter_mode == 'after' else []),
@@ -254,20 +271,27 @@ def batch_sql(plan: Doc125Plan, *, commit: bool, counter_mode: str = DEFAULT_COU
           ["select * from stktransm where " + doc,
            "select * from stktrans where " + doc + " order by dblitemflag",
            stkbal, lots, counter]),
+        *(["select @again = count(*) from stktransm where branchcode = " + bc + " and doccode = '" + DOC_ISSUE +
+           "' and vf2 = '" + ref + "'"] if guard_echo and ref else []),
         "if " + ok + " " + final,
         'else rollback tran',
         "select @dn as docnumber, @hdr as hdr, @lines as lines, isnull(@err, 0) as err, "
-        "case when " + ok + " then 1 else 0 end as verified",
+        "case when " + ok + " then 1 else 0 end as verified, isnull(@ex, 0) as existing, "
+        "isnull(@exn, 0) as existing_count, isnull(@again, -1) as guard_again",
     ]
     return '\n'.join(stmts)
 
 
-def _run_sets(conn, sql: str) -> list:
-    """Run the batch on the raw java Statement; every result set as {'cols', 'rows'} (invoice writer engine)."""
+def _run_sets(conn, sql: str, *, timeout: int | None = None) -> list:
+    """Run the batch on the raw java Statement; every result set as {'cols', 'rows'} (invoice writer engine).
+    `timeout` (seconds) overrides the batch budget for this statement only."""
     from apps.invoices.writer import _run_batch_sets
-    from config.sybase import apply_write_batch_timeout
+    from config.sybase import _apply_query_timeout, apply_write_batch_timeout
     jst = conn._conn.createStatement()
-    apply_write_batch_timeout(jst)
+    if timeout is None:
+        apply_write_batch_timeout(jst)
+    else:
+        _apply_query_timeout(jst, timeout)
     try:
         return _run_batch_sets(jst, sql)
     finally:
@@ -343,13 +367,15 @@ def probe_variant(conn, plan: Doc125Plan, *, counter_mode: str, table_dumped_now
             'error': error, 'counter_now_in_tran': counter_now, 'status': status}
 
 
-def _write_tx(conn, plan: Doc125Plan, *, commit: bool, counter_mode: str = DEFAULT_COUNTER_MODE) -> dict:
+def _write_tx(conn, plan: Doc125Plan, *, commit: bool, counter_mode: str = DEFAULT_COUNTER_MODE,
+              timeout: int | None = None, guard_echo: bool = False) -> dict:
     """Run the document batch. The S0 rollback probe calls it with commit=False (always rolls back);
     S2's live writer calls it with commit=True behind its lock, status claim and reference check.
-    Returns {docnumber, hdr, lines, err, verified, committed, capture: {set name: [row dicts]}}."""
-    sql = batch_sql(plan, commit=commit, counter_mode=counter_mode)
+    Returns {docnumber, hdr, lines, err, verified, existing, existing_count, guard_again, committed,
+    capture: {set name: [row dicts]}}."""
+    sql = batch_sql(plan, commit=commit, counter_mode=counter_mode, guard_echo=guard_echo)
     try:
-        sets = _run_sets(conn, sql)
+        sets = _run_sets(conn, sql, timeout=timeout)
     finally:
         _safety_rollback(conn)
 
@@ -359,10 +385,13 @@ def _write_tx(conn, plan: Doc125Plan, *, commit: bool, counter_mode: str = DEFAU
         except Exception:
             return d
     status = sets[-1]['rows'][0] if sets and sets[-1]['rows'] else []
-    docnumber, hdr, lines, err, verified = (_i(status[i]) if len(status) > i else 0 for i in range(5))
+    docnumber, hdr, lines, err, verified, existing, existing_count = (
+        _i(status[i]) if len(status) > i else 0 for i in range(7))
+    guard_again = _i(status[7], -1) if len(status) > 7 else -1
     capture = {}
     if len(sets) - 1 == len(CAPTURE_SETS):
         for name, s in zip(CAPTURE_SETS, sets[:-1]):
             capture[name] = [dict(zip([str(c).lower() for c in s['cols']], r)) for r in s['rows']]
     return {'docnumber': docnumber, 'hdr': hdr, 'lines': lines, 'err': err, 'verified': verified == 1,
+            'existing': existing, 'existing_count': existing_count, 'guard_again': guard_again,
             'committed': bool(commit and verified == 1), 'capture': capture, 'sql_statements': len(sql.splitlines())}

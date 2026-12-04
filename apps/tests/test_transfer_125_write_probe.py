@@ -68,7 +68,7 @@ class BatchSqlTests(SimpleTestCase):
     def test_commit_only_when_counts_match(self):
         with mock.patch.object(W, 'S2_GUARDS_BUILT', True):      # the SQL shape, as S2 will use it
             low = W.batch_sql(_plan(2), commit=True).lower()
-        self.assertIn('if @hdr = 1 and @lines = 2 commit tran', low)
+        self.assertIn('if @exn = 0 and @hdr = 1 and @lines = 2 commit tran', low)
         self.assertIn('else rollback tran', low)
 
     def test_counter_modes(self):
@@ -114,7 +114,53 @@ class BatchSqlTests(SimpleTestCase):
             W.batch_sql(bad, commit=False)
 
 
+class GuardSqlTests(SimpleTestCase):
+    def _ref_plan(self):
+        p = _plan()
+        p.reference = 'TR42'
+        return p
+
+    def test_batch_guard_after_holdlock_before_insert(self):
+        low = W.batch_sql(self._ref_plan(), commit=False).lower()
+        self.assertLess(low.index('holdlock'), low.index("vf2 = 'tr42'"))
+        self.assertLess(low.index("vf2 = 'tr42'"), low.index('insert into stktransm'))
+        self.assertLess(low.index('set lock wait 30'), low.index('begin tran'))
+        self.assertIn('if @exn = 0', low)
+        commit_line = [l for l in low.splitlines() if 'rollback tran' in l and l.startswith('if ')][0]
+        self.assertIn('@exn = 0 and @hdr = 1', commit_line)
+        self.assertEqual(W.LOCK_WAIT_SECONDS, 30)
+
+    def test_batch_no_reference_no_guard_query(self):
+        low = W.batch_sql(_plan(), commit=False).lower()
+        self.assertNotIn('vf2 =', low)
+        self.assertIn('select @exn = 0', low)
+
+    def test_guard_echo_requires_rollback(self):
+        with self.assertRaises(ValueError):
+            W.batch_sql(self._ref_plan(), commit=True, guard_echo=True)
+        low = W.batch_sql(self._ref_plan(), commit=False, guard_echo=True).lower()
+        self.assertIn('select @again = count(*) from stktransm', low)
+        self.assertLess(low.index('select * from stktrans where'), low.index('select @again'))
+        self.assertNotIn('select @again', W.batch_sql(self._ref_plan(), commit=False).lower())
+
+
 class WriteTxTests(SimpleTestCase):
+    def test_write_tx_parses_existing(self):
+        sets = _status_sets()
+        sets[-1] = {'cols': ['docnumber', 'hdr', 'lines', 'err', 'verified', 'existing', 'existing_count',
+                             'guard_again'],
+                    'rows': [['26200', '0', '0', '0', '0', '26188', '1', '-1']]}
+        with mock.patch.object(W, '_run_sets', return_value=sets), mock.patch.object(W, '_safety_rollback'):
+            res = W._write_tx(object(), _plan(), commit=False)
+        self.assertEqual((res['existing'], res['existing_count'], res['guard_again']), (26188, 1, -1))
+        self.assertIs(res['verified'], False)
+        self.assertIs(res['committed'], False)
+
+    def test_timeout_is_passed_to_run_sets(self):
+        with mock.patch.object(W, '_run_sets', return_value=_status_sets()) as run,                 mock.patch.object(W, '_safety_rollback'):
+            W._write_tx(object(), _plan(), commit=False, timeout=90)
+        self.assertEqual(run.call_args.kwargs.get('timeout'), 90)
+
     def test_probe_never_commits_and_reports(self):
         with mock.patch.object(W, '_run_sets', return_value=_status_sets()) as run, \
                 mock.patch.object(W, '_safety_rollback') as safety:
@@ -153,6 +199,16 @@ class CommandTests(SimpleTestCase):
                 self.assertRaises(CommandError):
             call_command('probe_transfer_125_write', branch='150', like_doc=26122, stdout=io.StringIO())
         connect.assert_not_called()
+
+
+class StampCommandTests(SimpleTestCase):
+    @override_settings(SOFTECH_PROBES_ENABLED=True, WRITER_INSTANCE=True)
+    def test_stamp_must_match_pattern(self):
+        for bad in ('X;drop', 'TR', 'TR' + '1' * 14, 'tr5'):
+            with mock.patch('apps.transfers.management.commands.probe_transfer_125._connect') as connect,                     self.assertRaises(CommandError):
+                call_command('probe_transfer_125_write', branch='150', like_doc=26122, confirm=True, stamp=bad,
+                             stdout=io.StringIO())
+            connect.assert_not_called()
 
 
 class ManifestTests(SimpleTestCase):
