@@ -1422,8 +1422,12 @@ class PivotSheetSnapshot(models.Model):
     deliveries with these sheets. Imported saved pivots carry source='import'.
     """
     SOURCE_CHOICES = [('download', 'تنزيل من النظام'), ('import', 'ملف مستورد')]
+    SHEET_CHOICES = [('pivot', 'بيفوت'), ('croston', 'كروستون')]
 
     source      = models.CharField(max_length=10, choices=SOURCE_CHOICES, default='download')
+    # which order file: the demand pivot (P-31, read by the receipt check) or the advanced/Croston supplier sheet
+    sheet       = models.CharField(max_length=10, choices=SHEET_CHOICES, default='pivot', db_default='pivot',
+                                   db_index=True)
     exported_by = models.ForeignKey('users.StaffProfile', on_delete=models.SET_NULL, null=True, blank=True,
                                     related_name='+')
     exported_at = models.DateTimeField(auto_now_add=True, db_index=True)

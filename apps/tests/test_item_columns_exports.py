@@ -58,8 +58,8 @@ class DistributionLiveTests(TestCase):
         _item()
         rows = self._export()
         self.assertEqual(rows[0][1:3], ['الكود', 'الصنف'])
-        self.assertEqual(rows[0][3:3 + IC.N], IC.ITEM_HEADS)
-        col = 3 + IC.ITEM_HEADS.index('المورد الرئيسي')
+        self.assertEqual(rows[0][5:5 + IC.N], IC.ITEM_HEADS)   # after code + name + the 2 order-file flag columns
+        col = 5 + IC.ITEM_HEADS.index('المورد الرئيسي')
         self.assertEqual(rows[1][col], 'CHEMIPHARM')
         Item.objects.filter(softech_id='70001').update(supplier_name='MINAPHARM')   # item table updated
         self.assertEqual(self._export()[1][col], 'MINAPHARM')                          # → next export
@@ -74,8 +74,8 @@ class ComparisonAndPricesTests(TestCase):
             'in_transit': 0, 'need': 2, 'state': 'buy', 'best': None, 'allocation': [], 'cells': [],
             'bought_elsewhere': None, 'flags': []}]}
         rows = _rows(to_excel(board))
-        self.assertEqual(rows[1][2:2 + IC.N], IC.ITEM_HEADS)
-        self.assertEqual(rows[2][2 + IC.ITEM_HEADS.index('الشركة المنتجة')], 'AMOUN')
+        self.assertEqual(rows[1][4:4 + IC.N], IC.ITEM_HEADS)             # after code + name + the 2 order-file flag columns
+        self.assertEqual(rows[2][4 + IC.ITEM_HEADS.index('الشركة المنتجة')], 'AMOUN')
 
     def test_purchase_prices(self):
         from apps.supply.price_history import to_excel
@@ -86,8 +86,8 @@ class ComparisonAndPricesTests(TestCase):
                      'monthly_rate': 3, 'n_suppliers': 1, 'state_label': 'x', 'paid_pct': 10, 'last': None,
                      'best': None, 'best_warehouse': None, 'gap_pct': 0, 'saving_month': 0, 'suppliers': []}]}
         rows = _rows(to_excel(board))
-        self.assertEqual(rows[0][2:2 + IC.N], IC.ITEM_HEADS)
-        self.assertEqual(rows[1][2 + IC.ITEM_HEADS.index('سعر التكلفة')], 43.5)
+        self.assertEqual(rows[0][4:4 + IC.N], IC.ITEM_HEADS)
+        self.assertEqual(rows[1][4 + IC.ITEM_HEADS.index('سعر التكلفة')], 43.5)
 
 
 class NewTabExportTests(TestCase):
@@ -107,12 +107,12 @@ class NewTabExportTests(TestCase):
         p = SalesRatePush.objects.create(status='proposed')
         SalesRatePushLine.objects.create(push=p, itemcode='70001', item_name='PANADOL', branchcode='130',
                                          storecode='130', old_rate=0.0, new_rate=0.9, eligible=True)
-        self._check(self.client.get(f'/api/purchasing/rates/pushes/{p.pk}/export/'), 2)
+        self._check(self.client.get(f'/api/purchasing/rates/pushes/{p.pk}/export/'), 4)
 
     def test_cases(self):
         from apps.supply.models import SupplyCase
         SupplyCase.objects.create(item=self.item, branch=self.branch)
-        self._check(self.client.get('/api/supply/cases/export/', {'include_closed': '1'}), 2)
+        self._check(self.client.get('/api/supply/cases/export/', {'include_closed': '1'}), 4)    # code, name, 2 flag columns
 
     def test_availability(self):
         from apps.supply.models import AvailabilityBatch, AvailabilityLine
@@ -122,4 +122,4 @@ class NewTabExportTests(TestCase):
                            'item_softech_id': '70001', 'item_name': 'PANADOL', 'state': 'buy',
                            'flags': ['urgent']}], 'scope': {'all': True}}
         with mock.patch('apps.supply.availability.analyze_batch', return_value=fake):
-            self._check(self.client.get(f'/api/supply/availability/{b.pk}/export/'), 3)
+            self._check(self.client.get(f'/api/supply/availability/{b.pk}/export/'), 5)

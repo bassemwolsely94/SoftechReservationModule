@@ -837,7 +837,9 @@ def _compiled_sheet(ws, snap, months, fill=None, basis='requested'):
     from openpyxl.formatting.rule import CellIsRule
 
     from apps.purchasing.network_plan import ROLE_LABELS, plan_network
+    from apps.purchasing.order_file_flag import FLAG_WIDTHS, OrderFlags, style_date_column
     plan = plan_network(snap, months, fill, basis)
+    flags = OrderFlags([it['code'] for it in plan['items']])      # once per workbook, before the rows
     branches = plan['branches']                   # the live list + every requester (ruling Q1)
     live_br = set(snap['branches'])               # the network rate averages these only (as the engine)
     copy = snap.get('fallback') or {}
@@ -891,6 +893,8 @@ def _compiled_sheet(ws, snap, months, fill=None, basis='requested'):
     c_ct = add('الإجمالي (بدون تكرار)', 'المخزون لا يكفي كل الفروع؟', 'fx', 12)
     c_vb = add('الإجمالي (بدون تكرار)', 'قيمة المنقول من الفروع', 'fx', 12)
     c_vs = add('الإجمالي (بدون تكرار)', 'قيمة النقص', 'fx', 11)
+    # «في ملفات الشراء»: appended after the last column, so no formula's column letter moves
+    c_flag = [add('ملفات الشراء', h, 'in', w) for h, w in zip(flags.headers, FLAG_WIDTHS)]
 
     ncol = len(cols)
     ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=ncol)
@@ -1071,6 +1075,8 @@ def _compiled_sheet(ws, snap, months, fill=None, basis='requested'):
                 cell.number_format = '#,##0.00'
             elif i not in (c_code, c_fa, c_ct, c_nb) and i not in pri_cols and i not in role_cols:
                 cell.number_format = QTY
+        for col, v in zip(c_flag, flags.cells(code)):
+            ws.cell(row, col, v)
         if shared:
             ws.cell(row, c_nb).font = Font(name=FONT, size=10, bold=True, color='C55A11')
 
@@ -1105,11 +1111,13 @@ def _compiled_sheet(ws, snap, months, fill=None, basis='requested'):
                                                         fill=PatternFill('solid', fgColor='F8CBAD')))
     for b in branches:
         ws.conditional_formatting.add(rng(bc[b]['sh']), CellIsRule(operator='greaterThan', formula=['0'], fill=red))
+    for col in c_flag[1:]:
+        style_date_column(ws, col, CR)
     ws.freeze_panes = ws.cell(R0, c_nb)
     ws.auto_filter.ref = f'{A(1, CR)}:{A(ncol, last)}'
     return {'first': R0, 'last': last, 'total': tot, 'n': n, 'tr': c_tr, 'tp': c_tp, 'tb': c_tb,
             'th': c_th, 'ts': c_ts, 'vb': c_vb, 'vs': c_vs, 'fa': c_fa, 'ct': c_ct, 'nb': c_nb,
-            'nu': c_nu, 'hl': c_hl, 'row_of': row_of, 'cols': bc, 'plan': plan, 'branches': branches}
+            'nu': c_nu, 'hl': c_hl, 'flag_note': flags.note, 'row_of': row_of, 'cols': bc, 'plan': plan, 'branches': branches}
 
 
 def build_workbook(snap, months, fill=None, basis='requested'):
@@ -1129,7 +1137,8 @@ def build_workbook(snap, months, fill=None, basis='requested'):
         sheets.append((r, ws.title, _isr_sheet(ws, r, snap, months, compiled)))
     _summary_sheet(summary, sheets, months, snap['run_id'], taken_at, notices(snap), fill, basis,
                    compiled=compiled)
-    _notes_sheet(wb.create_sheet('الشرح'), snap['run_id'], taken_at, notices(snap), months, fill, basis)
+    _notes_sheet(wb.create_sheet('الشرح'), snap['run_id'], taken_at, notices(snap), months, fill, basis,
+                 flag_note=compiled['flag_note'])
     wb.calculation.fullCalcOnLoad = True          # Excel computes every formula on open
     return wb
 
@@ -1528,7 +1537,7 @@ def _transit_days_text():
     return max_age_days()
 
 
-def _notes_sheet(ws, run_id, taken_at, down, months, fill=None, basis='requested'):
+def _notes_sheet(ws, run_id, taken_at, down, months, fill=None, basis='requested', flag_note=None):
     from openpyxl.styles import Alignment, Font
     ws.sheet_view.rightToLeft = True
     ws.column_dimensions['A'].width = 120
@@ -1550,6 +1559,8 @@ def _notes_sheet(ws, run_id, taken_at, down, months, fill=None, basis='requested
         (IC.ITEM_NOTE + ' «التكلفة / عبوة» و«سعر الجمهور» بجانبها هي أسعار الخطة نفسها (تعتمد عليها المعادلات).', False),
         ('• هذا التقرير للقراءة فقط — لا يكتب شيئاً في SOFTECH.', False),
     ]
+    if flag_note:
+        lines.append(('• ' + flag_note, False))
     lines += [('• ' + msg, False) for msg in down]
     for i, (t, bold) in enumerate(lines, start=1):
         c = ws.cell(i, 1, t)

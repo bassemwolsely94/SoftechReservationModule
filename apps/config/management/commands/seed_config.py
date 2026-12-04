@@ -140,6 +140,10 @@ DEFAULT_SETTINGS = [
                      'أكّده مستخدم في شاشة نواقص السوق، أو كانت مبيعاته الضائعة المقدّرة هذا الحد أو أكثر شهرياً. '
                      'الأصناف الأخرى تبقى في قائمة مراقبة نواقص السوق.',
          value='2000', value_type='integer', category='general', is_public=False),
+    dict(key='order_file_flag_days', label='أيام علامة ملفات الشراء',
+         description='عدد الأيام التي يُعتبر فيها الصنف «مطلوباً» إذا ظهر في ملف بيفوت أو كروستون نُزِّل خلالها — '
+                     'يظهر في عمود «في ملفات الشراء» في تصديرات التوريد والمعدلات. الحد الأدنى 1.',
+         value='7', value_type='integer', category='general', is_public=False),
 
     # ━━ Notifications ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     dict(key='notify_on_new_reservation',    label='إشعار عند حجز جديد',         description='',

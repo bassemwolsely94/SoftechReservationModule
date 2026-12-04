@@ -58,15 +58,17 @@ def _hash(lines):
     return hashlib.sha256(json.dumps(lines, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()
 
 
-def record_snapshot(lines, *, staff, run, params, source='download', exported_at=None, file_name='', covers=None):
+def record_snapshot(lines, *, staff, run, params, source='download', exported_at=None, file_name='', covers=None,
+                    sheet='pivot'):
     """Store one sheet. Returns the snapshot, or None when the same sheet is already stored for that day (an older
-    copy without covers gets them filled in — re-importing a file stored before covers existed)."""
+    copy without covers gets them filled in — re-importing a file stored before covers existed). `sheet` is the
+    order file: 'pivot' or 'croston' (the same lines on both are two different files)."""
     from .models import PivotSheetSnapshot
     lines = clean_lines(lines)
     covers = {str(k).strip(): v for k, v in (covers or {}).items() if str(k).strip() and v is not None}
     digest = _hash(lines)
     when = exported_at or timezone.now()
-    same = PivotSheetSnapshot.objects.filter(lines_hash=digest, source=source,
+    same = PivotSheetSnapshot.objects.filter(lines_hash=digest, source=source, sheet=sheet,
                                              exported_at__date=timezone.localtime(when).date())
     same = same.filter(run=run) if run is not None else same.filter(run__isnull=True)
     old = same.first()
@@ -76,7 +78,7 @@ def record_snapshot(lines, *, staff, run, params, source='download', exported_at
             old.save(update_fields=['covers'])
         return None
     s = PivotSheetSnapshot.objects.create(
-        source=source, exported_by=staff, run=run, calc_date=getattr(run, 'calc_date', None),
+        source=source, sheet=sheet, exported_by=staff, run=run, calc_date=getattr(run, 'calc_date', None),
         params=params or {}, lines=lines, line_count=len(lines), lines_hash=digest, file_name=file_name[:200],
         covers=covers)
     if exported_at is not None:

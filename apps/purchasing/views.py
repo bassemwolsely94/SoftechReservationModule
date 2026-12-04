@@ -2833,5 +2833,15 @@ def advanced_pivot_export(request):
         buf.read(),
         content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     )
-    resp['Content-Disposition'] = f'attachment; filename="advanced-supplier-order-{run.calc_date}.xlsx"'
+    filename = f'advanced-supplier-order-{run.calc_date}.xlsx'
+    resp['Content-Disposition'] = f'attachment; filename="{filename}"'
+    # the order file buyers send: kept so /supply exports can flag «في ملفات الشراء». Never breaks the download.
+    try:
+        _pivot_sheets.record_snapshot(
+            [{'item_code': item.softech_id, 'total_gap': total_boxes, 'supplier_code': item.supplier_code}
+             for item, _d, total_boxes, _pval in rows],
+            sheet='croston', staff=getattr(request.user, 'staff_profile', None), run=run,
+            params={k: request.GET.get(k) for k in request.GET}, file_name=filename)
+    except Exception:
+        logger.exception('[ADV-PIVOT] order-sheet snapshot not recorded')
     return resp

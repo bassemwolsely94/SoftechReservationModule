@@ -151,7 +151,9 @@ def workbook(report, label=lambda c: c):
     """The list as a streaming (write-only) workbook: summary + lines. The caller saves it through
     core.export_safety.neutralise_formulas."""
     from openpyxl import Workbook
+    from apps.purchasing.order_file_flag import OrderFlags, write_only_cells, write_only_header
     from core.export_safety import safe_sheet
+    flags = OrderFlags([r['item_code'] for r in report['rows']])
     wb = Workbook(write_only=True)
     ws = safe_sheet(wb.create_sheet('ملخص الفروع'))
     ws.sheet_view.rightToLeft = True
@@ -160,11 +162,11 @@ def workbook(report, label=lambda c: c):
         ws.append([label(b['branch_code']), b['items'], b['a_items'], b['value']])
     ws2 = safe_sheet(wb.create_sheet('الأصناف'))
     ws2.sheet_view.rightToLeft = True
-    ws2.append(['الفرع (ناقص)', 'كود الصنف', 'الصنف', 'الفئة', 'المعدل الشهري', 'الرصيد الآن', 'الاحتياج',
+    ws2.append(['الفرع (ناقص)', 'كود الصنف', 'الصنف', *write_only_header(ws2, flags), 'الفئة', 'المعدل الشهري', 'الرصيد الآن', 'الاحتياج',
                 'المقترح تحويله', 'يتبقى ناقص', 'القيمة', 'من (الفرع: الكمية — الرصيد / الأمان)'])
     for r in report['rows']:
         src = ' | '.join(f"{label(s['branch_code'])}: {s['qty']:g} — {s['stock_now']:g} / {s['safety']:g}"
                          for s in r['sources'])
-        ws2.append([label(r['branch_code']), r['item_code'], r['item_name'], r['abc_class'], r['monthly_avg'],
+        ws2.append([label(r['branch_code']), r['item_code'], r['item_name'], *write_only_cells(ws2, flags, r['item_code']), r['abc_class'], r['monthly_avg'],
                     r['stock_now'], r['need'], r['transfer_qty'], r['short_after'], r['value'], src])
     return wb

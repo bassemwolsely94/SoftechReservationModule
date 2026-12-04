@@ -156,13 +156,17 @@ def to_excel(rep) -> bytes:
             ws.append(r)
         ws.freeze_panes = 'A2'
 
-    sheet(wb.active, 'السطور', ['التاريخ', 'رقم الفاتورة', 'الفرع', 'المشتري', 'المورد', 'الكود', 'الصنف', 'الكمية',
+    from apps.purchasing.order_file_flag import OrderFlags, comment_note, style_date_column
+    flags = OrderFlags([r['code'] for r in rep['lines']])
+    sheet(wb.active, 'السطور', ['التاريخ', 'رقم الفاتورة', 'الفرع', 'المشتري', 'المورد', 'الكود', 'الصنف', *flags.headers, 'الكمية',
                                 'سعر الجمهور', 'خصمنا %', 'تكلفة الوحدة', 'الأرخص', 'تاريخه', 'خصمه %',
                                 'الفرق %', 'دفعنا زيادة (ج)'],
           [[r['date'], r['doc_number'], r['branch_name'] or r['branch_code'],
-            r['buyer_name'] or r['buyer_code'], r['supplier_name'], r['code'], r['name'], r['units'],
+            r['buyer_name'] or r['buyer_code'], r['supplier_name'], r['code'], r['name'], *flags.cells(r['code']), r['units'],
             r['public_price'], r['discount_pct'], r['unit_cost'], r['cheaper_supplier'], r['cheaper_date'],
             r['cheaper_discount_pct'], r['gap_pct'], r['egp_above']] for r in rep['lines']])
+    style_date_column(wb.active, 9)
+    comment_note(wb.active, 'H1', flags.note)
     sheet(wb.create_sheet(), 'حسب المورد', ['المورد', 'سطور', 'دفعنا زيادة (ج)'],
           [[g['name'], g['lines'], g['egp_above']] for g in rep['by_supplier']])
     sheet(wb.create_sheet(), 'حسب المشتري', ['المشتري', 'سطور', 'دفعنا زيادة (ج)'],

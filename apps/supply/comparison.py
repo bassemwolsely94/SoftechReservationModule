@@ -515,8 +515,10 @@ def to_excel(board) -> bytes:
     ws.append([f'مقارنة عروض الموردين — آخر {board["days"]} يوم · الأفضل = أرخص بأكثر من '
                f'{board["better_pct"]:g}% أو ببونص · التكلفة محسوبة كخصم من سعر الجمهور الحالي'])
     ws['A1'].font = Font(name='Arial', size=12, bold=True, color=navy)
+    from apps.purchasing.order_file_flag import FLAG_WIDTHS, OrderFlags, style_date_column
     items = IC.load_items(codes=[r['item_code'] for r in board['rows']])
-    heads = ['كود', 'الصنف', *IC.ITEM_HEADS, 'معدل البيع الشهري', 'الرصيد', 'بالطريق', 'الاحتياج',
+    flags = OrderFlags([r['item_code'] for r in board['rows']])
+    heads = ['كود', 'الصنف', *flags.headers, *IC.ITEM_HEADS, 'معدل البيع الشهري', 'الرصيد', 'بالطريق', 'الاحتياج',
              'القرار', 'اشترِ من', 'خصم فعلي %', 'الكميات المقترحة'] + \
             [f"{s['name']} ({s['tier_label']})" for s in sups] + ['المخازن', 'اشترينا سابقاً بخصم أفضل من', 'إشارات']
     ws.append(heads)
@@ -529,7 +531,7 @@ def to_excel(board) -> bytes:
         best = r['best'] or {}
         alloc = ' + '.join(f"{a['supplier_name']}: {a['qty']:g}" for a in r['allocation'])
         el = r['bought_elsewhere']
-        row = [r['item_code'], r['item_name'], *IC.item_cells(items.get(r['item_code'])), r['monthly_rate'], r['stock'], r['in_transit'],
+        row = [r['item_code'], r['item_name'], *flags.cells(r['item_code']), *IC.item_cells(items.get(r['item_code'])), r['monthly_rate'], r['stock'], r['in_transit'],
                r['need'], STATE_LABELS[r['state']], best.get('supplier_name', ''), best.get('discount_pct'), alloc] + \
               [cell_text(by[s['key']]) if s['key'] in by else '' for s in sups] + \
               [' | '.join(f"{c['supplier_name']}: {cell_text(c)}" for c in wh),
@@ -542,16 +544,18 @@ def to_excel(board) -> bytes:
             c.alignment = Alignment(vertical='top', wrap_text=True)
         for j, s in enumerate(sups):
             if s['key'] in by and by[s['key']].get('verdict') == 'best':
-                ws.cell(rr, 11 + IC.N + j).fill = good
-    widths = [9, 38, *IC.ITEM_WIDTHS, 10, 8, 8, 9, 11, 18, 10, 24] + [30] * len(sups) + [34, 26, 22]
+                ws.cell(rr, 13 + IC.N + j).fill = good
+    widths = [9, 38, *FLAG_WIDTHS, *IC.ITEM_WIDTHS, 10, 8, 8, 9, 11, 18, 10, 24] + [30] * len(sups) + [34, 26, 22]
     for i, w in enumerate(widths, start=1):
         ws.column_dimensions[ws.cell(2, i).column_letter].width = w
     ws.freeze_panes = 'C3'
-    IC.style_columns(ws, 3, header_row=2)
+    IC.style_columns(ws, 5, header_row=2)
+    style_date_column(ws, 4, header_row=2)
     notes = wb.create_sheet('الشرح')
     notes.sheet_view.rightToLeft = True
     notes.column_dimensions['A'].width = 120
-    notes.cell(1, 1, IC.ITEM_NOTE).font = Font(name='Arial', size=11)
+    for i, line in enumerate([flags.note, IC.ITEM_NOTE], start=1):
+        notes.cell(i, 1, line).font = Font(name='Arial', size=11)
     buf = io.BytesIO()
     neutralise_formulas(wb).save(buf)
     return buf.getvalue()
