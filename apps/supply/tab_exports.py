@@ -7,8 +7,8 @@ item's code + name (apps/catalog/item_columns.py — read live at export time). 
 from django.utils import timezone
 
 from apps.catalog import item_columns as IC
-from apps.purchasing.order_file_flag import OrderFlags
-from apps.purchasing.supply_exports import FLAG_WIDTHS, _book, _bytes, _notes, _sheet
+from apps.purchasing.order_file_flag import FLAG_WIDTHS, OrderFlags
+from apps.purchasing.supply_exports import _book, _bytes, _notes, _sheet
 
 STATE_LABELS = {'buy': 'مطلوب شراؤه', 'needs_match': 'يحتاج مطابقة', 'not_needed': 'غير مطلوب'}
 FLAG_LABELS = {'unmatched': 'غير مطابق', 'low_confidence': 'مطابقة ضعيفة', 'urgent': 'عاجل',
@@ -23,11 +23,13 @@ def _yes(v):
 def availability_excel(batch, analysis) -> bytes:
     lines = analysis['lines']
     items = IC.load_items(ids=[r.get('item_id') for r in lines])
+    flags = OrderFlags([r.get('item_softech_id') for r in lines if r.get('item_softech_id')])
     rows = []
     for r in lines:
         best = r.get('historical_best') or {}
         rows.append([
             r['raw_text'], r.get('item_softech_id') or '', r.get('item_name') or '',
+            *(flags.cells(r['item_softech_id']) if r.get('item_softech_id') else ['', None]),
             *IC.item_cells(items.get(r.get('item_id'))),
             STATE_LABELS.get(r.get('state'), r.get('state') or ''),
             ' · '.join(FLAG_LABELS.get(f, f) for f in r.get('flags') or []),
@@ -40,19 +42,20 @@ def availability_excel(batch, analysis) -> bytes:
         ])
     wb = _book()
     _sheet(wb.active, 'الأسطر',
-           ['سطر المورد', 'الكود', 'الصنف', *IC.ITEM_HEADS, 'الحالة', 'إشارات', 'درجة المطابقة', 'مؤكدة',
+           ['سطر المورد', 'الكود', 'الصنف', *flags.headers, *IC.ITEM_HEADS, 'الحالة', 'إشارات', 'درجة المطابقة', 'مؤكدة',
             'المورد الرئيسي للصنف؟', 'كمية المورد', 'السعر', 'الخصم %', 'البونص', 'الكوتة', 'الصلاحية',
             'المطلوب', 'الرصيد', 'تغطية من الفروع', 'الاحتياج المتبقي', 'الشراء المقترح',
             'تكلفة هذا العرض', 'أفضل تكلفة متاحة', 'أفضل تكلفة سابقة', 'حالات مفتوحة', 'كمية عملاء منتظرة'],
-           rows, [40, 9, 34, *IC.ITEM_WIDTHS, 13, 22, 9, 7, 10, 9, 9, 8, 8, 8, 11,
+           rows, [40, 9, 34, *FLAG_WIDTHS, *IC.ITEM_WIDTHS, 13, 22, 9, 7, 10, 9, 9, 8, 8, 8, 11,
                   9, 9, 10, 10, 10, 10, 10, 10, 9, 10],
-           freeze='D2', item_block_at=4)
+           freeze='D2', item_block_at=6, flag_at=4)
     sc = analysis.get('scope') or {}
     _notes(wb, [
         f'صندوق الإتاحة — قائمة #{batch.pk} · {getattr(batch, "supplier_name", "") or ""} — '
         f'{timezone.localtime():%Y-%m-%d %H:%M}',
         f'• {len(rows)} سطر' + ('' if sc.get('all', True) else ' — نطاق فروع محدد كما على الشاشة') + '.',
         '• المطلوب / الرصيد / الاحتياج المتبقي / الشراء المقترح = نفس تحليل الشاشة لحظة التصدير.',
+        flags.note,
         IC.ITEM_NOTE,
         '• للقراءة فقط — لا يكتب شيئاً في SOFTECH.',
     ])
@@ -64,13 +67,15 @@ def cases_excel(cases, *, filters=None) -> bytes:
     from apps.finance.recon_labels import branch_label as BL
     cases = list(cases)
     items = IC.load_items(ids=[c.item_id for c in cases])
+    flags = OrderFlags([c.item.softech_id for c in cases if c.item_id])
     f2 = lambda v: round(float(v), 2) if v is not None else None
     dt = lambda v: timezone.localtime(v).strftime('%Y-%m-%d %H:%M') if v else ''
     rows = []
     for c in cases:
         it = c.item
         rows.append([
-            it.softech_id if it else '', it.name if it else '', *IC.item_cells(items.get(c.item_id)),
+            it.softech_id if it else '', it.name if it else '',
+            *(flags.cells(it.softech_id) if it else ['', None]), *IC.item_cells(items.get(c.item_id)),
             BL(c.branch.softech_branch_id) if c.branch_id else '', c.get_status_display(),
             _yes(c.is_urgent), f2(c.required_qty), f2(c.current_stock), f2(c.internal_cover),
             f2(c.residual_gap), f2(c.customer_demand), f2(c.scarcity_score), _yes(c.has_availability),
@@ -79,16 +84,17 @@ def cases_excel(cases, *, filters=None) -> bytes:
         ])
     wb = _book()
     _sheet(wb.active, 'الحالات',
-           ['الكود', 'الصنف', *IC.ITEM_HEADS, 'الفرع', 'الحالة', 'عاجل', 'المطلوب', 'الرصيد',
+           ['الكود', 'الصنف', *flags.headers, *IC.ITEM_HEADS, 'الفرع', 'الحالة', 'عاجل', 'المطلوب', 'الرصيد',
             'تغطية من الفروع', 'الاحتياج المتبقي', 'طلب العملاء', 'الندرة', 'يوجد عرض', 'المسؤول',
             'أيام مفتوحة', 'أول رصد', 'آخر تقييم', 'ملاحظات'],
-           rows, [9, 34, *IC.ITEM_WIDTHS, 22, 14, 7, 9, 9, 10, 10, 9, 8, 8, 16, 8, 16, 16, 30],
-           freeze='C2', item_block_at=3)
+           rows, [9, 34, *FLAG_WIDTHS, *IC.ITEM_WIDTHS, 22, 14, 7, 9, 9, 10, 10, 9, 8, 8, 16, 8, 16, 16, 30],
+           freeze='C2', item_block_at=5, flag_at=3)
     f = filters or {}
     _notes(wb, [
         f'متابعة النواقص — {timezone.localtime():%Y-%m-%d %H:%M}',
         '• الفلاتر: ' + (' · '.join(f'{k}: {v}' for k, v in f.items() if v) or 'بدون') + f' — {len(rows)} حالة.',
         '• الأرقام لقطة آخر تقييم لكل حالة (عمود «آخر تقييم»).',
+        flags.note,
         IC.ITEM_NOTE,
         '• للقراءة فقط — لا يكتب شيئاً في SOFTECH.',
     ])

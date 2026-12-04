@@ -174,7 +174,9 @@ KIND_AR = {'none': 'بدون بونص', 'short': 'بونص ناقص'}
 def workbook(report, label=lambda c: c):
     """Streaming (write-only) workbook: branch summary + lines. The caller saves it through neutralise_formulas."""
     from openpyxl import Workbook
+    from apps.purchasing.order_file_flag import OrderFlags, write_only_cells, write_only_header
     from core.export_safety import safe_sheet
+    flags = OrderFlags([r['item_code'] for r in report['rows']])
     wb = Workbook(write_only=True)
     ws = safe_sheet(wb.create_sheet('ملخص الفروع'))
     ws.sheet_view.rightToLeft = True
@@ -183,13 +185,13 @@ def workbook(report, label=lambda c: c):
         ws.append([label(b['branch_code']), b['lines'], b['value']])
     ws2 = safe_sheet(wb.create_sheet('السطور'))
     ws2.sheet_view.rightToLeft = True
-    ws2.append(['التاريخ', 'الفرع', 'المستند', 'المورد', 'كود الصنف', 'الصنف', 'المدفوع', 'البونص المستلم',
+    ws2.append(['التاريخ', 'الفرع', 'المستند', 'المورد', 'كود الصنف', 'الصنف', *write_only_header(ws2, flags), 'المدفوع', 'البونص المستلم',
                 'البونص المتوقع', 'الناقص', 'نسبة الصفقة %', 'تكلفة الوحدة', 'قيمة الناقص', 'النوع',
                 'آخر 3 توريدات (التاريخ: مدفوع+بونص)'])
     for r in report['rows']:
         refs = ' | '.join(f"{x['doc_date']}: {x['paid']:g}+{x['free']:g}" for x in r['refs'])
         ws2.append([r['doc_date'], label(r['branch_code']), r['doc_number'], r['supplier_name'] or r['supplier_code'],
-                    r['item_code'], r['item_name'], r['paid_qty'], r['free_qty'], r['expected_free'],
+                    r['item_code'], r['item_name'], *write_only_cells(ws2, flags, r['item_code']), r['paid_qty'], r['free_qty'], r['expected_free'],
                     r['missing_free'], r['deal_pct'], r['unit_cost'], r['missing_value'],
                     KIND_AR.get(r['kind'], r['kind']) + (' — صفقة تغيّرت' if r['deal_changed'] else ''), refs])
     return wb

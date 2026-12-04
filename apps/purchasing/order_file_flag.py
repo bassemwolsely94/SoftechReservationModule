@@ -23,6 +23,8 @@ SETTING_KEY = 'order_file_flag_days'
 SHEET_AR = {'pivot': 'بيفوت', 'croston': 'كروستون'}
 NOT_FOUND = 'غير موجود — يحتاج طلب منفصل'
 DATE_HEADER = 'تاريخ آخر ملف'
+DATE_FORMAT = 'DD/MM/YYYY'
+FLAG_WIDTHS = [30, 12]
 
 
 def flag_days():
@@ -87,3 +89,36 @@ class OrderFlags:
 
     def cells(self, code) -> list:
         return cells(self._found.get(str(code).strip()))
+
+
+# ── helpers for exports that build their own sheet (the shared supply_exports._sheet does this itself) ──────────
+def style_date_column(ws, col, header_row=1):
+    """«تاريخ آخر ملف» (1-based `col`) is a real date cell: `DD/MM/YYYY`, empty when the item is on no file."""
+    for (c,) in ws.iter_rows(min_row=header_row + 1, min_col=col, max_col=col):
+        c.number_format = DATE_FORMAT
+
+
+def comment_note(ws, cell_ref, note):
+    """The notes line as a comment on the flag header, for an export that has no notes sheet."""
+    from openpyxl.comments import Comment
+    cm = Comment(note, 'ElRezeiky')
+    cm.width, cm.height = 420, 90
+    ws[cell_ref].comment = cm
+
+
+def write_only_header(ws, flags):
+    """The two flag header cells for a streaming (write-only) sheet; the 1st carries the notes line as a comment."""
+    from openpyxl.cell import WriteOnlyCell
+    from openpyxl.comments import Comment
+    first, second = (WriteOnlyCell(ws, value=h) for h in flags.headers)
+    first.comment = Comment(flags.note, 'ElRezeiky', height=90, width=420)
+    return [first, second]
+
+
+def write_only_cells(ws, flags, code):
+    """[text, date cell] for one row of a streaming sheet (the date keeps its `DD/MM/YYYY` format)."""
+    from openpyxl.cell import WriteOnlyCell
+    text, when = flags.cells(code)
+    d = WriteOnlyCell(ws, value=when)
+    d.number_format = DATE_FORMAT
+    return [text, d]

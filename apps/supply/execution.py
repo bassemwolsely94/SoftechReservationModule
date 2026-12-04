@@ -410,23 +410,28 @@ def export_order_excel(lines, *, supplier_name='') -> bytes:
     from apps.shortage.export import (_header_row, _set_col_widths, _style,
                                       _NORMAL_FONT, _RTL_ALIGN, _CENTER_ALIGN)
 
+    from apps.purchasing.order_file_flag import (FLAG_WIDTHS, OrderFlags, comment_note,
+                                                 style_date_column)
     preview = preview_order(lines)
+    flags = OrderFlags([r['item_softech_id'] for r in preview['lines']])
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = 'طلب شراء'
     ws.sheet_view.rightToLeft = True
     ws.cell(row=1, column=1,
             value=f'طلب شراء — {supplier_name or "مورد"} — {datetime.now():%Y-%m-%d %H:%M}')
-    _header_row(ws, 3, ['#', 'كود الصنف', 'الصنف', 'الكمية المطلوبة', 'الاحتياج الموصى به',
+    _header_row(ws, 3, ['#', 'كود الصنف', 'الصنف', *flags.headers, 'الكمية المطلوبة', 'الاحتياج الموصى به',
                         'السعر', 'القيمة'])
     for i, r in enumerate(preview['lines'], start=1):
         row = 3 + i
-        vals = [i, r['item_softech_id'], r['item_name'], r['qty'], r['recommended_qty'],
+        vals = [i, r['item_softech_id'], r['item_name'], *flags.cells(r['item_softech_id']), r['qty'], r['recommended_qty'],
                 r['unit_price'], r['line_value']]
         for col, v in enumerate(vals, start=1):
             _style(ws.cell(row=row, column=col, value=v), font=_NORMAL_FONT,
                    align=_RTL_ALIGN if col == 3 else _CENTER_ALIGN)
-    _set_col_widths(ws, [5, 12, 45, 14, 16, 10, 12])
+    _set_col_widths(ws, [5, 12, 45, *FLAG_WIDTHS, 14, 16, 10, 12])
+    style_date_column(ws, 5, header_row=3)
+    comment_note(ws, 'D3', flags.note)
     buf = io.BytesIO()
     neutralise_formulas(wb).save(buf)
     return buf.getvalue()

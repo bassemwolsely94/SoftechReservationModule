@@ -10,6 +10,7 @@ import io
 from django.utils import timezone
 
 from apps.catalog.item_columns import ITEM_NOTE
+from apps.purchasing.order_file_flag import FLAG_WIDTHS, style_date_column
 from core.export_safety import neutralise_formulas
 
 NAVY = '022871'
@@ -44,13 +45,9 @@ def _sheet(ws, title, heads, rows, widths, freeze='D2', item_block_at=None, flag
         from apps.catalog.item_columns import style_columns
         style_columns(ws, item_block_at)
     if flag_at:    # «تاريخ آخر ملف» = the 2nd flag column: a real date cell
-        for (c,) in ws.iter_rows(min_row=2, min_col=flag_at + 1, max_col=flag_at + 1):
-            c.number_format = 'DD/MM/YYYY'
+        style_date_column(ws, flag_at + 1)
     if rows:
         ws.auto_filter.ref = ws.dimensions
-
-
-FLAG_WIDTHS = [30, 12]
 
 
 def _notes(wb, lines):

@@ -26,22 +26,22 @@ def sheet_of(data, name):
     return load_workbook(io.BytesIO(data))[name]
 
 
-def flag_columns(ws, code_col):
+def flag_columns(ws, code_col, header_row=1):
     """(headers, {code: [text, date]}) for the two flag columns sitting right after the name column."""
     from apps.purchasing.order_file_flag import headers
     first = code_col + 2                                       # 0-based: code, name, then the flag pair
-    heads = [c.value for c in ws[1]][first:first + 2]
-    rows = {r[code_col].value: [r[first].value, r[first + 1].value] for r in ws.iter_rows(min_row=2)}
+    heads = [c.value for c in ws[header_row]][first:first + 2]
+    rows = {r[code_col].value: [r[first].value, r[first + 1].value] for r in ws.iter_rows(min_row=header_row + 1)}
     assert heads == headers(), heads
     return heads, rows
 
 
-def assert_flags(test, ws, code_col):
-    _, rows = flag_columns(ws, code_col)
+def assert_flags(test, ws, code_col, header_row=1):
+    _, rows = flag_columns(ws, code_col, header_row)
     text, when = rows[FLAGGED]
     test.assertEqual(text, f'مطلوب — بيفوت {day(-2):%d/%m} (12)')
     test.assertEqual(when.date(), day(-2))
-    test.assertEqual(ws.cell(2 + list(rows).index(FLAGGED), code_col + 4).number_format, 'DD/MM/YYYY')
+    test.assertEqual(ws.cell(header_row + 1 + list(rows).index(FLAGGED), code_col + 4).number_format, 'DD/MM/YYYY')
     test.assertEqual(rows[PLAIN], [NOT_FOUND, None])
 
 
@@ -114,3 +114,145 @@ class PurchasingExportsTests(TestCase):
             data = rate_push_excel(p)
         assert_flags(self, sheet_of(data, 'المعدلات'), 0)
         self._check_notes(data)
+
+
+def assert_comment_note(test, ws, code_col, header_row=1):
+    """An export with no notes sheet carries the notes line as a comment on the first flag header."""
+    from apps.purchasing.order_file_flag import NOTE, flag_days
+    cm = ws.cell(header_row, code_col + 3).comment
+    test.assertIsNotNone(cm)
+    test.assertEqual(cm.text, NOTE(flag_days()))
+
+
+def _two_items():
+    from apps.tests.factories import make_item
+    return [make_item('N', code) for code in (FLAGGED, PLAIN)]
+
+
+class SupplyExportsTests(TestCase):
+
+    def _check_notes(self, data):
+        note, lines = notes_text(load_workbook(io.BytesIO(data)))
+        self.assertIn(note, lines)
+
+    def test_availability_export_flag(self):
+        from types import SimpleNamespace
+        from apps.supply.tab_exports import availability_excel
+        seed_pivot()
+        lines = [{'line_id': i, 'raw_text': 'x', 'item_id': None, 'item_softech_id': code, 'item_name': 'N',
+                  'state': 'buy', 'flags': []} for i, code in enumerate((FLAGGED, PLAIN))]
+        data = availability_excel(SimpleNamespace(pk=1, supplier_name='S'), {'lines': lines, 'scope': {'all': True}})
+        assert_flags(self, sheet_of(data, 'الأسطر'), 1)
+        self._check_notes(data)
+
+    def test_availability_export_unmatched_line_has_no_flag(self):
+        from types import SimpleNamespace
+        from apps.supply.tab_exports import availability_excel
+        lines = [{'line_id': 1, 'raw_text': 'x', 'item_id': None, 'item_softech_id': '', 'item_name': '',
+                  'state': 'needs_match', 'flags': []}]
+        data = availability_excel(SimpleNamespace(pk=1, supplier_name='S'), {'lines': lines, 'scope': {}})
+        row = [c.value for c in sheet_of(data, 'الأسطر')[2]]
+        self.assertEqual(row[3:5], [None, None])
+
+    def test_cases_export_flag(self):
+        from apps.branches.models import Branch
+        from apps.supply.models import SupplyCase
+        from apps.supply.tab_exports import cases_excel
+        seed_pivot()
+        b = Branch.objects.create(softech_branch_id='130', name='A', is_active=True)
+        for it in _two_items():
+            SupplyCase.objects.create(item=it, branch=b)
+        with mock.patch('apps.finance.recon_labels.branch_label', side_effect=str):
+            data = cases_excel(SupplyCase.objects.select_related('item', 'branch'))
+        assert_flags(self, sheet_of(data, 'الحالات'), 0)
+        self._check_notes(data)
+
+    def test_purchase_prices_export_flag(self):
+        from apps.supply.price_history import to_excel
+        seed_pivot()
+        base = {'name': 'N', 'producer': 'P', 'public_price': 5, 'monthly_rate': 3, 'n_suppliers': 1,
+                'state_label': 'x', 'paid_pct': 10, 'last': None, 'best': None, 'best_warehouse': None,
+                'gap_pct': 0, 'saving_month': 0, 'suppliers': []}
+        board = {'days': 90, 'since': '2026-07-28', 'today': '2026-10-26', 'filters': None, 'stale_days': 90,
+                 'better_pct': 1, 'suppliers': [], 'items': [{**base, 'code': c} for c in (FLAGGED, PLAIN)]}
+        data = to_excel(board)
+        assert_flags(self, sheet_of(data, 'الأصناف'), 0)
+        self._check_notes(data)
+
+    def test_supplier_comparison_export_flag(self):
+        from apps.supply.comparison import to_excel
+        seed_pivot()
+        base = {'item_name': 'N', 'public_price': 5, 'monthly_rate': 3, 'stock': 1, 'in_transit': 0, 'need': 2,
+                'state': 'buy', 'best': None, 'allocation': [], 'cells': [], 'bought_elsewhere': None, 'flags': []}
+        board = {'days': 30, 'better_pct': 1, 'suppliers': [],
+                 'rows': [{**base, 'item_code': c} for c in (FLAGGED, PLAIN)]}
+        data = to_excel(board)
+        assert_flags(self, sheet_of(data, 'مقارنة الموردين'), 0, header_row=2)
+        self._check_notes(data)
+
+    def test_supplier_comparison_best_fill_follows_its_column(self):
+        from apps.supply.comparison import to_excel
+        from apps.catalog.item_columns import N
+        sup = {'key': 'D1', 'name': 'D1', 'tier_label': 't'}
+        cell = {'supplier': 'D1', 'tier': 'distributor', 'verdict': 'best', 'supplier_name': 'D1'}
+        row = {'item_code': FLAGGED, 'item_name': 'N', 'public_price': 5, 'monthly_rate': 3, 'stock': 1,
+               'in_transit': 0, 'need': 2, 'state': 'buy', 'best': None, 'allocation': [], 'cells': [cell],
+               'bought_elsewhere': None, 'flags': []}
+        with mock.patch('apps.supply.comparison.cell_text', return_value='t'):
+            data = to_excel({'days': 30, 'better_pct': 1, 'suppliers': [sup], 'rows': [row]})
+        ws = sheet_of(data, 'مقارنة الموردين')
+        col = 13 + N                                            # code, name, 2 flag cols, item block, 8 fixed cols
+        self.assertEqual(ws.cell(2, col).value, 'D1 (t)')
+        self.assertEqual(ws.cell(3, col).value, 't')
+        self.assertEqual(ws.cell(3, col).fill.fgColor.rgb[-6:], 'D9F2E3')
+
+    def test_bought_dearer_export_flag(self):
+        from apps.supply.bought_dearer import to_excel
+        seed_pivot()
+        base = {'date': '2026-10-02', 'doc_number': '1', 'branch_name': 'B', 'branch_code': '1', 'buyer_name': 'b',
+                'buyer_code': '1', 'supplier_name': 'S', 'name': 'N', 'units': 3, 'public_price': 5,
+                'discount_pct': 1, 'unit_cost': 1, 'cheaper_supplier': 'T', 'cheaper_date': '', 'cheaper_discount_pct': 2,
+                'gap_pct': 1, 'egp_above': 1}
+        rep = {'lines': [{**base, 'code': c} for c in (FLAGGED, PLAIN)], 'by_supplier': [], 'by_buyer': []}
+        ws = sheet_of(to_excel(rep), 'السطور')
+        assert_flags(self, ws, 5)
+        assert_comment_note(self, ws, 5)
+
+    def test_order_list_excel_flag(self):
+        from apps.supply import execution as exe
+        seed_pivot()
+        lines = [{'item_id': 0, 'item_name': 'N', 'item_softech_id': c, 'branch_id': None, 'qty': 3,
+                  'recommended_qty': 3, 'unit_price': None, 'line_value': None} for c in (FLAGGED, PLAIN)]
+        with mock.patch.object(exe, 'preview_order', return_value={'lines': lines}):
+            data = exe.export_order_excel([], supplier_name='S')
+        ws = sheet_of(data, 'طلب شراء')
+        assert_flags(self, ws, 1, header_row=3)
+        assert_comment_note(self, ws, 1, header_row=3)
+
+    def test_missing_bonus_export_flag(self):
+        from apps.procurement.missing_bonus import workbook
+        seed_pivot()
+        row = {'doc_date': '2026-10-02', 'branch_code': '130', 'doc_number': '1', 'supplier_name': 'S',
+               'supplier_code': '1', 'item_name': 'N', 'paid_qty': 3, 'free_qty': 0, 'expected_free': 1,
+               'missing_free': 1, 'deal_pct': 10, 'unit_cost': 5, 'missing_value': 5, 'kind': 'none',
+               'deal_changed': False, 'refs': []}
+        report = {'branches': [], 'rows': [{**row, 'item_code': c} for c in (FLAGGED, PLAIN)]}
+        buf = io.BytesIO()
+        from core.export_safety import neutralise_formulas
+        neutralise_formulas(workbook(report)).save(buf)
+        ws = sheet_of(buf.getvalue(), 'السطور')
+        assert_flags(self, ws, 4)
+        assert_comment_note(self, ws, 4)
+
+    def test_out_here_export_flag(self):
+        from apps.purchasing.out_here import workbook
+        seed_pivot()
+        row = {'branch_code': '130', 'item_name': 'N', 'abc_class': 'A', 'monthly_avg': 1, 'stock_now': 0, 'need': 2,
+               'transfer_qty': 2, 'short_after': 0, 'value': 5, 'sources': []}
+        report = {'branches': [], 'rows': [{**row, 'item_code': c} for c in (FLAGGED, PLAIN)]}
+        buf = io.BytesIO()
+        from core.export_safety import neutralise_formulas
+        neutralise_formulas(workbook(report)).save(buf)
+        ws = sheet_of(buf.getvalue(), 'الأصناف')
+        assert_flags(self, ws, 1)
+        assert_comment_note(self, ws, 1)
