@@ -114,6 +114,7 @@ class TransferRequest(models.Model):
         ('whatsapp',     'واتساب'),
         ('shortage',     'نواقص'),
         ('engine_pair',  'مطابقة المحرك'),
+        ('isr_plan',     'خطة الشبكة'),
     ]
     vehicle = models.CharField(
         max_length=10, choices=VEHICLE_CHOICES, blank=True,

@@ -486,6 +486,51 @@ def branch_request_transfers(request, pk):
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated, PURCHASING])
+def branch_request_needy(request, pk):
+    """{coverage, fill?, basis?} → proposals for the NEEDY branches of the network plan built around this request
+    (HQ→branch ISRs + donor→branch draft transfers). Only CONFIRMED lines count, and live stock is always
+    re-read first. PG only; SOFTECH is written later by the usual approve → push / prepare → approve."""
+    from apps.purchasing import isr_fulfillment as F
+    from apps.purchasing.needy_proposals import PendingIsrUnavailable, create_needy_proposals, skip_counts
+    from apps.supply.branch_requests import pseudo_isr
+    from apps.supply.models import BranchRequest
+    if not _can_write(request):
+        return Response({'detail': 'غير مصرح لك بإنشاء مقترحات التحويل.'}, status=http.HTTP_403_FORBIDDEN)
+    req = _get(pk)
+    if req.status == BranchRequest.STATUS_CANCELLED:
+        return Response({'detail': 'الطلب ملغى.'}, status=http.HTTP_400_BAD_REQUEST)
+    try:
+        cov = _coverage(request)
+    except ValueError as exc:
+        return Response({'detail': str(exc)}, status=http.HTTP_400_BAD_REQUEST)
+    pi = pseudo_isr(req, confirmed_only=True)
+    if not pi['lines']:
+        return Response({'detail': 'أكِّد الأصناف أولاً — التحويلات تُنشأ من الأسطر المؤكَّدة فقط.'},
+                        status=http.HTTP_400_BAD_REQUEST)
+    user = getattr(req.created_by, 'username', '')
+    pi['user_name'] = F.user_names([user]).get(user, '')
+    snap = F.collect_requests([pi])                     # fresh read
+    snap['sig'] = sorted((l['code'], l['qty']) for l in pi['lines'])
+    token = uuid.uuid4().hex
+    cache.set(f'branch_req:{token}', snap, CACHE_SECONDS)
+    try:
+        result = create_needy_proposals(snap, cov['months'], fill=cov['fill'], basis=cov['basis'],
+                                        source_ref=f'WA-{req.pk}', source_label=f'طلب واتساب WA-{req.pk}',
+                                        created_by=request.user)
+    except PendingIsrUnavailable:
+        return Response({'detail': 'تعذّر قراءة طلبات الفروع المفتوحة من سيرفر الرئيسي — أعد المحاولة.'},
+                        status=http.HTTP_503_SERVICE_UNAVAILABLE)
+    logger.info('branch request %s needy proposals by %s: isr=%s transfers=%s skipped=%s', req.pk, request.user,
+                [c['id'] for c in result['isr']], [c['id'] for c in result['transfers']],
+                skip_counts(result['skipped']))
+    plan = F.compute(snap, **cov)
+    plan.update(token=token, returns={}, can_write=False, transfers=F.transfers_for(req), can_transfer=True)
+    return Response({**result, 'plan': plan},
+                    status=http.HTTP_201_CREATED if result['isr'] or result['transfers'] else http.HTTP_200_OK)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated, PURCHASING])
 def branch_request_analysis_export(request, pk):
     from apps.purchasing import isr_fulfillment as F
     if not _can_view(request):

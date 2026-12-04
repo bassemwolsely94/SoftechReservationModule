@@ -84,7 +84,8 @@ export default function ShortageTransfersSection({ listId }) {
         </div>
       )}
       {msg && <div className="text-sm text-gray-800 bg-white border rounded-lg px-3 py-2">{msg}</div>}
-      {plan && <PlanView plan={plan} setPlan={setPlan} isrText={r?.isr || ''} coverageChanged={settingsChanged(settings, plan)} />}
+      {plan && <PlanView plan={plan} setPlan={setPlan} isrText={r?.isr || ''} coverageChanged={settingsChanged(settings, plan)}
+        onCreateNeedy={() => shortageApi.needyProposals(listId, planBody(plan)).then(r => r.data)} />}
     </div>
   )
 }

@@ -962,6 +962,8 @@ export const supplyApi = {
   isrFulfilmentExportJob: (data) => api.post('/purchasing/isr/fulfilment/export/jobs/', data),
   isrFulfilmentRecent: (days) => api.get('/purchasing/isr/fulfilment/recent/', { params: { days } }),
   isrFulfilmentProposals: (data) => api.post('/purchasing/isr/fulfilment/proposals/', data),
+  // proposals for the needy branches (those that did not ask) — «احتياج الشبكة»
+  isrFulfilmentNeedy: (data) => api.post('/purchasing/isr/fulfilment/needy/', data),
   // «طلبات واتساب» — branch requests pasted from WhatsApp groups
   brList:        ()              => api.get('/purchasing/isr/branch-requests/'),
   brCreate:      (data)          => api.post('/purchasing/isr/branch-requests/', data),
@@ -977,6 +979,7 @@ export const supplyApi = {
   brAnalysis:    (id, data)      => api.post(`/purchasing/isr/branch-requests/${id}/analysis/`, data),
   brExport:      (id, data)      => api.post(`/purchasing/isr/branch-requests/${id}/analysis/export/`, data, { responseType: 'blob' }),
   brTransfers:   (id, data)      => api.post(`/purchasing/isr/branch-requests/${id}/transfers/`, data),
+  brNeedy:       (id, data)      => api.post(`/purchasing/isr/branch-requests/${id}/needy/`, data),
 
   // Doc 24 — Demand/Supply orchestration (/api/supply/).
   // Availability inbox (supplier PUSH)
@@ -1288,6 +1291,7 @@ export const shortageApi = {
   // P-33 (a): the WhatsApp path's two-leg transfer proposals — plan (read only) and create
   transferPlan: (id, params)   => api.get(`/shortage/lists/${id}/transfer-plan/`, { params }),
   transfers:    (id, body)     => api.post(`/shortage/lists/${id}/transfers/`, body),
+  needyProposals: (id, body)   => api.post(`/shortage/lists/${id}/needy-proposals/`, body),
 
   // State transitions
   submit:       (id)           => api.post(`/shortage/lists/${id}/submit/`),
