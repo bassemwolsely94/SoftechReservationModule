@@ -574,6 +574,44 @@ def isr_fulfilment_proposals(request):
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated, PURCHASING])
+def isr_fulfilment_needy(request):
+    """Body {isrs, coverage, fill?, basis?} → proposals for the NEEDY branches of the network plan (short of an
+    item they did not request): PROPOSED HQ→branch ISRs + DRAFT donor→branch transfers, PG only. Always
+    re-reads live stock first. SOFTECH is written later by the usual approve → push / prepare → approve."""
+    from apps.purchasing import isr_fulfillment as F
+    from apps.purchasing.needy_proposals import PendingIsrUnavailable, create_needy_proposals, skip_counts
+    if not _can_write(request):
+        return Response({'detail': 'غير مصرح لك بإنشاء مقترحات التحويل.'}, status=http.HTTP_403_FORBIDDEN)
+    try:
+        numbers, cov = _fulfil_inputs(request)
+    except ValueError as exc:
+        return _fulfil_error(exc)
+    try:
+        snap = F.collect(numbers)                       # fresh read — never a cached snapshot
+    except ValueError as exc:
+        return _fulfil_error(exc)
+    import uuid
+    from django.core.cache import cache
+    token = uuid.uuid4().hex
+    cache.set(f'isr_fulfil:{token}', snap, FULFIL_CACHE_SECONDS)
+    ref = 'ISR ' + ','.join(numbers)
+    try:
+        result = create_needy_proposals(snap, cov['months'], fill=cov['fill'], basis=cov['basis'],
+                                        source_ref=ref, source_label=ref, created_by=request.user)
+    except PendingIsrUnavailable:
+        return Response({'detail': 'تعذّر قراءة طلبات الفروع المفتوحة من سيرفر الرئيسي — أعد المحاولة.'},
+                        status=http.HTTP_503_SERVICE_UNAVAILABLE)
+    logger.info('isr needy proposals by %s for %s: isr=%s transfers=%s skipped=%s', request.user, ref,
+                [c['id'] for c in result['isr']], [c['id'] for c in result['transfers']],
+                skip_counts(result['skipped']))
+    plan = F.compute(snap, **cov)
+    plan.update(token=token, returns=F.returns_for(numbers), can_write=True)
+    return Response({**result, 'plan': plan},
+                    status=http.HTTP_201_CREATED if result['isr'] or result['transfers'] else http.HTTP_200_OK)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated, PURCHASING])
 def isr_fulfilment_export(request):
     """Same body → the formula-driven Excel workbook (same snapshot as the screen). The screen
     starts it as a background job instead (export/jobs/, performance Stage 4); both run

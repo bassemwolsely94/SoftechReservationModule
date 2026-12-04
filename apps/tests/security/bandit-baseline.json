@@ -20049,6 +20049,29 @@
    "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
    "test_id": "B608",
    "test_name": "hardcoded_sql_expressions"
+  },
+  {
+   "code": "125             cur.execute(\n126                 'SELECT m.branchcode, l.itemcode, m.isrdocnumber FROM stockisrm m, stockisr l '\n127                 'WHERE l.isrdocnumber = m.isrdocnumber '\n128                 f'AND m.branchcode IN ({b_ph}) AND l.itemcode IN ({i_ph}) AND m.docdate >= ?{not_in} '\n129                 'ORDER BY m.isrdocnumber',\n130                 [*branches, *chunk, cutoff, *[int(n) for n in skip_isrs]])\n",
+   "col_offset": 16,
+   "end_col_offset": 39,
+   "filename": "apps/purchasing/needy_proposals.py",
+   "issue_confidence": "MEDIUM",
+   "issue_cwe": {
+    "id": 89,
+    "link": "https://cwe.mitre.org/data/definitions/89.html"
+   },
+   "issue_severity": "MEDIUM",
+   "issue_text": "Possible SQL injection vector through string-based query construction.",
+   "line_number": 126,
+   "line_range": [
+    126,
+    127,
+    128,
+    129
+   ],
+   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+   "test_id": "B608",
+   "test_name": "hardcoded_sql_expressions"
   }
  ]
 }
