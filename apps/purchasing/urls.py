@@ -114,6 +114,7 @@ urlpatterns = [
     path('isr/fulfilment/export/jobs/', export_jobs.isr_fulfilment_export_job, name='isr-fulfilment-export-job'),
     path('isr/fulfilment/recent/', isr_views.isr_fulfilment_recent, name='isr-fulfilment-recent'),
     path('isr/fulfilment/proposals/', isr_views.isr_fulfilment_proposals, name='isr-fulfilment-proposals'),
+    path('isr/fulfilment/needy/', isr_views.isr_fulfilment_needy, name='isr-fulfilment-needy'),
     # «طلبات واتساب» — branch requests pasted from WhatsApp groups
     path('isr/branch-requests/', branch_request_views.branch_requests, name='branch-requests'),
     path('isr/branch-requests/<int:pk>/', branch_request_views.branch_request_detail, name='branch-request'),
@@ -127,6 +128,7 @@ urlpatterns = [
     path('isr/branch-requests/<int:pk>/analysis/', branch_request_views.branch_request_analysis),
     path('isr/branch-requests/<int:pk>/analysis/export/', branch_request_views.branch_request_analysis_export),
     path('isr/branch-requests/<int:pk>/transfers/', branch_request_views.branch_request_transfers),
+    path('isr/branch-requests/<int:pk>/needy/', branch_request_views.branch_request_needy),
 
     # ── Dead stock (🧊 مخزون راكد, P-27 part A — read-only) ──────────────────
     path('dead-stock/summary/', dead_stock_views.dead_stock_summary, name='dead-stock-summary'),

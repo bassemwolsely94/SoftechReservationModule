@@ -7,6 +7,7 @@ from django.db import connection
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
+from rest_framework.test import APIClient
 from django.utils import timezone
 
 from apps.purchasing import needy_proposals as np_
@@ -231,3 +232,133 @@ class CreateNeedyTests(TestCase):
         self.assertEqual(row.note, 'ISR-1')
         self.assertEqual((row.extra['branch'], row.extra['donor']), ('130', '160'))
         self.assertEqual(row.extra['lines'][0][0], 'X')
+
+
+def _requester_snap(pi, item_code):
+    """A request for `item_code` from branch 130; 150 did not ask but sells it and has none; HQ holds 20."""
+    return {'isr_numbers': [pi['isr']], 'isrs': [pi], 'branches': ['130', '150'], 'branch_names': {}, 'down': [],
+            'fallback': {}, 'run_id': None, 'taken_at': '2026-12-04T10:00:00', 'names': {},
+            'eng': {f'{item_code}|150': [10.0, 0.0], f'{item_code}|130': [1.0, 0.0]},
+            'stock': {'100': {item_code: 20.0}, '130': {item_code: 0.0}, '150': {item_code: 0.0}}}
+
+
+@override_settings(SUPPLY_ERP_GROUPS='10,19,21,27')
+class NeedyEndpointTests(TestCase):
+    """The three screens' needy-proposal POSTs: same gate, inputs, confirmed-lines rule and fresh read as
+    the transfer creators beside them."""
+
+    def setUp(self):
+        from apps.tests.test_branch_requests import _branch, _items, _user
+        make_hq('100', self)
+        cache.clear()
+        self.b130, self.b150 = _branch('130'), _branch('150')
+        for code in ('140', '160', '170'):
+            _branch(code)
+        self.a, self.b = _items('ELIQUIS 2.5MG 20TAB (XX)  (2STRIPSX10)', 'CELLCEPT 500MG 50TAB (XX) (5 STRIPSX10)')
+        p = mock.patch('apps.purchasing.isr_writer.build_items_plan', side_effect=_fake_items_plan)
+        p.start()
+        self.addCleanup(p.stop)
+        self.c = APIClient()
+        self.c.force_authenticate(_user('18', group=19))
+        self.viewer = _user('ph1', role='pharmacist')
+
+    def test_isr_needy_creates(self):
+        from apps.purchasing import isr_fulfillment as F
+        with mock.patch.object(F, 'collect', return_value=_cataflam_snap()) as col:
+            r = self.c.post('/api/purchasing/isr/fulfilment/needy/',
+                            {'isrs': '1', 'coverage': 1.25, 'fill_coverage': 0.8, 'basis': 'recommended', 'token': 'old'},
+                            format='json')
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual(col.call_count, 1)                               # fresh read, never the cached token
+        self.assertEqual({x['branch'] for x in r.data['isr']}, {'140', '130'})
+        self.assertIn('plan', r.data)
+        self.assertIn('skipped', r.data)
+        self.assertEqual(IsrPush.objects.filter(route_tag='needy').count(), 2)
+        self.assertTrue(all(p.params.get('source') == 'ISR 1' for p in IsrPush.objects.all()))
+
+    def test_isr_needy_nothing_created_is_200(self):
+        from apps.purchasing import isr_fulfillment as F
+        body = {'isrs': '1', 'coverage': 1.25, 'fill_coverage': 0.8, 'basis': 'recommended'}
+        with mock.patch.object(F, 'collect', return_value=_cataflam_snap()):
+            self.assertEqual(self.c.post('/api/purchasing/isr/fulfilment/needy/', body, format='json').status_code, 201)
+            self.assertEqual(self.c.post('/api/purchasing/isr/fulfilment/needy/', body, format='json').status_code, 200)
+
+    def test_view_only_refused(self):
+        c = APIClient()
+        c.force_authenticate(self.viewer)
+        for url in ('/api/purchasing/isr/fulfilment/needy/', '/api/purchasing/isr/branch-requests/1/needy/',
+                    '/api/shortage/lists/1/needy-proposals/'):
+            r = c.post(url, {'isrs': '1', 'coverage': 1}, format='json')
+            self.assertEqual(r.status_code, 403, url)
+            self.assertEqual(r.data['detail'], 'غير مصرح لك بإنشاء مقترحات التحويل.')
+        self.assertEqual(IsrPush.objects.count(), 0)
+
+    def _request(self, confirmed=True, status='new'):
+        from apps.supply.models import BranchRequest, BranchRequestLine as L
+        req = BranchRequest.objects.create(branch=self.b130, status=status)
+        L.objects.create(request=req, raw_text='Eliquis', item=self.a, qty=5, confirmed=confirmed, score=0.95)
+        return req
+
+    def test_wa_needy_requires_confirmed_lines(self):
+        from apps.purchasing import isr_fulfillment as F
+        req = self._request(confirmed=False)
+        with mock.patch.object(F, 'collect_requests') as col:
+            r = self.c.post(f'/api/purchasing/isr/branch-requests/{req.pk}/needy/', {'coverage': 1.5}, format='json')
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('أكِّد الأصناف أولاً', r.data['detail'])
+        col.assert_not_called()
+
+    def test_wa_needy_cancelled_refused(self):
+        req = self._request(status='cancelled')
+        r = self.c.post(f'/api/purchasing/isr/branch-requests/{req.pk}/needy/', {'coverage': 1.5}, format='json')
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.data['detail'], 'الطلب ملغى.')
+
+    def test_wa_needy_creates(self):
+        from apps.purchasing import isr_fulfillment as F
+        req = self._request()
+        code = self.a.softech_id
+        with mock.patch.object(F, 'collect_requests', side_effect=lambda isrs: _requester_snap(isrs[0], code)) as col:
+            r = self.c.post(f'/api/purchasing/isr/branch-requests/{req.pk}/needy/',
+                            {'coverage': 1.5, 'basis': 'requested'}, format='json')
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual([l['code'] for l in col.call_args[0][0][0]['lines']], [code])
+        self.assertEqual([x['branch'] for x in r.data['isr']], ['150'])
+        self.assertEqual(IsrPush.objects.get().params['source'], f'WA-{req.pk}')
+        self.assertIn(f'WA-{req.pk}', IsrPush.objects.get().notes)
+
+    def _list(self):
+        from apps.shortage.models import ShortageItem, ShortageList
+        sl = ShortageList.objects.create(branch=self.b130, title='نواقص')
+        ShortageItem.objects.create(shortage_list=sl, item=self.a, raw_name='eliquis', quantity_needed=5,
+                                    is_confirmed=True)
+        return sl
+
+    def test_shortage_needy_creates(self):
+        from apps.purchasing import isr_fulfillment as F
+        sl = self._list()
+        code = self.a.softech_id
+        with mock.patch.object(F, 'collect_requests', side_effect=lambda isrs: _requester_snap(isrs[0], code)):
+            r = self.c.post(f'/api/shortage/lists/{sl.pk}/needy-proposals/',
+                            {'coverage': 1.5, 'basis': 'requested'}, format='json')
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual(IsrPush.objects.get().params['source'], f'SL-{sl.pk}')
+        self.assertIn('via_request', r.data['plan'])
+
+    def test_shortage_needy_unconfirmed_is_400(self):
+        from apps.shortage.models import ShortageList
+        sl = ShortageList.objects.create(branch=self.b130, title='فارغ')
+        r = self.c.post(f'/api/shortage/lists/{sl.pk}/needy-proposals/', {'coverage': 1.5}, format='json')
+        self.assertEqual(r.status_code, 400)
+
+    def test_shortage_list_from_request_uses_request_ref(self):
+        from apps.purchasing import isr_fulfillment as F
+        sl = self._list()
+        req = self._request()
+        req.shortage_list = sl
+        req.save()
+        code = self.a.softech_id
+        with mock.patch.object(F, 'collect_requests', side_effect=lambda isrs: _requester_snap(isrs[0], code)):
+            r = self.c.post(f'/api/shortage/lists/{sl.pk}/needy-proposals/', {'coverage': 1.5}, format='json')
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual(IsrPush.objects.get().params['source'], f'WA-{req.pk}')
