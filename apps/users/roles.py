@@ -27,28 +27,33 @@ class Role:
     ap_review: bool = False            # decides A/P reconciliation exceptions and gets the weekly A/P
                                        # review digest (C15, owner 2026-11-19); admin / pharmacist decide
                                        # through the finance approve grant as before
+    transfer_approver: bool = False    # approves any branch's inter-branch transfer (apps/transfers/approval.py);
+                                       # a SOFTECH «مدير صيدلية» approves only their own branch's outgoing ones
+    transfer_preparer: bool = False    # prepares transfer requests (approvers prepare too, derived set)
+    transfer_pack_hq: bool = False     # may confirm packing on a branch's behalf
+    transfer_route_editor: bool = False  # edits the transfer route / lane settings
 
 
 ROLES: tuple[Role, ...] = (
     Role('admin', 'مدير النظام', 'Admin', 'Admin — Full Access',
-         all_branches=True, mfa_required=True, legacy_rbac_mode=True, qa_inspections=True, hq_digest=True),
+         all_branches=True, mfa_required=True, legacy_rbac_mode=True, qa_inspections=True, hq_digest=True, transfer_approver=True, transfer_pack_hq=True, transfer_route_editor=True),
     Role('call_center', 'كول سنتر', 'Call center', 'Call Center — All Branches',
          all_branches=True, mfa_required=False, legacy_rbac_mode=True),
     Role('pharmacist', 'صيدلاني', 'Pharmacist', 'Pharmacist — Own Branch',
          all_branches=False, mfa_required=False, legacy_rbac_mode=True, qa_inspections=True,
-         branch_lead=True),
+         branch_lead=True, transfer_preparer=True),
     Role('salesperson', 'مندوب مبيعات', 'Salesperson', 'Sales Person — Own Branch',
-         all_branches=False, mfa_required=False, legacy_rbac_mode=True),
+         all_branches=False, mfa_required=False, legacy_rbac_mode=True, transfer_preparer=True),
     Role('purchasing', 'مشتريات', 'Purchasing', 'Purchasing — HQ Only',
-         all_branches=True, mfa_required=True, legacy_rbac_mode=True),
+         all_branches=True, mfa_required=True, legacy_rbac_mode=True, transfer_approver=True, transfer_pack_hq=True, transfer_route_editor=True),
     Role('delivery', 'توصيل', 'Delivery', 'Delivery',
          all_branches=False, mfa_required=False, legacy_rbac_mode=True),
     Role('viewer', 'مشاهد فقط', 'Viewer', 'Viewer — Read Only',
          all_branches=False, mfa_required=False, legacy_rbac_mode=True),
     Role('supervisor', 'مشرف', 'Supervisor', 'Supervisor — Call Center Supervisor',
-         all_branches=True, mfa_required=True, legacy_rbac_mode=True, qa_inspections=True),
+         all_branches=True, mfa_required=True, legacy_rbac_mode=True, qa_inspections=True, transfer_preparer=True),
     Role('quality_manager', 'مدير الجودة', 'Quality manager', 'Quality Manager — QA & Scoring',
-         all_branches=True, mfa_required=False, legacy_rbac_mode=True, qa_inspections=True),
+         all_branches=True, mfa_required=False, legacy_rbac_mode=True, qa_inspections=True, transfer_approver=True),
     # finance data is company-level (ruling R7, security decision B-1)
     Role('accountant', 'محاسب', 'Accountant', 'Accountant — General Ledger',
          all_branches=True, mfa_required=False, legacy_rbac_mode=True, ap_review=True),
@@ -64,6 +69,11 @@ HQ_DIGEST_ROLES: frozenset[str] = frozenset(r.key for r in ROLES if r.hq_digest)
 QA_INSPECTION_ROLES: frozenset[str] = frozenset(r.key for r in ROLES if r.qa_inspections)
 BRANCH_LEAD_ROLES: frozenset[str] = frozenset(r.key for r in ROLES if r.branch_lead)
 AP_REVIEW_ROLES: frozenset[str] = frozenset(r.key for r in ROLES if r.ap_review)
+TRANSFER_APPROVER_ROLES: frozenset[str] = frozenset(r.key for r in ROLES if r.transfer_approver)
+TRANSFER_PREPARER_ROLES: frozenset[str] = frozenset(
+    r.key for r in ROLES if r.transfer_preparer or r.transfer_approver)
+TRANSFER_PACK_HQ_ROLES: frozenset[str] = frozenset(r.key for r in ROLES if r.transfer_pack_hq)
+TRANSFER_ROUTE_EDITOR_ROLES: frozenset[str] = frozenset(r.key for r in ROLES if r.transfer_route_editor)
 
 
 def role_label(key: str, lang: str = 'ar') -> str:

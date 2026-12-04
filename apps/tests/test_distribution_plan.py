@@ -140,6 +140,20 @@ class CommittedFlowTests(TestCase):
         got = [g for g in flows[('A', '160')] if g['source'] == 'transfer']
         self.assertEqual([g['qty'] for g in got], [3.0])
 
+    def test_packed_transfer_counts_at_the_packed_quantity(self):
+        from apps.tests.factories import make_branch
+        from apps.transfers.models import TransferRequest, TransferRequestItem
+        src, dst = make_branch('مصدر', '130'), make_branch('مستلم', '160')
+        _, staff, _ = make_admin('dist_tr_admin2')
+        item = make_item('A', softech_id='A')
+        tr = TransferRequest.objects.create(requesting_branch=dst, supplying_branch=src, created_by=staff,
+                                            status='packed')
+        TransferRequestItem.objects.create(request=tr, item=item, quantity=5, approved_quantity=4,
+                                           packed_quantity=2)
+        with mock.patch.object(DP, '_softech_isrs', return_value=[]):
+            flows, _ = DP.committed_flows({'A'}, {'160'})
+        self.assertEqual([g['qty'] for g in flows[('A', '160')] if g['source'] == 'transfer'], [2.0])
+
     def test_softech_unreachable_is_noted_not_fatal(self):
         with mock.patch.object(DP, '_softech_isrs', side_effect=RuntimeError('JZ0C0')):
             flows, notes = DP.committed_flows({'A'}, {'160'})

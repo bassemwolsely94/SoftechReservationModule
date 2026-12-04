@@ -31,9 +31,14 @@ from .serializers import (
     RejectSerializer,
     RevisionSerializer,
     SendToERPSerializer,
-    ApproveWithQuantitiesSerializer,
+    ApproveSerializer,
     CompleteWithReceiptSerializer,
+    LotsBodySerializer,
+    PackSerializer,
 )
+from . import approval, stock_view, workflow
+from apps.audit.models import AuditLog
+from apps.users import roles
 
 
 def _profile(request):
@@ -120,8 +125,16 @@ from core.permissions import RouteModuleDeletePermission  # round 2, owner answe
 # Branch transfers = the `transfers` matrix module (Batch 4, Z-8c — was any logged-in user):
 # reads need view; requesting and working a transfer need create / edit / approve / finalize;
 # removing an item needs edit. The supply / request side checks and branch scoping below stay.
+# PUT lots/ is the preparer's save, not an «edit» of someone else's request: a salesperson (create) and a
+# supervisor (approve, no edit) prepare too, so it needs any of create / edit / approve (the view's
+# approval.can_prepare role check stays the narrower gate). approve/ and cancel-packed/ need only `view`: approval.approve_refusal / approver_refusal is the real gate (approver role flags, the
+# group-11 «مدير صيدلية» of the sending branch — app role salesperson, owner D5 — and the two-person rule);
+# granting the quality manager the `approve` matrix action would also open transits and the ERP-match tools.
+# cancel/ keeps the old POST grants; a packed transfer is cancelled through its own cancel-packed/ action.
 TRANSFERS = matrix_permission('transfers', post=('create', 'edit', 'approve', 'finalize'),
-                              delete=('edit', 'delete'))
+                              delete=('edit', 'delete'),
+                              actions={'lots': ('create', 'edit', 'approve'),
+                                       'approve': ('view',), 'cancel_packed': ('view',)})
 
 
 class TransferRequestViewSet(viewsets.ModelViewSet):
@@ -166,6 +179,7 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
             'created_by__user', 'reviewed_by__user',
         ).prefetch_related(
             'items__item',
+            'items__lots',
             'messages__created_by__user',
         )
 
@@ -234,11 +248,36 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
             return status.HTTP_400_BAD_REQUEST, 'لا يمكن تقديم هذا الطلب — تأكد من إضافة أصناف وأن الحالة صحيحة'
         return None
 
-    def _mark_submitted(self, profile, tr):
-        tr.status = 'pending'
-        tr.submitted_at = timezone.now()
-        tr.save(update_fields=['status', 'submitted_at', 'updated_at'])
+    def _prepare_and_submit(self, profile, tr):
+        """The ONE submit path (submit/ and create?submit=1): preparer role, then — in ONE locked
+        transaction — stale lots re-checked, missing lots filled with nearest-expiry lots,
+        prepared_by = the submitter and status pending. None, or (status, detail)."""
+        if not approval.can_prepare(profile):
+            return status.HTTP_403_FORBIDDEN, 'دورك لا يسمح بتجهيز التحويلات'
+        from django.db import transaction
+        try:
+            with transaction.atomic():
+                locked = TransferRequest.objects.select_for_update().get(pk=tr.pk)
+                if not locked.can_submit:
+                    return status.HTTP_400_BAD_REQUEST, 'لا يمكن تقديم هذا الطلب — تأكد من إضافة أصناف وأن الحالة صحيحة'
+                replaced = workflow.fill_missing_lots(locked)
+                if replaced:
+                    AuditLog.log('transfer_lots_saved', user=profile, obj=locked,
+                                 old_data={'lots': {str(r['item_id']): r['before'] for r in replaced}},
+                                 new_data={'lots': {str(r['item_id']): r['after'] for r in replaced}},
+                                 note='أُعيد اقتراح التشغيلات عند التقديم')
+                    _system_log(locked, 'أُعيد اقتراح التشغيلات عند التقديم للأصناف: '
+                                + '، '.join(r['name'] for r in replaced))
+                now = timezone.now()
+                locked.prepared_by, locked.prepared_at = profile, now
+                locked.status, locked.submitted_at = 'pending', now
+                locked.save(update_fields=['prepared_by', 'prepared_at', 'status', 'submitted_at', 'updated_at'])
+                approval.note_preparer(locked, profile)
+        except workflow.WorkflowError as exc:
+            return status.HTTP_400_BAD_REQUEST, str(exc)
+        tr.refresh_from_db()
         _system_log(tr, f'تم تقديم الطلب بواسطة {profile.full_name}')
+        return None
 
     def _announce_submitted(self, profile, tr):
         phone_alert_hooks.on_transfer_submitted(tr, profile)
@@ -264,11 +303,9 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
         with transaction.atomic():
             self.perform_create(serializer)
             tr = serializer.instance
-            refusal = self._submit_refusal(profile, tr)
+            refusal = self._submit_refusal(profile, tr) or self._prepare_and_submit(profile, tr)
             if refusal:
                 transaction.set_rollback(True)
-            else:
-                self._mark_submitted(profile, tr)
         if refusal:
             code, detail = refusal
             return Response({'detail': detail}, status=code)
@@ -287,56 +324,120 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
             code, detail = refusal
             return Response({'detail': detail}, status=code)
 
-        self._mark_submitted(profile, tr)
+        refusal = self._prepare_and_submit(profile, tr)
+        if refusal:
+            code, detail = refusal
+            return Response({'detail': detail}, status=code)
         self._announce_submitted(profile, tr)
 
         return Response(
             TransferRequestDetailSerializer(tr, context={'request': request}).data
         )
 
+    # ── Prepare (lots) ────────────────────────────────────────────────────────
+
+    @action(detail=True, methods=['get'], url_path='prepare')
+    def prepare(self, request, pk=None):
+        """GET /transfers/{id}/prepare/ — live stock, lots (saved or nearest-expiry suggestion) per line."""
+        return Response(stock_view.transfer_view(self.get_object()))
+
+    @action(detail=True, methods=['put'], url_path='lots')
+    def lots(self, request, pk=None):
+        """PUT /transfers/{id}/lots/ — save the lots of the lines sent (preparer, editable request)."""
+        tr = self.get_object()
+        profile = _profile(request)
+        if not approval.can_prepare(profile):
+            return Response({'detail': 'دورك لا يسمح بتجهيز التحويلات'}, status=status.HTTP_403_FORBIDDEN)
+        if not tr.is_editable:
+            return Response({'detail': 'لا يمكن تعديل التشغيلات في الحالة الحالية'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        serializer = LotsBodySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        from django.db import transaction
+        try:
+            with transaction.atomic():
+                locked = TransferRequest.objects.select_for_update().get(pk=tr.pk)
+                if not locked.is_editable:
+                    raise workflow.WorkflowError('لا يمكن تعديل التشغيلات في الحالة الحالية')
+                before, after = workflow.save_lots(locked, serializer.validated_data['lines'])
+                approval.note_preparer(locked, profile)
+                AuditLog.log('transfer_lots_saved', user=profile, obj=locked, old_data={'lots': before},
+                             new_data={'lots': after}, note='حفظ تشغيلات التحويل', request=request)
+                _system_log(locked, f'تم تعديل تشغيلات {len(after)} صنف بواسطة {profile.full_name}')
+        except workflow.WorkflowError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({'lines': [{'item_id': int(i), 'lots': lots} for i, lots in after.items()]})
+
     # ── Approve ───────────────────────────────────────────────────────────────
 
     @action(detail=True, methods=['post'])
     def approve(self, request, pk=None):
+        """Approve with the route. Two people: the approver is never the preparer, and only an approver
+        role or the group-11 manager of the SENDING branch may approve (approval.approve_refusal)."""
         tr = self.get_object()
         profile = _profile(request)
 
-        if not _can_supply_side(profile, tr):
-            return Response(
-                {'detail': 'فقط موظفو الفرع المصدر أو المشرفون يمكنهم اعتماد الطلب'},
-                status=status.HTTP_403_FORBIDDEN,
-            )
+        refusal = approval.approve_refusal(request.user, tr)
+        if refusal:
+            return Response({'detail': refusal}, status=status.HTTP_403_FORBIDDEN)
         if not tr.can_approve:
             return Response(
                 {'detail': 'هذا الطلب لا يمكن اعتماده في حالته الحالية'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        serializer = ApproveWithQuantitiesSerializer(data=request.data)
+        serializer = ApproveSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        if serializer.validated_data['vehicle'] != 'manual':
+            return Response({'detail': 'غير متاح بعد — يأتي في المرحلة التالية'},
+                            status=status.HTTP_400_BAD_REQUEST)
         items_data = {
             i['item_id']: i['approved_quantity']
             for i in serializer.validated_data.get('items', [])
         }
 
-        tr.status = 'approved'
-        tr.reviewed_by = profile
-        tr.reviewed_at = timezone.now()
-        tr.save(update_fields=['status', 'reviewed_by', 'reviewed_at', 'updated_at'])
+        from django.db import transaction
+        try:
+            with transaction.atomic():
+                tr = TransferRequest.objects.select_for_update().get(pk=tr.pk)
+                if not tr.can_approve:
+                    raise workflow.WorkflowError('هذا الطلب لا يمكن اعتماده في حالته الحالية')
+                lines = list(tr.items.select_related('item'))
+                if set(items_data) - {ln.item_id for ln in lines}:
+                    raise workflow.WorkflowError('صنف غير موجود في الطلب')
+                if {ln.item_id for ln in lines} - set(items_data):
+                    raise workflow.WorkflowError('يجب تأكيد كل الأصناف')
+                for ln in lines:
+                    if items_data[ln.item_id] > ln.quantity:
+                        raise workflow.WorkflowError(
+                            f'الكمية المعتمدة لـ«{ln.item.name}» ({items_data[ln.item_id]}) '
+                            f'أكبر من المطلوبة ({ln.quantity})')
+                wanted = {ln.item_id: items_data[ln.item_id] for ln in lines}
+                workflow.check_live_stock(tr, wanted)
 
-        # Persist per-item approved quantities when supplied
-        if items_data:
-            for line in tr.items.all():
-                if line.item_id in items_data:
+                before = {'status': tr.status, 'vehicle': tr.vehicle,
+                          'approved': {str(ln.item_id): str(ln.approved_quantity) for ln in lines}}
+                tr.status = 'approved'
+                tr.vehicle = 'manual'
+                tr.reviewed_by = profile
+                tr.reviewed_at = timezone.now()
+                tr.save(update_fields=['status', 'vehicle', 'reviewed_by', 'reviewed_at', 'updated_at'])
+                for line in lines:
                     line.approved_quantity = items_data[line.item_id]
                     line.save(update_fields=['approved_quantity'])
+                after = {'status': tr.status, 'vehicle': tr.vehicle,
+                         'approved': {str(ln.item_id): str(ln.approved_quantity) for ln in lines}}
+                AuditLog.log('transfer_approved', user=profile, obj=tr, old_data=before, new_data=after,
+                             note='اعتماد تحويل بين الفروع (يدوي)', request=request)
+        except workflow.WorkflowError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
         _system_log(tr, f'تم اعتماد الطلب بواسطة {profile.full_name}')
         phone_alert_hooks.on_transfer_status(tr, profile)
         _notify(
             tr,
             f'تم اعتماد طلبك — {tr.request_number}',
-            f'تمت الموافقة على طلب التحويل. يمكنك الآن إرساله للـ ERP.',
+            'تمت الموافقة على طلب التحويل وهو الآن قيد التجهيز.',
             'transfer_response',
             branch=tr.requesting_branch,  # notify the requesting branch, not the supplying one
         )
@@ -344,6 +445,73 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
         return Response(
             TransferRequestDetailSerializer(tr, context={'request': request}).data
         )
+
+    # ── Pack ──────────────────────────────────────────────────────────────────
+
+    @action(detail=True, methods=['post'], url_path='pack')
+    def pack(self, request, pk=None):
+        """Pack an approved transfer: quantities may only go DOWN. All zero closes the request."""
+        tr = self.get_object()
+        profile = _profile(request)
+        if not profile or not (profile.role in roles.TRANSFER_PACK_HQ_ROLES
+                               or (profile.branch_id and profile.branch_id == tr.supplying_branch_id)):
+            return Response({'detail': 'التجهيز للفرع المصدر أو الإدارة فقط'},
+                            status=status.HTTP_403_FORBIDDEN)
+        if not tr.can_pack:
+            return Response({'detail': 'لا يمكن تجهيز هذا الطلب في حالته الحالية'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        serializer = PackSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        packed_in = {ln['item_id']: ln['packed_quantity'] for ln in serializer.validated_data['lines']}
+
+        from django.db import transaction
+        try:
+            with transaction.atomic():
+                tr = TransferRequest.objects.select_for_update().get(pk=tr.pk)
+                if not tr.can_pack:
+                    raise workflow.WorkflowError('لا يمكن تجهيز هذا الطلب في حالته الحالية')
+                lines = list(tr.items.select_related('item'))
+                if set(packed_in) - {ln.item_id for ln in lines}:
+                    raise workflow.WorkflowError('صنف غير موجود في الطلب')
+                if {ln.item_id for ln in lines} - set(packed_in):
+                    raise workflow.WorkflowError('يجب تأكيد كل الأصناف')
+                before, after, final = {}, {}, {}
+                for ln in lines:
+                    approved = ln.approved_quantity if ln.approved_quantity is not None else ln.quantity
+                    qty = packed_in[ln.item_id]
+                    if qty > approved or qty < 0:
+                        raise workflow.WorkflowError(
+                            f'لا يمكن زيادة الكمية عند التجهيز («{ln.item.name}»: المعتمد {approved})')
+                    final[ln.item_id] = qty
+                    before[str(ln.item_id)] = {'approved': str(approved), 'lots': workflow.lot_snapshot(ln)}
+                for ln in lines:
+                    ln.packed_quantity = final[ln.item_id]        # what leaves the branch; approved stays
+                    ln.save(update_fields=['packed_quantity'])
+                    workflow.scale_lots(ln, final[ln.item_id])
+                    after[str(ln.item_id)] = {'packed': str(final[ln.item_id]),
+                                              'lots': workflow.lot_snapshot(ln)}
+                old_status = tr.status
+                tr.packed_by = profile
+                tr.packed_at = timezone.now()
+                update = ['packed_by', 'packed_at', 'status', 'updated_at']
+                if all(q == 0 for q in final.values()):
+                    tr.status = 'cancelled'
+                    tr.notes = ((tr.notes + '\n') if tr.notes else '') + 'لم يُرسل شيء — أُغلق عند التجهيز'
+                    update.append('notes')
+                else:
+                    tr.status = 'packed'
+                tr.save(update_fields=update)
+                AuditLog.log('transfer_packed', user=profile, obj=tr,
+                             old_data={'status': old_status, 'lines': before},
+                             new_data={'status': tr.status, 'lines': after},
+                             note='تجهيز تحويل بين الفروع', request=request)
+        except workflow.WorkflowError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        _system_log(tr, f'تم تجهيز الطلب بواسطة {profile.full_name}' if tr.status == 'packed'
+                    else f'أُغلق الطلب عند التجهيز بواسطة {profile.full_name} — لم يُرسل شيء')
+        phone_alert_hooks.on_transfer_status(tr, profile)
+        return Response(TransferRequestDetailSerializer(tr, context={'request': request}).data)
 
     # ── Reject ────────────────────────────────────────────────────────────────
 
@@ -411,7 +579,9 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
         tr.reviewed_by = profile
         tr.reviewed_at = timezone.now()
         tr.revision_notes = serializer.validated_data['revision_notes']
-        tr.save(update_fields=['status', 'reviewed_by', 'reviewed_at', 'revision_notes', 'updated_at'])
+        tr.preparer_ids = []          # a new prepare cycle starts (two-person rule counts this cycle only)
+        tr.save(update_fields=['status', 'reviewed_by', 'reviewed_at', 'revision_notes', 'preparer_ids',
+                               'updated_at'])
 
         _system_log(tr, f'طُلب التعديل بواسطة {profile.full_name}: {tr.revision_notes}')
         phone_alert_hooks.on_transfer_status(tr, profile)
@@ -630,6 +800,8 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
         tr = self.get_object()
         profile = _profile(request)
 
+        if tr.status == 'packed':
+            return self._cancel_packed(request, tr, profile)
         if not _can_request_side(profile, tr):
             return Response(
                 {'detail': 'فقط موظفو الفرع الطالب أو المشرفون يمكنهم إلغاء الطلب'},
@@ -648,6 +820,41 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
         _system_log(tr, f'تم إلغاء الطلب بواسطة {profile.full_name}')
         phone_alert_hooks.on_transfer_status(tr, profile)
 
+        return Response({'detail': 'تم إلغاء الطلب'})
+
+    @action(detail=True, methods=['post'], url_path='cancel-packed')
+    def cancel_packed(self, request, pk=None):
+        """POST /transfers/{id}/cancel-packed/ {reason} - an approver cancels a PACKED transfer (owner M5)."""
+        tr = self.get_object()
+        if tr.status != 'packed':
+            return Response({'detail': 'لا يمكن إلغاء هذا الطلب في حالته الحالية'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        return self._cancel_packed(request, tr, _profile(request))
+
+    def _cancel_packed(self, request, tr, profile):
+        """A packed transfer is cancelled by an approver (approval.approver_refusal; the two-person rule does
+        not apply) with a required reason; audited before -> after and logged in the chatter."""
+        refusal = approval.approver_refusal(request.user, tr)
+        if refusal:
+            return Response({'detail': refusal}, status=status.HTTP_403_FORBIDDEN)
+        reason = str((request.data or {}).get('reason') or '').strip()
+        if not reason:
+            return Response({'detail': 'سبب الإلغاء مطلوب'}, status=status.HTTP_400_BAD_REQUEST)
+        from django.db import transaction
+        with transaction.atomic():
+            locked = TransferRequest.objects.select_for_update().get(pk=tr.pk)
+            if locked.status != 'packed':
+                return Response({'detail': 'لا يمكن إلغاء هذا الطلب في حالته الحالية'},
+                                status=status.HTTP_400_BAD_REQUEST)
+            old_status = locked.status
+            locked.status = 'cancelled'
+            locked.notes = ((locked.notes + '\n') if locked.notes else '') + f'أُلغي بعد التجهيز: {reason}'
+            locked.save(update_fields=['status', 'notes', 'updated_at'])
+            AuditLog.log('transfer_cancelled', user=profile, obj=locked,
+                         old_data={'status': old_status}, new_data={'status': 'cancelled', 'reason': reason},
+                         note='إلغاء تحويل مجهّز', request=request)
+        _system_log(locked, f'تم إلغاء الطلب بعد التجهيز بواسطة {profile.full_name} — السبب: {reason}')
+        phone_alert_hooks.on_transfer_status(locked, profile)
         return Response({'detail': 'تم إلغاء الطلب'})
 
     # ── Item management ───────────────────────────────────────────────────────
@@ -940,6 +1147,8 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
                 'item_scientific':   line.item.name_scientific,
                 'quantity':          float(line.quantity),
                 'approved_quantity': float(line.approved_quantity) if line.approved_quantity is not None else None,
+                'packed_quantity':   float(line.packed_quantity) if line.packed_quantity is not None else None,
+                'effective_quantity': float(line.effective_qty),
                 'received_quantity': float(line.received_quantity) if line.received_quantity is not None else None,
                 'notes':             line.notes,
             }
@@ -1107,6 +1316,7 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
         Admin, purchasing and supervisors (branch oversight — Batch 4, Z-11h, overblock decision 7).
         """
         from django.db.models import F
+        from django.db.models.functions import Coalesce
 
         profile = _profile(request)
         if not profile or profile.role not in ('admin', 'purchasing', 'supervisor'):
@@ -1119,31 +1329,33 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
         from django.db.models.functions import Abs
         order = explicit_order_by(request.query_params.get('ordering'), {
             'request_number': 'request__request_number', 'item_name': 'item__name',
-            'supplying_branch': 'supplying_sort', 'approved_quantity': 'approved_quantity',
+            'supplying_branch': 'supplying_sort', 'approved_quantity': 'expected_qty',
             'received_quantity': 'received_quantity', 'discrepancy': 'delta_abs',
             'completed_at': 'request__completed_at',
         }, default=('-request__completed_at',))
         lines = (
             TransferRequestItem.objects
+            .annotate(expected_qty=Coalesce('packed_quantity', 'approved_quantity'))   # = effective_qty
             .filter(
                 request__status='completed',
-                approved_quantity__isnull=False,
+                expected_qty__isnull=False,
                 received_quantity__isnull=False,
             )
-            .exclude(approved_quantity=F('received_quantity'))
+            .exclude(expected_qty=F('received_quantity'))
             .select_related(
                 'request__requesting_branch',
                 'request__supplying_branch',
                 'item',
             )
             .annotate(supplying_sort=branch_label('request__supplying_branch'),
-                      delta_abs=Abs(F('approved_quantity') - F('received_quantity')))
+                      delta_abs=Abs(F('expected_qty') - F('received_quantity')))
             .order_by(*order)[:200]
         )
 
         data = []
         for line in lines:
-            approved = float(line.approved_quantity)
+            approved = float(line.expected_qty)       # what left the branch: packed, else approved
+            true_approved = float(line.approved_quantity) if line.approved_quantity is not None else approved
             received = float(line.received_quantity)
             delta    = approved - received
             pct      = round(delta / approved * 100, 1) if approved else 0
@@ -1157,7 +1369,8 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
                                      if line.request.supplying_branch_id else '—',
                 'item_name':         line.item.name,
                 'item_code':         line.item.softech_id,
-                'approved_quantity': approved,
+                'approved_quantity': true_approved,
+                'expected_quantity': approved,
                 'received_quantity': received,
                 'discrepancy':       round(delta, 3),
                 'discrepancy_pct':   pct,

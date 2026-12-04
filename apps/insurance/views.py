@@ -525,6 +525,35 @@ class InsuranceClaimViewSet(viewsets.ModelViewSet):
             return Response({'error': 'أدخل رقم الروشتة أو اسم المريض'}, status=status.HTTP_400_BAD_REQUEST)
         return Response({'results': find_receipt(docnumber, request.query_params.get('branch')), 'more': False})
 
+    @action(detail=False, methods=['get'], url_path='reallocation-report')
+    def reallocation_report(self, request):
+        """تقرير إعادة التوزيع: every receipt moved / removed / added across ALL claims + every SOFTECH
+        edit in a date range, as an Excel workbook for finance. Read-only, our DB only (no SOFTECH).
+        ?date_from=&date_to=&mode=action|claim_period[&claim=<id>,<id>]
+        Branch scope: claims are company-level (a claim spans branches); the insurance module
+        permission (InsuranceModuleAccess) is the gate, same as the claims list and find-receipt."""
+        from django.utils.dateparse import parse_date
+        from .reallocation_report import MODES, build_reallocation_excel, collect_reallocations
+        p = request.query_params
+        try:
+            date_from = parse_date((p.get('date_from') or '')[:10])
+            date_to = parse_date((p.get('date_to') or '')[:10])
+        except ValueError:
+            date_from = date_to = None
+        if not date_from or not date_to or date_from > date_to:
+            return Response({'error': 'حدّد تاريخ البداية والنهاية (والبداية قبل النهاية)'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        if (date_to - date_from).days > 366:
+            return Response({'error': 'الفترة أطول من سنة'}, status=status.HTTP_400_BAD_REQUEST)
+        mode = p.get('mode') or 'action'
+        if mode not in MODES:
+            return Response({'error': 'mode غير صالح'}, status=status.HTTP_400_BAD_REQUEST)
+        claim_ids = [c for c in (p.get('claim') or '').split(',') if c.strip()]
+        if not all(c.strip().isdigit() for c in claim_ids):
+            return Response({'error': 'claim غير صالح'}, status=status.HTTP_400_BAD_REQUEST)
+        data = collect_reallocations(date_from, date_to, mode, claim_ids or None)
+        return build_reallocation_excel(data)
+
     @action(detail=False, methods=['get'], url_path='list-motalbas')
     def list_motalbas(self, request):
         """
@@ -1297,6 +1326,8 @@ class InsuranceClaimViewSet(viewsets.ModelViewSet):
         except RepriceError as e:
             return Response({'detail': str(e)}, status=400)
 
+    # Branch scope: claim-level data under the insurance module permission; the claim itself
+    # (self.get_object()) is the scope, so no core/branch_scope filter applies here.
     @action(detail=True, methods=['get'], url_path='softech-date/preview')
     def softech_date_preview(self, request, pk=None):
         """Read-only: current printed date of a receipt + branch reachability."""
@@ -1368,23 +1399,185 @@ class InsuranceClaimViewSet(viewsets.ModelViewSet):
             'applied_at': r.applied_at.isoformat(),
             'reverted_at': r.reverted_at.isoformat() if r.reverted_at else None,
             'error': r.error, 'reason': r.reason, 'sequence': seq.get((r.docnumber, r.branchcode)),
+            'overlay_active': r.overlay_active,
+            'overlay_reverted_at': r.overlay_reverted_at.isoformat() if r.overlay_reverted_at else None,
         } for r in SoftechDateEditRun.objects.filter(claim=claim)])
 
     @action(detail=True, methods=['post'], url_path='softech-date/runs/(?P<run_id>[0-9]+)/revert')
     def softech_date_revert(self, request, pk=None, run_id=None):
+        """Body: {target: 'softech' | 'both'} (default both)."""
         claim = self.get_object()
         from .models import SoftechDateEditRun
         from .date_service import revert_date_edit
         from .reprice_service import RepriceError
-        try:
-            run = SoftechDateEditRun.objects.get(pk=run_id, claim=claim)
-            res = revert_date_edit(run, user=request.user)
-        except SoftechDateEditRun.DoesNotExist:
+        if not isinstance(request.data, dict):
+            return Response({'error': 'جسم الطلب غير صالح'}, status=status.HTTP_400_BAD_REQUEST)
+        target = request.data.get('target') or 'both'
+        if target not in ('softech', 'both'):
+            return Response({'error': 'target يجب أن يكون softech أو both'}, status=status.HTTP_400_BAD_REQUEST)
+        run = SoftechDateEditRun.objects.filter(pk=run_id, claim=claim).first()
+        if not run:
             return Response({'error': 'العملية غير موجودة'}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            res = revert_date_edit(run, target=target, user=request.user)
         except RepriceError as e:
-            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': _safe_err(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({'error': f'تعذّر الاسترجاع: {public_error(request, e)}'},
+                            status=status.HTTP_502_BAD_GATEWAY)
+        where = 'سوفتك فقط' if target == 'softech' else 'سوفتك والنظام'
         record_audit(claim, 'softech_date_revert', actor=getattr(request.user, 'staff_profile', None),
-                     summary=f'استرجاع تاريخ إيصال سوفتك #{run.docnumber} إلى {res["restored_date"]}',
+                     summary=f'استرجاع تاريخ إيصال سوفتك #{run.docnumber} إلى {res["restored_date"]} ({where})',
+                     target_type='receipt', target_ref=run.docnumber, meta={'target': target})
+        return Response(res)
+
+    @action(detail=True, methods=['post'], url_path='softech-date/runs/(?P<run_id>[0-9]+)/revert-overlay')
+    def softech_date_revert_overlay(self, request, pk=None, run_id=None):
+        """Deactivate the our-system date overlay only (no SOFTECH I/O)."""
+        claim = self.get_object()
+        from .models import SoftechDateEditRun
+        from .date_service import revert_date_overlay
+        from .reprice_service import RepriceError
+        run = SoftechDateEditRun.objects.filter(pk=run_id, claim=claim).first()
+        if not run:
+            return Response({'error': 'العملية غير موجودة'}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            res = revert_date_overlay(run, user=request.user)
+        except RepriceError as e:
+            return Response({'error': _safe_err(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({'error': f'تعذّر إلغاء العرض: {public_error(request, e)}'},
+                            status=status.HTTP_502_BAD_GATEWAY)
+        record_audit(claim, 'softech_date_overlay_revert', actor=getattr(request.user, 'staff_profile', None),
+                     summary=f'إلغاء عرض تعديل تاريخ إيصال #{run.docnumber} فى النظام',
+                     target_type='receipt', target_ref=run.docnumber)
+        return Response(res)
+
+    # ── temporary receipt line-edit (replace / omit / add an item) ─────────────────────────
+    # Branch scope: claim-level data under the insurance module permission; the claim itself
+    # (self.get_object()) is the scope, so no core/branch_scope filter applies here.
+    @action(detail=True, methods=['post'], url_path='softech-lineedit/plan')
+    def softech_lineedit_plan(self, request, pk=None):
+        """READ-ONLY on SOFTECH: preview a line edit. Body: {docno, branch, ops}"""
+        claim = self.get_object()
+        from . import line_edit_service as les
+        from .reprice_service import RepriceError
+        d = request.data
+        if not isinstance(d, dict):
+            return Response({'error': 'جسم الطلب غير صالح'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            plan = les.preview_line_plan(claim, d.get('docno', ''), d.get('branch', ''), d.get('ops') or [],
+                                         user=request.user, doccode=str(d.get('doccode', '115')))
+        except RepriceError as e:
+            return Response({'error': _safe_err(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({'error': f'تعذّرت المعاينة: {public_error(request, e)}'},
+                            status=status.HTTP_502_BAD_GATEWAY)
+        return Response(les.line_plan_payload(plan))
+
+    @action(detail=True, methods=['get'], url_path='softech-lineedit/receipt-lines')
+    def softech_lineedit_receipt_lines(self, request, pk=None):
+        """READ-ONLY: the receipt's item lines to edit (docno + branch)."""
+        self.get_object()
+        from . import line_edit_service as les
+        docno = request.query_params.get('docno')
+        branch = request.query_params.get('branch')
+        if not docno or not branch:
+            return Response({'error': 'docno و branch مطلوبان'}, status=400)
+        try:
+            return Response({'lines': les.list_line_edit_receipt_lines(
+                str(docno), str(branch), request.query_params.get('doccode', '115'))})
+        except Exception as e:
+            return Response({'error': f'تعذّر جلب البنود: {public_error(request, e)}'}, status=502)
+
+    @action(detail=True, methods=['post'], url_path='softech-lineedit/plan/(?P<plan_id>[0-9]+)/apply')
+    def softech_lineedit_plan_apply(self, request, pk=None, plan_id=None):
+        """GATED: apply a previewed line-edit plan. Body: {confirm_text (the receipt number), reason}"""
+        claim = self.get_object()
+        from .models import SoftechWritePlan
+        from . import line_edit_service as les
+        from .reprice_service import RepriceError
+        plan = SoftechWritePlan.objects.filter(pk=plan_id, claim=claim, source='lineedit').first()
+        if not plan:
+            return Response({'error': 'المعاينة غير موجودة'}, status=status.HTTP_404_NOT_FOUND)
+        if not isinstance(request.data, dict):
+            return Response({'error': 'جسم الطلب غير صالح'}, status=status.HTTP_400_BAD_REQUEST)
+        reason = request.data.get('reason') or ''
+        try:
+            res = les.apply_line_plan(plan, user=request.user,
+                                      confirm_text=request.data.get('confirm_text') or '', reason=reason)
+        except RepriceError as e:
+            return Response({'error': _safe_err(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({'error': f'تعذّر التطبيق: {public_error(request, e)}'},
+                            status=status.HTTP_502_BAD_GATEWAY)
+        docno = (plan.plan[0] if plan.plan else {}).get('docno', '')
+        record_audit(claim, 'softech_line_edit', actor=getattr(request.user, 'staff_profile', None),
+                     summary=f'تعديل مؤقت لبنود إيصال سوفتك #{docno} (فرق الصافي {res.get("net_delta")})',
+                     target_type='receipt', target_ref=docno, reason=reason)
+        return Response(res)
+
+    @action(detail=True, methods=['get'], url_path='softech-lineedit/runs')
+    def softech_lineedit_runs(self, request, pk=None):
+        claim = self.get_object()
+        from .models import SoftechLineEditRun
+        seq = {(str(d), str(b)): q for d, b, q in claim.prescriptions.values_list(
+            'softech_docnumber', 'softech_branchcode', 'sequence')}
+        return Response([{
+            'id': r.pk, 'docnumber': r.docnumber, 'branch': r.branchcode, 'status': r.status,
+            'overlay_active': r.overlay_active, 'ops': r.ops, 'net_delta': str(r.net_delta),
+            'applied_at': _iso(r.applied_at), 'softech_reverted_at': _iso(r.softech_reverted_at),
+            'overlay_reverted_at': _iso(r.overlay_reverted_at), 'error': _safe_err(r.error, 500) if r.error else '', 'reason': r.reason,
+            'sequence': seq.get((r.docnumber, r.branchcode)),
+        } for r in SoftechLineEditRun.objects.filter(claim=claim).order_by('-applied_at')])
+
+    @action(detail=True, methods=['post'], url_path='softech-lineedit/runs/(?P<run_id>[0-9]+)/revert')
+    def softech_lineedit_revert(self, request, pk=None, run_id=None):
+        """Body: {target: 'softech' | 'both'} (default both)."""
+        claim = self.get_object()
+        from .models import SoftechLineEditRun
+        from . import line_edit_service as les
+        from .reprice_service import RepriceError
+        if not isinstance(request.data, dict):
+            return Response({'error': 'جسم الطلب غير صالح'}, status=status.HTTP_400_BAD_REQUEST)
+        target = request.data.get('target') or 'both'
+        if target not in ('softech', 'both'):
+            return Response({'error': 'target يجب أن يكون softech أو both'}, status=status.HTTP_400_BAD_REQUEST)
+        run = SoftechLineEditRun.objects.filter(pk=run_id, claim=claim).first()
+        if not run:
+            return Response({'error': 'العملية غير موجودة'}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            res = les.revert_line_edit(run, target=target, user=request.user)
+        except RepriceError as e:
+            return Response({'error': _safe_err(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({'error': f'تعذّر الاسترجاع: {public_error(request, e)}'},
+                            status=status.HTTP_502_BAD_GATEWAY)
+        where = 'سوفتك فقط' if target == 'softech' else 'سوفتك والنظام'
+        record_audit(claim, 'softech_line_edit_revert', actor=getattr(request.user, 'staff_profile', None),
+                     summary=f'استرجاع تعديل بنود إيصال سوفتك #{run.docnumber} ({where})',
+                     target_type='receipt', target_ref=run.docnumber, meta={'target': target})
+        return Response(res)
+
+    @action(detail=True, methods=['post'], url_path='softech-lineedit/runs/(?P<run_id>[0-9]+)/revert-overlay')
+    def softech_lineedit_revert_overlay(self, request, pk=None, run_id=None):
+        """Deactivate the our-system overlay only (no SOFTECH I/O)."""
+        claim = self.get_object()
+        from .models import SoftechLineEditRun
+        from . import line_edit_service as les
+        from .reprice_service import RepriceError
+        run = SoftechLineEditRun.objects.filter(pk=run_id, claim=claim).first()
+        if not run:
+            return Response({'error': 'العملية غير موجودة'}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            res = les.revert_overlay(run, user=request.user)
+        except RepriceError as e:
+            return Response({'error': _safe_err(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({'error': f'تعذّر إلغاء العرض: {public_error(request, e)}'},
+                            status=status.HTTP_502_BAD_GATEWAY)
+        record_audit(claim, 'softech_line_overlay_revert', actor=getattr(request.user, 'staff_profile', None),
+                     summary=f'إلغاء عرض تعديل بنود إيصال #{run.docnumber} فى النظام',
                      target_type='receipt', target_ref=run.docnumber)
         return Response(res)
 
@@ -1416,6 +1609,48 @@ class InsuranceClaimViewSet(viewsets.ModelViewSet):
         seq_map = {(str(d), str(b)): q for d, b, q in claim.prescriptions.values_list(
             'softech_docnumber', 'softech_branchcode', 'sequence')}
         return generate_reprice_runs_excel(runs, claim_number=claim.claim_number, seq_map=seq_map)
+
+    @action(detail=True, methods=['get'], url_path='softech-reprice/replacement-checklist')
+    def softech_reprice_replacement_checklist(self, request, pk=None):
+        """Printable checklist (كشف الموطلبة) of ALL prescriptions in the motalba,
+        ordered by day so the reviser can sort/organise the physical receipts. Rows
+        whose SOFTECH copy was re-priced are flagged «يحتاج استبدال»: when the reviser
+        hits a flag he swaps that paper copy for the newly-printed SOFTECH receipt and
+        ticks «تم الاستبدال»."""
+        from .models import SoftechRepriceRun, InsuranceClaimExclusion
+        from .export import generate_receipt_replacement_checklist_excel
+        from apps.finance.recon_labels import branch_label as BL
+        claim = self.get_object()
+        # applied runs → merged new-price string per physical receipt (the "needs swap" set)
+        repriced = {}
+        for run in SoftechRepriceRun.objects.filter(claim=claim, status='applied'):
+            key = (str(run.docnumber), str(run.branchcode))
+            prices = ' · '.join(f'{k}={v}' for k, v in (run.new_prices or {}).items()
+                                if k != '_bonusqty_backfill')
+            if prices:
+                prev = repriced.get(key, '')
+                repriced[key] = (prev + ' · ' + prices).strip(' ·') if prev else prices
+            else:
+                repriced.setdefault(key, '')
+        excluded_ids = set(
+            InsuranceClaimExclusion.objects.filter(prescription__claim=claim)
+            .values_list('prescription_id', flat=True))
+        # one row per prescription in the motalba (excluded ones dropped), day order
+        rows = []
+        for rx in claim.prescriptions.all().order_by('softech_docdate', 'sequence'):
+            if rx.id in excluded_ids:
+                continue
+            key = (str(rx.softech_docnumber), str(rx.softech_branchcode))
+            rows.append({
+                'docnumber': rx.softech_docnumber,
+                'branch': BL(rx.softech_branchcode) if rx.softech_branchcode else '',
+                'seq': rx.sequence or '',
+                'patient': rx.patient_name or '',
+                'date': rx.softech_docdate.isoformat() if rx.softech_docdate else '',
+                'needs_replacement': key in repriced,
+                'new_price': repriced.get(key, ''),
+            })
+        return generate_receipt_replacement_checklist_excel(claim, rows)
 
     @action(detail=True, methods=['post'], url_path='softech-reprice/runs/(?P<run_id>[0-9]+)/revert')
     def softech_reprice_revert(self, request, pk=None, run_id=None):
@@ -1548,12 +1783,23 @@ class InsuranceClaimViewSet(viewsets.ModelViewSet):
     def lookup_rx(self, request, pk=None):
         claim     = self.get_object()
         docnumber = request.query_params.get('docnumber', '').strip()
+        branch    = (request.query_params.get('branch') or '').strip()
         if not docnumber:
             return Response({'error': 'أدخل رقم الفاتورة'}, status=status.HTTP_400_BAD_REQUEST)
         try:
-            rx_data = fetch_single_rx_from_softech(docnumber, claim)
+            # branch given → fast indexed lookup; omitted → resolve from caches, and
+            # fall back to a (slow) docnumber-only scan that can time out when the
+            # receipt's branch isn't cached. Receipt numbers repeat across branches,
+            # so the branch is what makes this both correct and fast.
+            rx_data = fetch_single_rx_from_softech(docnumber, claim, branchcode=branch or None)
         except InsuranceImportError as e:
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            # A docnumber-only lookup with no branch can time out on a full-table scan.
+            # Guide the user to add the branch rather than surfacing a raw 502.
+            msg = ('تعذّر العثور على الفاتورة بدون تحديد الفرع — من فضلك أدخل كود الفرع ثم أعد البحث.'
+                   if not branch else f'تعذّر البحث: {public_error(request, e)}')
+            return Response({'error': msg}, status=status.HTTP_400_BAD_REQUEST)
         # Same-month double-billing warning (does NOT block the lookup).
         from .importer import find_duplicate_receipt
         rx_data['duplicate_in'] = find_duplicate_receipt(
@@ -3241,3 +3487,12 @@ class InsuranceClaimBillingGroupViewSet(viewsets.ModelViewSet):
         for grp in InsuranceClaimBillingGroup.objects.filter(claim_id=claim_id):
             grp.refresh_totals()
         return Response({'ok': True})
+
+
+def _iso(v):
+    return v.isoformat() if v else None
+
+
+def _safe_err(e, n=300):
+    from core.errors import redact
+    return redact(str(e))[:n]

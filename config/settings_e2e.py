@@ -121,6 +121,9 @@ E2E_ITEMS = [
 ]
 # Network stock for the call-centre drawer flow (full audit C01): E2E001 only at the second branch.
 E2E_STOCK = [('E2E001', '992', 'B01', '7')]
+# Lot balance for the transfer submit rule (it needs the SENDING branch's lots to cover the line): E2E001 at
+# «فرع الاختبار ٢», a live store (not 110, not quarantine), far-future expiry. (item, branch, store, batch, expiry, qty)
+E2E_LOT_STOCK = [('E2E001', '992', '992', 'E2E-B1', '2030-12-31', '50')]
 # A customer the call-centre flow looks up by phone (a number no real customer uses).
 E2E_CUSTOMER = {'name': 'عميل الاختبار E2E', 'phone': '01099990001'}
 # POS ready uses the offline price (no SOFTECH read); it is the default, pinned here.

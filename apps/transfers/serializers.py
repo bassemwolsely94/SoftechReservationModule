@@ -1,12 +1,18 @@
 from decimal import Decimal
 from rest_framework import serializers
 from apps.notifications.phone_alerts.hooks import RECORD_EVENTS, PhoneAlertStatusMixin, PhoneAlertWriteMixin
-from .models import TransferRequest, TransferRequestItem, TransferRequestMessage
+from .models import TransferLot, TransferRequest, TransferRequestItem, TransferRequestMessage
 from apps.catalog.models import ItemStock
 from apps.data_lifecycle.display import RetentionNoteMixin
 
 
 # ── Item line serializers ─────────────────────────────────────────────────────
+
+class TransferLotSerializer(serializers.ModelSerializer):
+    class Meta:
+        model  = TransferLot
+        fields = ['id', 'expiry', 'storecode', 'batch', 'qty', 'unit', 'packed_qty']
+
 
 class TransferRequestItemSerializer(serializers.ModelSerializer):
     item_name       = serializers.CharField(source='item.name',             read_only=True)
@@ -18,13 +24,14 @@ class TransferRequestItemSerializer(serializers.ModelSerializer):
     available_stock = serializers.FloatField(
         source='available_stock_at_destination', read_only=True
     )
+    lots = TransferLotSerializer(many=True, read_only=True)
 
     class Meta:
         model  = TransferRequestItem
         fields = [
             'id', 'item', 'item_name', 'item_softech_id', 'item_scientific',
-            'item_sale_price', 'quantity', 'approved_quantity', 'received_quantity',
-            'notes', 'available_stock',
+            'item_sale_price', 'quantity', 'approved_quantity', 'packed_quantity', 'received_quantity',
+            'notes', 'available_stock', 'lots',
         ]
 
 
@@ -239,6 +246,11 @@ class TransferRequestDetailSerializer(PhoneAlertStatusMixin, serializers.ModelSe
     can_dispatch         = serializers.SerializerMethodField()
     can_cancel           = serializers.SerializerMethodField()
     can_complete         = serializers.SerializerMethodField()
+    can_pack             = serializers.SerializerMethodField()
+    can_prepare          = serializers.SerializerMethodField()
+    approve_refusal      = serializers.SerializerMethodField()
+    prepared_by_name     = serializers.SerializerMethodField()
+    packed_by_name       = serializers.SerializerMethodField()
 
     def _profile(self):
         # Cache so we don't traverse the request → user → staff_profile chain
@@ -280,7 +292,31 @@ class TransferRequestDetailSerializer(PhoneAlertStatusMixin, serializers.ModelSe
         return obj.can_submit and self._is_requesting_side(self._profile(), obj)
 
     def get_can_approve(self, obj):
-        return obj.can_approve and self._is_supplying_side(self._profile(), obj)
+        # two-person rule: the approver roles / group-11 manager of the SENDING branch, never the preparer
+        return obj.can_approve and self.get_approve_refusal(obj) is None
+
+    def get_can_prepare(self, obj):
+        from . import approval
+        return approval.can_prepare(self._profile())
+
+    def get_can_pack(self, obj):
+        from apps.users import roles
+        profile = self._profile()
+        if not obj.can_pack or profile is None:
+            return False
+        return bool(profile.role in roles.TRANSFER_PACK_HQ_ROLES
+                    or (profile.branch_id and profile.branch_id == obj.supplying_branch_id))
+
+    def get_prepared_by_name(self, obj):
+        return obj.prepared_by.full_name if obj.prepared_by_id else None
+
+    def get_packed_by_name(self, obj):
+        return obj.packed_by.full_name if obj.packed_by_id else None
+
+    def get_approve_refusal(self, obj):
+        from . import approval
+        request = self.context.get('request')
+        return approval.approve_refusal(request.user, obj) if request else None
 
     def get_can_reject(self, obj):
         return obj.can_reject and self._is_supplying_side(self._profile(), obj)
@@ -295,6 +331,10 @@ class TransferRequestDetailSerializer(PhoneAlertStatusMixin, serializers.ModelSe
         return obj.can_dispatch and self._is_supplying_side(self._profile(), obj)
 
     def get_can_cancel(self, obj):
+        if obj.status == 'packed':
+            from . import approval
+            request = self.context.get('request')
+            return bool(request) and approval.approver_refusal(request.user, obj) is None
         return obj.can_cancel and self._is_requesting_side(self._profile(), obj)
 
     def get_can_complete(self, obj):
@@ -380,8 +420,14 @@ class TransferRequestDetailSerializer(PhoneAlertStatusMixin, serializers.ModelSe
             'erp_match_store_code', 'erp_matched_items', 'erp_last_checked',
             'erp_check_attempts', 'erp_match_detail', 'can_check_erp_match',
             'phone_alert', 'phone_alert_status', 'phone_alert_remark',
+            # Prepare / pack route
+            'prepared_by', 'prepared_at', 'packed_by', 'packed_at',
+            'vehicle', 'source_kind', 'source_ref', 'can_pack', 'can_prepare', 'approve_refusal',
+            'prepared_by_name', 'packed_by_name',
         ]
         read_only_fields = [
+            'prepared_by', 'prepared_at', 'packed_by', 'packed_at',
+            'vehicle', 'source_kind', 'source_ref',
             'phone_alert', 'request_number', 'created_by', 'reviewed_by',
             'submitted_at', 'reviewed_at', 'sent_to_erp_at', 'completed_at',
             'dispatched_at', 'dispatched_by',
@@ -463,6 +509,38 @@ class ApproveLineSerializer(serializers.Serializer):
 class ApproveWithQuantitiesSerializer(serializers.Serializer):
     """Optional item-level quantities on the approve action."""
     items = ApproveLineSerializer(many=True, required=False, default=list)
+
+
+class ApproveSerializer(ApproveWithQuantitiesSerializer):
+    """Approve with the route (vehicle). Only «manual» is available now; the view answers 400 for
+    the other two with «غير متاح بعد»."""
+    vehicle = serializers.ChoiceField(choices=['manual', 'direct', 'robot'])
+
+
+class LotWriteSerializer(serializers.Serializer):
+    expiry = serializers.DateField()
+    storecode = serializers.CharField(max_length=10)
+    batch = serializers.CharField(max_length=50, required=False, allow_blank=True, default='')
+    qty = serializers.DecimalField(max_digits=12, decimal_places=5, min_value=Decimal('0.00001'))
+    unit = serializers.ChoiceField(choices=['pack', 'strip'], default='pack')
+
+
+class LotLineSerializer(serializers.Serializer):
+    item_id = serializers.IntegerField()
+    lots = LotWriteSerializer(many=True)
+
+
+class LotsBodySerializer(serializers.Serializer):
+    lines = LotLineSerializer(many=True)
+
+
+class PackLineSerializer(serializers.Serializer):
+    item_id = serializers.IntegerField()
+    packed_quantity = serializers.DecimalField(max_digits=10, decimal_places=3, min_value=Decimal('0'))
+
+
+class PackSerializer(serializers.Serializer):
+    lines = PackLineSerializer(many=True)
 
 
 class ReceiveLineSerializer(serializers.Serializer):

@@ -42,6 +42,9 @@ const STATUS_COLORS = {
   approved:       'bg-blue-100 text-blue-800',
   rejected:       'bg-red-100 text-red-800',
   needs_revision: 'bg-yellow-100 text-yellow-800',
+  packed:         'bg-teal-100 text-teal-800',
+  writing:        'bg-amber-100 text-amber-800',
+  write_failed:   'bg-red-100 text-red-800',
   sent_to_erp:    'bg-purple-100 text-purple-800',
   completed:      'bg-green-100 text-green-800',
 }
@@ -315,8 +318,11 @@ function TransferReceipt({ data }) {
                 {item.approved_quantity != null && item.approved_quantity !== item.quantity && (
                   <div className="text-[10px] text-orange-600">معتمد: {item.approved_quantity}</div>
                 )}
+                {item.packed_quantity != null && item.packed_quantity !== item.approved_quantity && (
+                  <div className="text-[10px] text-teal-700">مجهّز: {item.packed_quantity}</div>
+                )}
                 {item.received_quantity != null && (
-                  <div className={`text-[10px] ${item.received_quantity < (item.approved_quantity ?? item.quantity) ? 'text-red-600' : 'text-green-700'}`}>
+                  <div className={`text-[10px] ${item.received_quantity < (item.effective_quantity ?? item.approved_quantity ?? item.quantity) ? 'text-red-600' : 'text-green-700'}`}>
                     مستلم: {item.received_quantity}
                   </div>
                 )}

@@ -228,7 +228,7 @@ function DiscrepancyReport() {
               <SortTh {...headerProps('request_number', 'text')} className="text-right px-4 py-2 text-xs font-semibold text-gray-400">رقم الطلب</SortTh>
               <SortTh {...headerProps('item_name', 'text')} className="text-right px-4 py-2 text-xs font-semibold text-gray-400">الصنف</SortTh>
               <SortTh {...headerProps('supplying_branch', 'text')} className="text-right px-4 py-2 text-xs font-semibold text-gray-400">المصدر</SortTh>
-              <SortTh {...headerProps('approved_quantity', 'number')} className="text-right px-4 py-2 text-xs font-semibold text-gray-400">معتمد</SortTh>
+              <SortTh {...headerProps('approved_quantity', 'number')} className="text-right px-4 py-2 text-xs font-semibold text-gray-400">المُرسَل</SortTh>
               <SortTh {...headerProps('received_quantity', 'number')} className="text-right px-4 py-2 text-xs font-semibold text-gray-400">مستلم</SortTh>
               <SortTh {...headerProps('discrepancy', 'number')} className="text-right px-4 py-2 text-xs font-semibold text-gray-400">الفرق</SortTh>
               <SortTh {...headerProps('completed_at', 'date')} className="text-right px-4 py-2 text-xs font-semibold text-gray-400">التاريخ</SortTh>
@@ -245,7 +245,7 @@ function DiscrepancyReport() {
                   <div className="text-[10px] text-gray-400 font-mono">{d.item_code}</div>
                 </td>
                 <td className="px-4 py-2 text-xs text-gray-600">{d.supplying_branch}</td>
-                <td className="px-4 py-2 font-bold tabular-nums text-blue-700">{d.approved_quantity}</td>
+                <td className="px-4 py-2 font-bold tabular-nums text-blue-700">{d.expected_quantity ?? d.approved_quantity}</td>
                 <td className="px-4 py-2 font-bold tabular-nums text-green-700">{d.received_quantity}</td>
                 <td className="px-4 py-2">
                   <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${

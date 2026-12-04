@@ -22,7 +22,7 @@ from .models import AvailabilityBatch, AvailabilityLine, SupplyCase, SupplyDecis
 
 # Transfer-request statuses where the move actually happened / was committed by the
 # transfers team (a draft or pending request has not saved any cash yet).
-REALIZED_TRANSFER_STATUSES = ('approved', 'sent_to_erp', 'completed')
+REALIZED_TRANSFER_STATUSES = ('approved', 'packed', 'writing', 'write_failed', 'sent_to_erp', 'completed')
 DEAD_TRANSFER_STATUSES = ('rejected', 'cancelled')
 STALE_BATCH_DAYS = 7
 
@@ -123,7 +123,7 @@ def supply_kpis(*, days: int = 30, branch_id=None) -> dict:
             tr = trs.get(tid)
             if tr is None:
                 continue
-            qty = sum(_f(i.approved_quantity if i.approved_quantity is not None else i.quantity)
+            qty = sum(_f(i.effective_qty)
                       for i in tr.items.all() if i.item_id == d.item_id)
             if tr.status in REALIZED_TRANSFER_STATUSES:
                 internal_realized[d.item_id] += qty

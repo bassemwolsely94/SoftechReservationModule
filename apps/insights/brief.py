@@ -22,7 +22,7 @@ logger = logging.getLogger('elrezeiky.phone_alerts')
 MAX_FOLLOWUPS = 5
 STUCK_AFTER_DAYS = 2
 ACTIVE_RESERVATION = ('pending', 'available', 'contacted', 'confirmed')
-STUCK_TRANSFER = ('pending', 'approved', 'needs_revision')
+STUCK_TRANSFER = ('pending', 'approved', 'packed', 'writing', 'write_failed', 'needs_revision')
 
 H_YESTERDAY = 'أمس'
 H_MTD = 'الشهر حتى الآن'

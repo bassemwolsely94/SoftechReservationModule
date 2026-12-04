@@ -183,7 +183,8 @@ def _apply_locked(claim, docno, branch, nd, user, doccode, expected_old=None, re
         claim=claim, docnumber=str(docno), branchcode=str(branch), doccode=doccode,
         old_date=old, new_date=nd, nodes=['HQ', str(branch)],
         applied_by=getattr(user, 'staff_profile', None) if user else None,
-        status=SoftechDateEditRun.STATUS_APPLIED, plan=plan, reason=(reason or '').strip())
+        status=SoftechDateEditRun.STATUS_APPLIED, plan=plan, reason=(reason or '').strip(),
+        overlay_active=True)
     motalba_rows = None
     try:
         hq.begin(); bconn.begin()
@@ -199,24 +200,115 @@ def _apply_locked(claim, docno, branch, nd, user, doccode, expected_old=None, re
         try: bconn.rollback()
         except Exception: pass
         run.status = SoftechDateEditRun.STATUS_FAILED
-        run.error = str(e)[:2000]
-        run.save(update_fields=['status', 'error'])
+        run.error = _safe(e, 2000)
+        run.overlay_active = False          # a failed run never overlays our documents
+        run.save(update_fields=['status', 'error', 'overlay_active'])
         raise
     finally:
         hcur.close(); bcur.close(); hq.close(); bconn.close()
 
-    return {'run_id': run.pk, 'old_date': old.isoformat(), 'new_date': nd.isoformat(),
-            'motalba_rows_aligned': motalba_rows}
+    res = {'run_id': run.pk, 'old_date': old.isoformat(), 'new_date': nd.isoformat(),
+           'motalba_rows_aligned': motalba_rows, 'overlay_active': True}
+    try:
+        # this run supersedes older overlay-active date runs on the receipt (no resurrection)
+        from .line_edit_service import retire_older_overlays
+        retire_older_overlays(SoftechDateEditRun, run, user)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception('date-edit run #%s: retiring older overlays failed', run.pk)
+    warning = _recompute_after(run)
+    if warning:
+        res['warning'] = warning
+    return res
 
 
-def revert_date_edit(run, user=None):
+_REVERT_TARGETS = ('softech', 'both')
+
+
+def _safe(e, n):
+    from core.errors import redact
+    return redact(str(e))[:n]
+
+
+def _recompute_after(run):
+    """Overlay cache clear + overlay-aware claim totals after an overlay change (mirrors
+    line_edit_service._recompute_after).  A failure is a logged warning, never a failed write."""
+    import logging
+    from .importer import recalculate_claim_final_totals
+    from .line_overlay import clear_overlay_cache
+    claim = run.claim
+    if claim is None:
+        return None
+    try:
+        clear_overlay_cache(claim)
+        recalculate_claim_final_totals(claim)
+        return None
+    except Exception as e:
+        logging.getLogger(__name__).exception('date-edit run #%s: overlay/totals step failed', run.pk)
+        return f'post-commit: {_safe(e, 500)}'
+    finally:
+        clear_overlay_cache(claim)
+
+
+def _overlay_off(run):
+    run.overlay_active = False
+    run.overlay_reverted_at = timezone.now()
+    run.save(update_fields=['overlay_active', 'overlay_reverted_at'])
+    return _recompute_after(run)
+
+
+def line_edit_blocking(docnumber, branchcode, doccode):
+    """An applying/applied SoftechLineEditRun on this receipt, else None.  Reverting an older
+    re-price/date run under it would write stale values onto replaced/omitted lines."""
+    from .models import SoftechLineEditRun
+    return (SoftechLineEditRun.objects
+            .filter(docnumber=str(docnumber), branchcode=str(branchcode), doccode=str(doccode),
+                    status__in=[SoftechLineEditRun.STATUS_APPLYING, SoftechLineEditRun.STATUS_APPLIED])
+            .order_by('-id').first())
+
+
+def line_edit_block_message(le_run, what):
+    return (f'لا يمكن استرجاع {what} للإيصال #{le_run.docnumber}: عليه تعديل بنود مُطبَّق '
+            f'(العملية #{le_run.pk}) — استرجع تعديل البنود أولاً.')
+
+
+def revert_date_edit(run, target='both', user=None):
     """Restore the receipt's original printed date on HQ + branch (under the date-edit lock,
-    the run re-read — Batch 2, P-15)."""
+    the run re-read — Batch 2, P-15).  target='softech' keeps our date overlay active;
+    'both' also deactivates it."""
+    if target not in _REVERT_TARGETS:
+        raise RepriceError('اختر: سوفتك فقط أو النظامين معاً.')
     with _lock() as got:
         if not got:
             raise RepriceError('تعديل تاريخ آخر قيد التنفيذ — أعد المحاولة بعد لحظات.')
         run.refresh_from_db()
-        return _revert_locked(run, user)
+        le = line_edit_blocking(run.docnumber, run.branchcode, run.doccode)
+        if le is not None:
+            raise RepriceError(line_edit_block_message(le, 'تعديل التاريخ'))
+        res = _revert_locked(run, user)
+    # SOFTECH is committed: from here a failure is a warning on a REVERTED run
+    if target == 'both' and run.overlay_active:
+        warning = _overlay_off(run)
+    else:
+        warning = _recompute_after(run)
+    res.update({'target': target, 'overlay_active': run.overlay_active})
+    if warning:
+        res['warning'] = warning
+    return res
+
+
+def revert_date_overlay(run, user=None):
+    """Deactivate the our-system date overlay only (no SOFTECH I/O)."""
+    run.refresh_from_db()
+    if run.status not in (SoftechDateEditRun.STATUS_APPLIED, SoftechDateEditRun.STATUS_REVERTED):
+        raise RepriceError('لا يمكن إلغاء العرض إلا لعملية مُطبَّقة أو مُسترجعة فى سوفتك.')
+    if not run.overlay_active:
+        raise RepriceError('عرض التعديل غير مفعّل بالفعل.')
+    warning = _overlay_off(run)
+    res = {'run_id': run.pk, 'overlay_active': False}
+    if warning:
+        res['warning'] = warning
+    return res
 
 
 def _revert_locked(run, user=None):
@@ -237,7 +329,7 @@ def _revert_locked(run, user=None):
         for row in (run.motalba_old_dates or []):
             hcur.execute(
                 "UPDATE SOFTECHDB9.dbo.motalba SET docdate=CONVERT(datetime,?,112) "
-                "WHERE motalbano=? AND docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=?",
+                "WHERE motalbano=CONVERT(int,?) AND docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=?",
                 [row['docdate'].replace('-', ''), row['motalbano'], run.docnumber, run.branchcode, run.doccode])
             restored += 1
         bconn.commit(); hq.commit()

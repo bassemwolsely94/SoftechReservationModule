@@ -26,7 +26,8 @@ from __future__ import annotations
 from collections import defaultdict
 
 # Transfer statuses whose quantity has NOT yet left the source in SOFTECH.
-OPEN_TRANSFER_STATUSES = ('draft', 'pending', 'approved', 'needs_revision', 'sent_to_erp')
+OPEN_TRANSFER_STATUSES = ('draft', 'pending', 'approved', 'packed', 'writing', 'write_failed',
+                          'needs_revision', 'sent_to_erp')
 
 
 def _f(v) -> float:
@@ -43,8 +44,8 @@ def _open_transfer_items(item_id):
 
 
 def _line_qty(tri) -> float:
-    # An approver may have trimmed the quantity; that is what will actually move.
-    return _f(tri.approved_quantity if tri.approved_quantity is not None else tri.quantity)
+    # The approver may have trimmed it and the packer lowered it again: what will actually move.
+    return _f(tri.effective_qty)
 
 
 def committed_outbound_by_branch(item_id) -> dict:

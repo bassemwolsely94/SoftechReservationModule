@@ -42,6 +42,11 @@ BUDGETS: dict[str, Budget] = {
                                                   'bought-in-cart order + its lines prefetch + the matrix '
                                                   'check); lower it to CI\'s measure + 2'),
     'insurance/claims': Budget('list', 10, 'measured 8 on 2026-11-19'),
+    'insurance/claims/softech-lineedit/runs': Budget('list', 15, 'line-edit runs, 2026-12-02: measured 13 (claim get_object + '
+                                                                   'runs + prescriptions map (+ auth)'),
+    'insurance/claims/reallocation-report': Budget('report', 30, 'finance re-allocation workbook, 2026-12-02: '
+                                                                   'measured 28 flat (12→36 rows) — one bulk query per lookup, '
+                                                                   'never per row'),
     'purchasing/metrics': Budget('list', 7, 'measured 5 on 2026-11-19'),
     'purchasing/filter-options': Budget('list', 14, 'measured 12 on 2026-11-19'),
     'delivery/payouts/rides': Budget('list', 12, 'C22, 2026-11-20: estimate (scope + count + one joined page); '
@@ -71,6 +76,12 @@ BUDGETS: dict[str, Budget] = {
     'bi/reference-plans': Budget('list', 8, 'BI final wave, 2026-12-04: auth + grant + one query; '
                                             'not measured yet (no-tests window), set from the first run'),
     'bi/backfill': Budget('list', 9, 'BI S1 T7, 2026-12-03: measured 7 (auth + grant + counts + one month query)'),
+    'transfers/{id}/prepare': Budget('list', 22, 'Branch transfer S1, 2026-11-29: measured 19 (engine config pre-seeded); '
+                                                 'transfer + lines (lots prefetched) + one stock-expiry lot query + '
+                                                 'receive stock + rates + in-transit + route (+ auth + scope); live '
+                                                 'SOFTECH stock is patched out, so no per-line SOFTECH query'),
+    'transfers/routes': Budget('list', 8, 'Branch transfer S1, 2026-11-29: measured 5; retail '
+                                          'branches + all saved routes, pair matrix built in memory (+ auth)'),
     # ── reports on screen ────────────────────────────────────────────────────────
     'hr-attendance-month': Budget('report', 16, 'HR Linked Gates final review, 2026-11-21: not measured yet '
                                                 '(test slot closed); access + employees + LG month totals + '

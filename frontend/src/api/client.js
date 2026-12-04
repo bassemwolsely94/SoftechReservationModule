@@ -760,6 +760,14 @@ export const transfersApi = {
   sendToERP:  (id, data)   => api.post(`/transfers/${id}/send-to-erp/`, data),
   complete:   (id, data)   => api.post(`/transfers/${id}/complete/`, data || {}),
   cancel:     (id)         => api.post(`/transfers/${id}/cancel/`),
+  cancelPacked: (id, data) => api.post(`/transfers/${id}/cancel-packed/`, data || {}),
+
+  // «تجهيز التحويل»: live stock + lots, save lots, pack, and the branch-pair route table
+  prepare:    (id)         => api.get(`/transfers/${id}/prepare/`),
+  saveLots:   (id, data)   => api.put(`/transfers/${id}/lots/`, data),
+  pack:       (id, data)   => api.post(`/transfers/${id}/pack/`, data),
+  routes:     ()           => api.get('/transfers/routes/'),
+  saveRoutes: (data)       => api.put('/transfers/routes/', data),
 
   // Item management
   addItem:    (id, data)   => api.post(`/transfers/${id}/items/`, data),
@@ -2628,10 +2636,21 @@ export const insuranceApi = {
   dateEditPlan:       (claimId, data) => api.post(`/insurance/claims/${claimId}/softech-date/plan/`, data),
   dateEditPlanApply:  (claimId, planId, data) => api.post(`/insurance/claims/${claimId}/softech-date/plan/${planId}/apply/`, data),
   dateEditRuns:       (claimId)       => api.get(`/insurance/claims/${claimId}/softech-date/runs/`),
-  dateEditRevert:     (claimId, runId) => api.post(`/insurance/claims/${claimId}/softech-date/runs/${runId}/revert/`),
+  dateEditRevert:     (claimId, runId, target = 'both') => api.post(`/insurance/claims/${claimId}/softech-date/runs/${runId}/revert/`, { target }),
+  dateEditRevertOverlay: (claimId, runId) => api.post(`/insurance/claims/${claimId}/softech-date/runs/${runId}/revert-overlay/`),
+  // Temporary receipt line-edit (replace / omit / add an item — print, then revert)
+  lineEditPlan:          (claimId, data) => api.post(`/insurance/claims/${claimId}/softech-lineedit/plan/`, data),
+  lineEditReceiptLines:  (claimId, docno, branch) => api.get(`/insurance/claims/${claimId}/softech-lineedit/receipt-lines/`, { params: { docno, branch } }),
+  lineEditApply:         (claimId, planId, data) => api.post(`/insurance/claims/${claimId}/softech-lineedit/plan/${planId}/apply/`, data),
+  lineEditRuns:          (claimId) => api.get(`/insurance/claims/${claimId}/softech-lineedit/runs/`),
+  lineEditRevert:        (claimId, runId, target) => api.post(`/insurance/claims/${claimId}/softech-lineedit/runs/${runId}/revert/`, { target }),
+  lineEditRevertOverlay: (claimId, runId) => api.post(`/insurance/claims/${claimId}/softech-lineedit/runs/${runId}/revert-overlay/`),
   repriceRuns:        (claimId)       => api.get(`/insurance/claims/${claimId}/softech-reprice/runs/`),
   repriceRunsExport:  (claimId, status) => api.get(`/insurance/claims/${claimId}/softech-reprice/runs/export/`, {
     responseType: 'blob', params: status ? { status } : {},
+  }),
+  repriceReplacementChecklist: (claimId) => api.get(`/insurance/claims/${claimId}/softech-reprice/replacement-checklist/`, {
+    responseType: 'blob',
   }),
   repriceRevert:      (claimId, runId) => api.post(`/insurance/claims/${claimId}/softech-reprice/runs/${runId}/revert/`),
   adjustRx:           (claimId, rxId, data) => api.post(`/insurance/claims/${claimId}/prescriptions/${rxId}/adjust/`, data),
@@ -2644,7 +2663,7 @@ export const insuranceApi = {
   findPatientReceipts: (patient)            => api.get('/insurance/claims/find-receipt/', { params: { patient } }),
 
   // Manual Rx
-  lookupRx:           (claimId, docnumber)  => api.get(`/insurance/claims/${claimId}/lookup-rx/`, { params: { docnumber } }),
+  lookupRx:           (claimId, docnumber, branch) => api.get(`/insurance/claims/${claimId}/lookup-rx/`, { params: { docnumber, branch: branch || undefined } }),
   addManualRx:        (claimId, data)       => api.post(`/insurance/claims/${claimId}/manual-rx/`, data),
   updateManualRx:     (claimId, mrxId, data) => api.patch(`/insurance/claims/${claimId}/manual-rx/${mrxId}/`, data),
   removeManualRx:     (claimId, mrxId)      => api.delete(`/insurance/claims/${claimId}/manual-rx/${mrxId}/`),
@@ -2760,6 +2779,10 @@ export const insuranceApi = {
   pivotTemplates:     ()                    => api.get('/insurance/pivot-templates/'),
   savePivotTemplate:  (data)               => api.post('/insurance/pivot-templates/', data),
   deletePivotTemplate:(id)                  => api.delete(`/insurance/pivot-templates/${id}/`),
+  reallocationReport: (params)              => api.get('/insurance/claims/reallocation-report/', {
+    params,
+    responseType: 'blob',
+  }),
   pivotExport:        (params)              => api.get('/insurance/claims/pivot-export/', {
     params,
     responseType: 'blob',

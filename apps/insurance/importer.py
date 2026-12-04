@@ -1310,6 +1310,9 @@ def recalculate_claim_final_totals(claim: InsuranceClaim) -> None:
     override_delta = Decimal('0')   # Σ (net_override − Power-Query net) — M-3
     rx_count = 0
     from .classifier import powerquery_totals_from_splits
+    from .line_overlay import clear_overlay_cache, overlays_for, rx_key
+    clear_overlay_cache(claim)
+    rx_overlays, _date_overlays = overlays_for(claim)
 
     for rx in claim.prescriptions.all():
         if rx.id in excluded_ids:
@@ -1339,6 +1342,18 @@ def recalculate_claim_final_totals(claim: InsuranceClaim) -> None:
             gb      = rx.gross_before
             rx_disc = rx.total_discount
             rx_net  = rx.net_after
+            # Active SOFTECH line-edit overlay: same substitution as invoice_builder._effective_rx_values,
+            # so the claim header matches the printed motalba (an adjustment above always wins).
+            ov = rx_overlays.get(rx_key(rx.softech_docnumber, rx.softech_branchcode))
+            if ov:
+                lb = ov.get('local_before', lb)
+                ib = ov.get('imported_before', ib)
+                tb = ov.get('tarsia_before', tb)
+                pq = powerquery_totals_from_splits(lb, ib, tb, local_disc, imported_disc, tarsia_disc)
+                gb = pq['gross_before']
+                rx_net = ov['net'] if ov.get('net') is not None else pq['net_after']
+                rx_disc = gb - rx_net
+                override_delta += rx_net - pq['net_after']
 
         local    += lb; imported += ib; tarsia += tb
         gross    += gb; discount += rx_disc; net += rx_net
