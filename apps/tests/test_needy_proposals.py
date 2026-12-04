@@ -455,6 +455,7 @@ class _Cur:
         if self.fail:
             raise RuntimeError('boom')
         self.log.append(sql)
+        self.params = getattr(self, 'params', []) + [list(a[0]) if a else []]
 
     def fetchall(self):
         return self.rows
@@ -512,20 +513,25 @@ class PendingSoftechIsrTests(TestCase):
         conn = _Conn()
         with mock.patch('config.sybase.get_sybase_connection', return_value=conn):
             np_.pending_softech_isrs(['130'], ['1001'], exclude_isrs=['2614001', 'x1', '2614002'])
-        self.assertIn('m.isrdocnumber NOT IN (2614001,2614002)', conn.log[0])
+        self.assertIn('m.isrdocnumber NOT IN (?,?)', conn.log[0])
+        self.assertEqual(conn.cur.params[0][-2:], [2614001, 2614002])
 
     def test_query_shape(self):
         conn = _Conn(rows=[('130', '1001 ', 2614099), ('130', '1001', 2614100), ('140', '1002', 5)])
         with mock.patch('config.sybase.get_sybase_connection', return_value=conn):
             got = np_.pending_softech_isrs(['130', '140', '100', 'x9'], ['1001', '1002', 'CAT', "1'3"])
-        sql = conn.log[0]
-        self.assertIn("m.branchcode IN ('130','140')", sql)
-        self.assertNotIn("'100'", sql)
-        self.assertNotIn('x9', sql)
-        self.assertIn('dateadd(day, -14', sql)
-        self.assertIn("l.itemcode IN ('1001','1002')", sql)
-        self.assertNotIn('CAT', sql)
-        self.assertNotIn("1'3", sql)
+        sql, params = conn.log[0], conn.cur.params[0]
+        self.assertIn('m.branchcode IN (?,?)', sql)
+        self.assertIn('l.itemcode IN (?,?)', sql)
+        self.assertIn('m.docdate >= ?', sql)
+        self.assertNotIn('NOT IN', sql)                       # nothing excluded here
+        self.assertNotIn('dateadd', sql)
+        self.assertEqual(params[:4], ['130', '140', '1001', '1002'])   # '100', 'x9', 'CAT', "1'3" dropped
+        self.assertEqual(len(params), 5)
+        cutoff = params[4]
+        self.assertIsNone(cutoff.tzinfo)
+        days = (timezone.localtime(timezone.now()).replace(tzinfo=None) - cutoff).total_seconds() / 86400
+        self.assertAlmostEqual(days, 14, delta=0.01)
         self.assertEqual(got, {('130', '1001'): '2614100', ('140', '1002'): '5'})
         self.assertTrue(conn.cur.closed and conn.closed)
 

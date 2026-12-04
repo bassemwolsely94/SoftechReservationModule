@@ -110,9 +110,9 @@ def pending_softech_isrs(branch_codes: list[str], codes: list[str], *, exclude_i
     if not branches or not items:
         return {}
     skip_isrs = _digits(exclude_isrs)
-    days = max(1, int(max_age_days()))
-    b_in = ','.join(f"'{b}'" for b in branches)                  # branchcode is VARCHAR: quote the literals
-    not_in = f" AND m.isrdocnumber NOT IN ({','.join(skip_isrs)})" if skip_isrs else ''
+    cutoff = timezone.localtime(timezone.now()).replace(tzinfo=None) - timedelta(days=max(1, int(max_age_days())))
+    b_ph = ','.join('?' for _ in branches)                       # placeholders only: every value is bound
+    not_in = f' AND m.isrdocnumber NOT IN ({",".join("?" for _ in skip_isrs)})' if skip_isrs else ''
     out: dict[tuple, str] = {}
     conn = cur = None
     try:
@@ -120,13 +120,14 @@ def pending_softech_isrs(branch_codes: list[str], codes: list[str], *, exclude_i
         conn = get_sybase_connection()
         cur = conn.cursor()
         for i in range(0, len(items), _CHUNK):
-            i_in = ','.join(f"'{c}'" for c in items[i:i + _CHUNK])
+            chunk = items[i:i + _CHUNK]
+            i_ph = ','.join('?' for _ in chunk)
             cur.execute(
                 'SELECT m.branchcode, l.itemcode, m.isrdocnumber FROM stockisrm m, stockisr l '
                 'WHERE l.isrdocnumber = m.isrdocnumber '
-                f"AND m.branchcode IN ({b_in}) AND l.itemcode IN ({i_in}) "
-                f'AND m.docdate >= dateadd(day, -{days}, getdate()){not_in} '
-                'ORDER BY m.isrdocnumber')
+                f'AND m.branchcode IN ({b_ph}) AND l.itemcode IN ({i_ph}) AND m.docdate >= ?{not_in} '
+                'ORDER BY m.isrdocnumber',
+                [*branches, *chunk, cutoff, *[int(n) for n in skip_isrs]])
             for r in cur.fetchall():                             # ascending: the newest ISR wins
                 out[(str(r[0]).strip(), str(r[1]).strip())] = str(int(r[2]))
     except Exception as exc:
