@@ -37,6 +37,7 @@ from .serializers import (
     PackSerializer,
 )
 from . import approval, stock_view, workflow
+from .transitions import TransitionRefused, transition
 from apps.audit.models import AuditLog
 from apps.users import roles
 
@@ -269,10 +270,14 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
                     _system_log(locked, 'أُعيد اقتراح التشغيلات عند التقديم للأصناف: '
                                 + '، '.join(r['name'] for r in replaced))
                 now = timezone.now()
+                old_status = locked.status
                 locked.prepared_by, locked.prepared_at = profile, now
                 locked.status, locked.submitted_at = 'pending', now
                 locked.save(update_fields=['prepared_by', 'prepared_at', 'status', 'submitted_at', 'updated_at'])
                 approval.note_preparer(locked, profile)
+                AuditLog.log('transfer_submitted', user=profile, obj=locked,
+                             old_data={'status': old_status}, new_data={'status': 'pending'},
+                             note='تقديم تحويل بين الفروع')
         except workflow.WorkflowError as exc:
             return status.HTTP_400_BAD_REQUEST, str(exc)
         tr.refresh_from_db()
@@ -525,20 +530,26 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
                 {'detail': 'فقط موظفو الفرع المصدر أو المشرفون يمكنهم رفض الطلب'},
                 status=status.HTTP_403_FORBIDDEN,
             )
-        if not tr.can_reject:
-            return Response(
-                {'detail': 'هذا الطلب لا يمكن رفضه في حالته الحالية'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
         serializer = RejectSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        reason = serializer.validated_data['rejection_reason']
 
-        tr.status = 'rejected'
-        tr.reviewed_by = profile
-        tr.reviewed_at = timezone.now()
-        tr.rejection_reason = serializer.validated_data['rejection_reason']
-        tr.save(update_fields=['status', 'reviewed_by', 'reviewed_at', 'rejection_reason', 'updated_at'])
+        def apply(t):
+            before = {'status': t.status}
+            t.status = 'rejected'
+            t.reviewed_by = profile
+            t.reviewed_at = timezone.now()
+            t.rejection_reason = reason
+            return (['status', 'reviewed_by', 'reviewed_at', 'rejection_reason'], before,
+                    {'status': 'rejected', 'rejection_reason': reason})
+
+        try:
+            tr = transition(tr, allowed=lambda t: t.can_reject,
+                            refusal='هذا الطلب لا يمكن رفضه في حالته الحالية',
+                            action='transfer_rejected', profile=profile, request=request,
+                            apply=apply, note='رفض تحويل بين الفروع')
+        except TransitionRefused as e:
+            return Response({'detail': e.detail}, status=e.status_code)
 
         _system_log(tr, f'تم رفض الطلب بواسطة {profile.full_name}. السبب: {tr.rejection_reason}')
         phone_alert_hooks.on_transfer_status(tr, profile)
@@ -566,22 +577,27 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
                 {'detail': 'فقط موظفو الفرع المصدر أو المشرفون يمكنهم طلب التعديل'},
                 status=status.HTTP_403_FORBIDDEN,
             )
-        if not tr.can_request_revision:
-            return Response(
-                {'detail': 'لا يمكن طلب التعديل في الحالة الحالية'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
         serializer = RevisionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        notes = serializer.validated_data['revision_notes']
 
-        tr.status = 'needs_revision'
-        tr.reviewed_by = profile
-        tr.reviewed_at = timezone.now()
-        tr.revision_notes = serializer.validated_data['revision_notes']
-        tr.preparer_ids = []          # a new prepare cycle starts (two-person rule counts this cycle only)
-        tr.save(update_fields=['status', 'reviewed_by', 'reviewed_at', 'revision_notes', 'preparer_ids',
-                               'updated_at'])
+        def apply(t):
+            before = {'status': t.status, 'preparer_ids': t.preparer_ids}
+            t.status = 'needs_revision'
+            t.reviewed_by = profile
+            t.reviewed_at = timezone.now()
+            t.revision_notes = notes
+            t.preparer_ids = []       # a new prepare cycle starts (two-person rule counts this cycle only)
+            return (['status', 'reviewed_by', 'reviewed_at', 'revision_notes', 'preparer_ids'], before,
+                    {'status': 'needs_revision', 'preparer_ids': [], 'revision_notes': notes})
+
+        try:
+            tr = transition(tr, allowed=lambda t: t.can_request_revision,
+                            refusal='لا يمكن طلب التعديل في الحالة الحالية',
+                            action='transfer_revision_requested', profile=profile, request=request,
+                            apply=apply, note='طلب تعديل تحويل بين الفروع')
+        except TransitionRefused as e:
+            return Response({'detail': e.detail}, status=e.status_code)
 
         _system_log(tr, f'طُلب التعديل بواسطة {profile.full_name}: {tr.revision_notes}')
         phone_alert_hooks.on_transfer_status(tr, profile)
@@ -610,31 +626,32 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        if not tr.can_send_to_erp:
-            return Response(
-                {'detail': 'يجب اعتماد الطلب أولاً قبل الإرسال للـ ERP'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
         serializer = SendToERPSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
         erp_ref = serializer.validated_data.get('erp_reference', '').strip()
 
-        tr.status = 'sent_to_erp'
-        tr.sent_to_erp_at = timezone.now()
-        tr.sent_to_erp_by = profile
-        tr.erp_reference = erp_ref
+        def apply(t):
+            before = {'status': t.status, 'erp_reference': t.erp_reference}
+            t.status = 'sent_to_erp'
+            t.sent_to_erp_at = timezone.now()
+            t.sent_to_erp_by = profile
+            t.erp_reference = erp_ref
+            update_fields = ['status', 'sent_to_erp_at', 'sent_to_erp_by', 'erp_reference']
+            # If a doc number was provided, queue ERP match verification immediately
+            if erp_ref:
+                t.erp_match_status   = 'pending'
+                t.erp_check_attempts = 0
+                update_fields += ['erp_match_status', 'erp_check_attempts']
+            return update_fields, before, {'status': 'sent_to_erp', 'erp_reference': erp_ref}
 
-        update_fields = ['status', 'sent_to_erp_at', 'sent_to_erp_by', 'erp_reference', 'updated_at']
-
-        # If a doc number was provided, queue ERP match verification immediately
-        if erp_ref:
-            tr.erp_match_status   = 'pending'
-            tr.erp_check_attempts = 0
-            update_fields += ['erp_match_status', 'erp_check_attempts']
-
-        tr.save(update_fields=update_fields)
+        try:
+            tr = transition(tr, allowed=lambda t: t.can_send_to_erp,
+                            refusal='يجب اعتماد الطلب أولاً قبل الإرسال للـ ERP',
+                            action='transfer_sent_to_erp', profile=profile, request=request,
+                            apply=apply, note='إرسال تحويل للـ ERP')
+        except TransitionRefused as e:
+            return Response({'detail': e.detail}, status=e.status_code)
         phone_alert_hooks.on_transfer_status(tr, profile)
 
         ref_label = f' (مرجع: {erp_ref})' if erp_ref else ''
@@ -722,11 +739,9 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
         tr = self.get_object()
         profile = _profile(request)
 
+        dispatch_refusal = 'لا يمكن تسجيل الإرسال في الحالة الحالية أو تم الإرسال مسبقاً'
         if not tr.can_dispatch:
-            return Response(
-                {'detail': 'لا يمكن تسجيل الإرسال في الحالة الحالية أو تم الإرسال مسبقاً'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return Response({'detail': dispatch_refusal}, status=status.HTTP_400_BAD_REQUEST)
 
         delivery_person = request.data.get('delivery_person_name', '').strip()
         if not delivery_person:
@@ -735,10 +750,20 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        tr.delivery_person_name = delivery_person
-        tr.dispatched_at = timezone.now()
-        tr.dispatched_by = profile
-        tr.save(update_fields=['delivery_person_name', 'dispatched_at', 'dispatched_by', 'updated_at'])
+        def apply(t):
+            before = {'dispatched_at': None, 'delivery_person_name': t.delivery_person_name}
+            t.delivery_person_name = delivery_person
+            t.dispatched_at = timezone.now()
+            t.dispatched_by = profile
+            return (['delivery_person_name', 'dispatched_at', 'dispatched_by'], before,
+                    {'dispatched_at': t.dispatched_at.isoformat(), 'delivery_person_name': delivery_person})
+
+        try:
+            tr = transition(tr, allowed=lambda t: t.can_dispatch, refusal=dispatch_refusal,
+                            action='transfer_dispatched', profile=profile, request=request,
+                            apply=apply, note='تسجيل إرسال تحويل')
+        except TransitionRefused as e:
+            return Response({'detail': e.detail}, status=e.status_code)
 
         _system_log(
             tr,
@@ -762,12 +787,6 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        if tr.status != 'sent_to_erp':
-            return Response(
-                {'detail': 'يجب إرسال الطلب للـ ERP أولاً'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
         serializer = CompleteWithReceiptSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         items_data = {
@@ -775,16 +794,27 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
             for i in serializer.validated_data.get('items', [])
         }
 
-        tr.status = 'completed'
-        tr.completed_at = timezone.now()
-        tr.save(update_fields=['status', 'completed_at', 'updated_at'])
+        def apply(t):
+            before = {'status': t.status}
+            t.status = 'completed'
+            t.completed_at = timezone.now()
+            received = {}
+            # Persist per-item received quantities when supplied (same transaction as the status)
+            if items_data:
+                for line in t.items.all():
+                    if line.item_id in items_data:
+                        line.received_quantity = items_data[line.item_id]
+                        line.save(update_fields=['received_quantity'])
+                        received[str(line.item_id)] = str(line.received_quantity)
+            return ['status', 'completed_at'], before, {'status': 'completed', 'received': received}
 
-        # Persist per-item received quantities when supplied
-        if items_data:
-            for line in tr.items.all():
-                if line.item_id in items_data:
-                    line.received_quantity = items_data[line.item_id]
-                    line.save(update_fields=['received_quantity'])
+        try:
+            tr = transition(tr, allowed=lambda t: t.status == 'sent_to_erp',
+                            refusal='يجب إرسال الطلب للـ ERP أولاً',
+                            action='transfer_completed', profile=profile, request=request,
+                            apply=apply, note='استلام وإغلاق تحويل')
+        except TransitionRefused as e:
+            return Response({'detail': e.detail}, status=e.status_code)
 
         _system_log(tr, f'تم إغلاق الطلب كمكتمل بواسطة {profile.full_name}')
         phone_alert_hooks.on_transfer_status(tr, profile)
@@ -808,14 +838,18 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        if not tr.can_cancel:
-            return Response(
-                {'detail': 'لا يمكن إلغاء هذا الطلب في حالته الحالية'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        def apply(t):
+            before = {'status': t.status}
+            t.status = 'cancelled'
+            return ['status'], before, {'status': 'cancelled'}
 
-        tr.status = 'cancelled'
-        tr.save(update_fields=['status', 'updated_at'])
+        try:
+            tr = transition(tr, allowed=lambda t: t.can_cancel and t.status != 'packed',
+                            refusal='لا يمكن إلغاء هذا الطلب في حالته الحالية',
+                            action='transfer_cancelled', profile=profile, request=request,
+                            apply=apply, note='إلغاء تحويل بين الفروع')
+        except TransitionRefused as e:
+            return Response({'detail': e.detail}, status=e.status_code)
 
         _system_log(tr, f'تم إلغاء الطلب بواسطة {profile.full_name}')
         phone_alert_hooks.on_transfer_status(tr, profile)

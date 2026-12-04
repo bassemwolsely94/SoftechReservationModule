@@ -1,9 +1,14 @@
 """I9: locked + audited transitions for the older transfer actions."""
+from decimal import Decimal
+from unittest import mock
+
 from django.test import TestCase
 
 from apps.audit.models import AuditLog
+from apps.tests import test_transfer_workflow as wf
 from apps.tests.factories import make_branch, make_user
-from apps.transfers.models import TransferRequest
+from apps.transfers.models import TransferRequest, TransferRequestMessage
+from apps.transfers.views import TransferRequestViewSet
 from apps.transfers.transitions import TransitionRefused, transition
 
 
@@ -63,3 +68,157 @@ class TransitionHelperTests(TestCase):
         self.assertEqual(labels['transfer_completed'], 'تحويل — استلام وإغلاق')
         self.assertEqual(labels['transfer_dispatched'], 'تحويل — تسجيل الإرسال')
         self.assertEqual(labels['transfer_cancelled'], 'تحويل — إلغاء')
+
+    def test_transition_audit_failure_rolls_back(self):
+        with mock.patch('apps.transfers.transitions.AuditLog.log', return_value=None):
+            with self.assertRaises(RuntimeError):
+                transition(self.tr, allowed=lambda t: t.can_reject, refusal='no',
+                           action='transfer_rejected', profile=self.profile, request=None,
+                           apply=self._reject)
+        self.assertEqual(self._db_status(), 'pending')
+
+
+class OlderTransitionTests(wf.WorkflowBase):
+    """reject / revision / send-to-ERP / dispatch / complete / cancel: locked, audited, no side effects
+    when refused or stale; submit audits."""
+
+    def make(self, status, **kw):
+        tr = self.draft()
+        TransferRequest.objects.filter(pk=tr.pk).update(status=status, **kw)
+        tr.refresh_from_db()
+        return tr
+
+    def one_log(self, action, tr):
+        logs = AuditLog.objects.filter(action=action, object_id=str(tr.pk))
+        self.assertEqual(logs.count(), 1, list(AuditLog.objects.values_list('action', flat=True)))
+        return logs[0]
+
+    def test_reject_audits(self):
+        tr = self.make('pending')
+        r = self.adm_c.post(wf._url(tr.id, 'reject'), {'rejection_reason': 'لا يوجد'}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        tr.refresh_from_db()
+        self.assertEqual((tr.status, tr.rejection_reason), ('rejected', 'لا يوجد'))
+        log = self.one_log('transfer_rejected', tr)
+        self.assertEqual(log.old_data, {'status': 'pending'})
+        self.assertEqual(log.new_data, {'status': 'rejected', 'rejection_reason': 'لا يوجد'})
+
+    def test_revision_clears_preparers_and_audits(self):
+        tr = self.make('pending', preparer_ids=[1, 2])
+        r = self.adm_c.post(wf._url(tr.id, 'revision'), {'revision_notes': 'عدل المطلوب'}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        tr.refresh_from_db()
+        self.assertEqual((tr.status, tr.preparer_ids, tr.revision_notes), ('needs_revision', [], 'عدل المطلوب'))
+        log = self.one_log('transfer_revision_requested', tr)
+        self.assertEqual(log.old_data, {'status': 'pending', 'preparer_ids': [1, 2]})
+        self.assertEqual(log.new_data, {'status': 'needs_revision', 'preparer_ids': [],
+                                        'revision_notes': 'عدل المطلوب'})
+
+    def test_send_to_erp_audits(self):
+        tr = self.make('packed', vehicle='manual')
+        r = self.adm_c.post(wf._url(tr.id, 'send-to-erp'), {'erp_reference': 'D77'}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        tr.refresh_from_db()
+        self.assertEqual((tr.status, tr.erp_reference, tr.erp_match_status), ('sent_to_erp', 'D77', 'pending'))
+        log = self.one_log('transfer_sent_to_erp', tr)
+        self.assertEqual(log.old_data, {'status': 'packed', 'erp_reference': ''})
+        self.assertEqual(log.new_data, {'status': 'sent_to_erp', 'erp_reference': 'D77'})
+
+    def test_dispatch_audits(self):
+        tr = self.make('sent_to_erp')
+        r = self.adm_c.post(wf._url(tr.id, 'record-dispatch'), {'delivery_person_name': 'علي'}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        tr.refresh_from_db()
+        self.assertEqual(tr.delivery_person_name, 'علي')
+        self.assertIsNotNone(tr.dispatched_at)
+        log = self.one_log('transfer_dispatched', tr)
+        self.assertEqual(log.old_data, {'dispatched_at': None, 'delivery_person_name': ''})
+        self.assertEqual(log.new_data, {'dispatched_at': tr.dispatched_at.isoformat(),
+                                        'delivery_person_name': 'علي'})
+
+    def test_dispatch_twice_records_once(self):
+        tr = self.make('sent_to_erp')
+        body = {'delivery_person_name': 'علي'}
+        self.assertEqual(self.adm_c.post(wf._url(tr.id, 'record-dispatch'), body, format='json').status_code, 200)
+        r = self.adm_c.post(wf._url(tr.id, 'record-dispatch'), {'delivery_person_name': 'سعيد'}, format='json')
+        self.assertEqual(r.status_code, 400)
+        tr.refresh_from_db()
+        self.assertEqual(tr.delivery_person_name, 'علي')
+        self.one_log('transfer_dispatched', tr)
+
+    def test_complete_audits_received(self):
+        tr = self.make('sent_to_erp')
+        line = tr.items.first()
+        r = self.adm_c.post(wf._url(tr.id, 'complete'),
+                            {'items': [{'item_id': line.item_id, 'received_quantity': '2'}]}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        tr.refresh_from_db()
+        line.refresh_from_db()
+        self.assertEqual(tr.status, 'completed')
+        self.assertEqual(line.received_quantity, Decimal('2'))
+        log = self.one_log('transfer_completed', tr)
+        self.assertEqual(log.old_data, {'status': 'sent_to_erp'})
+        self.assertEqual(log.new_data['status'], 'completed')
+        self.assertEqual(log.new_data['received'], {str(line.item_id): '2.000'})
+
+    def test_complete_failure_leaves_nothing(self):
+        tr = self.make('sent_to_erp')
+        line = tr.items.first()
+        with mock.patch('apps.transfers.views.TransferRequestItem.save', side_effect=RuntimeError('db')):
+            with self.assertRaises(RuntimeError):
+                self.adm_c.post(wf._url(tr.id, 'complete'),
+                                {'items': [{'item_id': line.item_id, 'received_quantity': '2'}]},
+                                format='json')
+        tr.refresh_from_db()
+        self.assertEqual(tr.status, 'sent_to_erp')
+        self.assertEqual(AuditLog.objects.filter(action='transfer_completed').count(), 0)
+
+    def test_cancel_audits(self):
+        tr = self.make('pending')
+        r = self.adm_c.post(wf._url(tr.id, 'cancel'))
+        self.assertEqual(r.status_code, 200, r.content)
+        tr.refresh_from_db()
+        self.assertEqual(tr.status, 'cancelled')
+        log = self.one_log('transfer_cancelled', tr)
+        self.assertEqual(log.old_data, {'status': 'pending'})
+        self.assertEqual(log.new_data, {'status': 'cancelled'})
+
+    def test_cancel_packed_still_needs_approver(self):
+        tr = self.make('packed', vehicle='manual')
+        r = self.req_c.post(wf._url(tr.id, 'cancel'), {'reason': 'x'}, format='json')
+        self.assertEqual(r.status_code, 403)
+        tr.refresh_from_db()
+        self.assertEqual(tr.status, 'packed')
+        self.assertEqual(AuditLog.objects.filter(action='transfer_cancelled').count(), 0)
+
+    def test_submit_audits(self):
+        tr = self.draft()
+        r = self.sup_c.post(wf._url(tr.id, 'submit'))
+        self.assertEqual(r.status_code, 200, r.content)
+        log = self.one_log('transfer_submitted', tr)
+        self.assertEqual(log.old_data, {'status': 'draft'})
+        self.assertEqual(log.new_data, {'status': 'pending'})
+
+    def test_reject_stale_after_approve(self):
+        tr = self.make('pending')
+        stale = TransferRequest.objects.get(pk=tr.pk)
+        TransferRequest.objects.filter(pk=tr.pk).update(status='approved')
+        msgs = TransferRequestMessage.objects.count()
+        with mock.patch.object(TransferRequestViewSet, 'get_object', return_value=stale), \
+                mock.patch('apps.transfers.views._notify') as notify:
+            r = self.adm_c.post(wf._url(tr.id, 'reject'), {'rejection_reason': 'سبب الرفض'}, format='json')
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json()['detail'], 'هذا الطلب لا يمكن رفضه في حالته الحالية')
+        tr.refresh_from_db()
+        self.assertEqual(tr.status, 'approved')
+        self.assertEqual(AuditLog.objects.filter(action='transfer_rejected').count(), 0)
+        self.assertEqual(TransferRequestMessage.objects.count(), msgs)
+        notify.assert_not_called()
+
+    def test_reject_forbidden_writes_nothing(self):
+        tr = self.make('pending')
+        r = self.req_c.post(wf._url(tr.id, 'reject'), {'rejection_reason': 'سبب الرفض'}, format='json')
+        self.assertEqual(r.status_code, 403)
+        tr.refresh_from_db()
+        self.assertEqual(tr.status, 'pending')
+        self.assertEqual(AuditLog.objects.filter(action='transfer_rejected').count(), 0)

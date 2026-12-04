@@ -29,6 +29,8 @@ def transition(tr, *, allowed: Callable[[TransferRequest], bool], refusal: str, 
             raise TransitionRefused(400, refusal)
         update_fields, before, after = apply(locked)
         locked.save(update_fields=list(update_fields) + ['updated_at'])
-        AuditLog.log(action, user=profile, obj=locked, old_data=before, new_data=after,
-                     note=note, request=request)
+        # AuditLog.log swallows its own errors and returns None: never commit an unaudited change.
+        if AuditLog.log(action, user=profile, obj=locked, old_data=before, new_data=after,
+                        note=note, request=request) is None:
+            raise RuntimeError('audit write failed')
     return locked
