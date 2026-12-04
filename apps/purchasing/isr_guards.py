@@ -92,7 +92,7 @@ def live_on_route(kind, source, dest, *, exclude=None, tag=''):
 
 
 PLANNER_AR = {'replenishment': 'طلبات التوريد', 'distribution': 'التوزيعة', 'transfer': 'تحويلات المحرك',
-             'needy': 'احتياج الفروع'}
+             'needy': 'احتياج الشبكة'}
 
 
 def check_route_free(kind, source, dest, *, planner=None, tag=''):

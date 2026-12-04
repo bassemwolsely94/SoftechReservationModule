@@ -11,6 +11,8 @@ from apps.purchasing.models import IsrPush
 from apps.supply.engine.commitments import OPEN_TRANSFER_STATUSES
 
 _OPEN_ISR = (IsrPush.STATUS_PROPOSED, IsrPush.STATUS_APPROVED)
+# Once a transfer is in SOFTECH (125) the donor's stock is already lowered: counting it again would double-subtract.
+_OPEN_TRANSFER = tuple(s for s in OPEN_TRANSFER_STATUSES if s != 'sent_to_erp')
 
 
 def _codes_in(lines, wanted):
@@ -38,18 +40,18 @@ def open_to_branch(branch_code: str, codes: list[str]) -> set[str]:
     ).values_list('lines_snapshot', flat=True)
     for lines in pushes:
         found.update(c for c, _ in _codes_in(lines, wanted))
-    statuses = [s for s in OPEN_TRANSFER_STATUSES if s != 'sent_to_erp']
     found.update(
         TransferRequestItem.objects.filter(
             request__requesting_branch__softech_branch_id=branch_code,
-            request__status__in=statuses, item__softech_id__in=wanted,
+            request__status__in=_OPEN_TRANSFER, item__softech_id__in=wanted,
         ).values_list('item__softech_id', flat=True))
     return found
 
 
 def open_outgoing(branch_code: str, codes: list[str]) -> dict[str, float]:
     """Qty `branch_code` has already promised to send, per item: open transfer lines it supplies plus its
-    proposed/approved branch-to-HQ ISR returns."""
+    proposed/approved branch-to-HQ ISR returns.
+    Same open-transfer status set as open_to_branch (sent_to_erp is excluded)."""
     from apps.transfers.models import TransferRequestItem
 
     wanted = {str(c) for c in codes}
@@ -59,7 +61,7 @@ def open_outgoing(branch_code: str, codes: list[str]) -> dict[str, float]:
     branch_code = str(branch_code)
     lines = TransferRequestItem.objects.filter(
         request__supplying_branch__softech_branch_id=branch_code,
-        request__status__in=OPEN_TRANSFER_STATUSES, item__softech_id__in=wanted,
+        request__status__in=_OPEN_TRANSFER, item__softech_id__in=wanted,
     ).select_related('item')
     for li in lines:
         out[li.item.softech_id] = out.get(li.item.softech_id, 0.0) + float(li.effective_qty or 0)

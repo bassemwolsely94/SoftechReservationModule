@@ -1,4 +1,5 @@
 """Needy-branch proposals: open-claims helpers (what is already on its way / already promised)."""
+from datetime import timedelta
 from decimal import Decimal
 from unittest import mock
 
@@ -39,7 +40,7 @@ class OpenClaimsTests(TestCase):
 
     def test_open_to_branch_ignores_cancelled_and_old_pushed(self):
         _push('100', '140', ['CAT'], status='cancelled')
-        _push('100', '140', ['CAT'], status='pushed', pushed_at=timezone.now() - timezone.timedelta(days=30))
+        _push('100', '140', ['CAT'], status='pushed', pushed_at=timezone.now() - timedelta(days=30))
         with mock.patch('apps.purchasing.in_transit.max_age_days', return_value=14):
             self.assertEqual(np_.open_to_branch('140', ['CAT']), set())
 
@@ -64,6 +65,14 @@ class OpenClaimsTests(TestCase):
         _push('150', '100', ['CAT'], kind='branch_to_hq', qty=3)
         self.assertEqual(np_.open_outgoing('150', ['CAT']), {'CAT': 7.0})
 
+    def test_open_outgoing_ignores_sent_to_erp(self):
+        self._draft(self.b150, self.b140, self.cat, 4, status='sent_to_erp')
+        self.assertEqual(np_.open_outgoing('150', ['CAT']), {})
+
+    def test_planner_label(self):
+        from apps.purchasing.isr_guards import PLANNER_AR
+        self.assertEqual(PLANNER_AR['needy'], 'احتياج الشبكة')
+
     def test_query_count_is_flat(self):
         """Same query count for 2 codes and 40 (EngineConfig lookup inside max_age_days adds a few fixed ones)."""
         def n(fn, codes):
@@ -71,8 +80,12 @@ class OpenClaimsTests(TestCase):
                 fn(codes)
             return len(q)
         few, many = ['CAT', 'BRU'], [f'C{i}' for i in range(40)]
-        to = lambda c: np_.open_to_branch('140', c)        # noqa: E731 - test shorthand
-        out = lambda c: np_.open_outgoing('150', c)        # noqa: E731
+        def to(c):
+            return np_.open_to_branch('140', c)
+
+        def out(c):
+            return np_.open_outgoing('150', c)
+
         np_.open_to_branch('140', few)                       # warm the EngineConfig row/cache
         self.assertEqual(n(to, few), n(to, many))
         self.assertEqual(n(out, few), n(out, many))
