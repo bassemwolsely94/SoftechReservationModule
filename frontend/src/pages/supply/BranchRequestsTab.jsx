@@ -308,6 +308,7 @@ function Review({ id }) {
         {exportM.isPending && <ProgressBar since={exportM.submittedAt} label="تجهيز ملف Excel" />}
         {plan && <TransfersBar id={id} plan={plan} setPlan={setPlan} disabled={detail.status === 'cancelled'} />}
         {plan && <PlanView plan={plan} setPlan={setPlan} isrText=""
+          onCreateNeedy={() => supplyApi.brNeedy(id, planBody(plan)).then(r => r.data)}
           coverageChanged={settingsChanged(settings, plan)} />}
       </div>
     </div>

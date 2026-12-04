@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 
 vi.mock('../../hooks/useBranchLabels', () => {
   const bl = (c) => `${c} · فرع`
@@ -52,5 +53,48 @@ describe('NetworkNeedCard', () => {
   it('renders nothing without a network', () => {
     const { container } = render(<NetworkNeedCard network={null} />)
     expect(container.textContent).toBe('')
+  })
+
+  describe('create proposals button', () => {
+    const BTN = 'إنشاء مقترحات للفروع المحتاجة'
+    const wrap = (ui) => render(<MemoryRouter>{ui}</MemoryRouter>)
+
+    it('is hidden when nothing is unrequested, when canCreate is false or without onCreate', () => {
+      const none = { ...network, totals: { ...network.totals, need_unrequested: 0 } }
+      wrap(<NetworkNeedCard network={none} canCreate onCreate={vi.fn()} />)
+      expect(screen.queryByText(BTN)).toBeNull()
+      cleanup()
+      wrap(<NetworkNeedCard network={network} canCreate={false} onCreate={vi.fn()} />)
+      expect(screen.queryByText(BTN)).toBeNull()
+      cleanup()
+      wrap(<NetworkNeedCard network={network} canCreate />)
+      expect(screen.queryByText(BTN)).toBeNull()
+    })
+
+    it('calls onCreate on click and lists what was made and what was skipped', async () => {
+      const onCreate = vi.fn().mockResolvedValue({
+        isr: [{ branch: '130', id: 71, line_count: 3, qty: 14 }],
+        transfers: [{ donor: '140', branch: '130', id: 9, request_number: 'TR-9', line_count: 1, qty: 3 }],
+        skipped: [
+          { branch: '150', donor: null, code: null, reason: 'exists', detail: '' },
+          { branch: '160', donor: '140', code: null, reason: 'route_busy', detail: 'المسار مشغول' },
+        ],
+      })
+      wrap(<NetworkNeedCard network={network} canCreate onCreate={onCreate} />)
+      fireEvent.click(screen.getByText(BTN))
+      await waitFor(() => expect(onCreate).toHaveBeenCalledTimes(1))
+      expect(await screen.findByText(/#71/)).toBeTruthy()
+      const link = screen.getByText(/TR-9/).closest('a')
+      expect(link.getAttribute('href')).toBe('/transfers/9')
+      expect(screen.getByText(/مقترح بالفعل/)).toBeTruthy()
+      expect(screen.getByText(/المسار مشغول/)).toBeTruthy()
+    })
+
+    it('shows the backend error inline', async () => {
+      const onCreate = vi.fn().mockRejectedValue({ response: { data: { detail: 'غير مصرح لك بإنشاء مقترحات التحويل.' } } })
+      wrap(<NetworkNeedCard network={network} canCreate onCreate={onCreate} />)
+      fireEvent.click(screen.getByText(BTN))
+      expect(await screen.findByText('غير مصرح لك بإنشاء مقترحات التحويل.')).toBeTruthy()
+    })
   })
 })

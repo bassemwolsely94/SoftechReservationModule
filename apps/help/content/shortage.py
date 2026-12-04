@@ -259,8 +259,8 @@ SCREENS = [
         'steps': [
             T('بعد الإضافة راجع «المطابقة»: النظام يعرض أفضل 3 احتمالات ويجب أن تؤكد الصحيح أو تختار غيره. المطابقات التي صححتها سابقاً يتذكرها («متعلّم»).',
               'After adding, review the "match": the system shows the top 3 candidates and you must confirm the right one or choose another. Matches you corrected before are remembered ("learned").'),
-            T('«فحص المخزون»: لكل صنف مؤكد يظهر هل يمكن تحويله من فرع آخر (كلياً أو جزئياً) أو يحتاج شراء. وتحت خطة التحويل بطاقة «احتياج الشبكة»: الفروع الأخرى التي تحتاج نفس الصنف ولم تطلبه، وإجمالي شراء الشبكة — معاينة فقط.',
-              '"Check stock": for each confirmed item it shows whether it can be transferred from another branch (fully or partly) or needs buying. Under the transfer plan sits the «احتياج الشبكة» (network need) card: the other branches short of the same item that did not ask, and the total buy of the network — preview only.'),
+            T('«فحص المخزون»: لكل صنف مؤكد يظهر هل يمكن تحويله من فرع آخر (كلياً أو جزئياً) أو يحتاج شراء. وتحت خطة التحويل بطاقة «احتياج الشبكة»: الفروع الأخرى التي تحتاج نفس الصنف ولم تطلبه، وإجمالي شراء الشبكة — معاينة. زر «إنشاء مقترحات للفروع المحتاجة» تحتها يعمل طلبات توريد مقترحة من الرئيسي وتحويلات مسودة من الفروع ذات الفائض؛ لا يُرسل شيء قبل الاعتماد، وما سبق اقتراحه يُتخطى.',
+              '"Check stock": for each confirmed item it shows whether it can be transferred from another branch (fully or partly) or needs buying. Under the transfer plan sits the «احتياج الشبكة» (network need) card: the other branches short of the same item that did not ask, and the total buy of the network — a preview. The «إنشاء مقترحات للفروع المحتاجة» button under it creates proposed supply requests from HQ and draft transfers from the branches with excess; nothing is sent before approval, and anything already proposed is skipped.'),
             T('«إرسال» القائمة للمشتريات.', '"Submit" the list to purchasing.'),
             {'text': T('المشتريات: «مصفوفة الموردين» (كود كل مورد رئيسي + آخر شراء وأقل سعر) أو «أمر شراء لمورد» بأكواد مورد محدد.', 'Purchasing: "Supplier matrix" (each main supplier\'s code + last purchase and lowest price) or "Purchase order for a supplier" with that supplier\'s codes.'),
              'roles': ['admin', 'purchasing']},
@@ -444,9 +444,9 @@ SCREENS = [
              'text': T('يلغي الصنف المختار ويرجّع خانة البحث عشان تختار صنف تاني.', 'Clears the chosen item and brings the search box back so you can pick another.'),
              'when': T('لو اخترت صنف غلط أو العميل غيّر رأيه.', 'When you picked the wrong item or the customer changed their mind.')},
         ],
-        'updated': '2026-11-30',
-        'change_note': T('«فحص المخزون» يعرض بطاقة «احتياج الشبكة» تحت خطة التحويل (الفروع الأخرى المحتاجة وإجمالي شراء الشبكة)',
-                         '"Check stock" shows the «احتياج الشبكة» (network need) card under the transfer plan (other short branches and the total network buy)'),
+        'updated': '2026-12-04',
+        'change_note': T('«فحص المخزون»: زر «إنشاء مقترحات للفروع المحتاجة» في بطاقة «احتياج الشبكة» (طلبات توريد مقترحة وتحويلات مسودة؛ لا يُرسل شيء قبل الاعتماد)',
+                         '"Check stock": a «إنشاء مقترحات للفروع المحتاجة» button on the «احتياج الشبكة» card (proposed supply requests and draft transfers; nothing is sent before approval)'),
     },
     {
         'key': 'shortage.market',
