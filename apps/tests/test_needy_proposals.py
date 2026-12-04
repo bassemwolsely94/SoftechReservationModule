@@ -165,6 +165,9 @@ class CreateNeedyTests(TestCase):
         p = mock.patch('apps.purchasing.isr_writer.build_items_plan', side_effect=_fake_items_plan)
         p.start()
         self.addCleanup(p.stop)
+        q = mock.patch.object(np_, 'pending_softech_isrs', return_value={})
+        self.pending = q.start()
+        self.addCleanup(q.stop)
 
     def _cat(self, **kw):
         return np_.create_needy_proposals(_cataflam_snap(), 1.25, fill=0.8, basis='recommended',
@@ -329,6 +332,9 @@ class NeedyEndpointTests(TestCase):
         p = mock.patch('apps.purchasing.isr_writer.build_items_plan', side_effect=_fake_items_plan)
         p.start()
         self.addCleanup(p.stop)
+        q = mock.patch.object(np_, 'pending_softech_isrs', return_value={})
+        self.pending = q.start()
+        self.addCleanup(q.stop)
         self.c = APIClient()
         self.c.force_authenticate(_user('18', group=19))
         self.viewer = _user('ph1', role='pharmacist')
@@ -433,3 +439,140 @@ class NeedyEndpointTests(TestCase):
             r = self.c.post(f'/api/shortage/lists/{sl.pk}/needy-proposals/', {'coverage': 1.5}, format='json')
         self.assertEqual(r.status_code, 201, r.data)
         self.assertEqual(IsrPush.objects.get().params['source'], f'WA-{req.pk}')
+
+
+def _numeric_cat_snap():
+    """The cataflam snapshot with a SOFTECH-style numeric item code (the pending read keeps digit-only codes)."""
+    import json
+    return json.loads(json.dumps(_cataflam_snap()).replace('CAT', '1001'))
+
+
+class _Cur:
+    def __init__(self, rows, log, fail=False):
+        self.rows, self.log, self.fail, self.closed = rows, log, fail, False
+
+    def execute(self, sql, *a):
+        if self.fail:
+            raise RuntimeError('boom')
+        self.log.append(sql)
+
+    def fetchall(self):
+        return self.rows
+
+    def close(self):
+        self.closed = True
+
+
+class _Conn:
+    def __init__(self, rows=(), fail=False):
+        self.log, self.closed = [], False
+        self.cur = _Cur(list(rows), self.log, fail)
+
+    def cursor(self):
+        return self.cur
+
+    def close(self):
+        self.closed = True
+
+
+@override_settings(SUPPLY_ERP_GROUPS='10,19,21,27')
+class PendingSoftechIsrTests(TestCase):
+    KW = dict(source_ref='ISR-1', source_label='ISR 1')
+    DETAIL = 'طلب الفرع مفتوح في SOFTECH #2614099'
+
+    def setUp(self):
+        make_hq('100', self)
+        cache.clear()
+        self.br = {c: make_branch(f'فرع {c}', c) for c in ('130', '140', '150', '160', '170')}
+        make_item('x', 'X')
+        p = mock.patch('apps.purchasing.isr_writer.build_items_plan', side_effect=_fake_items_plan)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_pending_isr_skips_item(self):
+        with mock.patch.object(np_, 'pending_softech_isrs', return_value={('140', 'CAT'): '2614099'}) as m:
+            res = np_.create_needy_proposals(_cataflam_snap(), 1.25, fill=0.8, basis='recommended', **self.KW)
+        self.assertEqual([r['branch'] for r in res['isr']], ['130'])
+        self.assertFalse(IsrPush.objects.filter(dest_branchcode='140').exists())
+        row = [s for s in res['skipped'] if s['branch'] == '140'][0]
+        self.assertEqual((row['code'], row['reason'], row['detail']), ('CAT', 'pending_isr', self.DETAIL))
+        self.assertEqual(m.call_count, 1)
+        self.assertEqual(m.call_args.kwargs['exclude_isrs'], ['1'])
+        self.assertEqual(sorted(m.call_args.args[0]), ['130', '140'])
+        self.assertEqual(m.call_args.args[1], ['CAT'])
+
+    def test_pending_isr_blocks_donor_part_too(self):
+        with mock.patch.object(np_, 'pending_softech_isrs', return_value={('130', 'X'): '77'}):
+            res = np_.create_needy_proposals(_donor_snap(), 1, fill=1, basis='requested', **self.KW)
+        self.assertEqual(res['transfers'], [])
+        self.assertFalse(TransferRequest.objects.exists())
+        self.assertIn(('130', 'X', 'pending_isr'), [(s['branch'], s['code'], s['reason']) for s in res['skipped']])
+
+    def test_selected_isrs_excluded(self):
+        conn = _Conn()
+        with mock.patch('config.sybase.get_sybase_connection', return_value=conn):
+            np_.pending_softech_isrs(['130'], ['1001'], exclude_isrs=['2614001', 'x1', '2614002'])
+        self.assertIn('m.isrdocnumber NOT IN (2614001,2614002)', conn.log[0])
+
+    def test_query_shape(self):
+        conn = _Conn(rows=[('130', '1001 ', 2614099), ('130', '1001', 2614100), ('140', '1002', 5)])
+        with mock.patch('config.sybase.get_sybase_connection', return_value=conn):
+            got = np_.pending_softech_isrs(['130', '140', '100', 'x9'], ['1001', '1002', 'CAT', "1'3"])
+        sql = conn.log[0]
+        self.assertIn("m.branchcode IN ('130','140')", sql)
+        self.assertNotIn("'100'", sql)
+        self.assertNotIn('x9', sql)
+        self.assertIn('dateadd(day, -14', sql)
+        self.assertIn("l.itemcode IN ('1001','1002')", sql)
+        self.assertNotIn('CAT', sql)
+        self.assertNotIn("1'3", sql)
+        self.assertEqual(got, {('130', '1001'): '2614100', ('140', '1002'): '5'})
+        self.assertTrue(conn.cur.closed and conn.closed)
+
+    def test_chunks_item_codes_at_500(self):
+        conn = _Conn()
+        with mock.patch('config.sybase.get_sybase_connection', return_value=conn):
+            np_.pending_softech_isrs(['130'], [str(i) for i in range(1, 1202)])
+        self.assertEqual(len(conn.log), 3)
+
+    def test_nothing_to_ask_no_read(self):
+        with mock.patch('config.sybase.get_sybase_connection') as g:
+            self.assertEqual(np_.pending_softech_isrs([], ['A']), {})
+            self.assertEqual(np_.pending_softech_isrs(['130'], []), {})
+        g.assert_not_called()
+
+    def test_read_failure_raises_and_closes(self):
+        conn = _Conn(fail=True)
+        with mock.patch('config.sybase.get_sybase_connection', return_value=conn):
+            with self.assertRaises(np_.PendingIsrUnavailable):
+                np_.pending_softech_isrs(['130'], ['1001'])
+        self.assertTrue(conn.cur.closed and conn.closed)
+
+    def test_read_failure_creates_nothing(self):
+        with mock.patch('config.sybase.get_sybase_connection', side_effect=RuntimeError('down')):
+            with self.assertRaises(np_.PendingIsrUnavailable):
+                np_.create_needy_proposals(_numeric_cat_snap(), 1.25, fill=0.8, basis='recommended', **self.KW)
+        self.assertFalse(IsrPush.objects.exists())
+        self.assertFalse(TransferRequest.objects.exists())
+
+    def test_integrity_error_detail_is_fixed_arabic(self):
+        from django.db import IntegrityError
+        with mock.patch.object(np_, 'pending_softech_isrs', return_value={}), \
+                mock.patch('apps.purchasing.isr_writer._persist_proposal',
+                           side_effect=IntegrityError('uq_secret_constraint')):
+            res = np_.create_needy_proposals(_cataflam_snap(), 1.25, fill=0.8, basis='recommended', **self.KW)
+        details = {s['detail'] for s in res['skipped']}
+        self.assertEqual(details, {'تعذّر إنشاء المقترح — يوجد مقترح مفتوح لنفس المسار'})
+
+    def test_endpoint_503_on_read_failure(self):
+        from apps.purchasing import isr_fulfillment as F
+        from apps.tests.test_branch_requests import _user
+        c = APIClient()
+        c.force_authenticate(_user('18', group=19))
+        with mock.patch.object(F, 'collect', return_value=_numeric_cat_snap()), \
+                mock.patch('config.sybase.get_sybase_connection', side_effect=RuntimeError('down')):
+            r = c.post('/api/purchasing/isr/fulfilment/needy/',
+                       {'isrs': '1', 'coverage': 1.25, 'fill_coverage': 0.8, 'basis': 'recommended'}, format='json')
+        self.assertEqual(r.status_code, 503, getattr(r, 'data', None))
+        self.assertEqual(r.data, {'detail': 'تعذّر قراءة طلبات الفروع المفتوحة من سيرفر الرئيسي — أعد المحاولة.'})
+        self.assertFalse(IsrPush.objects.exists())

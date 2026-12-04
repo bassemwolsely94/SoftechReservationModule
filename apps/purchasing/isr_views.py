@@ -579,7 +579,7 @@ def isr_fulfilment_needy(request):
     item they did not request): PROPOSED HQ→branch ISRs + DRAFT donor→branch transfers, PG only. Always
     re-reads live stock first. SOFTECH is written later by the usual approve → push / prepare → approve."""
     from apps.purchasing import isr_fulfillment as F
-    from apps.purchasing.needy_proposals import create_needy_proposals, skip_counts
+    from apps.purchasing.needy_proposals import PendingIsrUnavailable, create_needy_proposals, skip_counts
     if not _can_write(request):
         return Response({'detail': 'غير مصرح لك بإنشاء مقترحات التحويل.'}, status=http.HTTP_403_FORBIDDEN)
     try:
@@ -595,8 +595,12 @@ def isr_fulfilment_needy(request):
     token = uuid.uuid4().hex
     cache.set(f'isr_fulfil:{token}', snap, FULFIL_CACHE_SECONDS)
     ref = 'ISR ' + ','.join(numbers)
-    result = create_needy_proposals(snap, cov['months'], fill=cov['fill'], basis=cov['basis'],
-                                    source_ref=ref, source_label=ref, created_by=request.user)
+    try:
+        result = create_needy_proposals(snap, cov['months'], fill=cov['fill'], basis=cov['basis'],
+                                        source_ref=ref, source_label=ref, created_by=request.user)
+    except PendingIsrUnavailable:
+        return Response({'detail': 'تعذّر قراءة طلبات الفروع المفتوحة من سيرفر الرئيسي — أعد المحاولة.'},
+                        status=http.HTTP_503_SERVICE_UNAVAILABLE)
     logger.info('isr needy proposals by %s for %s: isr=%s transfers=%s skipped=%s', request.user, ref,
                 [c['id'] for c in result['isr']], [c['id'] for c in result['transfers']],
                 skip_counts(result['skipped']))

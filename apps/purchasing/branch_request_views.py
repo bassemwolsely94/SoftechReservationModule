@@ -491,7 +491,7 @@ def branch_request_needy(request, pk):
     (HQ→branch ISRs + donor→branch draft transfers). Only CONFIRMED lines count, and live stock is always
     re-read first. PG only; SOFTECH is written later by the usual approve → push / prepare → approve."""
     from apps.purchasing import isr_fulfillment as F
-    from apps.purchasing.needy_proposals import create_needy_proposals, skip_counts
+    from apps.purchasing.needy_proposals import PendingIsrUnavailable, create_needy_proposals, skip_counts
     from apps.supply.branch_requests import pseudo_isr
     from apps.supply.models import BranchRequest
     if not _can_write(request):
@@ -513,9 +513,13 @@ def branch_request_needy(request, pk):
     snap['sig'] = sorted((l['code'], l['qty']) for l in pi['lines'])
     token = uuid.uuid4().hex
     cache.set(f'branch_req:{token}', snap, CACHE_SECONDS)
-    result = create_needy_proposals(snap, cov['months'], fill=cov['fill'], basis=cov['basis'],
-                                    source_ref=f'WA-{req.pk}', source_label=f'طلب واتساب WA-{req.pk}',
-                                    created_by=request.user)
+    try:
+        result = create_needy_proposals(snap, cov['months'], fill=cov['fill'], basis=cov['basis'],
+                                        source_ref=f'WA-{req.pk}', source_label=f'طلب واتساب WA-{req.pk}',
+                                        created_by=request.user)
+    except PendingIsrUnavailable:
+        return Response({'detail': 'تعذّر قراءة طلبات الفروع المفتوحة من سيرفر الرئيسي — أعد المحاولة.'},
+                        status=http.HTTP_503_SERVICE_UNAVAILABLE)
     logger.info('branch request %s needy proposals by %s: isr=%s transfers=%s skipped=%s', req.pk, request.user,
                 [c['id'] for c in result['isr']], [c['id'] for c in result['transfers']],
                 skip_counts(result['skipped']))

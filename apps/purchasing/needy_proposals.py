@@ -1,7 +1,10 @@
 """Needy-branch proposals (ISR network plan, phase 2): read-only open-claims helpers.
 
-PG only - no SOFTECH access. Both helpers run a fixed, small number of queries however many codes are asked.
+PG only, except `pending_softech_isrs`: one read-only SELECT on server 100. The open-claims helpers run a fixed,
+small number of queries however many codes are asked.
 """
+import logging
+import re
 from datetime import timedelta
 
 from django.db.models import Q
@@ -9,6 +12,8 @@ from django.utils import timezone
 
 from apps.purchasing.models import IsrPush
 from apps.supply.engine.commitments import OPEN_TRANSFER_STATUSES
+
+logger = logging.getLogger(__name__)
 
 _OPEN_ISR = (IsrPush.STATUS_PROPOSED, IsrPush.STATUS_APPROVED)
 # Once a transfer is in SOFTECH (125) the donor's stock is already lowered: counting it again would double-subtract.
@@ -81,12 +86,72 @@ def open_outgoing(branch_code: str, codes: list[str]) -> dict[str, float]:
     return out
 
 
+# ── the needy branch's own pending ISR in SOFTECH (read-only) ───────────────────
+_CHUNK = 500
+
+
+class PendingIsrUnavailable(Exception):
+    """The branch-ISR read on server 100 failed: nothing is created (fail closed)."""
+
+
+def _digits(values) -> list[str]:
+    return list(dict.fromkeys(v for v in (str(x).strip() for x in values or []) if re.fullmatch(r'\d+', v)))
+
+
+def pending_softech_isrs(branch_codes: list[str], codes: list[str], *, exclude_isrs=()) -> dict:
+    """{(branch_code, item_code): isrdocnumber}: items a needy branch already asked for in a SOFTECH ISR of its
+    own (branchcode = the branch, approved or not) inside the freshness window. SOFTECH has no "issued" marker
+    on stockisr, so the window stands in for it. `exclude_isrs` (the requests selected on the screen) are left
+    out - those branches are requesters, not needy. One read-only SELECT per 500 codes; HQ ('100') never counts.
+    Any failure raises PendingIsrUnavailable (only the exception class is logged)."""
+    from apps.purchasing.in_transit import max_age_days
+    branches = [b for b in _digits(branch_codes) if b != '100']
+    items = _digits(codes)
+    if not branches or not items:
+        return {}
+    skip_isrs = _digits(exclude_isrs)
+    days = max(1, int(max_age_days()))
+    b_in = ','.join(f"'{b}'" for b in branches)                  # branchcode is VARCHAR: quote the literals
+    not_in = f" AND m.isrdocnumber NOT IN ({','.join(skip_isrs)})" if skip_isrs else ''
+    out: dict[tuple, str] = {}
+    conn = cur = None
+    try:
+        from config.sybase import get_sybase_connection
+        conn = get_sybase_connection()
+        cur = conn.cursor()
+        for i in range(0, len(items), _CHUNK):
+            i_in = ','.join(f"'{c}'" for c in items[i:i + _CHUNK])
+            cur.execute(
+                'SELECT m.branchcode, l.itemcode, m.isrdocnumber FROM stockisrm m, stockisr l '
+                'WHERE l.isrdocnumber = m.isrdocnumber '
+                f"AND m.branchcode IN ({b_in}) AND l.itemcode IN ({i_in}) "
+                f'AND m.docdate >= dateadd(day, -{days}, getdate()){not_in} '
+                'ORDER BY m.isrdocnumber')
+            for r in cur.fetchall():                             # ascending: the newest ISR wins
+                out[(str(r[0]).strip(), str(r[1]).strip())] = str(int(r[2]))
+    except Exception as exc:
+        logger.warning('pending branch ISR read failed: %s', type(exc).__name__)
+        raise PendingIsrUnavailable() from None
+    finally:
+        for h in (cur, conn):
+            try:
+                if h is not None:
+                    h.close()
+            except Exception:                                    # closing must never mask the real outcome
+                pass
+    return out
+
+
 # ── creating the proposals ──────────────────────────────────────────────────────
 _REASON_AR = {
     'exists': 'مقترح بالفعل',
     'excess_changed': 'الفائض تغيّر',
     'no_lines': 'لا أسطر',
+    'pending_isr': 'طلب الفرع مفتوح في SOFTECH',
 }
+
+
+_INTEGRITY_AR = 'تعذّر إنشاء المقترح — يوجد مقترح مفتوح لنفس المسار'
 
 
 def skip_counts(skipped) -> dict:
@@ -112,6 +177,8 @@ def create_needy_proposals(snap, months, *, fill=None, basis='requested', source
     Donor lines are capped by what the donor can still give (plan excess minus what it already promised in open
     drafts / returns and what earlier pairs of this call took). Requesters are never touched.
     The whole call is one transaction: a failure part-way rolls back everything it made.
+    Items the needy branch already asked for in its own SOFTECH ISR are skipped (`pending_isr`); a failed read
+    of those raises PendingIsrUnavailable before anything is created.
     Returns {'isr': [...], 'transfers': [...], 'skipped': [...]}; each skipped row carries branch, donor, code,
     name, reason and an Arabic `detail`."""
     from django.db import IntegrityError, transaction
@@ -149,6 +216,10 @@ def create_needy_proposals(snap, months, *, fill=None, basis='requested', source
                     pair_want.setdefault((d, b), []).append((code, g))
                     excess[(d, code)] = float(it['rows'][d]['excess'])
     needy_codes = list(dict.fromkeys([*hq_want, *(b for _d, b in pair_want)]))
+    # the needy branch's own open ISR in SOFTECH: read once, before the transaction; a failed read raises
+    all_codes = list(dict.fromkeys([c for ls in hq_want.values() for c, _q in ls]
+                                   + [c for ls in pair_want.values() for c, _q in ls]))
+    pending = pending_softech_isrs(needy_codes, all_codes, exclude_isrs=list(snap.get('isr_numbers') or []))
 
     out = {'isr': [], 'transfers': [], 'skipped': []}
     names = snap.get('names') or {}
@@ -156,6 +227,10 @@ def create_needy_proposals(snap, months, *, fill=None, basis='requested', source
     def skip(b, d, code, reason, detail=None):
         out['skipped'].append({'branch': b, 'donor': d, 'code': code, 'name': names.get(code, ''), 'reason': reason,
                                'detail': detail or _REASON_AR.get(reason, reason)})
+
+    def pending_detail(b, code):
+        isr = pending.get((b, code))
+        return f'طلب الفرع مفتوح في SOFTECH #{isr}' if isr else None
 
     def audit(obj, b, d, lines):
         AuditLog.log('needy_proposal_created', user=staff, obj=obj, note=source_ref[:255],
@@ -185,7 +260,9 @@ def create_needy_proposals(snap, months, *, fill=None, basis='requested', source
                 continue
             todo = []
             for c, q in want:
-                if c in on_way[b]:
+                if pending_detail(b, c):
+                    skip(b, None, c, 'pending_isr', pending_detail(b, c))
+                elif c in on_way[b]:
                     skip(b, None, c, 'exists')
                 else:
                     todo.append((c, q))
@@ -213,8 +290,10 @@ def create_needy_proposals(snap, months, *, fill=None, basis='requested', source
                         created_by=created_by, coverage_months=months, params={'source': source_ref},
                         notes=note, planner='needy', route_tag='needy')
             except (isr_guards.GuardError, IntegrityError) as exc:
+                # a GuardError carries its own Arabic message; a DB error never reaches the user
+                detail = str(exc) if isinstance(exc, isr_guards.GuardError) else _INTEGRITY_AR
                 for ln in lines:
-                    skip(b, None, str(ln['itemcode']), 'route_busy', str(exc))
+                    skip(b, None, str(ln['itemcode']), 'route_busy', detail)
                 continue
             qty = sum(float(ln['itemqty']) for ln in lines)
             out['isr'].append({'branch': b, 'id': push.id, 'line_count': push.line_count, 'qty': qty})
@@ -233,6 +312,9 @@ def create_needy_proposals(snap, months, *, fill=None, basis='requested', source
                                                 for c, _q in ls])
             todo = []
             for c, give in want:
+                if pending_detail(b, c):
+                    skip(b, d, c, 'pending_isr', pending_detail(b, c))
+                    continue
                 if c in on_way[b]:
                     skip(b, d, c, 'exists')
                     continue

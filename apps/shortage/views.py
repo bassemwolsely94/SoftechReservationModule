@@ -859,7 +859,7 @@ class ShortageListViewSet(viewsets.ModelViewSet):
         tagged with that request's ref. SOFTECH is written later by the usual approve → push / prepare → approve."""
         from apps.purchasing import isr_fulfillment as F
         from apps.purchasing.access import can_supply_write
-        from apps.purchasing.needy_proposals import create_needy_proposals, skip_counts
+        from apps.purchasing.needy_proposals import PendingIsrUnavailable, create_needy_proposals, skip_counts
         if not can_supply_write(request.user):
             return Response({'detail': 'غير مصرح لك بإنشاء مقترحات التحويل.'}, status=status.HTTP_403_FORBIDDEN)
         sl = self._list_for_transfers()
@@ -876,8 +876,12 @@ class ShortageListViewSet(viewsets.ModelViewSet):
             ref, label = f"WA-{origin['req'].pk}", f"طلب واتساب WA-{origin['req'].pk}"
         else:
             ref, label = f'SL-{sl.pk}', f'قائمة نواقص SL-{sl.pk}'
-        result = create_needy_proposals(snap, cov['months'], fill=cov['fill'], basis=cov['basis'],
-                                        source_ref=ref, source_label=label, created_by=request.user)
+        try:
+            result = create_needy_proposals(snap, cov['months'], fill=cov['fill'], basis=cov['basis'],
+                                            source_ref=ref, source_label=label, created_by=request.user)
+        except PendingIsrUnavailable:
+            return Response({'detail': 'تعذّر قراءة طلبات الفروع المفتوحة من سيرفر الرئيسي — أعد المحاولة.'},
+                            status=status.HTTP_503_SERVICE_UNAVAILABLE)
         logger.info('shortage list %s needy proposals by %s: isr=%s transfers=%s skipped=%s', sl.pk, request.user,
                     [c['id'] for c in result['isr']], [c['id'] for c in result['transfers']],
                     skip_counts(result['skipped']))
