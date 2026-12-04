@@ -7,7 +7,7 @@ from django.test import TestCase
 from apps.audit.models import AuditLog
 from apps.tests import test_transfer_workflow as wf
 from apps.tests.factories import make_branch, make_user
-from apps.transfers.models import TransferRequest, TransferRequestMessage
+from apps.transfers.models import TransferRequest, TransferRequestItem, TransferRequestMessage
 from apps.transfers.views import TransferRequestViewSet
 from apps.transfers.transitions import TransitionRefused, transition
 
@@ -146,6 +146,20 @@ class OlderTransitionTests(wf.WorkflowBase):
         self.assertEqual(tr.delivery_person_name, 'علي')
         self.one_log('transfer_dispatched', tr)
 
+    def test_dispatch_stale_refused_under_lock(self):
+        tr = self.make('sent_to_erp')
+        stale = TransferRequest.objects.get(pk=tr.pk)
+        r = self.adm_c.post(wf._url(tr.id, 'record-dispatch'), {'delivery_person_name': 'علي'}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        with mock.patch.object(TransferRequestViewSet, 'get_object', return_value=stale):
+            r = self.adm_c.post(wf._url(tr.id, 'record-dispatch'), {'delivery_person_name': 'سعيد'},
+                                format='json')
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json()['detail'], 'لا يمكن تسجيل الإرسال في الحالة الحالية أو تم الإرسال مسبقاً')
+        tr.refresh_from_db()
+        self.assertEqual(tr.delivery_person_name, 'علي')
+        self.one_log('transfer_dispatched', tr)
+
     def test_complete_audits_received(self):
         tr = self.make('sent_to_erp')
         line = tr.items.first()
@@ -163,14 +177,25 @@ class OlderTransitionTests(wf.WorkflowBase):
 
     def test_complete_failure_leaves_nothing(self):
         tr = self.make('sent_to_erp')
-        line = tr.items.first()
-        with mock.patch('apps.transfers.views.TransferRequestItem.save', side_effect=RuntimeError('db')):
+        lines = list(tr.items.order_by('id'))
+        self.assertGreaterEqual(len(lines), 2)
+        body = {'items': [{'item_id': ln.item_id, 'received_quantity': '2'} for ln in lines]}
+        real_save = TransferRequestItem.save
+        calls = []
+
+        def flaky(self_, *a, **kw):
+            calls.append(self_.pk)
+            if len(calls) == 2:
+                raise RuntimeError('db')
+            return real_save(self_, *a, **kw)
+
+        with mock.patch('apps.transfers.views.TransferRequestItem.save', flaky):
             with self.assertRaises(RuntimeError):
-                self.adm_c.post(wf._url(tr.id, 'complete'),
-                                {'items': [{'item_id': line.item_id, 'received_quantity': '2'}]},
-                                format='json')
+                self.adm_c.post(wf._url(tr.id, 'complete'), body, format='json')
+        self.assertEqual(len(calls), 2)  # the first line really was saved before the failure
         tr.refresh_from_db()
         self.assertEqual(tr.status, 'sent_to_erp')
+        self.assertIsNone(TransferRequestItem.objects.get(pk=lines[0].pk).received_quantity)
         self.assertEqual(AuditLog.objects.filter(action='transfer_completed').count(), 0)
 
     def test_cancel_audits(self):
@@ -198,6 +223,16 @@ class OlderTransitionTests(wf.WorkflowBase):
         log = self.one_log('transfer_submitted', tr)
         self.assertEqual(log.old_data, {'status': 'draft'})
         self.assertEqual(log.new_data, {'status': 'pending'})
+
+    def test_submit_audit_failure_rolls_back(self):
+        tr = self.draft()
+        with mock.patch('apps.transfers.views.AuditLog.log', return_value=None),                 mock.patch('apps.transfers.views._notify') as notify,                 mock.patch('apps.transfers.views._system_log') as chatter:
+            with self.assertRaises(RuntimeError):
+                self.sup_c.post(wf._url(tr.id, 'submit'))
+        tr.refresh_from_db()
+        self.assertEqual(tr.status, 'draft')
+        notify.assert_not_called()
+        chatter.assert_not_called()
 
     def test_reject_stale_after_approve(self):
         tr = self.make('pending')

@@ -263,10 +263,11 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
                     return status.HTTP_400_BAD_REQUEST, 'لا يمكن تقديم هذا الطلب — تأكد من إضافة أصناف وأن الحالة صحيحة'
                 replaced = workflow.fill_missing_lots(locked)
                 if replaced:
-                    AuditLog.log('transfer_lots_saved', user=profile, obj=locked,
-                                 old_data={'lots': {str(r['item_id']): r['before'] for r in replaced}},
-                                 new_data={'lots': {str(r['item_id']): r['after'] for r in replaced}},
-                                 note='أُعيد اقتراح التشغيلات عند التقديم')
+                    if AuditLog.log('transfer_lots_saved', user=profile, obj=locked,
+                                    old_data={'lots': {str(r['item_id']): r['before'] for r in replaced}},
+                                    new_data={'lots': {str(r['item_id']): r['after'] for r in replaced}},
+                                    note='أُعيد اقتراح التشغيلات عند التقديم') is None:
+                        raise RuntimeError('audit write failed')   # never commit an unaudited change
                     _system_log(locked, 'أُعيد اقتراح التشغيلات عند التقديم للأصناف: '
                                 + '، '.join(r['name'] for r in replaced))
                 now = timezone.now()
@@ -275,9 +276,10 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
                 locked.status, locked.submitted_at = 'pending', now
                 locked.save(update_fields=['prepared_by', 'prepared_at', 'status', 'submitted_at', 'updated_at'])
                 approval.note_preparer(locked, profile)
-                AuditLog.log('transfer_submitted', user=profile, obj=locked,
-                             old_data={'status': old_status}, new_data={'status': 'pending'},
-                             note='تقديم تحويل بين الفروع')
+                if AuditLog.log('transfer_submitted', user=profile, obj=locked,
+                                old_data={'status': old_status}, new_data={'status': 'pending'},
+                                note='تقديم تحويل بين الفروع') is None:
+                    raise RuntimeError('audit write failed')   # never commit an unaudited change
         except workflow.WorkflowError as exc:
             return status.HTTP_400_BAD_REQUEST, str(exc)
         tr.refresh_from_db()
