@@ -817,3 +817,10 @@ pharmacist PUT /api/transfers/routes/
 salesperson POST /api/transfers/987654321/approve/
 supervisor POST /api/transfers/987654321/approve/
 viewer POST /api/transfers/987654321/approve/
+
+# reason: ISR network plan phase 2 - needy-branch proposals are created by supply staff only (can_supply_write, checked in the
+#   view like the sibling shortage `transfers` action); the matrix grants branch roles `shortage` write for their own lists.
+call_center POST /api/shortage/lists/987654321/needy-proposals/
+pharmacist POST /api/shortage/lists/987654321/needy-proposals/
+salesperson POST /api/shortage/lists/987654321/needy-proposals/
+supervisor POST /api/shortage/lists/987654321/needy-proposals/

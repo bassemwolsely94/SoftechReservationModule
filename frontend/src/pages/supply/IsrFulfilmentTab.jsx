@@ -159,6 +159,7 @@ export default function IsrFulfilmentTab() {
 
       {plan && <PlanView plan={plan} setPlan={setPlan}
         isrText={plan.isrs.map(i => i.isr).join(', ')}
+        onCreateNeedy={() => supplyApi.isrFulfilmentNeedy({ isrs: plan.isrs.map(i => i.isr).join(', '), ...planBody(plan) }).then(r => r.data)}
         coverageChanged={settingsChanged(settings, plan)} />}
     </div>
   )
@@ -244,8 +245,17 @@ function RecentPicker({ selected, onToggle, collapsed }) {
   )
 }
 
-export function PlanView({ plan, setPlan, isrText, coverageChanged }) {
+export function PlanView({ plan, setPlan, isrText, coverageChanged, onCreateNeedy }) {
   const bl = useBranchLabels()
+  const qc = useQueryClient()
+  // the card shows the result list; the fresh plan (needs now covered by proposals) replaces the old one
+  const createNeedy = onCreateNeedy && (async () => {
+    const res = await onCreateNeedy()
+    if (res?.plan) setPlan(res.plan)
+    qc.invalidateQueries({ queryKey: ['isr-pushes'] })
+    qc.invalidateQueries({ queryKey: ['transfers'] })
+    return res
+  })
   const t = plan.totals
   const T = (k) => (r) => r.totals[k]
   const grid = useSort(plan.isrs, {
@@ -345,7 +355,7 @@ export function PlanView({ plan, setPlan, isrText, coverageChanged }) {
         «نقص (شراء)»: يشمل الفروع الطالبة فقط — إجمالي شراء الشبكة في بطاقة «احتياج الشبكة» أدناه
       </p>
 
-      <NetworkNeedCard network={plan.network} />
+      <NetworkNeedCard network={plan.network} onCreate={createNeedy} canCreate={!!(plan.can_write || plan.can_transfer)} />
 
       {plan.isrs.map(r => (
         <IsrSection key={r.isr} r={r} returns={plan.returns?.[r.isr] || []} canWrite={!!plan.can_write} planLabel={plan.plan_label}

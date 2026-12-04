@@ -851,6 +851,46 @@ class ShortageListViewSet(viewsets.ModelViewSet):
         return Response({**result, 'plan': plan},
                         status=status.HTTP_201_CREATED if result['created'] else status.HTTP_200_OK)
 
+    @action(detail=True, methods=['post'], url_path='needy-proposals')
+    def needy_proposals(self, request, pk=None):
+        """POST {coverage, fill?, basis?} → proposals for the NEEDY branches of the network plan built around this
+        list's request (HQ→branch ISRs + donor→branch draft transfers), confirmed items only, stock always
+        re-read. Purchasing / supply staff only (server-side). A list that came from a WhatsApp request is
+        tagged with that request's ref. SOFTECH is written later by the usual approve → push / prepare → approve."""
+        from apps.purchasing import isr_fulfillment as F
+        from apps.purchasing.access import can_supply_write
+        from apps.purchasing.needy_proposals import PendingIsrUnavailable, create_needy_proposals, skip_counts
+        if not can_supply_write(request.user):
+            return Response({'detail': 'غير مصرح لك بإنشاء مقترحات التحويل.'}, status=status.HTTP_403_FORBIDDEN)
+        sl = self._list_for_transfers()
+        try:
+            cov = F.plan_settings(request.data)
+        except ValueError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        pi, origin = self._transfer_source(sl, confirmed_only=True)
+        if not pi['lines']:
+            return Response({'detail': 'أكِّد الأصناف أولاً — التحويلات تُنشأ من الأصناف المؤكَّدة فقط.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        snap = F.collect_requests([pi])                     # fresh read, never a cached snapshot
+        if 'req' in origin:
+            ref, label = f"WA-{origin['req'].pk}", f"طلب واتساب WA-{origin['req'].pk}"
+        else:
+            ref, label = f'SL-{sl.pk}', f'قائمة نواقص SL-{sl.pk}'
+        try:
+            result = create_needy_proposals(snap, cov['months'], fill=cov['fill'], basis=cov['basis'],
+                                            source_ref=ref, source_label=label, created_by=request.user)
+        except PendingIsrUnavailable:
+            return Response({'detail': 'تعذّر قراءة طلبات الفروع المفتوحة من سيرفر الرئيسي — أعد المحاولة.'},
+                            status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        logger.info('shortage list %s needy proposals by %s: isr=%s transfers=%s skipped=%s', sl.pk, request.user,
+                    [c['id'] for c in result['isr']], [c['id'] for c in result['transfers']],
+                    skip_counts(result['skipped']))
+        plan = F.compute(snap, **cov)
+        plan.update(transfers=F.transfers_for(**origin), can_transfer=True, via_request=('req' in origin))
+        return Response({**result, 'plan': plan},
+                        status=status.HTTP_201_CREATED if result['isr'] or result['transfers']
+                        else status.HTTP_200_OK)
+
     # ─── CSV export ───────────────────────────────────────────────────────────
 
     @action(detail=True, methods=['get'])
