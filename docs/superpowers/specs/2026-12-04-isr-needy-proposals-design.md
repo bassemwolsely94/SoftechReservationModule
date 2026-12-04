@@ -107,6 +107,8 @@ so two clicks can't both pass the guard.
 - Permission refused for view-only users.
 - Requester proposals are unchanged.
 
+**Pending SOFTECH ISR (owner, 2026-12-04):** an item is skipped for a needy branch, reason `pending_isr` «طلب الفرع مفتوح في SOFTECH #<isr>», when that branch raised its own ISR for it in SOFTECH within the in-transit window (`max_age_days`, default 14), approved or not. ISRs selected on the screen don't count. If server 100 can't be read, nothing is created (503).
+
 ## Left to the builder
 
 - How "pushed but not yet issued" is detected. Use SOFTECH ISR state if the mirror has it; otherwise

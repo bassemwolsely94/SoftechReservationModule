@@ -199,3 +199,45 @@
   - `npm run test -- NetworkNeedCard`, `npm run lint`, `npm run build`: PASS;
   - `python manage.py test apps.tests.test_help`: PASS.
 - [ ] **Step 5: Commit** `feat(supply): «إنشاء مقترحات للفروع المحتاجة» on the network card + help`.
+
+### Task 5: Skip items with the needy branch's own pending SOFTECH ISR (owner 2026-12-04)
+
+**Files:**
+- Modify: `apps/purchasing/needy_proposals.py`
+- Modify: the three needy views (`apps/purchasing/isr_views.py`, `apps/purchasing/branch_request_views.py`, `apps/shortage/views.py`) only for the 503 mapping
+- Modify: `apps/help/content/purchasing.py` (`isrfill`), `apps/help/content/shortage.py` (one sentence each, AR + EN, bump `updated`)
+- Test: `apps/tests/test_needy_proposals.py` (class `PendingSoftechIsrTests`)
+
+**Interfaces:**
+- Produces:
+  - `pending_softech_isrs(branch_codes: list[str], codes: list[str], *, exclude_isrs: Iterable[str] = ()) -> dict[tuple[str, str], str]`: `{(branch_code, item_code): isrdocnumber}`, one read-only query on server 100 through `config.sybase.get_sybase_connection()`.
+  - `class PendingIsrUnavailable(Exception)`.
+- Consumes: `create_needy_proposals` (Task 2, already built).
+
+**Rules (decided):**
+- "Pending" means a branch-made ISR whose `stockisrm.branchcode` is the needy branch (never `'100'`), approved or not, with `docdate >= dateadd(day, -N, getdate())`, where N = `apps.purchasing.in_transit.max_age_days()`, and a `stockisr` line holding the item.
+  - Ruling T5-a: SOFTECH has no issued marker on `stockisr`.
+- Exclude the ISR numbers already selected on the screen (`snap['isr_numbers']`). Those branches are requesters for those items, not needy.
+- SQL: `branchcode` is VARCHAR, so compare quoted literals. Build the `IN` lists from codes that are digits only (anything else is dropped). This is the same pattern as `recent_branch_isrs`, with `m.branchcode IN (...)` and `l.itemcode IN (...)`.
+  - Chunk `l.itemcode IN` at 500 codes per statement.
+  - Close the cursor and connection in `finally`.
+- In `create_needy_proposals`, call it once before the transaction:
+  - `branch_codes` = all needy branches in the plan;
+  - `codes` = all items with a needy row.
+- Every (b, code) found becomes a skip, reason `pending_isr`, with detail exactly «طلب الفرع مفتوح في SOFTECH #<isr>». It is removed from both the HQ part and the donor part.
+- Any exception from the read raises `PendingIsrUnavailable`, and nothing is created.
+  - Ruling T5-b: fail closed.
+  - The three views answer 503 with `{'detail': 'تعذّر قراءة طلبات الفروع المفتوحة من سيرفر الرئيسي — أعد المحاولة.'}`.
+  - Log the exception class only, never connection details.
+
+- [ ] **Step 1: Write the failing tests.** Patch `pending_softech_isrs` in the create tests, and patch the Sybase connection in the function's own tests.
+  - `test_pending_isr_skips_item`: (140, CAT) pending #2614099 → no proposal for 140/CAT; skipped `pending_isr` with detail «طلب الفرع مفتوح في SOFTECH #2614099». 130 is still created.
+  - `test_pending_isr_blocks_donor_part_too`: in the donor→needy snapshot, a pending ISR for that needy item → no draft transfer.
+  - `test_selected_isrs_excluded`: the function is called with `exclude_isrs` = `snap['isr_numbers']`, and its SQL excludes them.
+  - `test_query_shape`: a fake cursor captures the SQL, which has `m.branchcode IN ('130','140')`, no `'100'`, the `dateadd(day, -14` window, and the itemcode list. A non-digit code is dropped.
+  - `test_read_failure_creates_nothing`: the connection raises → `PendingIsrUnavailable`, no `IsrPush`, no `TransferRequest`.
+  - `test_endpoint_503_on_read_failure`: the ISR endpoint answers 503 with the exact detail.
+- [ ] **Step 2: Run** `apps.tests.test_needy_proposals`. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** `apps.tests.test_needy_proposals`, `apps.tests.test_help`, and `apps.tests.test_sybase_deadline`. The last one is the raw-statement guard: if it flags the new read, follow how `recent_branch_isrs` is handled there. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(isr): skip needy items the branch already requested in SOFTECH`.
