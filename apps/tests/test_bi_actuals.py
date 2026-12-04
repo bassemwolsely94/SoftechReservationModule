@@ -382,7 +382,8 @@ class CallCentreIsNotABranchTests(TestCase):
                 self.assertEqual(sum(src.filter(line__code=code).values_list('amount', flat=True)), D(want))
         rows = _rows(2025, 3)
         self.assertEqual(rows[(None, 'net_sales', 'softech')], D('100.00'))
-        self.assertEqual(rows[(None, 'general_expenses', 'softech')], D('15.00'))
+        # 105 - (60 + 20) = 25: the call centre's 15 plus 10 of head-office expense in the company total
+        self.assertEqual(rows[(None, 'general_expenses', 'softech')], D('25.00'))
         # shares: sales basis and equal spread cover A and B only; a fixed CC share → company level
         self.assertEqual(rows[(self.a.pk, 'other_revenue', 'topup')], D('60.00'))
         self.assertEqual(rows[(self.b.pk, 'other_revenue', 'topup')], D('20.00'))
