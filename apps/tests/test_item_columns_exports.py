@@ -58,8 +58,8 @@ class DistributionLiveTests(TestCase):
         _item()
         rows = self._export()
         self.assertEqual(rows[0][1:3], ['الكود', 'الصنف'])
-        self.assertEqual(rows[0][3:3 + IC.N], IC.ITEM_HEADS)
-        col = 3 + IC.ITEM_HEADS.index('المورد الرئيسي')
+        self.assertEqual(rows[0][5:5 + IC.N], IC.ITEM_HEADS)   # after code + name + the 2 order-file flag columns
+        col = 5 + IC.ITEM_HEADS.index('المورد الرئيسي')
         self.assertEqual(rows[1][col], 'CHEMIPHARM')
         Item.objects.filter(softech_id='70001').update(supplier_name='MINAPHARM')   # item table updated
         self.assertEqual(self._export()[1][col], 'MINAPHARM')                          # → next export
@@ -107,7 +107,7 @@ class NewTabExportTests(TestCase):
         p = SalesRatePush.objects.create(status='proposed')
         SalesRatePushLine.objects.create(push=p, itemcode='70001', item_name='PANADOL', branchcode='130',
                                          storecode='130', old_rate=0.0, new_rate=0.9, eligible=True)
-        self._check(self.client.get(f'/api/purchasing/rates/pushes/{p.pk}/export/'), 2)
+        self._check(self.client.get(f'/api/purchasing/rates/pushes/{p.pk}/export/'), 4)
 
     def test_cases(self):
         from apps.supply.models import SupplyCase

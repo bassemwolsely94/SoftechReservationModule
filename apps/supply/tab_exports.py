@@ -7,7 +7,8 @@ item's code + name (apps/catalog/item_columns.py — read live at export time). 
 from django.utils import timezone
 
 from apps.catalog import item_columns as IC
-from apps.purchasing.supply_exports import _book, _bytes, _notes, _sheet
+from apps.purchasing.order_file_flag import OrderFlags
+from apps.purchasing.supply_exports import FLAG_WIDTHS, _book, _bytes, _notes, _sheet
 
 STATE_LABELS = {'buy': 'مطلوب شراؤه', 'needs_match': 'يحتاج مطابقة', 'not_needed': 'غير مطلوب'}
 FLAG_LABELS = {'unmatched': 'غير مطابق', 'low_confidence': 'مطابقة ضعيفة', 'urgent': 'عاجل',
@@ -99,8 +100,9 @@ def rate_push_excel(push) -> bytes:
     from apps.finance.recon_labels import branch_label as BL
     lines = list(push.lines.all().order_by('branchcode', 'itemcode'))
     items = IC.load_items(codes=[ln.itemcode for ln in lines])
+    flags = OrderFlags([ln.itemcode for ln in lines])
     f3 = lambda v: round(float(v), 3) if v is not None else None
-    rows = [[ln.itemcode, ln.item_name, *IC.item_cells(items.get(str(ln.itemcode))),
+    rows = [[ln.itemcode, ln.item_name, *flags.cells(ln.itemcode), *IC.item_cells(items.get(str(ln.itemcode))),
              BL(ln.branchcode), ln.storecode, f3(ln.old_rate), f3(ln.old_rate_hq),
              f3(ln.base_rate), f3(ln.season_factor), f3(ln.new_rate),
              _yes(ln.eligible), ln.reason or '', _yes(ln.written), _yes(ln.verified), ln.error or '']
@@ -108,11 +110,11 @@ def rate_push_excel(push) -> bytes:
     seasonal = bool((push.method_params or {}).get('seasonal'))
     wb = _book()
     _sheet(wb.active, 'المعدلات',
-           ['الكود', 'الصنف', *IC.ITEM_HEADS, 'الفرع', 'المخزن', 'المعدل الحالي (الفرع)',
+           ['الكود', 'الصنف', *flags.headers, *IC.ITEM_HEADS, 'الفرع', 'المخزن', 'المعدل الحالي (الفرع)',
             'المعدل الحالي (نسخة الرئيسي)', 'المعدل الأساسي', 'معامل الموسمية', 'المعدل الجديد',
             'مؤهل', 'السبب', 'كُتب', 'تم التحقق', 'خطأ'],
-           rows, [9, 34, *IC.ITEM_WIDTHS, 22, 7, 11, 11, 11, 9, 11, 7, 30, 7, 9, 30],
-           freeze='C2', item_block_at=3)
+           rows, [9, 34, *FLAG_WIDTHS, *IC.ITEM_WIDTHS, 22, 7, 11, 11, 11, 9, 11, 7, 30, 7, 9, 30],
+           freeze='C2', item_block_at=5, flag_at=3)
     _notes(wb, [
         f'دفعة معدلات البيع #{push.pk} — {push.get_status_display()} · {push.get_method_display()} · '
         f'{push.get_target_display()}' + (' · موسمي' if seasonal else ''),
@@ -121,6 +123,7 @@ def rate_push_excel(push) -> bytes:
          else '• غير موسمي: «المعدل الأساسي» و«معامل الموسمية» فارغان — المعدل من المحرك كما هو.'),
         f'• {len(rows)} سطر · تشغيل المحرك #{push.run_id or "—"} · أُنشئت {timezone.localtime(push.created_at):%Y-%m-%d %H:%M}.',
         '• «المعدل الحالي» = قيمة SOFTECH وقت إعداد الدفعة؛ «المعدل الجديد» = ما سيُكتب (أو كُتب) في monthlyqty.',
+        flags.note,
         IC.ITEM_NOTE,
         '• هذا الملف للمراجعة فقط — الكتابة في SOFTECH تتم من زر «تنفيذ» بعد الاعتماد.',
     ])
