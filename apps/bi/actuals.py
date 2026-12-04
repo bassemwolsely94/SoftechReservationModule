@@ -295,10 +295,10 @@ def build_month(year: int, month: int) -> dict:
 def months_with_source() -> list[tuple[int, int]]:
     """Every month that has SOFTECH snapshots, a closed 2026+ GL period, or BI rows."""
     from apps.finance.models import FinancialPeriod
-    out = set(_all_month_snapshots().values_list('period__year', 'period__month').distinct())
+    out = set(_all_month_snapshots().order_by().values_list('period__year', 'period__month').distinct())
     out |= set(FinancialPeriod.objects.filter(period_type='month', status='closed', year__gte=GL_FROM_YEAR,
                                               month__gte=1).values_list('year', 'month'))
-    out |= set(ActualMonth.objects.values_list('year', 'month').distinct())
+    out |= set(ActualMonth.objects.order_by().values_list('year', 'month').distinct())
     return sorted(out)
 
 
