@@ -678,6 +678,8 @@ SCREENS = [
                    'في «تلبية طلبات الفروع» و«طلبات واتساب» السعران بجانب البيانات هما أسعار الخطة نفسها. ملف الطلب اللي بيتبعت للمورد يفضل بالكود والاسم والكمية بس — من غير أسعارنا.',
                    'Every Excel file on this screen carries the item data right after the code and name: general class, dosage form, shape and unit, discount class, supply stopped, main supplier, manufacturer, family, public price and cost price — read from the items table at export time, so any item update shows in the next export. «⬇ Excel» is also on «Availability inbox» (the open list), «Shortage follow-up» (the whole chosen bucket) and «Sales rates» (the open batch). '
                    'In «Fill branch requests» and «WhatsApp requests» the two prices next to it are the plan\'s own. The order file sent to a supplier keeps only code, name and quantity — never our prices.'),
+                 T('كل ملفات Excel على الأصناف في هذه الشاشة فيها عمودا «في ملفات الشراء (آخر N يوم)» و«تاريخ آخر ملف»: هل الصنف مطلوب (فرق موجب) في ملف بيفوت أو كروستون نُزِّل خلال آخر N يوم، فتجنب تكرار طلبه. N من إعداد النظام «order_file_flag_days» (الافتراضي 7). «غير موجود — يحتاج طلب منفصل» = لم يُطلب في أي ملف. تنبيه كروستون: ملفات كروستون التي نُزِّلت قبل إصدار هذه الميزة لم تُسجَّل، فالعمود يعتمد عليه لكروستون بعد مرور نافذة N يوم من الإصدار.',
+                   'Every item-level Excel file on this screen has two columns, «في ملفات الشراء (آخر N يوم)» and «تاريخ آخر ملف»: is the item already requested (positive gap) on a pivot or Croston file downloaded in the last N days, so you do not order it twice. N is the system setting «order_file_flag_days» (default 7). «غير موجود — يحتاج طلب منفصل» means it is on no file. Croston limit: Croston files downloaded before this release were not recorded, so the flag is reliable for Croston only one N-day window after release.'),
                  T('فواتير الشراء تُحدَّث تلقائياً: يُفحص كل نصف ساعة، وإذا مر أكثر من 20 ساعة على آخر تحديث تُسحب كل الأيام منذه — حتى لو كان الجهاز مطفأً وقت الموعد. وزر «⟳ المشتريات» يحدّثها فوراً.',
                    'Purchase invoices refresh on their own: checked every 30 minutes, and if the last refresh is over 20 hours old every day since is pulled — even when the machine was off at the usual time. «⟳ المشتريات» refreshes them now.'),
                  T('كل جدول في هذه الشاشة يُرتَّب بالضغط على عنوان العمود: تصاعدي ← تنازلي ← الترتيب الأصلي؛ الخانات الفارغة دائماً في الآخر.', 'Every table on this screen sorts by clicking a column header: ascending → descending → original order; blanks always last.'),
@@ -1119,8 +1121,8 @@ SCREENS = [
              'when': T('الرسالة مش بتتبعت لوحدها: راجعها واضغط إرسال في واتساب.', 'Nothing is sent by itself: review it and press send in WhatsApp.')},
         ],
         'updated': '2026-12-04',
-        'change_note': T('زر «إنشاء مقترحات للفروع المحتاجة» في بطاقة «احتياج الشبكة»: طلبات توريد مقترحة من الرئيسي وتحويلات مسودة من الفروع ذات الفائض، ولا يُرسل شيء قبل الاعتماد',
-                         'A «إنشاء مقترحات للفروع المحتاجة» button on the «احتياج الشبكة» card: proposed supply requests from HQ and draft transfers from branches with excess; nothing is sent before approval'),
+        'change_note': T('زر «إنشاء مقترحات للفروع المحتاجة» في بطاقة «احتياج الشبكة»: طلبات توريد مقترحة من الرئيسي وتحويلات مسودة من الفروع ذات الفائض، ولا يُرسل شيء قبل الاعتماد · وعمود «في ملفات الشراء» في كل تصدير للأصناف',
+                         'A «إنشاء مقترحات للفروع المحتاجة» button on the «احتياج الشبكة» card: proposed supply requests from HQ and draft transfers from branches with excess; nothing is sent before approval; plus a «في ملفات الشراء» column on every item export'),
     },
     {
         'key': 'purchasing.overview',

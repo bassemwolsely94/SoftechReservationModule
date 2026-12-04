@@ -256,3 +256,76 @@ class SupplyExportsTests(TestCase):
         ws = sheet_of(buf.getvalue(), 'الأصناف')
         assert_flags(self, ws, 1)
         assert_comment_note(self, ws, 1)
+
+
+class IsrWorkbookFlagTests(TestCase):
+    """«تجميعي» of the ISR fulfilment workbook (and so the WhatsApp analysis, which uses the same builder)."""
+
+    def setUp(self):
+        super().setUp()
+        from apps.tests.factories import make_hq
+        make_hq('100', self)
+        self.patches = [mock.patch('apps.finance.recon_labels._maps',
+                                   new=lambda: {'at': 0.0, 'branches': {}, 'users': {}})]
+        for p in self.patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def _build(self):
+        from apps.purchasing import isr_fulfillment as F
+        from apps.tests.test_isr_fulfillment import _cataflam_snap
+        return F.build_workbook(_cataflam_snap(), 1.25, 0.8, 'recommended')
+
+    def _reloaded(self):
+        buf = io.BytesIO()
+        self._build().save(buf)
+        return load_workbook(io.BytesIO(buf.getvalue()))
+
+    def test_compiled_sheet_has_flag_columns(self):
+        from apps.purchasing import isr_fulfillment as F
+        seed_pivot('CAT', qty=40, n=-2)
+        wb = self._reloaded()
+        ws = wb[F.COMPILED_TITLE]
+        last = max(c.column for c in ws[5] if c.value is not None)
+        self.assertEqual([ws.cell(5, last - 1).value, ws.cell(5, last).value],
+                         ['في ملفات الشراء (آخر 7 يوم)', 'تاريخ آخر ملف'])
+        row = next(r for r in range(6, ws.max_row + 1) if ws.cell(r, 1).value == 'CAT')
+        self.assertEqual(ws.cell(row, last - 1).value, f'مطلوب — بيفوت {day(-2):%d/%m} (40)')
+        self.assertEqual(ws.cell(row, last).value.date(), day(-2))
+        self.assertEqual(ws.cell(row, last).number_format, 'DD/MM/YYYY')
+        for col in (last - 1, last):                          # no formulas, and the total row stays empty
+            self.assertFalse(any(str(ws.cell(r, col).value).startswith('=') for r in range(6, ws.max_row + 1)))
+            self.assertIsNone(ws.cell(row + 1, col).value)
+        self.assertTrue(ws.auto_filter.ref.startswith('A5:'))
+        self.assertEqual(ws.cell(5, last).column_letter, ws.auto_filter.ref.split(':')[1].rstrip('0123456789'))
+        self.assertIn(wb['الشرح']['A'][-1].value, ['• ' + notes_text(wb)[0]])
+
+    def test_not_on_a_file_says_so(self):
+        from apps.purchasing import isr_fulfillment as F
+        ws = self._reloaded()[F.COMPILED_TITLE]
+        last = max(c.column for c in ws[5] if c.value is not None)
+        row = next(r for r in range(6, ws.max_row + 1) if ws.cell(r, 1).value == 'CAT')
+        self.assertEqual([ws.cell(row, last - 1).value, ws.cell(row, last).value], [NOT_FOUND, None])
+
+    def test_compiled_formulas_unchanged_by_flag(self):
+        """Every formula of every sheet is identical with the flag columns stubbed out."""
+        seed_pivot('CAT', qty=40, n=-2)
+
+        class NoFlags:                                        # yields no columns at all
+            headers, note = [], ''
+
+            def __init__(self, codes):
+                pass
+
+            @staticmethod
+            def cells(code):
+                return []
+
+        def formulas(wb):
+            return {(ws.title, c.coordinate): c.value for ws in wb.worksheets for row in ws.iter_rows()
+                    for c in row if isinstance(c.value, str) and c.value.startswith('=')}
+        with mock.patch('apps.purchasing.order_file_flag.OrderFlags', NoFlags):
+            plain = formulas(self._build())
+        flagged = formulas(self._build())
+        self.assertTrue(plain)
+        self.assertEqual(plain, flagged)
