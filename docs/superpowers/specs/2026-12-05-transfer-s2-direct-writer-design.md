@@ -56,7 +56,7 @@ This is a SOFTECH write that moves stock, so it runs under these rules:
 
 - Two 125s for one transfer, or a 125 written when the screen says it failed.
 - A 125 that differs from a native one in any column outside doc 42's allowed set (docnumber, docdate,
-  trans_time, table_dumped).
+  trans_time, table_dumped) plus our stamp in the header's `vf2`.
 - Stock taken from a lot other than the one the packer saw.
 - A write while the switch is off, from a non-writer instance, or from a dev or test box.
 - A spinning screen with no answer. Every outcome ends in one of: a number, a reason, or «جارٍ الإدخال —
@@ -65,9 +65,15 @@ This is a SOFTECH write that moves stock, so it runs under these rules:
 ## 5. Constraints
 
 - **SOFTECH access:** only through `config/sybase.get_branch_connection` (the sending branch's node).
-  - The batch is `writer_125.batch_sql`, proven by S0 and unchanged in shape: one unchained batch;
-    `lastdocnumberout + 1` read with holdlock; never update the counter (the trigger does); never set
-    `table_dumped`.
+  - The batch is `writer_125.batch_sql`, proven by S0: one unchained batch; `lastdocnumberout + 1` read
+    with holdlock; never update the counter (the trigger does); never set `table_dumped`.
+  - S2 changes it in three small ways, and only these:
+    - the header's `vf2` carries the stamp;
+    - an «already there?» guard runs right after the counter holdlock (§6.4 step 5);
+    - a lock-wait limit applies.
+
+    Because the batch changes, it gets a new **rollback probe** before the switch is ever turned on
+    (§6.10 step 2), the same way S0 proved the original.
   - It stays registered as `apps/transfers/writer_125.py::batch_sql` in
     `apps/tests/security/softech_write_manifest.py`.
 - **Gate:** `config.writers.writer_allowed('TRANSFER_125_WRITER_ENABLED')`, which means the writer
@@ -84,9 +90,16 @@ This is a SOFTECH write that moves stock, so it runs under these rules:
 
 - `ApproveSerializer.vehicle` accepts `manual` or `direct`. `robot` stays refused with today's text,
   «غير متاح بعد — يأتي في المرحلة التالية».
-- **Direct while the switch is off:** refused with «الإدخال المباشر غير مفعّل».
-- **The screen:** offers «مباشر» only when the server says the writer is available. The detail serializer
-  gains `writer_available: bool`, computed on the server.
+- **When direct is refused,** each case with its own reason:
+  - the switch is off: «الإدخال المباشر غير مفعّل»;
+  - the sender is HQ (100): HQ keeps shipping by ISR (parent spec §6.7), and HQ issues from several
+    stores;
+  - the sending branch has no SOFTECH server of its own (`db_host`): the write must never fall back to
+    another server;
+  - the approver has no SOFTECH user code (§7, call 2).
+- **The screen:** offers «مباشر» only when the server says direct is available for this transfer and this
+  approver. The detail serializer gains `direct_available: bool` plus `direct_refusal: str`, computed on
+  the server.
 - **Unchanged:** approval audit, two-person rule, approve capped at requested, live stock check.
 
 ### 6.2 Preview («معاينة إذن الصرف»)
@@ -98,6 +111,8 @@ This is a SOFTECH write that moves stock, so it runs under these rules:
   docnumber shows «يُحدد عند الإدخال»). It also returns any refusal the write would hit (§6.4 check 3), in
   plain Arabic.
 - **No write:** it never inserts anything, so the switch does not matter.
+- **Cost:** cost columns (`transprice`, `docvalue`, cost totals) are blanked for anyone without
+  `can_see_cost`. This is the existing money gate; quantities, lots and stores stay visible.
 - **On the screen:** a collapsible panel on the pack screen and the transfer detail. There is no modal.
 
 ### 6.3 «تم التجهيز» on a direct transfer
@@ -139,10 +154,22 @@ batch.
 4. **Lookup first:** search `stktransm` on the sending node with `branchcode = sender`, `doccode = '125'`,
    `vf2 = write_key`. Exactly one hit → adopt (step 6). More than one hit → `write_failed`, «وُجد أكثر
    من إذن بنفس المفتاح — راجع سوفتك» (should be impossible, but never guessed).
-5. **Write:** run `_write_tx(conn, plan, commit=True)` with `plan.reference = write_key`. The batch puts
-   `write_key` in the header's `vf2`. Lines keep vf columns NULL, as in native rows.
+5. **Write:** run `_write_tx(conn, plan, commit=True)` with `plan.reference = write_key`.
+   - **Stamp:** the batch puts `write_key` in the header's `vf2`. Lines keep vf columns NULL, as in
+     native rows.
+   - **Guard inside the batch:** right after `select @dn = lastdocnumberout + 1 … holdlock`, the batch
+     checks `if exists (select 1 from stktransm where branchcode = <sender> and doccode = '125' and vf2 =
+     <key>)`. If the stamp is there, it rolls back and returns that document's number as `existing`.
+   - **Why the guard sits there:** step 4 alone leaves a gap. A first batch can time out on our side and
+     still commit on the server a moment later. Any second batch has to wait for the same counter lock,
+     so once it holds the lock it sees the first one's row and adopts it instead of writing again.
+   - **Lock-wait limit:** `set lock wait 30` at the top, so a batch never waits forever behind a counter
+     lock. A lock timeout counts as unclear.
+   - `_write_tx` reports `existing`, and the caller adopts it (step 6).
 6. **Settle:** settle in one transaction under the lock.
    - **Verified, or adopted:** status `sent_to_erp`, `erp_reference = docnumber`, `sent_to_erp_at/by`.
+     Also `erp_match_status = 'pending'`, exactly as the manual send does, so the existing ERP matcher
+     and receipt (doc 25) flow carry the transfer to `completed`.
      Audit `transfer_125_written` or `transfer_125_adopted` through `audit_softech_write`, with stock
      before and after per line from the batch's capture sets. The chatter, phone alert and notification
      follow, after the save (as I9).
@@ -168,14 +195,24 @@ nothing.
   outcome adopts the document if it landed and writes only if it did not.
 - **Concurrent clicks:** two people pressing it at once are serialized by the advisory lock. The second
   finds the transfer already `sent_to_erp` and is refused with «تم الإدخال بالفعل — رقم N».
-- **Switch off:** a `write_failed` or `writing` transfer may instead be moved to manual by an approver,
-  but only after a lookup confirms nothing landed. The manual flow then takes over.
+- **The way out when it keeps failing,** whether the switch is on or off: an approver of this transfer
+  (`approval.py`, the same people who may cancel a packed transfer) can act on it with a required reason.
+  - **Applies to:** `write_failed`, a `writing` transfer older than the deadline, and a `packed` direct
+    transfer while the switch is off.
+  - **Choices:** «حوّل إلى إدخال يدوي» (vehicle → manual, status → `packed`, then today's manual send)
+    or «إلغاء».
+  - **Lookup first:** both run a lookup on the sending node first.
+    - If the stamp is found, the document is adopted instead (`sent_to_erp`), and the person sees «الإذن
+      موجود بالفعل — رقم N».
+    - If the node can't be reached, the action is refused. Nothing gets moved on a guess.
+  - **Audit:** both are audited.
 
 ### 6.7 Cancel after a write
 
 - Cancel stays as I9 left it, with one addition: a transfer that is `writing`, or whose 125 exists, cannot
-  be cancelled here.
+  be cancelled through the normal cancel.
 - `writing` is refused with «جارٍ الإدخال — تحقق أولاً».
+- The approver's lookup-first «إلغاء» in §6.6 is the only cancel for `writing` / `write_failed`.
 - `sent_to_erp` is already not cancellable today.
 
 ### 6.8 Statuses, audit, chatter
@@ -208,37 +245,69 @@ nothing.
 
 ### 6.10 First live write (runbook, with the owner)
 
-1. **Read-only check** first, on the nodes, over the last 90 days of native 125s:
-   - `stktransm.vf2` is always NULL (no clash with our stamp);
-   - `cust_branch_store` equals the receiving branch's code (§7, my call 3).
+1. **Read-only check: DONE 2026-12-05.** HQ copy of `stktransm`, every native 125 of the last 90 days, about
+   3,700 documents:
+   - `vf2` was set on **0** of them, so our stamp can't clash.
+   - The receiving store **always** equals the receiving branch's code, HQ included (`100` → `100`).
+   - Every branch issues from its own main store (`storecode = branchcode`).
+   - Only HQ issues from several stores (100/101/103/104/105).
 
-   Record the result in doc 42.
-2. **Merge.** Restart :8000 from main-runtime. The switch is still OFF.
-3. **Preview:** open the preview on one small real transfer (1 item, 1 lot) and compare it with what a
+   This is to be recorded in doc 42 in the build.
+2. **Rollback probe of the S2 batch, with the owner, before the switch is turned on.** Run the extended
+   `probe_transfer_125_write` on one small transfer at one branch: the real batch with the stamp, then
+   read-back, then ROLLBACK. It must show:
+   - 0 diffs against the builder, apart from the allowed columns;
+   - `vf2 = TR<pk>` kept on the header after the triggers ran;
+   - the in-batch guard finding the stamp when a second, identical batch runs inside the same
+     transaction, and returning `existing` without inserting;
+   - nothing left after the rollback (counter, stock and lot unchanged).
+
+   It never writes for real: `commit=False`, as in S0.
+3. **Merge.** Restart :8000 from main-runtime. The switch is still OFF.
+4. **Preview:** open the preview on one small real transfer (1 item, 1 lot) and compare it with what a
    person would type.
-4. **Switch on:** the owner sets `TRANSFER_125_WRITER_ENABLED=1` in `main-runtime/.env`. Restart :8000
+5. **Switch on:** the owner sets `TRANSFER_125_WRITER_ENABLED=1` in `main-runtime/.env`. Restart :8000
    only, not the scheduler.
-5. **Write:** approve the transfer as direct, then pack. Check the 125 in SOFTECH (lines, lot, stock),
+6. **Write:** approve the transfer as direct, then pack. Check the 125 in SOFTECH (lines, lot, stock, `vf2`) and that it reached the HQ copy,
    then let the receiving branch receive it as usual.
-6. **Afterwards:** leave the switch on for all branches (owner's choice). Watch the first day's
+7. **Afterwards:** leave the switch on for all branches (owner's choice). Watch the first day's
    `write_failed` and `writing` list.
 
 ## 7. My calls (owner can override)
 
-1. **Stamp column:** the header's `vf2` carries `TR<pk>`. This follows the invoice writer's `INV<pk>`
-   precedent; doc 42 shows native 125s leave it NULL, and the runbook re-checks this.
-2. **Who appears as the SOFTECH user:** the packer's SOFTECH user code when their profile has one,
-   otherwise `ERP_SERVICE_USERCODE`. The approver stays recorded on our side.
-3. **Receiving store** = the receiving branch's main store code (the native #26122 shape: store `170` for
-   branch `170`). The runbook check confirms it.
-4. **One store per document:** a direct write refuses a transfer whose packed lots span two stores (for
-   example a quarantine store lot) and sends it back to the packer. Splitting into two 125s is not in S2.
-5. **Stock moved since packing:** revert to `approved`, not `write_failed`. The cause is a business fact
+1. **Stamp column:** the header's `vf2` carries `TR<pk>`.
+   - This follows the invoice writer's `INV<pk>` precedent.
+   - It was never set on ~3,700 native 125s (read-only check, §6.10).
+   - The S2 rollback probe proves that it survives the triggers.
+2. **Who appears as the SOFTECH user:** the **approver's** own SOFTECH user code. This is the project rule
+   in `config/settings.py`: module writes go under the approver's real user, and the service user is only
+   for fully automated writes. Direct is not offered to an approver who has no SOFTECH code.
+3. **Receiving store** = the receiving branch's code, HQ included (`100`). Every native 125 in 90 days
+   does this.
+4. **Sending store and HQ:**
+   - A branch always issues from its own main store, so a direct write refuses a transfer whose packed
+     lots are in another store (for example a quarantine store) and sends it back to the packer.
+   - HQ as sender is refused for direct; HQ keeps the ISR.
+   - A branch without its own SOFTECH server is refused for direct.
+5. **Never twice:** the lookup before the write, plus a guard inside the batch, right after the counter
+   lock. This closes the window where a timed-out first batch commits late.
+6. **Probe before switch-on:** the changed batch gets a rollback probe with the owner before the switch is
+   ever on.
+7. **Stock moved since packing:** revert to `approved`, not `write_failed`. The cause is a business fact
    the packer can fix, not a fault.
-6. **Deadline:** 60 s for the Sybase call; past it, the outcome is unclear.
-7. **Retry rights:** the people who may pack this transfer.
-8. **No background job:** the write runs in the click (owner's pick). A stuck `writing` row appears in the
-   transfer list's «يحتاج إجراء» filter instead of being retried automatically.
+8. **Timing:**
+   - 60 s deadline for the Sybase call;
+   - 30 s lock wait;
+   - past either, the outcome is unclear.
+9. **Who may act on a transfer:**
+   - **Retry:** the people who may pack this transfer.
+   - **Way out (manual or cancel, lookup first, reason required):** the approvers, the same people who may
+     cancel a packed transfer (owner, 2026-11-29).
+10. **Receipt:** a direct write sets `erp_match_status = 'pending'`, as the manual send does, so today's
+    receipt flow closes it.
+11. **Preview cost** is hidden without `can_see_cost`.
+12. **No background job:** the write runs in the click (owner's pick). A stuck `writing` row appears in
+    the transfer list's «يحتاج إجراء» filter instead of being retried automatically.
 
 ## 8. Approaches considered
 
@@ -257,6 +326,13 @@ Owner's picks, 2026-12-05:
 - **Unclear, then retry:** the first call raises after sending; the transfer stays `writing`. The retry's
   lookup finds `TR<pk>`, adopts it, sends no second batch, and moves the transfer to `sent_to_erp`.
 - **Lookup finds nothing** → the retry writes.
+- **Late commit:** the lookup misses, but the batch guard finds the stamp → `existing` is adopted, nothing is
+  inserted (batch SQL asserts the guard sits after the counter holdlock and before the header insert).
+- **Direct refused** at approve: HQ sender, branch without its own server, approver without a SOFTECH code,
+  switch off.
+- **Way out:** an approver moves `write_failed` to manual / cancels only after a lookup; a found stamp is
+  adopted; an unreachable node refuses.
+- **Preview cost** blank without `can_see_cost`.
 - **Two hits** → `write_failed`, no write.
 - **Stock moved:** the re-check fails → back to `approved`, nothing written, refusal audited.
 - **Clean refusal** (`verified = 0`) → `write_failed` with the reason.
