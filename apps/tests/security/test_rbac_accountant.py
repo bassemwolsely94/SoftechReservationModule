@@ -37,7 +37,9 @@ class AccountantMatrixTests(TestCase):
                          {**DECIDED, 'hr': {'view', 'create'}, 'tax_invoicing': {'view', 'create', 'edit', 'approve'},
                           # role review 2026-11-20: supplier A/P reconciliation split out of finance with the
                           # accountant's finance grant copied (users 0061)
-                          'reconciliation': {'view', 'export'}})
+                          'reconciliation': {'view', 'export'},
+                          # owner BI (apps/bi): role lock = admin + accountant, every action (users 0066)
+                          'bi': set(ALL_ACTIONS)})
 
     def test_only_admin_and_accountant_hold_ledger(self):
         holders = {r for r, mods in PERMISSIONS.items() if mods.get('ledger')}
@@ -52,11 +54,12 @@ class AccountantMatrixTests(TestCase):
         # rpa: users 0058 seeds an explicit row for every role and action, accountant denied;
         # marketplace: users 0059 does the same;
         # alerts: users 0060 seeds admin + supervisor grants and a denial row for every other role;
-        # the ten role-review modules: users 0062 seeds a row for every role and action).
+        # the ten role-review modules: users 0062 seeds a row for every role and action;
+        # bi: users 0066 does the same, admin + accountant granted).
         later = importlib.import_module('apps.users.migrations.0055_data_health_module')
         self.assertIn('accountant', later.ROLES)
         from apps.users.management.commands.seed_permissions import ROLE_REVIEW_MODULES
-        self.assertEqual(set(mig.MODULES) | {'hr_attendance', 'data_health', 'tax_invoicing', 'crews', 'rpa', 'marketplace', 'alerts'}
+        self.assertEqual(set(mig.MODULES) | {'hr_attendance', 'data_health', 'tax_invoicing', 'crews', 'rpa', 'marketplace', 'alerts', 'bi'}
                          | set(ROLE_REVIEW_MODULES), set(ALL_MODULES))
         from apps.users.models import RoleModuleAccess
         self.assertEqual(RoleModuleAccess.objects.filter(role='accountant', module='tax_invoicing').count(), len(ALL_ACTIONS))

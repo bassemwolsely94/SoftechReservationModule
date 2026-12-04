@@ -79,6 +79,7 @@ const UserManagementPage = lazy(() => import('./pages/UserManagementPage'))
 const PermissionsMatrixPage = lazy(() => import('./pages/PermissionsMatrixPage'))
 const PickZonesPage = lazy(() => import('./pages/PickZonesPage'))
 const CodeMapsPage = lazy(() => import('./pages/CodeMapsPage'))
+const BiPage = lazy(() => import('./pages/BiPage'))
 const RpaPage = lazy(() => import('./pages/RpaPage'))
 const SupplierPortalsPage = lazy(() => import('./pages/SupplierPortalsPage'))
 const PhoneAlertsPage = lazy(() => import('./pages/PhoneAlertsPage'))
@@ -451,6 +452,8 @@ export default function App() {
             <Route path="customers/:id"      element={<CustomerDetailPage />} />
             <Route path="vouchers"           element={<RequireRole module="vouchers"><VouchersPage /></RequireRole>} />
             <Route path="offers"             element={<RequireRole module="offers"><OffersPage /></RequireRole>} />
+            {/* owner BI: the module grant here, the named grant inside the page + server */}
+            <Route path="bi"                 element={<RequireRole module="bi"><BiPage /></RequireRole>} />
             <Route path="chronic-classifier" element={<ChronicClassifierPage />} />
             <Route path="composition"        element={<CompositionPage />} />
             <Route path="ingredient-search"  element={<IngredientSearchPage />} />

@@ -79,6 +79,7 @@ MODULE_BY_PREFIX = {
     'marketplace': 'marketplace',   # doc 38 channels; /marketplace/webhooks/ is exempt below (own gate)
     'rpa': 'rpa',                   # روبوت الإدخال (SOFTECH screen RPA): view / create / edit / approve; jobs branch-scoped
     'crews': 'crews',               # الأطقم (spec 2026-11-13 §6.5): view / edit only; company-level
+    'bi': 'bi',                     # owner BI: role lock here; views add the named-grant lock (apps/bi/access.py); company-level
 }
 
 # Prefixes every staff screen reads (pickers, lookups, theme); only their

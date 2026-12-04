@@ -256,6 +256,7 @@ INSTALLED_APPS = [
     'apps.tax_invoicing',  # Tax invoices to ETA (doc 36) — drafts, review, gated submission
     'apps.stock_audit',    # Stock Transactions Audit (doc 32) — read-only stktrans mirror + checks
     'apps.pic_analytics',  # PIC Analytics (doc 33) — customer dashboard + report, read-only
+    'apps.bi',             # Owner Business Intelligence — two locks (RBAC bi + named grant), company-level
     'apps.export_jobs',    # Performance Stage 4 — shared background export job + elrezeiky-jobs runner
     'apps.marketplace',    # Marketplace / delivery-platform channels (doc 38) — never writes SOFTECH, flags below
     'apps.usage_print',    # Usage-instructions receipt slip (Project 5) — read-only vs SOFTECH, flag below

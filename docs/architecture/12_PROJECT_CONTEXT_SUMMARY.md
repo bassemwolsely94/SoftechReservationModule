@@ -168,6 +168,7 @@
 | Procurement | `/procurement` |
 | Analytics | `/analytics` |
 | Finance | `/finance` |
+| Owner BI | `/bi` |
 | POS order (indirect-POS) | `/pos` (desktop), `/m/pos` (mobile) |
 | Insurance | `/insurance` |
 | Loyalty / Referral | `/loyalty`, `/referral` |

@@ -51,6 +51,7 @@ ALL_MODULES = [
     # who sees each screen (parents in ROLE_REVIEW_MODULES below).
     'forecast', 'recommendations', 'catalog_tools', 'stock', 'loyalty',
     'dispatch', 'rider', 'reconciliation', 'access_control', 'code_maps',
+    'bi',            # ذكاء الأعمال للملاك: role lock = admin + accountant (every action); the second lock is a named BiAccess grant
 ]
 
 ALL_ACTIONS = ['view', 'create', 'edit', 'delete', 'approve', 'export', 'assign', 'finalize']
@@ -378,6 +379,12 @@ for _module, (_parent, _roles) in ROLE_REVIEW_MODULES.items():
         if _role == 'admin':
             continue
         PERMISSIONS[_role][_module] = {'view'} | (PERMISSIONS[_role].get(_parent, set()) - {'view'})
+
+# Owner Business Intelligence (apps/bi): the role lock is admin + accountant with every action; every
+# other role stays denied. Access also needs a named BiAccess grant (apps/bi/access.py).
+BI_ROLES = ('accountant',)
+for _role in BI_ROLES:
+    PERMISSIONS[_role].setdefault('bi', set(ALL_ACTIONS))
 
 
 class Command(BaseCommand):

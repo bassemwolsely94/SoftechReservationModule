@@ -178,6 +178,31 @@ def out_here_export():
     source, never a destination); pending / closed / call center never show."""
     return _get('/api/supply/out-here/export/')
 
+def bi_actuals_export():
+    """Owner BI actuals workbook (/bi → الفعلي → تصدير Excel): its «الفروع» sheet has one row per branch with BI
+    actuals in the year. One row is planted per retail branch (the new '230' among them); the caller needs the BI
+    role (RBAC is 'log' here) AND a named grant, so one is given."""
+    from decimal import Decimal
+
+    from apps.bi.access import grant
+    from apps.bi.models import ActualMonth, BiLine
+    from apps.branches.models import Branch
+    from apps.tests.factories import make_admin
+
+    _, profile, client = make_admin('new_value_bi')
+    grant(profile, profile)
+    line = BiLine.objects.get(code='net_sales')
+    for b in Branch.objects.retail():
+        ActualMonth.objects.create(year=2026, month=10, branch=b, line=line, amount=Decimal('100'), source='softech')
+    r = client.get('/api/bi/actuals/export/?year=2026&view=system')
+    if r.status_code != 200:
+        raise AssertionError(f'bi actuals export answered {r.status_code}')
+    return r.content
+
+
+# Not registered by design: the owner BI official-figures template (/api/bi/official/template/) is lines ×
+# years with no branch at all (company-level official statements), so there is no branch to show or hide.
+
 # Not registered by design: the call-center old-vs-crew comparison (apps/crews/cc_comparison.py,
 # crews piece 2b) is a single-scope report (the call-center crew) with no per-branch rows, so it
 # has no branch to show or hide (spec 2026-11-13 §6.8: a crew shows as its own block).
@@ -205,4 +230,7 @@ EXPORTS = [
     ('margin_board', margin_board, ABSENT_ALL),
     ('missing_bonus_export', missing_bonus_export, ABSENT_ALL),
     ('out_here_export', out_here_export, ABSENT_ALL),
+    # rows = the branches that have BI actuals in the year (a closed branch's history legitimately shows):
+    # presence only
+    ('bi_actuals_export', bi_actuals_export, frozenset()),
 ]

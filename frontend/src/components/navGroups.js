@@ -124,6 +124,8 @@ export const NAV_GROUPS = [
       { to: '/forecast-scenarios', icon: '🔮', label: 'سيناريوهات التنبؤ', roles: null, module: 'forecast', legacyRoles: ['admin','supervisor','purchasing'] },
       { to: '/insights',    icon: '📋', label: 'التقارير السردية', roles: null, module: 'analytics', legacyRoles: ['admin','supervisor','purchasing','quality_manager','viewer'] },
       { to: '/referral-stats', icon: '🩺', label: 'إحالات الأطباء', roles: null, module: 'analytics', legacyRoles: ['admin','supervisor','pharmacist','quality_manager','viewer'] },
+      // owner BI: the matrix grant `bi` AND the server's named grant (GET /api/bi/access/ can_open) — Layout applies `access`
+      { to: '/bi',          icon: '🧭', label: 'ذكاء الأعمال', roles: null, module: 'bi', access: 'bi' },
       { to: '/vision-corpus', icon: '👁️', label: 'المحرك البصري', roles: null, module: 'catalog_tools', legacyRoles: ['admin','supervisor','purchasing','pharmacist'] },
     ],
   },

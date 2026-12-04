@@ -3580,3 +3580,28 @@ export const riderPayoutsApi = {
   removeAdjustment: (id, reason)  => api.post(`/delivery/payouts/adjustments/${id}/remove/`, { reason }),
   build:       (data)        => api.post('/delivery/payouts/build/', data),
 }
+
+// ── Owner BI (/api/bi/) — company-level actuals, official figures, top-ups ───────────────────────
+export const biApi = {
+  access:        ()              => api.get('/bi/access/'),
+  grants:        ()              => api.get('/bi/grants/'),
+  grant:         (data)          => api.post('/bi/grants/', data),          // { staff_id, note }
+  revoke:        (id)            => api.post(`/bi/grants/${id}/revoke/`),
+  lines:         ()              => api.get('/bi/lines/'),
+  actuals:       (params)        => api.get('/bi/actuals/', { params }),    // { year, view, branch }
+  exportActuals: (params)        => api.get('/bi/actuals/export/', { params, responseType: 'blob' }),
+  official:      (params)        => api.get('/bi/official/', { params }),   // { year, period }
+  saveOfficial:  (year, data)    => api.put('/bi/official/', data, { params: { year } }), // { period, figures, note }
+  officialTemplate: (years)      => api.get('/bi/official/template/', { params: { years }, responseType: 'blob' }),
+  uploadOfficial: (file)         => { const f = new FormData(); f.append('file', file); return api.post('/bi/official/upload/', f) },
+  officialBalance: (params)      => api.get('/bi/official/balance/', { params }),
+  topups:        ()              => api.get('/bi/topups/'),
+  addTopup:      (data)          => api.post('/bi/topups/', data),
+  patchTopup:    (id, data)      => api.patch(`/bi/topups/${id}/`, data),
+  deleteTopup:   (id)            => api.delete(`/bi/topups/${id}/`),
+  branchHistory: ()              => api.get('/bi/branch-history/'),
+  patchBranch:   (id, data)      => api.patch(`/bi/branch-history/${id}/`, data),
+  recon:         (params)        => api.get('/bi/recon/', { params }),
+  saveReconNote: (year, code, data) => api.put(`/bi/recon/${year}/${code}/note/`, data), // { explanation }
+  backfill:      ()              => api.get('/bi/backfill/'),
+}

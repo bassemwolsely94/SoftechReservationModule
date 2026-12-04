@@ -121,6 +121,8 @@ SCHEDULER_JOB_GUARDS = {
         'compare.refresh under pg_try_advisory_lock REFRESH_LOCK (shared with the screen button) -> RefreshBusy, month skipped; recompute is update_or_create; SELECT-only on SOFTECH'),
     'gl_compare_catchup': ('advisory_lock', 'apps.finance.gl.compare.refresh', 'with refresh_lock() as got:',
         'one-shot catch-up of gl_compare_refresh, same lock'),
+    'bi_rebuild_recent': ('idempotent_upsert', 'apps.bi.actuals.build_month', 'ActualMonth.objects.filter(year=year, month=month).delete()',
+        'owner BI: per-month delete+bulk_create of ActualMonth in one transaction; a racing 2nd run hits uniq_bi_actual_* and rolls back; one AuditLog row per run; no sends, nothing to SOFTECH'),
     'daily_count_job': ('unique_key', 'apps.stockcount.daily.service.generate', 'except IntegrityError:',
         'StockCountSession create per person/day; a concurrent run hits IntegrityError and skips'),
     'missed_sales': ('unique_key', 'apps.pos_orders.missed_sales', 'bulk_create(created, ignore_conflicts=True)',

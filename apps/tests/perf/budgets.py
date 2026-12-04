@@ -66,6 +66,16 @@ BUDGETS: dict[str, Budget] = {
     'finance/gl/exceptions/mixed-patterns': Budget('list', 9, 'measured 7 on 2026-11-20'),
     'hr-attendance-lg-devices': Budget('list', 5, 'HR Linked Gates task 7, 2026-11-20: measured 3 (access + one joined '
                                                   'device query); CI confirms'),
+    'bi/topups': Budget('list', 8, 'BI S1 T7, 2026-12-03: measured 6 (auth + grant + one joined top-up query)'),
+    'bi/grants': Budget('list', 10, 'BI final wave, 2026-12-04: auth + grant + manager check + one joined grant '
+                                   'query; not measured yet (no-tests window), set from the first run'),
+    'bi/lines': Budget('list', 12, 'BI final wave, 2026-12-04: auth + grant + lines + 4 used-line id sets; '
+                                  'not measured yet (no-tests window), set from the first run'),
+    'bi/branch-history': Budget('list', 8, 'BI final wave, 2026-12-04: auth + grant + one joined query; '
+                                           'not measured yet (no-tests window), set from the first run'),
+    'bi/reference-plans': Budget('list', 8, 'BI final wave, 2026-12-04: auth + grant + one query; '
+                                            'not measured yet (no-tests window), set from the first run'),
+    'bi/backfill': Budget('list', 9, 'BI S1 T7, 2026-12-03: measured 7 (auth + grant + counts + one month query)'),
     'transfers/{id}/prepare': Budget('list', 22, 'Branch transfer S1, 2026-11-29: measured 19 (engine config pre-seeded); '
                                                  'transfer + lines (lots prefetched) + one stock-expiry lot query + '
                                                  'receive stock + rates + in-transit + route (+ auth + scope); live '
@@ -96,6 +106,8 @@ BUDGETS: dict[str, Budget] = {
                                                   'first measured in CI'),
     'stock-audit/discount-policy': Budget('report', 20, 'C07, 2026-11-20: rule row + ledger window + invoices + '
                                                        'items + branches + user names (+ auth); first measured in CI'),
+    'bi/actuals': Budget('report', 16, 'BI S1 T7, 2026-12-03: measured 14 (auth + grant + lines + month/provisional sets + one grouped sum + recon year slices)'),
+    'bi/recon': Budget('report', 13, 'BI S1 T7, 2026-12-03: measured 11 (auth + grant + lines + year sums + figures + notes)'),
     'incentives/targets': Budget('report', 14, 'measured 12 → 52 with 10 targets on 2026-11-19; flat after Stage 3 '
                                                '(one KpiResolver + one grouped query per metric and period)'),
     # ── export jobs (Stage 4): the start answers ≤ 1 s, the status is polled every 1.5 s ─────
