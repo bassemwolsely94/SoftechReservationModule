@@ -121,6 +121,29 @@ class LookupTests(TestCase):
         self.assertIn('في ملفات الشراء: هل الصنف مطلوب', of.note)
 
 
+class FlagPolishTests(TestCase):
+
+    def test_setting_seeded(self):
+        from apps.config.management.commands.seed_config import DEFAULT_SETTINGS
+        row = next(d for d in DEFAULT_SETTINGS if d.get('key') == 'order_file_flag_days')
+        self.assertEqual((row['value'], row['value_type']), ('7', 'integer'))
+
+    def test_qty_rounds_without_trailing_zero(self):
+        from apps.purchasing.order_file_flag import _qty
+        self.assertEqual([_qty(3), _qty(2.5), _qty(2.96), _qty(0.04)], ['3', '2.5', '3', '0'])
+
+    def test_lookup_normalises_stored_code(self):
+        from apps.purchasing import order_file_flag as f
+        from apps.purchasing.models import PivotSheetSnapshot
+        s = PivotSheetSnapshot.objects.create(
+            source='download', sheet='pivot', line_count=2,
+            lines=[{'item_code': 123, 'total_gap': 2}, {'item_code': ' 456 ', 'total_gap': 3}])
+        PivotSheetSnapshot.objects.filter(pk=s.pk).update(exported_at=at(-1))
+        found = f.lookup(['123', '456'])
+        self.assertEqual(set(found), {'123', '456'})
+        self.assertEqual(found['456']['qty'], 3.0)
+
+
 class RecordingTests(TestCase):
 
     def setUp(self):
@@ -148,6 +171,14 @@ class RecordingTests(TestCase):
         r = self.client_.get('/api/purchasing/advanced-pivot-export/')
         self.assertEqual(r.status_code, 200)
         self.assertEqual(PivotSheetSnapshot.objects.count(), 1)
+
+    def test_export_still_200_when_record_snapshot_raises(self):
+        from unittest import mock
+        with mock.patch('apps.purchasing.views._pivot_sheets.record_snapshot', side_effect=RuntimeError('boom')):
+            r = self.client_.get('/api/purchasing/advanced-pivot-export/')
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('spreadsheetml', r['Content-Type'])
+        self.assertTrue(r.content)
 
     def test_same_lines_pivot_and_croston_both_stored(self):
         from apps.purchasing.models import PivotSheetSnapshot

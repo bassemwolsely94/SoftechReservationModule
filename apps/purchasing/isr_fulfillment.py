@@ -894,7 +894,7 @@ def _compiled_sheet(ws, snap, months, fill=None, basis='requested'):
     c_vb = add('الإجمالي (بدون تكرار)', 'قيمة المنقول من الفروع', 'fx', 12)
     c_vs = add('الإجمالي (بدون تكرار)', 'قيمة النقص', 'fx', 11)
     # «في ملفات الشراء»: appended after the last column, so no formula's column letter moves
-    c_flag = [add('ملفات الشراء', h, 'fx', w) for h, w in zip(flags.headers, FLAG_WIDTHS)]
+    c_flag = [add('ملفات الشراء', h, 'in', w) for h, w in zip(flags.headers, FLAG_WIDTHS)]
 
     ncol = len(cols)
     ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=ncol)

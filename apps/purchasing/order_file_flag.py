@@ -48,7 +48,7 @@ def lookup(codes: Iterable, *, days=None) -> dict:
               .only('sheet', 'exported_at', 'lines').order_by('-exported_at', '-pk')):
         when = timezone.localtime(s.exported_at).date()
         for l in (s.lines or []):
-            code = l.get('item_code')
+            code = str(l.get('item_code') or '').strip()
             if code in wanted and code not in found:
                 found[code] = {'sheet': s.sheet, 'date': when, 'qty': float(l.get('total_gap') or 0)}
         if len(found) == len(wanted):
@@ -62,7 +62,8 @@ def headers(days=None) -> list:
 
 
 def _qty(q):
-    return str(int(q)) if float(q).is_integer() else f'{q:.1f}'
+    r = round(float(q), 1)
+    return str(int(r)) if r.is_integer() else f'{r:.1f}'
 
 
 def cells(entry) -> list:
