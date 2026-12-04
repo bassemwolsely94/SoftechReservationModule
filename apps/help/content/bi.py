@@ -49,7 +49,6 @@ MODULE = {
             'title': T('جولة في ذكاء الأعمال', 'A tour of Business intelligence'),
             'summary': T('الفعلي شهرياً ← القوائم الرسمية ← المطابقة وتفسير الفروق.',
                          'Monthly actuals → the official statements → the reconciliation and its explanations.'),
-            'roles': ['admin', 'accountant'],
             'steps': [
                 {'target': 'bi-main-tabs', 'route': '/bi',
                  'text': T('تبويبات الشاشة: الفعلي، القوائم الرسمية، مصروفات خارج سوفتيك، المطابقة، الفروع.',
