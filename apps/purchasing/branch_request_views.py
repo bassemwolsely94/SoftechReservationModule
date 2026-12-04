@@ -491,7 +491,7 @@ def branch_request_needy(request, pk):
     (HQ→branch ISRs + donor→branch draft transfers). Only CONFIRMED lines count, and live stock is always
     re-read first. PG only; SOFTECH is written later by the usual approve → push / prepare → approve."""
     from apps.purchasing import isr_fulfillment as F
-    from apps.purchasing.needy_proposals import create_needy_proposals
+    from apps.purchasing.needy_proposals import create_needy_proposals, skip_counts
     from apps.supply.branch_requests import pseudo_isr
     from apps.supply.models import BranchRequest
     if not _can_write(request):
@@ -517,7 +517,8 @@ def branch_request_needy(request, pk):
                                     source_ref=f'WA-{req.pk}', source_label=f'طلب واتساب WA-{req.pk}',
                                     created_by=request.user)
     logger.info('branch request %s needy proposals by %s: isr=%s transfers=%s skipped=%s', req.pk, request.user,
-                [c['id'] for c in result['isr']], [c['id'] for c in result['transfers']], result['skipped'])
+                [c['id'] for c in result['isr']], [c['id'] for c in result['transfers']],
+                skip_counts(result['skipped']))
     plan = F.compute(snap, **cov)
     plan.update(token=token, returns={}, can_write=False, transfers=F.transfers_for(req), can_transfer=True)
     return Response({**result, 'plan': plan},

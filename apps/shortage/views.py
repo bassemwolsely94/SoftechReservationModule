@@ -859,7 +859,7 @@ class ShortageListViewSet(viewsets.ModelViewSet):
         tagged with that request's ref. SOFTECH is written later by the usual approve → push / prepare → approve."""
         from apps.purchasing import isr_fulfillment as F
         from apps.purchasing.access import can_supply_write
-        from apps.purchasing.needy_proposals import create_needy_proposals
+        from apps.purchasing.needy_proposals import create_needy_proposals, skip_counts
         if not can_supply_write(request.user):
             return Response({'detail': 'غير مصرح لك بإنشاء مقترحات التحويل.'}, status=status.HTTP_403_FORBIDDEN)
         sl = self._list_for_transfers()
@@ -879,7 +879,8 @@ class ShortageListViewSet(viewsets.ModelViewSet):
         result = create_needy_proposals(snap, cov['months'], fill=cov['fill'], basis=cov['basis'],
                                         source_ref=ref, source_label=label, created_by=request.user)
         logger.info('shortage list %s needy proposals by %s: isr=%s transfers=%s skipped=%s', sl.pk, request.user,
-                    [c['id'] for c in result['isr']], [c['id'] for c in result['transfers']], result['skipped'])
+                    [c['id'] for c in result['isr']], [c['id'] for c in result['transfers']],
+                    skip_counts(result['skipped']))
         plan = F.compute(snap, **cov)
         plan.update(transfers=F.transfers_for(**origin), can_transfer=True, via_request=('req' in origin))
         return Response({**result, 'plan': plan},

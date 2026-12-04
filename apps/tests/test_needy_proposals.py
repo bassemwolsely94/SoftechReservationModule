@@ -16,10 +16,10 @@ from apps.tests.factories import make_branch, make_hq, make_item, make_user
 from apps.transfers.models import TransferRequest, TransferRequestItem
 
 
-def _push(src, dest, codes, *, status='proposed', kind='hq_to_branch', qty=3, pushed_at=None):
+def _push(src, dest, codes, *, status='proposed', kind='hq_to_branch', qty=3, pushed_at=None, readback=None):
     return IsrPush.objects.create(
         branchcode=src, dest_branchcode=dest, kind=kind, status=status, pushed_at=pushed_at,
-        lines_snapshot=[{'itemcode': c, 'itemqty': qty} for c in codes])
+        readback=readback or {}, lines_snapshot=[{'itemcode': c, 'itemqty': qty} for c in codes])
 
 
 class OpenClaimsTests(TestCase):
@@ -66,6 +66,25 @@ class OpenClaimsTests(TestCase):
         self._draft(self.b150, self.b140, self.cat, 4)
         _push('150', '100', ['CAT'], kind='branch_to_hq', qty=3)
         self.assertEqual(np_.open_outgoing('150', ['CAT']), {'CAT': 7.0})
+
+    def test_open_to_branch_counts_outcome_unknown_failed_push_inside_window(self):
+        _push('100', '140', ['CAT'], status='failed', readback={'outcome_unknown': True})
+        with mock.patch('apps.purchasing.in_transit.max_age_days', return_value=14):
+            self.assertEqual(np_.open_to_branch('140', ['CAT', 'BRU']), {'CAT'})
+
+    def test_open_to_branch_ignores_outcome_unknown_outside_window_and_plain_failed(self):
+        old = _push('100', '140', ['CAT'], status='failed', readback={'outcome_unknown': True})
+        IsrPush.objects.filter(pk=old.pk).update(created_at=timezone.now() - timedelta(days=30))
+        _push('100', '140', ['BRU'], status='failed', readback={'error': 'x'})
+        with mock.patch('apps.purchasing.in_transit.max_age_days', return_value=14):
+            self.assertEqual(np_.open_to_branch('140', ['CAT', 'BRU']), set())
+
+    def test_open_outgoing_counts_pushed_return_inside_window_only(self):
+        _push('150', '100', ['CAT'], kind='branch_to_hq', qty=5, status='pushed', pushed_at=timezone.now())
+        _push('150', '100', ['CAT'], kind='branch_to_hq', qty=9, status='pushed',
+              pushed_at=timezone.now() - timedelta(days=30))
+        with mock.patch('apps.purchasing.in_transit.max_age_days', return_value=14):
+            self.assertEqual(np_.open_outgoing('150', ['CAT']), {'CAT': 5.0})
 
     def test_open_outgoing_ignores_sent_to_erp(self):
         self._draft(self.b150, self.b140, self.cat, 4, status='sent_to_erp')
@@ -169,7 +188,59 @@ class CreateNeedyTests(TestCase):
 
     def test_requester_untouched(self):
         self._cat()
+        self._don()
         self.assertFalse(IsrPush.objects.filter(dest_branchcode='170').exists())
+        self.assertFalse(TransferRequest.objects.filter(requesting_branch=self.br['170']).exists())
+
+    def test_proposed_needy_draft_never_superseded(self):
+        old = IsrPush.objects.create(
+            branchcode='100', dest_branchcode='140', kind='hq_to_branch', status='proposed', route_tag='needy',
+            params={'planner': 'needy'}, lines_snapshot=[{'itemcode': 'OTHER', 'itemqty': 2}])
+        res = self._cat()
+        old.refresh_from_db()
+        self.assertEqual(old.status, 'proposed')
+        self.assertEqual(IsrPush.objects.filter(dest_branchcode='140').count(), 1)
+        self.assertEqual([r['branch'] for r in res['isr']], ['130'])
+        self.assertEqual([(s['branch'], s['code'], s['reason']) for s in res['skipped']],
+                         [('140', 'CAT', 'route_busy')])
+        self.assertEqual(res['skipped'][0]['name'], 'CATAFLAM')
+
+    def test_general_approved_draft_blocks_only_its_own_items(self):
+        snap = _cataflam_snap()
+        snap['names']['DOG'] = 'DOGFLAM'
+        snap['isrs'][0]['lines'].append({'code': 'DOG', 'qty': 10.0, 'cost': 55.9, 'price': 86})
+        for b in list(snap['stock']):
+            snap['stock'][b]['DOG'] = snap['stock'][b]['CAT']
+        for key in [k for k in snap['eng'] if k.startswith('CAT|')]:
+            snap['eng']['DOG|' + key.split('|')[1]] = snap['eng'][key]
+        IsrPush.objects.create(branchcode='100', dest_branchcode='140', kind='hq_to_branch', status='approved',
+                               route_tag='', lines_snapshot=[{'itemcode': 'CAT', 'itemqty': 5}])
+        res = np_.create_needy_proposals(snap, 1.25, fill=0.8, basis='recommended', **self.KW)
+        mine = IsrPush.objects.get(route_tag='needy', dest_branchcode='140')
+        self.assertEqual([ln['itemcode'] for ln in mine.lines_snapshot], ['DOG'])
+        self.assertIn(('140', 'CAT', 'exists'), [(s['branch'], s['code'], s['reason']) for s in res['skipped']])
+        self.assertFalse([s for s in res['skipped'] if s['branch'] == '140' and s['reason'] == 'route_busy'])
+
+    def test_donor_branch_rows_are_locked_with_the_needy_ones(self):
+        import re
+        with CaptureQueriesContext(connection) as ctx:
+            self._don()
+        locks = [q['sql'] for q in ctx.captured_queries if 'FOR UPDATE' in q['sql'] and 'branches_branch' in q['sql']]
+        self.assertEqual(len(locks), 1)
+        pks = {int(x) for x in re.findall(r'\d+', locks[0].split('IN (')[1].split(')')[0])}
+        self.assertEqual(pks, {self.br['130'].pk, self.br['160'].pk})
+
+    def test_donor_excess_shared_between_needy_branches_in_one_call(self):
+        tr = TransferRequest.objects.create(requesting_branch=self.br['150'], supplying_branch=self.br['160'],
+                                            status='draft')
+        TransferRequestItem.objects.create(request=tr, item=make_item('x', 'X'), quantity=Decimal('15'))
+        plan = {'items': [{'code': 'X', 'needy': ['130', '140'], 'rows': {
+            '130': {'from_hq': 0, 'from_donors': {'160': 10}},
+            '140': {'from_hq': 0, 'from_donors': {'160': 8}},
+            '160': {'excess': 28.0}}}]}
+        with mock.patch('apps.purchasing.network_plan.plan_network', return_value=plan):
+            res = self._don()
+        self.assertEqual([(t['branch'], t['qty']) for t in res['transfers']], [('130', 10), ('140', 3)])
 
     def test_donor_to_needy_draft_transfer(self):
         from apps.purchasing.network_plan import plan_network

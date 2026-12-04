@@ -24,8 +24,9 @@ def _codes_in(lines, wanted):
 
 def open_to_branch(branch_code: str, codes: list[str]) -> set[str]:
     """Item codes already on their way to `branch_code`: a proposed/approved ISR (any kind), a recently pushed ISR
-    (no ISR-issued mirror exists, so the freshness window stands in for "not yet issued"), or an open transfer
-    request/draft (not yet sent to the ERP)."""
+    (no ISR-issued mirror exists, so the freshness window stands in for "not yet issued"), a failed push whose
+    SOFTECH outcome is unknown (inside the same window), or an open transfer request/draft (not yet sent to the
+    ERP)."""
     from apps.purchasing.in_transit import max_age_days
     from apps.transfers.models import TransferRequestItem
 
@@ -37,6 +38,8 @@ def open_to_branch(branch_code: str, codes: list[str]) -> set[str]:
     found = set()
     pushes = IsrPush.objects.filter(dest_branchcode=branch_code).filter(
         Q(status__in=_OPEN_ISR) | Q(status=IsrPush.STATUS_PUSHED, pushed_at__gte=cutoff)
+        # a push whose SOFTECH outcome is unknown may have landed: treat it as open until the window passes
+        | Q(status=IsrPush.STATUS_FAILED, readback__outcome_unknown=True, created_at__gte=cutoff)
     ).values_list('lines_snapshot', flat=True)
     for lines in pushes:
         found.update(c for c, _ in _codes_in(lines, wanted))
@@ -50,8 +53,9 @@ def open_to_branch(branch_code: str, codes: list[str]) -> set[str]:
 
 def open_outgoing(branch_code: str, codes: list[str]) -> dict[str, float]:
     """Qty `branch_code` has already promised to send, per item: open transfer lines it supplies plus its
-    proposed/approved branch-to-HQ ISR returns.
+    proposed/approved branch-to-HQ ISR returns plus those pushed inside the freshness window.
     Same open-transfer status set as open_to_branch (sent_to_erp is excluded)."""
+    from apps.purchasing.in_transit import max_age_days
     from apps.transfers.models import TransferRequestItem
 
     wanted = {str(c) for c in codes}
@@ -66,7 +70,10 @@ def open_outgoing(branch_code: str, codes: list[str]) -> dict[str, float]:
     for li in lines:
         out[li.item.softech_id] = out.get(li.item.softech_id, 0.0) + float(li.effective_qty or 0)
     pushes = IsrPush.objects.filter(
-        branchcode=branch_code, kind=IsrPush.KIND_BRANCH_TO_HQ, status__in=_OPEN_ISR,
+        branchcode=branch_code, kind=IsrPush.KIND_BRANCH_TO_HQ,
+    ).filter(
+        Q(status__in=_OPEN_ISR) | Q(status=IsrPush.STATUS_PUSHED,
+                                    pushed_at__gte=timezone.now() - timedelta(days=max_age_days()))
     ).values_list('lines_snapshot', flat=True)
     for snap in pushes:
         for c, ln in _codes_in(snap, wanted):
@@ -80,6 +87,14 @@ _REASON_AR = {
     'excess_changed': 'الفائض تغيّر',
     'no_lines': 'لا أسطر',
 }
+
+
+def skip_counts(skipped) -> dict:
+    """{reason: n} - what the views log instead of the whole (possibly long) skipped list."""
+    out: dict[str, int] = {}
+    for s in skipped:
+        out[s['reason']] = out.get(s['reason'], 0) + 1
+    return out
 
 
 def _whole(x) -> int:
@@ -96,7 +111,9 @@ def create_needy_proposals(snap, months, *, fill=None, basis='requested', source
     Never supersedes an older draft: a live needy draft on the route makes that branch's HQ part `route_busy`.
     Donor lines are capped by what the donor can still give (plan excess minus what it already promised in open
     drafts / returns and what earlier pairs of this call took). Requesters are never touched.
-    Returns {'isr': [...], 'transfers': [...], 'skipped': [...]}."""
+    The whole call is one transaction: a failure part-way rolls back everything it made.
+    Returns {'isr': [...], 'transfers': [...], 'skipped': [...]}; each skipped row carries branch, donor, code,
+    name, reason and an Arabic `detail`."""
     from django.db import IntegrityError, transaction
 
     from apps.audit.models import AuditLog
@@ -134,21 +151,23 @@ def create_needy_proposals(snap, months, *, fill=None, basis='requested', source
     needy_codes = list(dict.fromkeys([*hq_want, *(b for _d, b in pair_want)]))
 
     out = {'isr': [], 'transfers': [], 'skipped': []}
+    names = snap.get('names') or {}
 
     def skip(b, d, code, reason, detail=None):
-        out['skipped'].append({'branch': b, 'donor': d, 'code': code, 'reason': reason,
+        out['skipped'].append({'branch': b, 'donor': d, 'code': code, 'name': names.get(code, ''), 'reason': reason,
                                'detail': detail or _REASON_AR.get(reason, reason)})
 
     def audit(obj, b, d, lines):
-        AuditLog.log('needy_proposal_created', user=staff, obj=obj, note=source_ref,
+        AuditLog.log('needy_proposal_created', user=staff, obj=obj, note=source_ref[:255],
                      extra={'branch': b, 'donor': d, 'lines': [[c, q] for c, q in lines]})
 
     with transaction.atomic():
         branches = {x.softech_branch_id: x for x in Branch.objects.filter(
             softech_branch_id__in={*needy_codes, *(d for d, _b in pair_want)}).order_by('pk')}
-        # serialise concurrent calls: lock the needy branches (pk order) before reading the open claims
+        # serialise concurrent calls: lock the needy AND donor branches (one pk-sorted statement) before reading
+        # the open claims - donors' promised excess is read below, so two calls must not share a donor unlocked
         list(Branch.objects.select_for_update().filter(
-            pk__in=[branches[b].pk for b in needy_codes if b in branches]).order_by('pk').values_list('pk', flat=True))
+            pk__in=[x.pk for x in branches.values()]).order_by('pk').values_list('pk', flat=True))
         items = {i.softech_id: i for i in Item.objects.filter(
             softech_id__in={c for ls in [*hq_want.values(), *pair_want.values()] for c, _q in ls})}
 

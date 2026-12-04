@@ -36,7 +36,7 @@
 ## Review Focus
 
 1. **A second click, or a second user, while the first proposals are still open.** Expected: nothing new is created; every line is reported `exists`. Test in Task 2: `test_rerun_creates_nothing`.
-2. **An approved, not-yet-pushed general or needy ISR on HQ→branch.** Expected: `GuardError` is caught, that branch's lines are reported `route_busy`, and the other branches still get theirs. Test in Task 2: `test_route_busy_skips_only_that_branch`.
+2. **An approved, not-yet-pushed needy ISR on HQ→branch.** Expected: that branch's lines are reported `route_busy`, and the other branches still get theirs. A GENERAL (non-needy) approved draft does not block a needy draft: overlap is caught per item by `open_to_branch` (those items are `exists`). Test in Task 2: `test_route_busy_skips_only_that_branch`.
 3. **The donor already promised its excess in an open draft transfer or a donor→HQ return.** Expected: the give is capped by the remaining excess, and reported `excess_changed` when it drops to 0. Test in Task 1: `test_open_outgoing_counts_drafts_and_returns`. Test in Task 2: `test_donor_give_capped_by_open_outgoing`.
 4. **An open draft for the same branch but a different item.** Expected: it does not block. Test in Task 1: `test_open_to_branch_is_per_item`.
 5. **A needy branch with no `Branch` row matching its SOFTECH code** (the transfer needs FKs). Expected: those lines are skipped `no_lines`, with no crash. Test in Task 2: `test_unknown_branch_skipped`.

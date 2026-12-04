@@ -1019,7 +1019,7 @@ SCREENS = [
              'text': T('للفروع التي لم تطلب وتحتاج الصنف: طلبات توريد مقترحة من الرئيسي، وتحويلات مسودة من الفروع ذات الفائض.',
                        'For branches that did not ask but are short: proposed supply requests from HQ, and draft transfers from branches with excess.'),
              'when': T('لا يُرسل شيء قبل الاعتماد؛ ما سبق اقتراحه يُتخطى ويظهر في «تم تخطي».', 'Nothing is sent before approval; anything already proposed is skipped and listed under "Skipped".'),
-             'open_hint': T('تحت جدول «احتياج الشبكة»، لو فيه احتياج غير مطلوب وعندك صلاحية.', 'Above the "Network need" table, when there is unrequested need and you have the right.')},
+             'open_hint': T('فوق جدول «احتياج الشبكة»، لو فيه احتياج غير مطلوب وعندك صلاحية.', 'Above the "Network need" table, when there is unrequested need and you have the right.')},
             {'target': 'purchasing-supply-isrfill-returns', 'label': T('إنشاء مقترحات الإرجاع', 'Create return proposals'),
              'text': T('يعمل طلب توريد مقترح من كل فرع مانح للرئيسي بالكمية المخططة.', 'Creates a proposed supply request from each donor branch to HQ for the planned quantity.'),
              'when': T('اعتمدها ورحّلها من «طلبات التوريد / ISR».', 'Approve and push them from "Supply requests (ISR)".'),

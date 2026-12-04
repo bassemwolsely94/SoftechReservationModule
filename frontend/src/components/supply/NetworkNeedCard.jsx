@@ -15,8 +15,6 @@ import { Link } from 'react-router-dom'
 import useBranchLabels from '../../hooks/useBranchLabels'
 import { q, SortTh, useSort, txt, ROLE_LABELS, btnPrimary } from '../../pages/supply/supplyUi'
 
-const SKIP_LABELS = { exists: 'مقترح بالفعل', excess_changed: 'الفائض تغيّر', no_lines: 'لا أسطر' }
-
 function Stat({ label, value, tone = '', title }) {
   return (
     <div className="rounded border border-line bg-surface px-3 py-1.5" title={title}>
@@ -126,6 +124,17 @@ export default function NetworkNeedCard({ network, onCreate, canCreate = false }
   )
 }
 
+// group the backend's skipped rows by (reason, branch); the backend owns the wording (`detail`)
+function groupSkipped(skipped) {
+  const m = new Map()
+  for (const x of skipped) {
+    const key = `${x.reason}|${x.branch}`
+    if (!m.has(key)) m.set(key, { key, branch: x.branch, detail: x.detail || x.reason, rows: [] })
+    m.get(key).rows.push(x)
+  }
+  return [...m.values()]
+}
+
 function NeedyResult({ result, bl }) {
   const isr = result.isr || []
   const transfers = result.transfers || []
@@ -139,7 +148,12 @@ function NeedyResult({ result, bl }) {
         <div>
           <div className="font-semibold">طلبات توريد من الرئيسي</div>
           <ul className="text-xs space-y-0.5">
-            {isr.map(x => <li key={x.id}>#{x.id} (فرع {bl(x.branch)}، {q(x.line_count)} صنف)</li>)}
+            {isr.map(x => (
+              <li key={x.id}>
+                <Link to="?tab=isr" className="text-primary underline">#{x.id}</Link>
+                {' '}(فرع {bl(x.branch)}، {q(x.line_count)} صنف)
+              </li>
+            ))}
           </ul>
         </div>
       )}
@@ -157,17 +171,17 @@ function NeedyResult({ result, bl }) {
         </div>
       )}
       {skipped.length > 0 && (
-        <div>
-          <div className="font-semibold">تم تخطي</div>
-          <ul className="text-xs space-y-0.5 text-content/70">
-            {skipped.map((x, i) => (
-              <li key={i}>
-                فرع {bl(x.branch)}{x.donor ? ` (من ${bl(x.donor)})` : ''}:{' '}
-                {x.reason === 'route_busy' ? (x.detail || 'المسار مشغول') : (SKIP_LABELS[x.reason] || x.reason)}
+        <details>
+          <summary className="font-semibold cursor-pointer">تم تخطي ({q(skipped.length)})</summary>
+          <ul className="text-xs space-y-1 text-content/70 mt-1">
+            {groupSkipped(skipped).map(g => (
+              <li key={g.key}>
+                فرع {bl(g.branch)} — {g.detail} ({q(g.rows.length)} صنف):{' '}
+                {g.rows.map(x => `${x.code || '—'}${x.name ? ` ${x.name}` : ''}`).join('، ')}
               </li>
             ))}
           </ul>
-        </div>
+        </details>
       )}
     </div>
   )

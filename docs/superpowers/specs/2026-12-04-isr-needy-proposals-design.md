@@ -81,7 +81,7 @@ proposals are invisible to it. The whole create runs in one transaction under a 
 so two clicks can't both pass the guard.
 
 **Live re-check at create:**
-- HQ quantities are capped by `build_items_plan`'s live read.
+- HQ quantities come from the fresh snapshot's HQ stock (whole units).
 - Donor quantities are capped at the donor's live shelf stock minus its ceiling (`D`). A line whose
   live excess is gone is skipped and reported «الفائض تغيّر».
 

@@ -253,6 +253,7 @@ export function PlanView({ plan, setPlan, isrText, coverageChanged, onCreateNeed
     const res = await onCreateNeedy()
     if (res?.plan) setPlan(res.plan)
     qc.invalidateQueries({ queryKey: ['isr-pushes'] })
+    qc.invalidateQueries({ queryKey: ['transfers'] })
     return res
   })
   const t = plan.totals

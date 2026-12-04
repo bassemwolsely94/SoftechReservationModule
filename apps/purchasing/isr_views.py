@@ -579,7 +579,7 @@ def isr_fulfilment_needy(request):
     item they did not request): PROPOSED HQ→branch ISRs + DRAFT donor→branch transfers, PG only. Always
     re-reads live stock first. SOFTECH is written later by the usual approve → push / prepare → approve."""
     from apps.purchasing import isr_fulfillment as F
-    from apps.purchasing.needy_proposals import create_needy_proposals
+    from apps.purchasing.needy_proposals import create_needy_proposals, skip_counts
     if not _can_write(request):
         return Response({'detail': 'غير مصرح لك بإنشاء مقترحات التحويل.'}, status=http.HTTP_403_FORBIDDEN)
     try:
@@ -598,7 +598,8 @@ def isr_fulfilment_needy(request):
     result = create_needy_proposals(snap, cov['months'], fill=cov['fill'], basis=cov['basis'],
                                     source_ref=ref, source_label=ref, created_by=request.user)
     logger.info('isr needy proposals by %s for %s: isr=%s transfers=%s skipped=%s', request.user, ref,
-                [c['id'] for c in result['isr']], [c['id'] for c in result['transfers']], result['skipped'])
+                [c['id'] for c in result['isr']], [c['id'] for c in result['transfers']],
+                skip_counts(result['skipped']))
     plan = F.compute(snap, **cov)
     plan.update(token=token, returns=F.returns_for(numbers), can_write=True)
     return Response({**result, 'plan': plan},

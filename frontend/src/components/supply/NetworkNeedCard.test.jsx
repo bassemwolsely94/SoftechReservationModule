@@ -76,8 +76,9 @@ describe('NetworkNeedCard', () => {
         isr: [{ branch: '130', id: 71, line_count: 3, qty: 14 }],
         transfers: [{ donor: '140', branch: '130', id: 9, request_number: 'TR-9', line_count: 1, qty: 3 }],
         skipped: [
-          { branch: '150', donor: null, code: null, reason: 'exists', detail: '' },
-          { branch: '160', donor: '140', code: null, reason: 'route_busy', detail: 'المسار مشغول' },
+          { branch: '150', donor: null, code: 'A1', name: 'بنادول', reason: 'exists', detail: 'مقترح بالفعل' },
+          { branch: '150', donor: '140', code: 'C3', name: 'فولتارين', reason: 'exists', detail: 'مقترح بالفعل' },
+          { branch: '160', donor: '140', code: 'C3', name: 'فولتارين', reason: 'route_busy', detail: 'المسار مشغول' },
         ],
       })
       wrap(<NetworkNeedCard network={network} canCreate onCreate={onCreate} />)
@@ -86,8 +87,14 @@ describe('NetworkNeedCard', () => {
       expect(await screen.findByText(/#71/)).toBeTruthy()
       const link = screen.getByText(/TR-9/).closest('a')
       expect(link.getAttribute('href')).toBe('/transfers/9')
-      expect(screen.getByText(/مقترح بالفعل/)).toBeTruthy()
-      expect(screen.getByText(/المسار مشغول/)).toBeTruthy()
+      // ISR proposal number links to the ISR tab
+      expect(screen.getByText('#71').closest('a').getAttribute('href')).toBe('/?tab=isr')
+      // skipped list is collapsed, grouped by (reason, branch) with a count, and shows code + name
+      const details = screen.getByText(/تم تخطي/).closest('details')
+      expect(details.open).toBe(false)
+      expect(screen.getAllByText(/مقترح بالفعل/)).toHaveLength(1)
+      expect(screen.getByText(/مقترح بالفعل \(2 صنف\)/).textContent).toMatch(/A1 بنادول، C3 فولتارين/)
+      expect(screen.getByText(/المسار مشغول \(1 صنف\)/)).toBeTruthy()
     })
 
     it('shows the backend error inline', async () => {
