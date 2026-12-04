@@ -67,7 +67,7 @@ def _sheets(since):
     """[(date, snapshot, {item_code: (gap, supplier)}, covers)] newest first, sent on/after `since`."""
     from apps.purchasing.models import PivotSheetSnapshot
     out = []
-    for s in PivotSheetSnapshot.objects.filter(exported_at__date__gte=since).order_by('-exported_at', '-pk'):
+    for s in PivotSheetSnapshot.objects.filter(sheet='pivot', exported_at__date__gte=since).order_by('-exported_at', '-pk'):
         items = {l['item_code']: (Decimal(str(l['total_gap'])), l.get('supplier_code', ''))
                  for l in (s.lines or [])}
         out.append((timezone.localtime(s.exported_at).date(), s, items, s.covers or {}))
@@ -78,7 +78,7 @@ def _check_lines(today):
     """{natural key: (PurchaseLine, flag, sheet, gap, sheet_supplier, received, cover)} for the lines to flag."""
     from apps.procurement.models import PurchaseLine
     from apps.purchasing.models import PivotSheetSnapshot
-    first = PivotSheetSnapshot.objects.order_by('exported_at').values_list('exported_at', flat=True).first()
+    first = PivotSheetSnapshot.objects.filter(sheet='pivot').order_by('exported_at').values_list('exported_at', flat=True).first()
     if first is None:
         return {}, None
     first_day = timezone.localtime(first).date()
