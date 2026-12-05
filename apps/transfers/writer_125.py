@@ -194,9 +194,10 @@ COUNTER_MODES = ('before', 'after', 'none')   # update lastdocnumberout before /
 # header insert (26161 → 26162 in the transaction); updating it ourselves makes it refuse «Error On OUT S/No».
 DEFAULT_COUNTER_MODE = 'none'
 
-# Flipped to True by S2, in the same change that adds the transfer lock, the status claim and the write_key
-# idempotency guard around batch_sql(commit=True). Until then a real write cannot happen even if the switch is ON.
-S2_GUARDS_BUILT = False
+# S2 task 3: the guards around batch_sql(commit=True) now exist (apps/transfers/writer.py::write_transfer —
+# pg advisory lock per transfer, status claim → writing, stamp lookup first, in-batch vf2 guard, settle +
+# audit). A real write still needs TRANSFER_125_WRITER_ENABLED on the writer instance.
+S2_GUARDS_BUILT = True
 
 
 def batch_sql(plan: Doc125Plan, *, commit: bool, counter_mode: str = DEFAULT_COUNTER_MODE,

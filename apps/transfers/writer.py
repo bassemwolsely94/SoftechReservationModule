@@ -1,19 +1,36 @@
 """
-apps/transfers/writer.py — S2 direct SOFTECH doc 125 writer: the plan, the checks, the stamp lookup.
+apps/transfers/writer.py — S2 direct SOFTECH doc 125 writer (spec 2026-12-05 §6.4–6.6).
 
-This module only READS the sender branch's SOFTECH server (through softech_125.select_rows, which asserts
-read-only). It builds a `writer_125.Doc125Plan` from the lots saved at pack time, re-checks them against live
-stock, finds an earlier write attempt by its stamp, and decides whether the direct path is open at all.
-Nothing here writes to SOFTECH.
+The reads (softech_125.select_rows, read-only): build a `writer_125.Doc125Plan` from the lots saved at pack
+time, re-check them against live stock, find an earlier write attempt by its stamp, and decide whether the
+direct path is open at all.
+
+The one write: `write_transfer` — switch gate → pg advisory lock per transfer → status claim (→ writing) →
+stamp lookup first → live re-check → ONE guarded batch (writer_125._write_tx, commit=True) → settle the
+outcome under select_for_update → audit. A SOFTECH document is never written twice (lock + claim + lookup +
+the batch's own vf2 guard), and a failure is never reported as a success: anything we cannot prove is
+«unclear» and stays `writing` until a lookup-first retry.
 """
-from datetime import date, datetime
+import logging
+import re
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from decimal import Decimal
+from typing import Any
+
+from django.db import connection
+from django.utils import timezone
 
 from config.sybase import get_branch_connection
 from config.writers import writer_allowed
+from core.errors import public_error
+from core.softech_audit import audit_softech_write
 
 from apps.transfers import softech_125 as S
+from apps.transfers import writer_125
 from apps.transfers.writer_125 import NEVER_STORES, WRITER_FLAG, Doc125Line, Doc125Plan
+
+logger = logging.getLogger(__name__)
 
 HQ_CODE = '100'
 DEADLINE_SECONDS = 60
@@ -27,6 +44,16 @@ REFUSE_NO_USER = 'ليس لديك كود مستخدم في سوفتك — لا �
 REFUSE_110 = 'الفرع 110 مغلق — لا تحويل منه أو إليه'
 REFUSE_OTHER_STORE = 'تشغيلة في مخزن غير المخزن الرئيسي للفرع — أعد التجهيز'
 REFUSE_SHORT = 'الرصيد تغيّر: «{name}» — أعد التجهيز'
+
+MSG_WRITTEN = 'تم إدخال إذن الصرف رقم {n} في سوفتك'
+MSG_ADOPTED = 'الإذن موجود بالفعل — رقم {n}'
+MSG_UNCLEAR = 'نتيجة الإدخال غير مؤكدة — تحقق وأعد المحاولة'
+MSG_FAILED = 'تعذّر الإدخال: {reason}'
+MSG_DUPLICATE = 'وُجد أكثر من إذن بنفس المفتاح — راجع سوفتك'
+MSG_UNREACHABLE = 'تعذّر الاتصال بخادم الفرع المصدر — أعد المحاولة'
+MSG_BUSY = 'جارٍ الإدخال بواسطة طلب آخر — انتظر لحظة'
+MSG_DONE = 'تم الإدخال بالفعل — رقم {n}'
+MSG_NOT_WRITABLE = 'حالة الطلب لا تسمح بالإدخال المباشر'
 
 
 class SenderUnreachable(Exception):
@@ -154,3 +181,269 @@ def lookup_stamp(conn, branchcode: str, key: str) -> list[int]:
     rows = S.select_rows(conn, "SELECT docnumber FROM stktransm WHERE branchcode = ? AND doccode = '125' "
                                "AND vf2 = ?", [branchcode, key])
     return [int(r['docnumber']) for r in rows]
+
+
+# ── S2 task 3: the guarded write ──────────────────────────────────────────────────────────────────────
+
+@dataclass
+class WriteOutcome:
+    kind: str                   # 'written' | 'adopted' | 'refused' | 'failed' | 'unclear' | 'blocked'
+    docnumber: int | None
+    detail: str                 # Arabic, shown to the user
+    transfer: Any               # the TransferRequest, re-read
+
+
+def _reread(tr):
+    from apps.transfers.models import TransferRequest
+    return TransferRequest.objects.get(pk=tr.pk)
+
+
+def _close(conn) -> None:
+    """R4: `set lock wait` is a session setting — the connection is never handed back to other code."""
+    try:
+        conn.close()
+    except Exception:
+        pass
+
+
+def _try_lock(pk) -> bool:
+    with connection.cursor() as cur:
+        cur.execute('SELECT pg_try_advisory_lock(%s::integer, %s::integer)', [LOCK_NS, pk])
+        return bool(cur.fetchone()[0])
+
+
+def _unlock(pk) -> None:
+    try:
+        with connection.cursor() as cur:
+            cur.execute('SELECT pg_advisory_unlock(%s::integer, %s::integer)', [LOCK_NS, pk])
+    except Exception as exc:
+        logger.error('[transfer-write] TR%s: advisory unlock failed (%s)', pk, type(exc).__name__)
+
+
+def _claimable(t) -> bool:
+    stale = timezone.now() - timedelta(seconds=STALE_SECONDS)
+    return ((t.status == 'packed' and t.vehicle == 'direct') or t.status == 'write_failed'
+            or (t.status == 'writing' and t.updated_at <= stale))
+
+
+def _short_error(exc, request) -> str:
+    """A short, safe error text: never a host, credential, phone or SQL fragment."""
+    if exc is None:
+        return ''
+    if isinstance(exc, SenderUnreachable):
+        return MSG_UNREACHABLE
+    name = type(exc).__name__
+    if request is not None:
+        try:
+            text = public_error(request, exc)        # logs the full (redacted) error under a reference
+        except Exception:
+            return name
+        m = re.search(r'مرجع: ([0-9a-f]{8})', text)
+        if m:                                         # keep the reference only: the admin text can carry SQL/host
+            return f'{name} — مرجع: {m.group(1)}'
+    return name
+
+
+def _audit_batch(tr, profile, key, kind, docnumber, capture, note='') -> None:
+    """audit_softech_write for every batch sent, committed or not (CLAUDE.md rule 8)."""
+    capture = capture or {}
+    audit_softech_write(
+        'transfer_125_write', actor=profile, obj=tr,
+        before={'stkbal': capture.get('stkbal_before', []), 'expiry': capture.get('expiry_before', [])},
+        after={'stkbal': capture.get('stkbal_after', []), 'expiry': capture.get('expiry_after', [])},
+        note=f'إذن صرف لفرع {key} — {kind}' + (f' ({note})' if note else ''),
+        docnumber=docnumber, write_key=key, outcome=kind)
+
+
+def _classify(res: dict) -> tuple:
+    """(kind, docnumber, reason) from the batch's status row. `failed` only from a complete, returned status
+    row; anything we cannot prove is `unclear`."""
+    if not res.get('capture'):           # not every result set + the status row came back
+        return 'unclear', None, 'لم تصل نتيجة نهائية من سوفتك'
+    if res.get('committed'):
+        if int(res.get('docnumber') or 0) > 0:
+            return 'written', int(res['docnumber']), ''
+        return 'unclear', None, 'رقم المستند غير معروف'
+    count, existing = int(res.get('existing_count') or 0), int(res.get('existing') or 0)
+    if count == 1:
+        if existing > 0:
+            return 'adopted', existing, ''
+        return 'unclear', None, 'رقم المستند الموجود غير معروف'
+    if count > 1:
+        return 'failed', None, MSG_DUPLICATE
+    return 'failed', None, f"err {res.get('err')}, header {res.get('hdr')}, lines {res.get('lines')}"
+
+
+def _attempt_on(conn, tr, profile, key) -> tuple:
+    """Lookup → re-check → plan → ONE guarded batch. Returns (kind, docnumber, reason, exc). Postgres untouched."""
+    try:
+        hits = lookup_stamp(conn, _code(tr.supplying_branch), key)
+    except Exception as exc:
+        return 'unclear', None, '', exc
+    if len(hits) == 1:
+        return 'adopted', hits[0], '', None
+    if len(hits) > 1:
+        return 'failed', None, MSG_DUPLICATE, None
+    try:
+        reason = recheck(conn, tr)
+    except Exception as exc:
+        return 'unclear', None, '', exc
+    if reason:
+        return 'refused', None, reason, None
+    try:
+        plan = build_plan(conn, tr)
+        writer_125.build_rows(plan, docnumber=0)      # pure: a plan SOFTECH would refuse is refused before sending
+    except ValueError as exc:
+        return 'refused', None, str(exc), None
+    except Exception as exc:
+        return 'unclear', None, '', exc
+    # From here the batch may reach SOFTECH: any exception (timeout, dropped connection, 3903, a trigger
+    # aborting the batch) is unclear — never failed.
+    try:
+        res = writer_125._write_tx(conn, plan, commit=True, timeout=DEADLINE_SECONDS)
+    except Exception as exc:
+        _audit_batch(tr, profile, key, 'unclear', None, {}, note=type(exc).__name__)
+        return 'unclear', None, '', exc
+    kind, docnumber, reason = _classify(res)
+    _audit_batch(tr, profile, key, kind, docnumber, res.get('capture'), note=reason)
+    return kind, docnumber, reason, None
+
+
+def _attempt(tr, profile, key) -> tuple:
+    try:
+        conn = connect_sender(tr)
+    except SenderUnreachable as exc:            # the claim already happened: unclear, retry looks up first
+        return 'unclear', None, '', exc
+    try:
+        return _attempt_on(conn, tr, profile, key)
+    finally:
+        _close(conn)
+
+
+def _after_save(tr, kind, docnumber, detail, profile) -> None:
+    """Chatter, phone alert and notification — only after the settle committed (R2: lazy view import)."""
+    from apps.transfers.views import _notify, _system_log, phone_alert_hooks
+    try:
+        _system_log(tr, MSG_UNCLEAR if kind == 'unclear' else detail)
+    except Exception as exc:
+        logger.error('[transfer-write] TR%s: chatter failed (%s)', tr.pk, type(exc).__name__)
+    if kind in ('written', 'adopted'):
+        try:
+            phone_alert_hooks.on_transfer_status(tr, profile)
+            _notify(tr, f'تم إدخال إذن الصرف — {tr.request_number}', detail, 'transfer_response',
+                    branch=tr.requesting_branch)
+        except Exception as exc:
+            logger.error('[transfer-write] TR%s: alert failed (%s)', tr.pk, type(exc).__name__)
+
+
+_SETTLE_ACTIONS = {
+    'written': 'transfer_125_written', 'adopted': 'transfer_125_adopted', 'failed': 'transfer_125_write_failed',
+    'unclear': 'transfer_125_write_unclear', 'refused': 'transfer_125_write_refused',
+}
+
+
+def _settle(tr, profile, request, kind, docnumber, reason, exc, *, from_statuses=('writing',)) -> WriteOutcome:
+    """One atomic under select_for_update (transitions.transition): status + audit; then chatter/alerts."""
+    from apps.transfers.transitions import TransitionRefused, transition
+    now = timezone.now()
+    if kind in ('written', 'adopted'):
+        detail = (MSG_WRITTEN if kind == 'written' else MSG_ADOPTED).format(n=docnumber)
+
+        def apply(t):
+            before = {'status': t.status, 'erp_reference': t.erp_reference, 'write_error': t.write_error}
+            t.status, t.erp_reference = 'sent_to_erp', str(docnumber)
+            t.sent_to_erp_at, t.sent_to_erp_by = now, profile
+            t.erp_match_status, t.erp_check_attempts, t.write_error = 'pending', 0, ''
+            return (['status', 'erp_reference', 'sent_to_erp_at', 'sent_to_erp_by', 'erp_match_status',
+                     'erp_check_attempts', 'write_error'], before,
+                    {'status': 'sent_to_erp', 'erp_reference': str(docnumber), 'write_key': write_key(t)})
+    elif kind in ('failed', 'refused'):
+        detail = MSG_FAILED.format(reason=reason) if kind == 'failed' else reason
+        new_status = 'write_failed' if kind == 'failed' else 'approved'
+
+        def apply(t):
+            before = {'status': t.status, 'write_error': t.write_error}
+            t.status, t.write_error = new_status, reason
+            return ['status', 'write_error'], before, {'status': new_status, 'write_error': reason}
+    else:                                                    # unclear: stays `writing`
+        kind = 'unclear'
+        short = _short_error(exc, request) or reason
+        detail = MSG_UNREACHABLE if isinstance(exc, SenderUnreachable) else MSG_UNCLEAR
+        error = f'{MSG_UNCLEAR} ({short})' if short else MSG_UNCLEAR
+
+        def apply(t):
+            before = {'status': t.status, 'write_error': t.write_error}
+            t.write_error = error
+            return ['write_error'], before, {'status': t.status, 'write_error': error}
+    try:
+        tr = transition(tr, allowed=lambda t: t.status in from_statuses, refusal=MSG_UNCLEAR,
+                        action=_SETTLE_ACTIONS[kind], profile=profile, request=request, apply=apply,
+                        note=f'{write_key(tr)} — {kind}' + (f' {docnumber}' if docnumber else ''))
+    except TransitionRefused:
+        # the status moved under us (should be impossible while we hold the lock): claim nothing
+        logger.error('[transfer-write] TR%s: outcome %s (doc %s) not settled — status moved', tr.pk, kind, docnumber)
+        return WriteOutcome('unclear', docnumber, MSG_UNCLEAR, _reread(tr))
+    _after_save(tr, kind, docnumber, detail, profile)
+    return WriteOutcome(kind, docnumber, detail, tr)
+
+
+def write_transfer(tr, profile, request=None) -> WriteOutcome:
+    """The direct doc-125 write for one transfer (spec §6.4). Never writes the same document twice; never
+    reports an unproven write as success. Call it OUTSIDE any transaction.atomic: the claim (→ writing) must
+    be committed before the batch is sent, and the settle right after it."""
+    from apps.transfers.transitions import TransitionRefused, transition
+    if not writer_allowed(WRITER_FLAG):
+        return WriteOutcome('blocked', None, REFUSE_SWITCH_OFF, _reread(tr))
+    if not _try_lock(tr.pk):
+        return WriteOutcome('blocked', None, MSG_BUSY, _reread(tr))
+    try:
+        key = write_key(tr)
+
+        def claim(t):
+            before = {'status': t.status, 'write_key': t.write_key, 'write_error': t.write_error}
+            t.status, t.write_key, t.write_error = 'writing', key, ''
+            return ['status', 'write_key', 'write_error'], before, {'status': 'writing', 'write_key': key}
+        try:
+            tr = transition(tr, allowed=_claimable, refusal=MSG_NOT_WRITABLE, action='transfer_write_claimed',
+                            profile=profile, request=request, apply=claim, note=f'{key} — بدء الإدخال المباشر')
+        except TransitionRefused as exc:
+            cur = _reread(tr)
+            if cur.status == 'sent_to_erp':
+                detail = MSG_DONE.format(n=cur.erp_reference)
+            elif cur.status == 'writing':
+                detail = MSG_BUSY
+            else:
+                detail = exc.detail
+            return WriteOutcome('blocked', None, detail, cur)
+        # committed: from here a crash leaves `writing`, which only a lookup-first retry can move
+        kind, docnumber, reason, exc = _attempt(tr, profile, key)
+        if exc is not None:
+            logger.warning('[transfer-write] %s unclear: %s', key, type(exc).__name__)
+        return _settle(tr, profile, request, kind, docnumber, reason, exc)
+    finally:
+        _unlock(tr.pk)
+
+
+def adopt_or_none(tr, profile, request=None) -> WriteOutcome | None:
+    """Task 5's resolve: adopt the stamped 125 if it exists. None when the lookup finds nothing.
+    Raises SenderUnreachable when the sender cannot be read. Two or more stamped documents → a `failed`
+    outcome with no status change (never None: nothing may move on a guess). Another write/resolve
+    holding the transfer's lock → `blocked`."""
+    if not _try_lock(tr.pk):
+        return WriteOutcome('blocked', None, MSG_BUSY, _reread(tr))
+    try:
+        conn = connect_sender(tr)
+        try:
+            hits = lookup_stamp(conn, _code(tr.supplying_branch), write_key(tr))
+        except Exception as exc:
+            raise SenderUnreachable(MSG_UNREACHABLE) from exc
+        finally:
+            _close(conn)
+        if len(hits) > 1:
+            return WriteOutcome('failed', None, MSG_DUPLICATE, _reread(tr))
+        if not hits:
+            return None
+        return _settle(tr, profile, request, 'adopted', hits[0], '', None,
+                       from_statuses=('packed', 'writing', 'write_failed'))
+    finally:
+        _unlock(tr.pk)

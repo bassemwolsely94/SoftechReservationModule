@@ -150,3 +150,313 @@ class PlanAndChecksTests(wf.WorkflowBase):
                 W.connect_sender(self.tr)
         self.assertNotIn('10.9.9.9', str(cm.exception))
         self.assertNotIn('secret', str(cm.exception))
+
+
+# ── S2 task 3: write_transfer — lock, claim, lookup, re-check, guarded batch, settle ─────────────────
+from django.db import connection                                       # noqa: E402
+from django.test import override_settings                              # noqa: E402
+from django.utils import timezone                                      # noqa: E402
+
+from apps.audit.models import AuditLog                                 # noqa: E402
+from apps.transfers import writer_125 as W125                          # noqa: E402
+
+SWITCH_ON = override_settings(WRITER_INSTANCE=True, TRANSFER_125_WRITER_ENABLED=True)
+RUN = 'apps.transfers.writer_125._run_sets'
+
+
+def batch_sets(docnumber=26200, hdr=1, lines=1, err=0, verified=1, existing=0, existing_count=0):
+    """What the 125 batch returns: the nine capture sets, then the final status row."""
+    cap = {'cols': ['itemcode', 'nowqty'], 'rows': [['IT001', '10']]}
+    status = {'cols': ['docnumber', 'hdr', 'lines', 'err', 'verified', 'existing', 'existing_count',
+                       'guard_again'],
+              'rows': [[str(docnumber), str(hdr), str(lines), str(err), str(verified), str(existing),
+                        str(existing_count), '-1']]}
+    return [cap] * len(W125.CAPTURE_SETS) + [status]
+
+
+class WriteTransferTests(wf.WorkflowBase):
+    def setUp(self):
+        super().setUp()
+        self.mgr.softech_user_id = '1509'
+        self.mgr.save()
+        self.tr = TransferRequest.objects.create(
+            requesting_branch=self.b150, supplying_branch=self.b170, created_by=self.req,
+            reviewed_by=self.mgr, status='packed', vehicle='direct')
+        self.line = TransferRequestItem.objects.create(request=self.tr, item=self.i1, quantity=Decimal('3'))
+        self.lot = TransferLot.objects.create(line=self.line, expiry=D(2027, 1, 31), storecode='170',
+                                              qty=Decimal('3'), unit='pack', packed_qty=Decimal('3'))
+        self.plan = W125.Doc125Plan(
+            branchcode='170', storecode='170', to_branchcode='150', to_storecode='150', usercode='1509',
+            reference=f'TR{self.tr.pk}',
+            lines=[W125.Doc125Line(itemcode='IT001', qty=Decimal('3'), unit='pack', packqty=1,
+                                   expiry=D(2027, 1, 31), stock_before=Decimal('10'), cost=Decimal('7.5'),
+                                   saleprice=Decimal('12'), saletax=Decimal('0'), listcost=Decimal('8'))])
+        self.conn = mock.MagicMock()
+
+    def patches(self, *, lookup=(), lookup_seq=None, recheck='', run=None, run_error=None, run_seq=None,
+                connect=None):
+        """Patch every SOFTECH touch point. Returns (run mock, audit_softech_write mock)."""
+        if run_seq is not None:
+            run_mock = mock.MagicMock(side_effect=run_seq)
+        elif run_error is not None:
+            run_mock = mock.MagicMock(side_effect=run_error)
+        else:
+            run_mock = mock.MagicMock(return_value=batch_sets() if run is None else run)
+        audit_mock = mock.MagicMock()
+        for target, kw in (
+                ('apps.transfers.writer.connect_sender', connect or {'return_value': self.conn}),
+                ('apps.transfers.writer.lookup_stamp',
+                 {'side_effect': lookup_seq} if lookup_seq is not None else {'return_value': list(lookup)}),
+                ('apps.transfers.writer.recheck', {'return_value': recheck}),
+                ('apps.transfers.writer.build_plan', {'return_value': self.plan}),
+                ('apps.transfers.writer.audit_softech_write', {'new': audit_mock}),
+                (RUN, {'new': run_mock})):
+            p = mock.patch(target, **kw)
+            p.start()
+            self.addCleanup(p.stop)
+        return run_mock, audit_mock
+
+    def audits(self, action):
+        return AuditLog.objects.filter(action=action, object_id=str(self.tr.pk)).count()
+
+    def write(self):
+        return W.write_transfer(self.tr, self.mgr)
+
+    def reload(self):
+        self.tr.refresh_from_db()
+        return self.tr
+
+    def age(self, seconds):
+        TransferRequest.objects.filter(pk=self.tr.pk).update(
+            updated_at=timezone.now() - datetime.timedelta(seconds=seconds))
+
+    # ── gate ──
+    def test_switch_off_blocked_no_claim(self):
+        run, _audit = self.patches()
+        out = self.write()
+        self.assertEqual((out.kind, out.detail), ('blocked', 'الإدخال المباشر غير مفعّل'))
+        self.assertEqual(self.reload().status, 'packed')
+        self.assertFalse(AuditLog.objects.filter(object_id=str(self.tr.pk), model_name='TransferRequest').exists())
+        run.assert_not_called()
+
+    # ── the happy path ──
+    @SWITCH_ON
+    def test_write_success_settles(self):
+        run, audit = self.patches()
+        out = self.write()
+        self.assertEqual((out.kind, out.docnumber), ('written', 26200))
+        self.assertEqual(out.detail, 'تم إدخال إذن الصرف رقم 26200 في سوفتك')
+        tr = self.reload()
+        self.assertEqual((tr.status, tr.erp_reference, tr.erp_match_status), ('sent_to_erp', '26200', 'pending'))
+        self.assertEqual((tr.sent_to_erp_by, tr.write_key, tr.write_error), (self.mgr, f'TR{tr.pk}', ''))
+        self.assertIsNotNone(tr.sent_to_erp_at)
+        self.assertEqual(self.audits('transfer_write_claimed'), 1)
+        self.assertEqual(self.audits('transfer_125_written'), 1)
+        audit.assert_called_once()
+        self.assertEqual(audit.call_args[0][0], 'transfer_125_write')
+        self.assertEqual(audit.call_args[1]['outcome'], 'written')
+        self.assertEqual(audit.call_args[1]['docnumber'], 26200)
+        self.assertIn(f"vf2 = 'TR{tr.pk}'", run.call_args[0][1])
+        self.assertEqual(run.call_args[1]['timeout'], W.DEADLINE_SECONDS)
+        self.assertIn('commit tran', run.call_args[0][1].lower())
+        self.assertTrue(tr.messages.filter(message='تم إدخال إذن الصرف رقم 26200 في سوفتك').exists())
+        self.conn.close.assert_called()
+
+    # ── lookup first ──
+    @SWITCH_ON
+    def test_lookup_hit_adopts_without_batch(self):
+        run, audit = self.patches(lookup=[26188])
+        out = self.write()
+        self.assertEqual((out.kind, out.docnumber), ('adopted', 26188))
+        self.assertEqual(out.detail, 'الإذن موجود بالفعل — رقم 26188')
+        tr = self.reload()
+        self.assertEqual((tr.status, tr.erp_reference, tr.erp_match_status), ('sent_to_erp', '26188', 'pending'))
+        self.assertEqual(self.audits('transfer_125_adopted'), 1)
+        run.assert_not_called()
+        audit.assert_not_called()                     # no batch sent: no SOFTECH audit
+
+    @SWITCH_ON
+    def test_lookup_two_hits_failed(self):
+        run, _audit = self.patches(lookup=[26188, 26189])
+        out = self.write()
+        self.assertEqual(out.kind, 'failed')
+        tr = self.reload()
+        self.assertEqual(tr.status, 'write_failed')
+        self.assertEqual(tr.write_error, 'وُجد أكثر من إذن بنفس المفتاح — راجع سوفتك')
+        self.assertEqual(self.audits('transfer_125_write_failed'), 1)
+        run.assert_not_called()
+
+    # ── live re-check ──
+    @SWITCH_ON
+    def test_recheck_short_reverts_to_approved(self):
+        reason = 'الرصيد تغيّر: «صنف أول» — أعد التجهيز'
+        run, _audit = self.patches(recheck=reason)
+        out = self.write()
+        self.assertEqual((out.kind, out.detail), ('refused', reason))
+        tr = self.reload()
+        self.assertEqual((tr.status, tr.write_error), ('approved', reason))
+        self.lot.refresh_from_db()
+        self.assertEqual(self.lot.packed_qty, Decimal('3'))
+        self.assertEqual(self.audits('transfer_125_write_refused'), 1)
+        run.assert_not_called()
+
+    # ── unclear ──
+    @SWITCH_ON
+    def test_exception_after_send_is_unclear(self):
+        run, audit = self.patches(run_error=TimeoutError('10.0.0.170 timed out'))
+        with self.assertLogs('apps.transfers.writer', 'WARNING'):
+            out = self.write()
+        self.assertEqual((out.kind, out.detail), ('unclear', 'نتيجة الإدخال غير مؤكدة — تحقق وأعد المحاولة'))
+        tr = self.reload()
+        self.assertEqual(tr.status, 'writing')
+        self.assertTrue(tr.write_error.startswith('نتيجة الإدخال غير مؤكدة'))
+        self.assertIn('TimeoutError', tr.write_error)
+        self.assertNotIn('10.0.0.170', tr.write_error)
+        self.assertEqual(self.audits('transfer_125_write_unclear'), 1)
+        audit.assert_called_once()                    # the batch was sent: audited even though unclear
+        self.assertEqual(audit.call_args[1]['outcome'], 'unclear')
+
+    @SWITCH_ON
+    def test_unclear_with_request_keeps_only_reference(self):
+        """public_error shows an admin the raw text; the stored write_error keeps class + reference only."""
+        self.patches(run_error=TimeoutError("10.0.0.170:5000 select * from stktransm"))
+        from django.test import RequestFactory
+        request = RequestFactory().post('/x/')
+        request.user = self.adm.user
+        with self.assertLogs('elrezeiky.errors', 'ERROR'), self.assertLogs('apps.transfers.writer', 'WARNING'):
+            W.write_transfer(self.tr, self.mgr, request)
+        err = self.reload().write_error
+        self.assertRegex(err, r'TimeoutError — مرجع: [0-9a-f]{8}')
+        self.assertNotIn('10.0.0.170', err)
+        self.assertNotIn('stktransm', err)
+
+    @SWITCH_ON
+    def test_no_status_row_is_unclear_not_failed(self):
+        self.patches(run=[])
+        out = self.write()
+        self.assertEqual(out.kind, 'unclear')
+        self.assertEqual(self.reload().status, 'writing')
+
+    @SWITCH_ON
+    def test_sender_unreachable_is_unclear(self):
+        run, _audit = self.patches(connect={'side_effect': W.SenderUnreachable('x')})
+        with self.assertLogs('apps.transfers.writer', 'WARNING'):
+            out = self.write()
+        self.assertEqual((out.kind, out.detail), ('unclear', 'تعذّر الاتصال بخادم الفرع المصدر — أعد المحاولة'))
+        self.assertEqual(self.reload().status, 'writing')
+        run.assert_not_called()
+
+    @SWITCH_ON
+    def test_retry_guard_adopts_late_commit(self):
+        run, _audit = self.patches(run_seq=[TimeoutError(), batch_sets(docnumber=26202, hdr=0, lines=0, verified=0,
+                                                                   existing=26201, existing_count=1)])
+        with self.assertLogs('apps.transfers.writer', 'WARNING'):
+            first = self.write()
+        self.assertEqual(first.kind, 'unclear')
+        self.age(121)
+        second = self.write()
+        self.assertEqual((second.kind, second.docnumber), ('adopted', 26201))
+        tr = self.reload()
+        self.assertEqual((tr.status, tr.erp_reference), ('sent_to_erp', '26201'))
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(self.audits('transfer_125_written'), 0)
+        self.assertEqual(self.audits('transfer_125_adopted'), 1)
+
+    # ── clean refusal ──
+    @SWITCH_ON
+    def test_clean_refusal_failed(self):
+        self.patches(run=batch_sets(hdr=0, lines=0, err=2601, verified=0, existing_count=0))
+        out = self.write()
+        self.assertEqual(out.kind, 'failed')
+        tr = self.reload()
+        self.assertEqual((tr.status, tr.write_error), ('write_failed', 'err 2601, header 0, lines 0'))
+        self.assertEqual(self.audits('transfer_125_write_failed'), 1)
+        self.assertTrue(tr.messages.filter(message='تعذّر الإدخال: err 2601, header 0, lines 0').exists())
+
+    # ── concurrency / repeat ──
+    @SWITCH_ON
+    def test_concurrent_retry_one_batch(self):
+        import psycopg2
+        s = connection.settings_dict
+        other = psycopg2.connect(dbname=s['NAME'], user=s['USER'], password=s['PASSWORD'],
+                                 host=s['HOST'] or None, port=s['PORT'] or None)
+        try:
+            with other.cursor() as cur:
+                cur.execute('SELECT pg_advisory_lock(%s, %s)', [W.LOCK_NS, self.tr.pk])
+            run, _audit = self.patches()
+            out = self.write()
+            self.assertEqual((out.kind, out.detail), ('blocked', 'جارٍ الإدخال بواسطة طلب آخر — انتظر لحظة'))
+            self.assertEqual(self.reload().status, 'packed')
+            run.assert_not_called()
+        finally:
+            with other.cursor() as cur:
+                cur.execute('SELECT pg_advisory_unlock(%s, %s)', [W.LOCK_NS, self.tr.pk])
+            other.close()
+
+    @SWITCH_ON
+    def test_lock_released_after_call(self):
+        self.patches()
+        self.write()
+        with connection.cursor() as cur:
+            cur.execute('SELECT count(*) FROM pg_locks WHERE locktype = %s AND classid = %s AND objid = %s '
+                        'AND pid = pg_backend_pid()', ['advisory', W.LOCK_NS, self.tr.pk])
+            self.assertEqual(cur.fetchone()[0], 0)
+
+    @SWITCH_ON
+    def test_retry_after_done_refused(self):
+        TransferRequest.objects.filter(pk=self.tr.pk).update(status='sent_to_erp', erp_reference='26150')
+        run, _audit = self.patches()
+        out = self.write()
+        self.assertEqual((out.kind, out.detail), ('blocked', 'تم الإدخال بالفعل — رقم 26150'))
+        run.assert_not_called()
+
+    @SWITCH_ON
+    def test_writing_not_stale_blocked(self):
+        TransferRequest.objects.filter(pk=self.tr.pk).update(status='writing')
+        self.age(10)
+        run, _audit = self.patches()
+        out = self.write()
+        self.assertEqual((out.kind, out.detail), ('blocked', 'جارٍ الإدخال بواسطة طلب آخر — انتظر لحظة'))
+        self.assertEqual(self.reload().status, 'writing')
+        run.assert_not_called()
+
+    @SWITCH_ON
+    def test_write_failed_retry_allowed(self):
+        TransferRequest.objects.filter(pk=self.tr.pk).update(status='write_failed', write_error='err 1')
+        self.patches()
+        out = self.write()
+        self.assertEqual(out.kind, 'written')
+        self.assertEqual(self.reload().write_error, '')
+
+    # ── adopt_or_none (Task 5's resolve) ──
+    def test_adopt_or_none(self):
+        TransferRequest.objects.filter(pk=self.tr.pk).update(status='write_failed')
+        self.patches(lookup_seq=[[], [26190]])
+        self.assertIsNone(W.adopt_or_none(self.tr, self.mgr))
+        self.assertEqual(self.reload().status, 'write_failed')
+        out = W.adopt_or_none(self.tr, self.mgr)
+        self.assertEqual((out.kind, out.docnumber), ('adopted', 26190))
+        self.assertEqual((self.reload().status, self.tr.erp_reference), ('sent_to_erp', '26190'))
+
+    def test_adopt_or_none_unreachable_raises(self):
+        self.patches(connect={'side_effect': W.SenderUnreachable('x')})
+        with self.assertRaises(W.SenderUnreachable):
+            W.adopt_or_none(self.tr, self.mgr)
+
+    # ── flags and choices ──
+    def test_guards_built_flag(self):
+        self.assertIs(W125.S2_GUARDS_BUILT, True)
+
+    def test_new_audit_choices(self):
+        choices = dict(AuditLog.ACTION_CHOICES)
+        expected = {
+            'transfer_write_claimed': 'تحويل — بدء الإدخال في سوفتك',
+            'transfer_125_written': 'تحويل — إدخال إذن صرف في سوفتك',
+            'transfer_125_adopted': 'تحويل — اعتماد إذن صرف موجود',
+            'transfer_125_write_failed': 'تحويل — تعذّر إدخال إذن الصرف',
+            'transfer_125_write_unclear': 'تحويل — نتيجة الإدخال غير مؤكدة',
+            'transfer_125_write_refused': 'تحويل — رُفض الإدخال (الرصيد تغيّر)',
+            'transfer_write_to_manual': 'تحويل — تحويل إلى إدخال يدوي',
+        }
+        for key, label in expected.items():
+            self.assertEqual(choices.get(key), label, key)

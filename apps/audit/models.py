@@ -45,6 +45,14 @@ class AuditLog(models.Model):
         ('transfer_dispatched',        'تحويل — تسجيل الإرسال'),
         ('transfer_erp_validated',     'تحويل — تحقق ERP'),
         ('transfer_route_changed',     'تحويل — تغيير مسار فرعين'),
+        # S2 direct doc-125 writer (spec 2026-12-05 §6.8)
+        ('transfer_write_claimed',     'تحويل — بدء الإدخال في سوفتك'),
+        ('transfer_125_written',       'تحويل — إدخال إذن صرف في سوفتك'),
+        ('transfer_125_adopted',       'تحويل — اعتماد إذن صرف موجود'),
+        ('transfer_125_write_failed',  'تحويل — تعذّر إدخال إذن الصرف'),
+        ('transfer_125_write_unclear', 'تحويل — نتيجة الإدخال غير مؤكدة'),
+        ('transfer_125_write_refused', 'تحويل — رُفض الإدخال (الرصيد تغيّر)'),
+        ('transfer_write_to_manual',   'تحويل — تحويل إلى إدخال يدوي'),
 
         # Customer
         ('customer_created',           'عميل — إنشاء'),

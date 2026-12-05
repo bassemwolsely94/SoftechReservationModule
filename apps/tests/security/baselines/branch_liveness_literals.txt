@@ -13,3 +13,6 @@ apps/sync/management/commands/test_replication_cycle.py::Command.handle
 
 # reason: label of the HQ node whose server is settings.SYBASE_HOST; the retail nodes already come from Branch.objects.retail()
 apps/sync/network_health.py::<module>
+
+# reason: S2 direct doc-125 writer — SOFTECH branch code 100 is never a direct 125 sender (plan Global Constraints: HQ sends by ISR); a fixed SOFTECH-side refusal in direct_refusal, not a liveness filter (HQ_CODE from S2 Task 2)
+apps/transfers/writer.py::<module>

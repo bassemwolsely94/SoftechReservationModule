@@ -303,7 +303,7 @@ WRITE_SITES = {
                     'counter lastdocnumberout read holdlock in the same tran, written by tr_stktransm itself (probe 2026-11-29); '
                     'in-batch vf2 guard after the counter holdlock',
         audit='S0: JSON report media/reports/softech_125/probe_*.json; S2: audit_softech_write',
-        trigger='cmd probe_transfer_125_write --confirm (SOFTECH_PROBES_ENABLED, rollback only)'),
+        trigger='view pack / retry-write / resolve-write (TRANSFER_125_WRITER_ENABLED, writer instance)'),
     'apps/purchasing/isr_writer.py::approve_isr': WriteSite(
         tables=('stockisrm',), flag='ISR_WRITER_ENABLED', dry_run_default=False,
         idempotency='fixed target israpp=1 (re-stamps user/time)', audit='AuditLog softech_isr_approved — P-16',

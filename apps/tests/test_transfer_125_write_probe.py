@@ -57,11 +57,12 @@ class BatchSqlTests(SimpleTestCase):
         self.assertIn('@dn', low.split('insert into stktransm')[1].split(')')[1])     # docnumber = @dn
         self.assertIn('convert(datetime, convert(char(8), getdate(), 112))', low)       # docdate today midnight
 
-    @override_settings(WRITER_INSTANCE=True, TRANSFER_125_WRITER_ENABLED=True)
-    def test_commit_refused_even_with_switch_on_until_s2_guards(self):
+    @override_settings(WRITER_INSTANCE=True, TRANSFER_125_WRITER_ENABLED=False)
+    def test_commit_refused_while_switch_off(self):
+        # S2 task 3 built the guards (S2_GUARDS_BUILT = True): the switch is now the only gate left here
         with self.assertRaises(W.WriterDisabled) as cm:
             W.batch_sql(_plan(2), commit=True)
-        self.assertIn('S2 guards not built yet', str(cm.exception))
+        self.assertIn('TRANSFER_125_WRITER_ENABLED is off', str(cm.exception))
         W.batch_sql(_plan(2), commit=False)          # the probe still builds
 
     @override_settings(WRITER_INSTANCE=True, TRANSFER_125_WRITER_ENABLED=True)
