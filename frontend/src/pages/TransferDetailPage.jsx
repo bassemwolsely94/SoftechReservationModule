@@ -1362,9 +1362,10 @@ export default function TransferDetailPage() {
           )}
 
           {/* ── The direct SOFTECH write: the outcome of «تم التجهيز», and the stuck states ── */}
-          {packWrite && !tr.can_pack && !['writing', 'write_failed'].includes(tr.status) && <WriteResult write={packWrite} />}
+          {packWrite && !tr.can_pack && <WriteResult write={packWrite} />}
           {(['writing', 'write_failed'].includes(tr.status) || tr.can_retry_write) && (
-            <WriteStuckPanel tr={tr} onChanged={() => { invalidate(); qc.invalidateQueries({ queryKey: ['transfers'] }) }} />
+            <WriteStuckPanel tr={tr} packWrite={packWrite}
+              onChanged={w => { if (w) setPackWrite(w); invalidate(); qc.invalidateQueries({ queryKey: ['transfers'] }) }} />
           )}
 
           {/* ── ERP Match Verification ── */}

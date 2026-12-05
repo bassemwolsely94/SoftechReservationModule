@@ -231,10 +231,6 @@ export default function PreparePanel({ tr, onChanged }) {
         <div className="mt-3 text-xs text-gray-500">{tr.approve_refusal}</div>
       )}
 
-      {tr.status === 'pending' && !directOk && tr.direct_refusal && (
-        <div className="mt-3 text-[11px] text-gray-400">{tr.direct_refusal}</div>
-      )}
-
       <div className="flex items-center gap-2 flex-wrap mt-4">
         {canEditLots && (
           <button type="button" data-tour="transfers-prepare-lots" onClick={saveLots}
@@ -245,20 +241,21 @@ export default function PreparePanel({ tr, onChanged }) {
         )}
         {tr.status === 'pending' && (
           <>
-            <div role="radiogroup" aria-label="طريقة الإدخال في سوفتك" data-tour="transfers-prepare-vehicle"
+            {directOk && <div role="radiogroup" aria-label="طريقة الإدخال في سوفتك" data-tour="transfers-prepare-vehicle"
               className="flex bg-gray-100 rounded-lg p-0.5 gap-0.5">
-              {[['manual', 'يدوي'], ...(directOk ? [['direct', 'مباشر في سوفتك']] : [])].map(([v, label]) => (
+              {[['manual', 'يدوي'], ['direct', 'مباشر في سوفتك']].map(([v, label]) => (
                 <button key={v} type="button" role="radio" aria-checked={vehicle === v} onClick={() => setVehicle(v)}
                   className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${
                     vehicle === v ? 'bg-white shadow text-gray-900' : 'text-gray-500 hover:text-gray-700'
                   }`}>{label}</button>
               ))}
-            </div>
+            </div>}
             <button type="button" data-tour="transfers-prepare-approve" onClick={approve}
               disabled={approveBlocked}
               className="text-sm px-4 py-2 rounded-lg font-semibold bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-40">
               {directOk && vehicle === 'direct' ? 'اعتماد ← كتابة مباشرة في سوفتك' : 'اعتماد ← إدخال يدوي'}
             </button>
+            {!directOk && tr.direct_refusal && <span className="text-xs text-gray-600">{tr.direct_refusal}</span>}
             <button type="button" disabled title={NEXT_STAGE}
               className="text-sm px-4 py-2 rounded-lg border border-gray-200 text-gray-400 cursor-not-allowed">
               اعتماد ← الروبوت <span className="text-[10px]">· {NEXT_STAGE}</span>

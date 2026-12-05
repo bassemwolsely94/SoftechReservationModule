@@ -36,7 +36,22 @@ export default function Preview125({ tr }) {
 
   const header = data?.header || {}
   const lines = data?.lines || []
+  // item name from the transfer's own items, by SOFTECH item code (fallback: the code itself)
+  const nameByCode = {}
+  ;(tr.items || []).forEach(i => { if (i.item_softech_id != null) nameByCode[String(i.item_softech_id)] = i.item_name })
   const th = 'text-right pb-1 px-2 text-xs font-semibold text-gray-400'
+  const date = v => (v == null || v === '' ? '—' : String(v).slice(0, 10))
+  const COLS = [
+    ['الصنف', l => nameByCode[String(l.itemcode)] || dash(l.itemcode)],
+    ['الكمية', l => dash(l.transqty)],
+    ['الصلاحية', l => date(l.itemexpirydate)],
+    ['التشغيلة', l => dash(l.item_partno)],
+    ['من مخزن', l => dash(l.storecode)],
+    ['إلى مخزن', l => dash(l.storecode2)],
+    ['التكلفة', l => dash(l.transprice)],
+    ['الإجمالي', l => dash(l.transprice_total)],
+  ]
+  const [raw, setRaw] = useState(false)
 
   return (
     <div className="mt-3 border border-gray-100 rounded-lg" data-tour="transfers-preview-125">
@@ -57,17 +72,18 @@ export default function Preview125({ tr }) {
           {data && (
             <>
               {data.refusal && (
-                <div className="text-xs bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-3 py-2 mb-2">{data.refusal}</div>
+                <div className="text-xs bg-red-50 border border-red-200 text-red-700 rounded-lg px-3 py-2 mb-2">{data.refusal}</div>
               )}
-              {data.docnumber_note && <div className="text-[11px] text-gray-500 mb-2">{data.docnumber_note}</div>}
               {Object.keys(header).length > 0 && (
-                <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1 text-xs mb-3">
-                  {Object.entries(header).map(([k, v]) => (
-                    <div key={k} className="flex gap-1">
-                      <dt className="text-gray-400">{k}:</dt>
-                      <dd className="font-medium text-gray-700">{dash(typeof v === 'object' ? JSON.stringify(v) : v)}</dd>
-                    </div>
-                  ))}
+                <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs mb-3">
+                  <div className="flex gap-1"><dt className="text-gray-400">من:</dt>
+                    <dd className="font-medium text-gray-700">فرع {dash(header.branchcode)} / مخزن {dash(header.storecode)}</dd></div>
+                  <div className="flex gap-1"><dt className="text-gray-400">إلى:</dt>
+                    <dd className="font-medium text-gray-700">فرع {dash(header.cust_branch_code)} / مخزن {dash(header.cust_branch_store)}</dd></div>
+                  <div className="flex gap-1"><dt className="text-gray-400">رقم الإذن:</dt>
+                    <dd className="font-medium text-gray-700">{dash(data.docnumber_note)}</dd></div>
+                  <div className="flex gap-1"><dt className="text-gray-400">مفتاح الإدخال:</dt>
+                    <dd className="font-medium text-gray-700">{dash(header.vf2)}</dd></div>
                 </dl>
               )}
               {lines.length > 0 && (
@@ -75,20 +91,27 @@ export default function Preview125({ tr }) {
                   <table className="w-full text-xs" dir="rtl">
                     <thead>
                       <tr className="border-b border-gray-100">
-                        {Object.keys(lines[0]).map(k => <th key={k} className={th}>{k}</th>)}
+                        {COLS.map(([h]) => <th key={h} className={th}>{h}</th>)}
                       </tr>
                     </thead>
                     <tbody>
                       {lines.map((l, i) => (
                         <tr key={i} className="border-b border-gray-50">
-                          {Object.keys(lines[0]).map(k => (
-                            <td key={k} className="py-1 px-2 text-gray-700">{dash(l[k])}</td>
-                          ))}
+                          {COLS.map(([h, f]) => <td key={h} className="py-1 px-2 text-gray-700">{f(l)}</td>)}
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
+              )}
+              <button type="button" onClick={() => setRaw(r => !r)} aria-expanded={raw}
+                className="mt-2 text-[11px] text-gray-400 hover:text-gray-600">
+                {raw ? '▾' : '◂'} تفاصيل فنية
+              </button>
+              {raw && (
+                <pre dir="ltr" className="mt-1 text-[10px] text-gray-500 bg-gray-50 rounded-lg p-2 overflow-x-auto max-h-64">
+                  {JSON.stringify({ header, lines }, null, 1)}
+                </pre>
               )}
             </>
           )}

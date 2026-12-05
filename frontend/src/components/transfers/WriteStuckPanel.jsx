@@ -11,10 +11,10 @@ import { errText } from './transferUi'
 import Preview125 from './Preview125'
 import WriteResult from './WriteResult'
 
-export default function WriteStuckPanel({ tr, onChanged }) {
+export default function WriteStuckPanel({ tr, onChanged, packWrite }) {
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
-  const [write, setWrite] = useState(null)
+  const [write, setWrite] = useState(null)   // a failed attempt's outcome (a successful one is lifted to the page)
   const [action, setAction] = useState('')     // '' | 'manual' | 'cancel' — which resolve is awaiting its reason
   const [reason, setReason] = useState('')
 
@@ -22,9 +22,10 @@ export default function WriteStuckPanel({ tr, onChanged }) {
     setBusy(key); setError('')
     try {
       const res = await fn()
-      setWrite(res?.data?.write || null)
+      const w = res?.data?.write || null
+      setWrite(null)
       setAction(''); setReason('')
-      onChanged?.()
+      onChanged?.(w)
     } catch (e) {
       setError(errText(e))
       if (e?.response?.data?.write) setWrite(e.response.data.write)
@@ -40,7 +41,7 @@ export default function WriteStuckPanel({ tr, onChanged }) {
       <h2 className="font-bold text-gray-800 text-sm mb-2">
         {tr.status === 'writing' ? '⏳ الإدخال في سوفتك جارٍ' : '⚠️ تعذّر الإدخال في سوفتك'}
       </h2>
-      {tr.write_error && (
+      {tr.write_error && tr.write_error !== packWrite?.detail && (
         <div className="text-xs bg-red-50 border border-red-200 text-red-700 rounded-lg px-3 py-2 mb-2">{tr.write_error}</div>
       )}
       <WriteResult write={write} />
