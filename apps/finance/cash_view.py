@@ -284,7 +284,8 @@ def _facilities(g):
                         unknown.append(r['code'])
                     continue
                 items.append((g.week(r['date']), r['amount'],
-                              {'lender': r['lender'], 'code': r['code'], 'n': r['n'], 'phase': r['phase'],
+                              {'label': f"{r['lender']} · {r['code']} · قسط {r['n']}",   # what the drill-down shows
+                               'lender': r['lender'], 'code': r['code'], 'n': r['n'], 'phase': r['phase'],
                                'date': r['date'], 'amount': r['amount']}))
             for week, amount, row in items:      # only after the loop finished: a mid-loop failure adds nothing
                 g.add('facility_instalments', week, amount, row)

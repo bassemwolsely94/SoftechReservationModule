@@ -300,6 +300,7 @@ class FacilityInstalmentsTests(TestCase):
         rows = line_rows(AS_OF, 'facility_instalments', 2)
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]['lender'], 'بنك مصر')
+        self.assertEqual(rows[0]['label'], 'بنك مصر · tl1 · قسط 1')
         self.assertEqual((rows[0]['code'], rows[0]['n'], rows[0]['phase']), ('tl1', 1, 'repay'))
         self.assertEqual(rows[0]['date'], D(2026, 11, 18))
         self.assertEqual(rows[0]['amount'], Decimal('107000.00'))
