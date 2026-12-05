@@ -458,3 +458,46 @@ def adopt_or_none(tr, profile, request=None) -> WriteOutcome | None:
                        from_statuses=('packed', 'writing', 'write_failed'))
     finally:
         _unlock(tr.pk)
+
+
+# ── S2 task 5: read-only preview of the document that would be written ───────────────────────────────
+
+PREVIEW_DOCNUMBER_NOTE = 'يُحدد عند الإدخال'
+_COST_LINE_KEYS = ('transprice', 'itemsaleprice_tax')
+
+
+def _text(v):
+    """Dates, Decimals and write-time markers shown as strings; None stays None."""
+    return None if v is None else str(v)
+
+
+def preview(tr, user) -> dict:
+    """{header, lines, refusal, docnumber_note}: the rows build_rows would give, plus the live re-check.
+    Reads only (select_rows through connect_sender): never reaches batch_sql / _run_sets. Cost columns are
+    blanked unless the user may see cost. Raises SenderUnreachable."""
+    from apps.users.erp_permissions import user_can    # StaffProfile has no cost flag: the SOFTECH-group one
+    try:
+        can_cost = bool(user_can(user, 'transfers', 'see_cost'))
+    except Exception:                                  # cannot tell → blank (fail closed)
+        can_cost = False
+    conn = connect_sender(tr)
+    try:
+        try:
+            plan = build_plan(conn, tr)
+            rows = writer_125.build_rows(plan, docnumber=0)
+            refusal = recheck(conn, tr)
+        except ValueError as exc:                      # a plan SOFTECH would refuse: say why, no rows
+            return {'header': {}, 'lines': [], 'refusal': str(exc), 'docnumber_note': PREVIEW_DOCNUMBER_NOTE}
+    finally:
+        _close(conn)
+    header = {k: _text(v) for k, v in rows['stktransm'][0].items()}
+    lines = [{k: _text(v) for k, v in ln.items()} for ln in rows['stktrans']]
+    if not can_cost:
+        for ln in lines:
+            for k in _COST_LINE_KEYS:
+                if k in ln:
+                    ln[k] = None
+        for k in header:
+            if k in _COST_LINE_KEYS or k.startswith('docvalue'):
+                header[k] = None
+    return {'header': header, 'lines': lines, 'refusal': refusal, 'docnumber_note': PREVIEW_DOCNUMBER_NOTE}

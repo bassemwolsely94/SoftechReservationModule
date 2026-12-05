@@ -852,3 +852,11 @@ call_center POST /api/shortage/lists/987654321/needy-proposals/
 pharmacist POST /api/shortage/lists/987654321/needy-proposals/
 salesperson POST /api/shortage/lists/987654321/needy-proposals/
 supervisor POST /api/shortage/lists/987654321/needy-proposals/
+
+# reason: S2 task 5 — resolve-write (switch a stuck direct 125 write to manual, or cancel the transfer) is the approver's
+#   way out: approval.approver_refusal (approver roles / group-11 manager of the SENDING branch) refuses everyone else
+#   (403), while the matrix gate for transfers writes is `edit` and these roles hold it — the view is stricter than the
+#   matrix on purpose, exactly like approve/ and cancel-packed/ (same approver rule, owner decision M5).
+pharmacist POST /api/transfers/987654321/resolve-write/
+salesperson POST /api/transfers/987654321/resolve-write/
+supervisor POST /api/transfers/987654321/resolve-write/

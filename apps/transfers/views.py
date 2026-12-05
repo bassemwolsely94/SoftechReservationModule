@@ -14,6 +14,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from django_filters.rest_framework import DjangoFilterBackend
 
+from apps.branches.models import HQNotConfigured
 from .models import TransferRequest, TransferRequestItem, TransferRequestMessage
 from apps.notifications.phone_alerts import hooks as phone_alert_hooks
 from core import branch_scope
@@ -87,6 +88,29 @@ def _visible_transfers(qs, user):
     if ids is None:
         return qs
     return qs.filter(Q(requesting_branch_id__in=ids) | Q(supplying_branch_id__in=ids))
+
+
+def _write_payload(outcome):
+    return {'kind': outcome.kind, 'docnumber': outcome.docnumber, 'detail': outcome.detail}
+
+
+def _hq_blocked_payload():
+    """R9: no HQ configured → the direct write is blocked, never a 500."""
+    from . import writer
+    return {'kind': 'blocked', 'docnumber': None, 'detail': writer.REFUSE_HQ}
+
+
+def _resolvable(t):
+    """Resolve-write's state rule (checked on the entry copy AND on the locked row): a failed write, a stale
+    `writing` (a fresh retry may not be overridden), or a packed direct transfer whose switch is off."""
+    from datetime import timedelta
+    from . import writer
+    if t.status == 'write_failed':
+        return True
+    if t.status == 'writing':
+        return t.updated_at <= timezone.now() - timedelta(seconds=writer.STALE_SECONDS)
+    return bool(t.status == 'packed' and t.vehicle == 'direct'
+                and not writer.writer_allowed(writer.WRITER_FLAG))
 
 
 def _system_log(request_obj, message):
@@ -527,15 +551,119 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
         _system_log(tr, f'تم تجهيز الطلب بواسطة {profile.full_name}' if tr.status == 'packed'
                     else f'أُغلق الطلب عند التجهيز بواسطة {profile.full_name} — لم يُرسل شيء')
         phone_alert_hooks.on_transfer_status(tr, profile)
-        outcome = None
+        write = None
         if tr.status == 'packed' and tr.vehicle == 'direct':
             from . import writer
-            outcome = writer.write_transfer(tr, profile, request)    # outside any atomic block
-            tr = outcome.transfer
+            try:
+                outcome = writer.write_transfer(tr, profile, request)    # outside any atomic block
+                tr, write = outcome.transfer, _write_payload(outcome)
+            except HQNotConfigured:                                      # R9: pack succeeded, HTTP stays 200
+                write = _hq_blocked_payload()
+        return Response(self._detail_with_write(request, tr, write))
+
+    @staticmethod
+    def _detail_with_write(request, tr, write):
         data = dict(TransferRequestDetailSerializer(tr, context={'request': request}).data)
-        data['write'] = ({'kind': outcome.kind, 'docnumber': outcome.docnumber, 'detail': outcome.detail}
-                         if outcome else None)
+        data['write'] = write
+        return data
+
+    # ── S2: preview / retry / resolve the direct doc-125 write ────────────────
+
+    @action(detail=True, methods=['get'], url_path='preview-125')
+    def preview_125(self, request, pk=None):
+        """GET /transfers/{id}/preview-125/ - the 125 rows that would be written (read only)."""
+        from . import writer
+        tr = self.get_object()          # the queryset scope is the view permission
+        if tr.status not in ('approved', 'packed', 'writing', 'write_failed'):
+            return Response({'detail': 'لا توجد معاينة لهذه الحالة'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            return Response(writer.preview(tr, request.user))
+        except writer.SenderUnreachable:
+            return Response({'detail': writer.MSG_UNREACHABLE}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+    @action(detail=True, methods=['post'], url_path='retry-write')
+    def retry_write(self, request, pk=None):
+        """POST /transfers/{id}/retry-write/ - «تحقق وأعد المحاولة»: lookup first, then write (writer owns it)."""
+        from . import writer
+        tr = self.get_object()
+        profile = _profile(request)
+        if not approval.may_pack(profile, tr):
+            return Response({'detail': 'التجهيز للفرع المصدر أو الإدارة فقط'},
+                            status=status.HTTP_403_FORBIDDEN)
+        try:
+            outcome = writer.write_transfer(tr, profile, request)
+        except HQNotConfigured:
+            payload = _hq_blocked_payload()
+            data = self._detail_with_write(request, tr, payload)
+            data['detail'] = payload['detail']
+            return Response(data, status=status.HTTP_400_BAD_REQUEST)
+        payload = _write_payload(outcome)
+        data = self._detail_with_write(request, outcome.transfer, payload)
+        if outcome.kind == 'blocked':
+            data['detail'] = outcome.detail
+            return Response(data, status=status.HTTP_400_BAD_REQUEST)
         return Response(data)
+
+    @action(detail=True, methods=['post'], url_path='resolve-write')
+    def resolve_write(self, request, pk=None):
+        """POST /transfers/{id}/resolve-write/ {action: manual|cancel, reason} - the approver's way out of a
+        stuck direct write. Looks the stamped 125 up first (adopts it if it exists); only then switches the
+        transfer to the manual route or cancels it."""
+        from . import writer
+        tr = self.get_object()
+        profile = _profile(request)
+        refusal = approval.approver_refusal(request.user, tr)
+        if refusal:
+            return Response({'detail': refusal}, status=status.HTTP_403_FORBIDDEN)
+        act = str((request.data or {}).get('action') or '').strip()
+        reason = str((request.data or {}).get('reason') or '').strip()
+        if act not in ('manual', 'cancel'):
+            return Response({'detail': 'الإجراء غير صالح'}, status=status.HTTP_400_BAD_REQUEST)
+        if len(reason) < 5:
+            return Response({'detail': 'اكتب السبب (٥ أحرف على الأقل)'}, status=status.HTTP_400_BAD_REQUEST)
+        not_now = 'لا يمكن تنفيذ هذا الإجراء في حالته الحالية'
+        if not _resolvable(tr):
+            return Response({'detail': not_now}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            outcome = writer.adopt_or_none(tr, profile, request)
+        except writer.SenderUnreachable:
+            return Response({'detail': writer.MSG_UNREACHABLE}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        except HQNotConfigured:
+            payload = _hq_blocked_payload()
+            return Response({'detail': payload['detail'], 'write': payload}, status=status.HTTP_400_BAD_REQUEST)
+        if outcome is not None:
+            payload = _write_payload(outcome)
+            data = self._detail_with_write(request, outcome.transfer, payload)
+            if outcome.kind in ('blocked', 'failed'):
+                data['detail'] = outcome.detail
+                return Response(data, status=status.HTTP_400_BAD_REQUEST)
+            return Response(data)
+
+        def apply(t):
+            before = {'status': t.status, 'vehicle': t.vehicle, 'write_error': t.write_error}
+            if act == 'manual':
+                t.vehicle, t.status, t.write_error = 'manual', 'packed', ''
+                return (['vehicle', 'status', 'write_error'], before,
+                        {'status': 'packed', 'vehicle': 'manual', 'reason': reason})
+            t.status = 'cancelled'
+            return ['status'], before, {'status': 'cancelled', 'reason': reason}
+
+        try:
+            tr = transition(tr, allowed=_resolvable, refusal=not_now,
+                            action='transfer_write_to_manual' if act == 'manual' else 'transfer_cancelled',
+                            profile=profile, request=request, apply=apply, note=reason)
+        except TransitionRefused as e:
+            return Response({'detail': e.detail}, status=e.status_code)
+        if act == 'manual':
+            detail = 'حُوّل الطلب إلى الإدخال اليدوي'
+            _system_log(tr, f'{detail} بواسطة {profile.full_name} — السبب: {reason}')
+        else:
+            detail = 'تم إلغاء الطلب'
+            _system_log(tr, f'تم إلغاء الطلب بواسطة {profile.full_name} بعد تعذّر الإدخال المباشر — السبب: {reason}')
+            phone_alert_hooks.on_transfer_status(tr, profile)
+        return Response(self._detail_with_write(
+            request, tr, {'kind': 'manual' if act == 'manual' else 'cancelled', 'docnumber': None,
+                          'detail': detail}))
 
     # ── Reject ────────────────────────────────────────────────────────────────
 

@@ -146,3 +146,233 @@ class ApprovePackTests(wf.WorkflowBase):
             r = self.mgr_c.get(_url(tr.id)).json()
         self.assertFalse(r['direct_available'])
         self.assertEqual(r['direct_refusal'], W.REFUSE_SWITCH_OFF)
+
+
+# ── task 5: preview / retry / resolve ──────────────────────────────────────────────────────────────
+from datetime import date, timedelta  # noqa: E402
+
+from django.utils import timezone  # noqa: E402
+
+from apps.audit.models import AuditLog  # noqa: E402
+from apps.branches.models import HQNotConfigured  # noqa: E402
+from apps.transfers import writer_125  # noqa: E402
+from apps.transfers.models import TransferLot  # noqa: E402
+
+CONNECT = 'apps.transfers.writer.connect_sender'
+PLAN = 'apps.transfers.writer.build_plan'
+RECHECK = 'apps.transfers.writer.recheck'
+ADOPT = 'apps.transfers.writer.adopt_or_none'
+
+
+class PreviewRetryResolveTests(ApprovePackTests):
+    def packed_direct(self):
+        tr = self.approved_direct()
+        outcome = WriteOutcome('blocked', None, 'x', tr)
+        with mock.patch(WT, return_value=outcome):
+            r = self.pk_c.post(_url(tr.id, 'pack'), self.pack_body(), format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        tr.refresh_from_db()
+        return tr
+
+    def plan_for(self, tr):
+        lines = [writer_125.Doc125Line(
+            itemcode=l.line.item.softech_id, qty=l.packed_qty, unit='pack', packqty=1, expiry=l.expiry or date(2027, 1, 31),
+            stock_before=Decimal('50'), cost=Decimal('3.5'), saleprice=Decimal('10'), saletax=Decimal('0'),
+            listcost=Decimal('4'), batch=l.batch or '')
+            for l in TransferLot.objects.filter(line__request=tr, packed_qty__gt=0).select_related('line__item')]
+        return writer_125.Doc125Plan(branchcode='170', storecode='170', to_branchcode='150', to_storecode='150',
+                                     usercode='1509', lines=lines, reference=f'TR{tr.pk}')
+
+    def get_preview(self, tr, client=None):
+        with mock.patch(CONNECT, return_value=mock.MagicMock()), mock.patch(PLAN, return_value=self.plan_for(tr)), \
+                mock.patch(RECHECK, return_value=''):
+            return (client or self.mgr_c).get(_url(tr.id, 'preview-125'))
+
+    def stuck(self, status='write_failed', vehicle='direct'):
+        tr = self.packed_direct()
+        TransferRequest.objects.filter(pk=tr.pk).update(status=status, vehicle=vehicle, write_error='boom')
+        tr.refresh_from_db()
+        return tr
+
+    # ── preview ──
+    def test_preview_returns_rows(self):
+        tr = self.packed_direct()
+        r = self.get_preview(tr, self.adm_c)           # admin: the cost gate is open
+        self.assertEqual(r.status_code, 200, r.content)
+        d = r.json()
+        self.assertEqual(d['header']['vf2'], f'TR{tr.pk}')
+        self.assertEqual(len(d['lines']), TransferLot.objects.filter(line__request=tr, packed_qty__gt=0).count())
+        self.assertEqual(d['refusal'], '')
+        self.assertEqual(d['docnumber_note'], 'يُحدد عند الإدخال')
+        self.assertIsNotNone(d['lines'][0]['transprice'])
+
+    def test_preview_hides_cost_and_never_writes(self):
+        tr = self.packed_direct()
+        boom = mock.Mock(side_effect=AssertionError('preview must not write'))
+        with mock.patch.object(writer_125, '_run_sets', boom), mock.patch.object(writer_125, '_write_tx', boom):
+            r = self.get_preview(tr, self.req_c)
+        self.assertEqual(r.status_code, 200, r.content)
+        d = r.json()
+        self.assertTrue(all(ln['transprice'] is None and ln['itemsaleprice_tax'] is None for ln in d['lines']))
+        docvalues = [k for k in d['header'] if k.startswith('docvalue')]
+        self.assertTrue(docvalues)
+        self.assertTrue(all(d['header'][k] is None for k in docvalues))
+        boom.assert_not_called()
+
+    def test_preview_unreachable_503(self):
+        tr = self.packed_direct()
+        with mock.patch(CONNECT, side_effect=W.SenderUnreachable('x')):
+            r = self.mgr_c.get(_url(tr.id, 'preview-125'))
+        self.assertEqual(r.status_code, 503)
+        self.assertEqual(r.json()['detail'], W.MSG_UNREACHABLE)
+
+    def test_preview_wrong_status_400(self):
+        tr = self.pending()
+        r = self.mgr_c.get(_url(tr.id, 'preview-125'))
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json()['detail'], 'لا توجد معاينة لهذه الحالة')
+
+    # ── retry ──
+    def test_retry_write_permission_403(self):
+        tr = self.stuck()
+        with mock.patch(WT) as m:
+            r = self.oth_c.post(_url(tr.id, 'retry-write'))
+        self.assertIn(r.status_code, (403, 404))
+        r = self.req_c.post(_url(tr.id, 'retry-write'))
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(r.json()['detail'], 'التجهيز للفرع المصدر أو الإدارة فقط')
+        m.assert_not_called()
+
+    def test_retry_write_runs(self):
+        tr = self.stuck()
+        with mock.patch(WT, return_value=WriteOutcome('written', 88, 'تم', tr)) as m:
+            r = self.pk_c.post(_url(tr.id, 'retry-write'))
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(m.call_count, 1)
+        self.assertEqual(r.json()['write'], {'kind': 'written', 'docnumber': 88, 'detail': 'تم'})
+
+    def test_retry_write_blocked_400(self):
+        tr = self.stuck()
+        with mock.patch(WT, return_value=WriteOutcome('blocked', None, 'مشغول', tr)):
+            r = self.pk_c.post(_url(tr.id, 'retry-write'))
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json()['detail'], 'مشغول')
+
+    def test_retry_write_hq_not_configured_400(self):
+        tr = self.stuck()
+        with mock.patch(WT, side_effect=HQNotConfigured('x')):
+            r = self.pk_c.post(_url(tr.id, 'retry-write'))
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json()['write'], {'kind': 'blocked', 'docnumber': None, 'detail': W.REFUSE_HQ})
+
+    def test_pack_hq_not_configured_stays_200(self):
+        tr = self.approved_direct()
+        with mock.patch(WT, side_effect=HQNotConfigured('x')):
+            r = self.pk_c.post(_url(tr.id, 'pack'), self.pack_body(), format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()['status'], 'packed')
+        self.assertEqual(r.json()['write']['kind'], 'blocked')
+
+    # ── resolve ──
+    def resolve(self, tr, client=None, action='manual', reason='السبب هنا'):
+        return (client or self.mgr_c).post(_url(tr.id, 'resolve-write'),
+                                           {'action': action, 'reason': reason}, format='json')
+
+    def test_resolve_manual_after_lookup(self):
+        tr = self.stuck()
+        with mock.patch(ADOPT, return_value=None):
+            r = self.resolve(tr)
+        self.assertEqual(r.status_code, 200, r.content)
+        tr.refresh_from_db()
+        self.assertEqual((tr.vehicle, tr.status, tr.write_error), ('manual', 'packed', ''))
+        self.assertTrue(tr.can_send_to_erp)
+        a = AuditLog.objects.filter(action='transfer_write_to_manual', object_id=str(tr.pk)).first()
+        self.assertIsNotNone(a)
+        self.assertEqual(a.note, 'السبب هنا')
+
+    def test_resolve_found_adopts(self):
+        tr = self.stuck()
+
+        def fake(t, profile, request=None):
+            TransferRequest.objects.filter(pk=t.pk).update(status='sent_to_erp', erp_reference='26188')
+            return WriteOutcome('adopted', 26188, W.MSG_ADOPTED.format(n=26188), TransferRequest.objects.get(pk=t.pk))
+        with mock.patch(ADOPT, side_effect=fake):
+            r = self.resolve(tr)
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()['write']['kind'], 'adopted')
+        self.assertEqual(r.json()['write']['detail'], 'الإذن موجود بالفعل — رقم 26188')
+        tr.refresh_from_db()
+        self.assertEqual(tr.status, 'sent_to_erp')
+
+    def test_resolve_unreachable_changes_nothing(self):
+        tr = self.stuck()
+        before = AuditLog.objects.count()
+        with mock.patch(ADOPT, side_effect=W.SenderUnreachable('x')):
+            r = self.resolve(tr)
+        self.assertEqual(r.status_code, 503)
+        self.assertEqual(r.json()['detail'], W.MSG_UNREACHABLE)
+        tr.refresh_from_db()
+        self.assertEqual((tr.status, tr.vehicle), ('write_failed', 'direct'))
+        self.assertEqual(AuditLog.objects.count(), before)
+
+    def test_resolve_cancel(self):
+        tr = self.stuck()
+        with mock.patch(ADOPT, return_value=None):
+            r = self.resolve(tr, action='cancel', reason='لن يُرسل')
+        self.assertEqual(r.status_code, 200, r.content)
+        tr.refresh_from_db()
+        self.assertEqual(tr.status, 'cancelled')
+        a = AuditLog.objects.filter(action='transfer_cancelled', object_id=str(tr.pk)).first()
+        self.assertIsNotNone(a)
+        self.assertEqual(a.note, 'لن يُرسل')
+
+    def test_resolve_non_approver_403(self):
+        tr = self.stuck()
+        with mock.patch(ADOPT) as m:
+            r = self.resolve(tr, client=self.req_c)
+        self.assertEqual(r.status_code, 403)
+        m.assert_not_called()
+
+    def test_resolve_short_reason_400(self):
+        tr = self.stuck()
+        with mock.patch(ADOPT) as m:
+            r = self.resolve(tr, reason=' ab ')
+        self.assertEqual(r.status_code, 400)
+        m.assert_not_called()
+
+    def test_resolve_wrong_state_400(self):
+        tr = self.packed_direct()           # packed + direct + switch ON (default patched? no: ON unpatched -> off)
+        TransferRequest.objects.filter(pk=tr.pk).update(status='approved')
+        with mock.patch(ADOPT) as m:
+            r = self.resolve(tr)
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json()['detail'], 'لا يمكن تنفيذ هذا الإجراء في حالته الحالية')
+        m.assert_not_called()
+
+    def test_resolve_fresh_writing_refused(self):
+        tr = self.stuck(status='writing')
+        with mock.patch(ADOPT) as m:
+            r = self.resolve(tr)
+        self.assertEqual(r.status_code, 400)
+        m.assert_not_called()
+
+    def test_resolve_stale_writing_allowed(self):
+        tr = self.stuck(status='writing')
+        TransferRequest.objects.filter(pk=tr.pk).update(updated_at=timezone.now() - timedelta(seconds=W.STALE_SECONDS + 5))
+        with mock.patch(ADOPT, return_value=None):
+            r = self.resolve(tr)
+        self.assertEqual(r.status_code, 200, r.content)
+
+    def test_resolve_retry_slipped_in_refused(self):
+        """A retry that moved the row to a fresh `writing` between the lookup and the transition is refused."""
+        tr = self.stuck()
+
+        def slip(t, profile, request=None):
+            TransferRequest.objects.filter(pk=t.pk).update(status='writing', updated_at=timezone.now())
+        with mock.patch(ADOPT, side_effect=slip):
+            r = self.resolve(tr)
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json()['detail'], 'لا يمكن تنفيذ هذا الإجراء في حالته الحالية')
+        tr.refresh_from_db()
+        self.assertEqual(tr.status, 'writing')
+        self.assertFalse(AuditLog.objects.filter(action='transfer_write_to_manual', object_id=str(tr.pk)).exists())
