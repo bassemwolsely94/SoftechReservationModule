@@ -33,7 +33,9 @@ class Command(BaseCommand):
         targets = [('HQ', None, None)]
         if opts['all']:
             from apps.branches.models import Branch
-            branches = (Branch.objects.filter(is_operational=True)
+            # Branch.kind is the only liveness authority; retail() = the operational
+            # branch servers (HQ is already targets[0], via the default connection).
+            branches = (Branch.objects.retail()
                         .exclude(db_host='').exclude(db_host__isnull=True)
                         .order_by('softech_branch_id'))
             targets += [(f'branch {b.softech_branch_id}', b.db_host, b.db_port or 5000)
