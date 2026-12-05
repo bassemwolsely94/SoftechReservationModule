@@ -161,8 +161,14 @@ batch.
      checks `if exists (select 1 from stktransm where branchcode = <sender> and doccode = '125' and vf2 =
      <key>)`. If the stamp is there, it rolls back and returns that document's number as `existing`.
    - **Why the guard sits there:** step 4 alone leaves a gap. A first batch can time out on our side and
-     still commit on the server a moment later. Any second batch has to wait for the same counter lock,
-     so once it holds the lock it sees the first one's row and adopts it instead of writing again.
+     still commit on the server a moment later. A later batch's guard (after the counter holdlock) sees
+     that committed row and adopts it instead of writing again. Two batches running at the same moment are
+     not serialised by «waiting, then seeing»: both hold the counter's shared holdlock, and the counter
+     update (the hidden trigger's `lastdocnumberout` write on the header insert) makes them deadlock —
+     SOFTECH rolls one back as the deadlock victim (unclear; its retry looks the stamp up first). (D3,
+     2026-12-06.)
+   - **Commit condition:** `@exn = 0 and @hdr = 1 and @lines = <n> and @err = 0` with the transaction still
+     open (R17, 2026-12-06: an insert error never commits, even with matching counts).
    - **Lock-wait limit:** `set lock wait 30` at the top, so a batch never waits forever behind a counter
      lock. A lock timeout counts as unclear.
    - `_write_tx` reports `existing`, and the caller adopts it (step 6).
@@ -173,7 +179,9 @@ batch.
      Audit `transfer_125_written` or `transfer_125_adopted` through `audit_softech_write`, with stock
      before and after per line from the batch's capture sets. The chatter, phone alert and notification
      follow, after the save (as I9).
-   - **Clean refusal** (§6.5): `write_failed` with the SOFTECH reason. Audit `transfer_125_write_failed`.
+   - **Clean refusal** (§6.5): `write_failed` with a plain Arabic reason («تعذّر الإدخال في سوفتك — لم
+     يُحفظ شيء…», M4); the batch's technical counts go to the audit detail only. Audit
+     `transfer_125_write_failed`.
    - **Unclear:** stays `writing`, with the attempt time and the error. Audit `transfer_125_write_unclear`.
 
 ### 6.5 Clean refusal versus unclear

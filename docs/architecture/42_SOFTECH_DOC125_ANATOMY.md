@@ -205,3 +205,10 @@ Read-only query over the last 90 days of native 125s (about 3,700 documents):
 The batch (`writer_125.batch_sql`) now starts with `set lock wait 30`, and right after the counter
 `holdlock` runs the in-batch guard: count and max docnumber of 125s with the same `vf2` at the branch. When one
 exists the inserts are skipped and nothing commits (`existing`, `existing_count` in the status row).
+
+The batch commits only when `@exn = 0 and @hdr = 1 and @lines = <n> and @err = 0` and the transaction is still
+open (`@@trancount > 0`) — the `@err = 0` part added 2026-12-06 (R17): an insert that raised an error never commits,
+even when the counts look right. Two batches with the same key at once are kept apart by that guard plus the
+counter update (holdlock read here, and the hidden trigger's `lastdocnumberout` write on the header insert): they
+deadlock on `lastdocnumbers` and SOFTECH rolls one back as the deadlock victim (unclear → its retry looks the stamp
+up first).

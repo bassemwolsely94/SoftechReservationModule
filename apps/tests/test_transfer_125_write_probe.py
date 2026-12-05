@@ -71,7 +71,16 @@ class BatchSqlTests(SimpleTestCase):
             low = W.batch_sql(_plan(2), commit=True).lower()
         self.assertIn('if @ok = 1 commit tran', low)
         self.assertIn('else rollback tran', low)
-        self.assertIn('select @ok = case when @exn = 0 and @hdr = 1 and @lines = 2 and @@trancount > 0 then 1', low)
+        self.assertIn('select @ok = case when @exn = 0 and @hdr = 1 and @lines = 2 and @err = 0 '
+                      'and @@trancount > 0 then 1', low)
+
+    def test_ok_expression_requires_no_error(self):
+        # R17: a batch whose insert raised an error (@err <> 0) must never commit, even when the counts match
+        for commit in (False, True):
+            with self.settings(WRITER_INSTANCE=True, TRANSFER_125_WRITER_ENABLED=True):
+                low = W.batch_sql(_plan(2), commit=commit).lower()
+            ok_line = [l for l in low.splitlines() if l.startswith('select @ok = ')][0]
+            self.assertIn('and @err = 0', ok_line)
 
     def test_counter_modes(self):
         def order(mode):
@@ -160,6 +169,7 @@ class GuardSqlTests(SimpleTestCase):
         self.assertIn('if @ok = 1 rollback tran', low)
         self.assertIn('@ok as verified', low)
         self.assertNotIn('case when @exn = 0 and @hdr = 1 and @lines = 2 then 1 else 0 end as verified', low)
+        self.assertRegex(low, r'select @ok = case when @exn = 0 and @hdr = 1 and @lines = \d+ and @err = 0 ')
 
     def test_batch_no_reference_no_guard_query(self):
         low = W.batch_sql(_plan(), commit=False).lower()
@@ -214,6 +224,37 @@ class WriteTxTests(SimpleTestCase):
                 mock.patch.object(W, '_safety_rollback'):
             res = W._write_tx(object(), _plan(2), commit=True)
         self.assertFalse(res['committed'])
+
+
+    # ── M5: the status row is found by its columns, never just «the last set» ──
+    def test_status_row_found_by_columns_not_position(self):
+        sets = _status_sets()
+        sets.append({'cols': ['stray'], 'rows': [['1']]})        # a set after the status row
+        with mock.patch.object(W, '_run_sets', return_value=sets), mock.patch.object(W, '_safety_rollback'):
+            res = W._write_tx(object(), _plan(), commit=False)
+        self.assertTrue(res['status_found'])
+        self.assertEqual((res['docnumber'], res['hdr'], res['lines'], res['verified']), (26162, 1, 2, True))
+        self.assertEqual(set(res['capture']), set(W.CAPTURE_SETS))  # the nine sets BEFORE the status row
+
+    @override_settings(WRITER_INSTANCE=True, TRANSFER_125_WRITER_ENABLED=True)
+    def test_no_status_row_is_never_committed(self):
+        sets = _status_sets()
+        # the last set looks like a success row by position, but has no docnumber/verified columns
+        sets[-1] = {'cols': ['a', 'b', 'c', 'd', 'e'], 'rows': [['26162', '1', '2', '0', '1']]}
+        with mock.patch.object(W, '_run_sets', return_value=sets), mock.patch.object(W, '_safety_rollback'):
+            res = W._write_tx(object(), _plan(2), commit=True)
+        self.assertFalse(res['status_found'])
+        self.assertFalse(res['committed'])
+        self.assertIs(res['verified'], False)
+        self.assertEqual(res['capture'], {})
+
+    def test_header_capture_set_is_not_the_status_row(self):
+        # the header capture (select * from stktransm) has docnumber but no verified column
+        sets = _status_sets()
+        sets.pop()                                                 # status row lost
+        with mock.patch.object(W, '_run_sets', return_value=sets), mock.patch.object(W, '_safety_rollback'):
+            res = W._write_tx(object(), _plan(), commit=False)
+        self.assertFalse(res['status_found'])
 
 
 class CommandTests(SimpleTestCase):

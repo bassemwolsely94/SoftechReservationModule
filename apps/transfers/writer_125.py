@@ -235,7 +235,8 @@ def batch_sql(plan: Doc125Plan, *, commit: bool, counter_mode: str = DEFAULT_COU
             " and itemcode in (" + inn + ") order by itemcode, itemexpirydate")
     counter = "select lastdocnumberout from lastdocnumbers where branchcode = " + bc
     final = 'commit tran' if commit else 'rollback tran'
-    ok = "@exn = 0 and @hdr = 1 and @lines = " + str(n)
+    # R17: commit only when no insert raised an error (@err) AND the counts prove the whole document is there
+    ok = "@exn = 0 and @hdr = 1 and @lines = " + str(n) + " and @err = 0"
     live = "@exn = 0 and @@trancount > 0"      # an insert may only run inside the still-open transaction
     # (a lock-wait timeout, error 12205, can roll the tran back mid-batch; the batch keeps going unchained)
     ref = str(plan.reference or '')       # already validated by _check (via _sql_rows → build_rows): TR<digits>
@@ -252,7 +253,11 @@ def batch_sql(plan: Doc125Plan, *, commit: bool, counter_mode: str = DEFAULT_COU
         'declare @dn numeric(9,0), @lines int, @hdr int, @err int, @ex numeric(9,0), @exn int, @again int, @ok int',
         'begin tran',
         "select @dn = lastdocnumberout + 1 from lastdocnumbers holdlock where branchcode = " + bc,
-        guard,      # after the counter lock: a concurrent attempt with the same key waits, then sees this one
+        # D3: two batches for the same key are kept apart by THIS in-batch vf2 guard plus the counter update
+        # (holdlock here, and the hidden trigger's lastdocnumberout write on the header insert): if both run at
+        # once, they deadlock on lastdocnumbers and SOFTECH rolls one back as the deadlock victim (error 1205 →
+        # unclear, its retry looks the stamp up first). It is not «the second one waits, then sees this one».
+        guard,
         *([] if markers else [stkbal, lots, counter]),
         *stage('allocated'),
         *(['if ' + live + ' ' + bump] + stage('counter updated') if counter_mode == 'before' else []),
@@ -388,14 +393,22 @@ def _write_tx(conn, plan: Doc125Plan, *, commit: bool, counter_mode: str = DEFAU
             return int(float(str(v)))
         except Exception:
             return d
-    status = sets[-1]['rows'][0] if sets and sets[-1]['rows'] else []
+    # M5: the status row is the LAST result set whose columns carry docnumber AND verified (the header capture
+    # set has docnumber but no verified). None → status_found False, no capture, never committed (→ unclear).
+    at = next((i for i in range(len(sets) - 1, -1, -1)
+               if {'docnumber', 'verified'} <= {str(c).lower() for c in sets[i].get('cols') or []}
+               and sets[i].get('rows')), None)
+    status = {}
+    if at is not None:
+        status = dict(zip([str(c).lower() for c in sets[at]['cols']], sets[at]['rows'][0]))
     docnumber, hdr, lines, err, verified, existing, existing_count = (
-        _i(status[i]) if len(status) > i else 0 for i in range(7))
-    guard_again = _i(status[7], -1) if len(status) > 7 else -1
+        _i(status.get(k)) for k in ('docnumber', 'hdr', 'lines', 'err', 'verified', 'existing', 'existing_count'))
+    guard_again = _i(status.get('guard_again'), -1) if 'guard_again' in status else -1
     capture = {}
-    if len(sets) - 1 == len(CAPTURE_SETS):
-        for name, s in zip(CAPTURE_SETS, sets[:-1]):
+    if at is not None and at == len(CAPTURE_SETS):
+        for name, s in zip(CAPTURE_SETS, sets[:at]):
             capture[name] = [dict(zip([str(c).lower() for c in s['cols']], r)) for r in s['rows']]
     return {'docnumber': docnumber, 'hdr': hdr, 'lines': lines, 'err': err, 'verified': verified == 1,
             'existing': existing, 'existing_count': existing_count, 'guard_again': guard_again,
-            'committed': bool(commit and verified == 1), 'capture': capture, 'sql_statements': len(sql.splitlines())}
+            'committed': bool(commit and at is not None and verified == 1), 'status_found': at is not None,
+            'capture': capture, 'sql_statements': len(sql.splitlines())}
