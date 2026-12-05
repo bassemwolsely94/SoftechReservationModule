@@ -12,6 +12,7 @@ import SortTh from '../SortTh'
 import useSortableRows from '../../hooks/useSortableRows'
 import useGridKeyboard from '../../hooks/useGridKeyboard'
 import { errText, qtyOk } from './transferUi'
+import Preview125 from './Preview125'
 
 const getValue = (r, k) => r[k]
 
@@ -45,10 +46,11 @@ export default function PackPanel({ tr, onChanged }) {
     if (blocked) return
     setBusy(true); setError('')
     try {
-      await transfersApi.pack(tr.id, {
+      const res = await transfersApi.pack(tr.id, {
         lines: rows.map(r => ({ item_id: r.item, packed_quantity: Number(qtyOf(r)) })),
       })
-      onChanged?.()
+      // the direct writer's outcome (null for the manual vehicle); the page shows it after this panel unmounts
+      onChanged?.(res?.data?.write || null)
     } catch (e) {
       setError(errText(e))
     } finally { setBusy(false) }
@@ -93,6 +95,7 @@ export default function PackPanel({ tr, onChanged }) {
         </table>
       </div>
       <div className="text-[11px] text-gray-400 mt-1">⌨ ↑↓ تنقل · Enter يعيد الكمية للمعتمد</div>
+      {tr.vehicle === 'direct' && <Preview125 tr={tr} />}
       {error && <div role="alert" className="mt-3 text-xs bg-red-50 border border-red-200 text-red-700 rounded-lg px-3 py-2">{error}</div>}
       <div className="mt-4">
         <button type="button" data-tour="transfers-pack-done" onClick={done} disabled={blocked}

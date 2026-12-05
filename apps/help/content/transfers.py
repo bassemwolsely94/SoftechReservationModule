@@ -247,13 +247,13 @@ MODULE = {
     'summary': T(
         'التحويل له نصفان مرتبطان:\n'
         '1) «طلبات التحويل»: فرع يحتاج صنفاً يطلبه من فرع آخر (الفرع المصدر). شخص يجهّز الطلب (التشغيلات والأرصدة) وشخص آخر يعتمد: مدير صيدلية الفرع المصدر أو المشتريات/الإدارة، ثم يجهّز الفرع المصدر الشحنة، '
-        'ثم يُصدر التحويل في SOFTECH. هذا النظام لا يحرّك المخزون بنفسه — الحركة الفعلية تتم في SOFTECH.\n'
+        'ثم يُصدر التحويل في SOFTECH. عند اختيار «مباشر في سوفتك» يكتب هذا النظام إذن الصرف (مستند 125) في SOFTECH بنفسه؛ وعند اختيار «يدوي» يدخله شخص في SOFTECH.\n'
         '2) «قيد النقل»: مستندات التحويل الصادرة فعلاً من SOFTECH (مستند 125) التي لم تُستلم بعد في الفرع المستلم (مستند 25)، '
         'مع أولوية حسب عمر الشحنة، ومطابقة الصرف بالاستلام، وأوراق التجميع والترصيص.',
         'A transfer has two linked halves:\n'
         '1) "Transfer requests": a branch that needs an item requests it from another branch (the supplying branch). One person prepares the request (lots and stock) and a different person approves: the supplying branch\'s pharmacy manager or purchasing/admin; then the supplying branch packs the shipment, '
-        'then the transfer is issued in SOFTECH. This system never moves stock itself — the actual '
-        'movement happens in SOFTECH.\n'
+        'then the transfer is issued in SOFTECH. With the "direct in SOFTECH" route this system writes the issue '
+        'document (doc 125) into SOFTECH itself; with "manual" a person types it in SOFTECH.\n'
         '2) "In transit": transfer documents actually issued in SOFTECH (doc 125) that the receiving branch has not received yet (doc 25), '
         'with priority by shipment age, issue-vs-receipt reconciliation, and picking and stocking sheets.'),
     'workflows': [{
@@ -275,20 +275,20 @@ MODULE = {
                        'The supplying branch asked for a change (read its notes). Edit and submit again.'),
              'next': ['pending', 'cancelled']},
             {'key': 'approved', 'label': T('معتمد', 'Approved'),
-             'desc': T('تمت الموافقة بالكميات المعتمدة وطريقة «إدخال يدوي». التالي: التجهيز في الفرع المصدر («✓ تم التجهيز») — الكمية تنزل فقط ولا تزيد عن المعتمد — ثم إصدار التحويل في SOFTECH و«إرسال للـ ERP» بمرجع المستند.',
-                       'Approved with the approved quantities and the "manual entry" route. Next: packing at the supplying branch ("✓ Packed") — a quantity can only go down, never above the approved — then issue the transfer in SOFTECH and "Send to ERP" with the document reference.'),
+             'desc': T('تمت الموافقة بالكميات المعتمدة وطريقة الإدخال المختارة («يدوي» أو «مباشر في سوفتك»). التالي: التجهيز في الفرع المصدر («✓ تم التجهيز») — الكمية تنزل فقط ولا تزيد عن المعتمد — ثم إصدار التحويل في SOFTECH و«إرسال للـ ERP» بمرجع المستند.',
+                       'Approved with the approved quantities and the chosen route ("manual" or "direct in SOFTECH"). Next: packing at the supplying branch ("✓ Packed") — a quantity can only go down, never above the approved — then issue the transfer in SOFTECH and "Send to ERP" with the document reference.'),
              'next': ['packed', 'sent_to_erp']},
             {'key': 'packed', 'label': T('تم التجهيز', 'Packed'),
-             'desc': T('جهّز الفرع المصدر الكميات الفعلية (لا تزيد عن المعتمد). التالي: «إرسال للـ ERP» بمرجع مستند سوفتك.',
-                       'The supplying branch packed the actual quantities (never above the approved). Next: "Send to ERP" with the SOFTECH document reference.'),
+             'desc': T('جهّز الفرع المصدر الكميات الفعلية (لا تزيد عن المعتمد). في الطريقة اليدوية: «إرسال للـ ERP» بمرجع مستند سوفتك. في الطريقة المباشرة: ضغط «✓ تم التجهيز» نفسه يكتب الإذن في سوفتك ويمرّ بحالة «جارٍ الإدخال».',
+                       'The supplying branch packed the actual quantities (never above the approved). Manual route: "Send to ERP" with the SOFTECH document reference. Direct route: pressing "✓ Packed" itself writes the document into SOFTECH, passing through "Entering in SOFTECH".'),
              'next': ['sent_to_erp', 'writing']},
             {'key': 'writing', 'label': T('جارٍ الإدخال في سوفتك', 'Entering in SOFTECH'),
-             'desc': T('الإدخال التلقائي في سوفتك جارٍ. لا تكرر الإدخال يدوياً.',
-                       'The automatic entry in SOFTECH is running. Do not enter it again by hand.'),
+             'desc': T('النظام يكتب إذن الصرف (125) في سوفتك الآن، أو توقفت المحاولة قبل أن تتأكد النتيجة. لا تكرر الإدخال يدوياً. لا يمكن إلغاء الطلب في هذه الحالة لأن الإذن قد يكون وُلد فعلاً في سوفتك — الأمان ألّا يُلغى شيء قبل التحقق؛ استخدم «تحقق وأعد المحاولة» أولاً.',
+                       'The system is writing the issue document (125) into SOFTECH, or an attempt stopped before the result was certain. Do not enter it again by hand. Cancel is refused in this state because the document may already exist in SOFTECH — nothing is cancelled before it is verified; use "Verify and retry" first.'),
              'next': ['sent_to_erp', 'write_failed']},
             {'key': 'write_failed', 'label': T('تعذّر الإدخال — يحتاج شخصاً', 'Entry failed — needs a person'),
-             'desc': T('تعذّر الإدخال التلقائي في سوفتك. يلزم شخص يدخله يدوياً أو يعيد المحاولة.',
-                       'The automatic SOFTECH entry failed. A person must enter it by hand or retry.'),
+             'desc': T('تعذّر الإدخال المباشر في سوفتك؛ سبب التعذّر يظهر أعلى الصفحة. «تحقق وأعد المحاولة» يبحث أولاً عن الإذن في سوفتك (فإن وُجد تبنّاه ولا يكتب مرتين) ثم يكتب. أو يضغط المعتمِد «حوّل إلى إدخال يدوي» ليُدخله شخص في سوفتك، أو «إلغاء»، وكلاهما بسبب مكتوب.',
+                       'The direct SOFTECH entry failed; the reason shows at the top. "Verify and retry" first looks the document up in SOFTECH (adopting it if it exists, so it is never written twice), then writes. Or the approver presses "Switch to manual entry" so a person enters it in SOFTECH, or "Cancel" — both with a written reason.'),
              'next': ['sent_to_erp']},
             {'key': 'sent_to_erp', 'label': T('تم الإرسال للـ ERP', 'Sent to ERP'),
              'desc': T('أُصدر في SOFTECH وهو في الطريق. النظام يتحقق تلقائياً كل 30 دقيقة من مستند ERP. الفرع الطالب «يؤكد الاستلام» بالكميات المستلمة فعلاً.',
@@ -689,8 +689,8 @@ SCREENS = [
              'when': T('لما الشريط يقول إن البيانات قديمة وإنت محتاج أرقام دلوقتي.', 'When the bar says the data is old and you need current figures.'),
              'open_hint': T('للمدير ومسؤول النظام بس.', 'Admins and system staff only.')},
         ],
-        'updated': '2026-11-29',
-        'change_note': T('حالة «تم التجهيز» وزر مسارات التحويل', 'The "Packed" status and the transfer routes button'),
+        'updated': '2026-12-05',
+        'change_note': T('تبويبا «جارٍ الإدخال في سوفتك» و«تعذّر الإدخال — يحتاج شخصاً»', 'The "Entering in SOFTECH" and "Entry failed — needs a person" tabs'),
     },
     {
         'key': 'transfers.new',
@@ -788,6 +788,12 @@ SCREENS = [
               'In the "Transfer preparation" panel: the preparer reviews lots and stock, saves, then submits. The approver (supplying branch pharmacy manager or purchasing/admin/QA — never the preparer) presses "Approve → manual entry" with the approved quantity per item, or "Reject" with a reason, or "Request changes".'),
             T('بعد الاعتماد: الفرع المصدر يفتح لوحة التجهيز ويخفض أي كمية لا يقدر يشحنها (لا زيادة) ويضغط «✓ تم التجهيز» — الحالة «تم التجهيز».',
               'After approval: the supplying branch opens the packing panel, lowers any quantity it cannot ship (never raises) and presses "✓ Packed" — the status becomes "Packed".'),
+            T('عند الاعتماد اختر طريقة الإدخال: «يدوي» (الافتراضي) أو «مباشر في سوفتك». «مباشر» يظهر فقط حين يكون مسموحاً (الكتابة المباشرة مفعّلة ومتاحة لك وللفرع)، وإلا يظهر سبب صغير رمادي تحت الاختيار.',
+              'When approving, choose the entry route: "manual" (default) or "direct in SOFTECH". "Direct" appears only when allowed (direct writing switched on and available for you and the branch); otherwise a small grey reason shows under the choice.'),
+            T('في لوحة التجهيز (الطريقة المباشرة) افتح «معاينة إذن الصرف» لترى صفوف المستند 125 كما ستُكتب في سوفتك (التكلفة «—» لمن لا يملك صلاحيتها). ضغط «✓ تم التجهيز» في الطريقة المباشرة يكتب الإذن في سوفتك فعلاً، والنتيجة تظهر بالأخضر (كُتب/تُبنّي) أو الأصفر (غير مؤكد) أو الأحمر (تعذّر/رُفض).',
+              'In the packing panel (direct route) open "Issue-document preview" to see the doc 125 rows as they will be written to SOFTECH (cost shows "—" without the permission). Pressing "✓ Packed" on the direct route really writes the document to SOFTECH; the result shows green (written/adopted), amber (unclear) or red (failed/refused).'),
+            T('لو ظهرت «جارٍ الإدخال في سوفتك» أو «تعذّر الإدخال — يحتاج شخصاً»: اقرأ السبب، واضغط «تحقق وأعد المحاولة»، أو (للمعتمِد) «حوّل إلى إدخال يدوي» / «إلغاء» بعد كتابة سبب من ٥ أحرف على الأقل في الخانة التي تظهر مكانها. الإلغاء مرفوض أثناء «جارٍ الإدخال» لأن الإذن قد يكون وُلد في سوفتك.',
+              'If "Entering in SOFTECH" or "Entry failed — needs a person" shows: read the reason and press "Verify and retry", or (approver) "Switch to manual entry" / "Cancel" after typing a reason of at least 5 characters in the field that appears in place. Cancel is refused while "Entering" because the document may already exist in SOFTECH.'),
             T('بعد الاعتماد: أصدر التحويل في SOFTECH ثم «إرسال للـ ERP» واكتب مرجع المستند. يمكنك «تسجيل الإرسال» باسم مندوب التوصيل.',
               'After approval: issue the transfer in SOFTECH, then "Send to ERP" with the document reference. You can "Record dispatch" with the courier name.'),
             T('الفرع الطالب عند وصول الشحنة: «تأكيد الاستلام» بالكمية المستلمة فعلاً لكل صنف — هذا يغلق الطلب.',
@@ -831,6 +837,26 @@ SCREENS = [
                        'Approve only what is really on your shelf. It is recorded under your name and notifies the requester.'),
              'open_hint': T('لمدير صيدلية المصدر أو المشتريات/الإدارة، والطلب «بانتظار الموافقة»، وليس لمن جهّزه.', 'For the source pharmacy manager or purchasing/admin, on a request waiting for approval, never the preparer.'),
              'more': TR_MORE_APPROVE},
+            {'target': 'transfers-prepare-vehicle', 'label': T('يدوي / مباشر في سوفتك', 'Manual / Direct in SOFTECH'),
+             'text': T('اختر طريقة الإدخال قبل الاعتماد: «يدوي» (الافتراضي) أو «مباشر في سوفتك».',
+                       'Pick the entry route before approving: "Manual" (default) or "Direct in SOFTECH".'),
+             'more': T('«يدوي»: شخص يدخل المستند في سوفتك. «مباشر في سوفتك»: النظام يكتب إذن الصرف 125 بنفسه عند «✓ تم التجهيز».',
+                       '"Manual": a person types the document in SOFTECH. "Direct in SOFTECH": the system writes the issue document 125 itself when "✓ Packed" is pressed.'),
+             'warn': T('«مباشر» لا يظهر إلا حين يكون مسموحاً؛ وإلا يظهر السبب تحت الاختيار.', '"Direct" shows only when allowed; otherwise the reason shows under the choice.'),
+             'open_hint': T('للمعتمِد والطلب «بانتظار الموافقة».', 'For the approver, on a request that is "Waiting for approval".')},
+            {'target': 'transfers-preview-125', 'label': T('معاينة إذن الصرف', 'Issue-document preview'),
+             'text': T('لوحة مطويّة: رأس وصفوف المستند 125 كما ستُكتب في سوفتك.',
+                       'A collapsed panel: the header and rows of doc 125 as they will be written to SOFTECH.'),
+             'more': T('تُحمَّل عند الفتح فقط، مع ملاحظة رقم المستند. التكلفة «—» لمن لا يملك صلاحيتها.',
+                       'Loaded only when opened, with the document-number note. Cost shows "—" without the permission.'),
+             'open_hint': T('في لوحة التجهيز للطريقة المباشرة، وفي لوحة «جارٍ الإدخال / تعذّر الإدخال».', 'In the packing panel on the direct route, and in the "Entering / Entry failed" panel.')},
+            {'target': 'transfers-write-panel', 'label': T('تحقق وأعد المحاولة · تحويل لليدوي', 'Verify and retry · Switch to manual'),
+             'text': T('عند تعذّر الإدخال المباشر: أعد المحاولة بعد التحقق، أو حوّل لليدوي، أو ألغِ.',
+                       'When the direct entry fails: verify and retry, switch to manual, or cancel.'),
+             'more': T('«تحقق وأعد المحاولة» يبحث عن الإذن في سوفتك أولاً (فلا يُكتب مرتين) ثم يكتب. «حوّل إلى إدخال يدوي» أو «إلغاء» للمعتمِد، بسبب مكتوب (٥ أحرف على الأقل) في خانة تظهر مكانها دون نافذة.',
+                       '"Verify and retry" looks the document up in SOFTECH first (so it is never written twice), then writes. "Switch to manual entry" or "Cancel" are for the approver, with a written reason (at least 5 characters) in a field that appears in place — no popup.'),
+             'warn': T('الإلغاء مرفوض أثناء «جارٍ الإدخال» لأن الإذن قد يكون وُلد في سوفتك. تحقق أولاً.', 'Cancel is refused while "Entering" because the document may already exist in SOFTECH. Verify first.'),
+             'open_hint': T('تظهر في حالتي «جارٍ الإدخال» و«تعذّر الإدخال».', 'Shown on the "Entering" and "Entry failed" statuses.')},
             {'target': 'transfers-detail-reject', 'label': T('رفض', 'Reject'),
              'text': T('يرفض الطلب بسبب مكتوب إجباري، ثم «تأكيد الرفض».', 'Rejects the request with a required written reason, then "Confirm rejection".'),
              'warn': T('الرفض نهائي — الفرع الطالب لازم يعمل طلب جديد. لو محتاج تغيير بس استخدم «طلب تعديل».',
@@ -1003,9 +1029,9 @@ SCREENS = [
              'text': T('يلغي الصنف المختار ويرجّع خانة البحث عشان تختار صنف تاني.', 'Clears the chosen item and brings the search box back so you can pick another.'),
              'when': T('لو اخترت صنف غلط أو العميل غيّر رأيه.', 'When you picked the wrong item or the customer changed their mind.')},
         ],
-        'updated': '2026-11-29',
-        'change_note': T('لوحة «تجهيز التحويل» والتجهيز بدل نافذة الاعتماد: قاعدة الشخصين (من جهّز لا يعتمد)، الاعتماد لمدير صيدلية المصدر أو المشتريات/الإدارة، والتجهيز بعد الاعتماد.',
-                         'The "Transfer preparation" panel and packing replace the approval window: two-person rule (the preparer never approves), approval by the source pharmacy manager or purchasing/admin, packing after approval.'),
+        'updated': '2026-12-05',
+        'change_note': T('الإدخال المباشر في سوفتك: اختيار «يدوي/مباشر»، معاينة إذن الصرف، نتيجة التجهيز، «تحقق وأعد المحاولة» و«حوّل إلى إدخال يدوي» · لوحة «تجهيز التحويل» والتجهيز بدل نافذة الاعتماد: قاعدة الشخصين (من جهّز لا يعتمد)، الاعتماد لمدير صيدلية المصدر أو المشتريات/الإدارة، والتجهيز بعد الاعتماد.',
+                         'Direct SOFTECH entry: the manual/direct choice, the issue-document preview, the pack result, verify-and-retry and switch-to-manual · The "Transfer preparation" panel and packing replace the approval window: two-person rule (the preparer never approves), approval by the source pharmacy manager or purchasing/admin, packing after approval.'),
     },
     {
         'key': 'transfers.transits',

@@ -22,6 +22,8 @@ import { useToast } from '../components/ui'
 import { ConfirmButton } from '../components/InlineConfirm'
 import PreparePanel from '../components/transfers/PreparePanel'
 import PackPanel from '../components/transfers/PackPanel'
+import WriteStuckPanel from '../components/transfers/WriteStuckPanel'
+import WriteResult from '../components/transfers/WriteResult'
 
 // ── Status config ─────────────────────────────────────────────────────────────
 
@@ -1213,6 +1215,7 @@ export default function TransferDetailPage() {
   const qc = useQueryClient()
   const [actionLoading, setActionLoading] = useState(false)
   const [showPrintModal, setShowPrintModal] = useState(false)
+  const [packWrite, setPackWrite] = useState(null)   // the direct writer's outcome right after «تم التجهيز»
 
   const { data: tr, isLoading, isError } = useQuery({
     queryKey: ['transfer', id],
@@ -1355,7 +1358,13 @@ export default function TransferDetailPage() {
 
           {/* ── Packing, after approval, at the sending branch (tr.can_pack from the server) ── */}
           {tr.can_pack && (
-            <PackPanel tr={tr} onChanged={() => { invalidate(); qc.invalidateQueries({ queryKey: ['transfers'] }) }} />
+            <PackPanel tr={tr} onChanged={w => { setPackWrite(w || null); invalidate(); qc.invalidateQueries({ queryKey: ['transfers'] }) }} />
+          )}
+
+          {/* ── The direct SOFTECH write: the outcome of «تم التجهيز», and the stuck states ── */}
+          {packWrite && !tr.can_pack && !['writing', 'write_failed'].includes(tr.status) && <WriteResult write={packWrite} />}
+          {(['writing', 'write_failed'].includes(tr.status) || tr.can_retry_write) && (
+            <WriteStuckPanel tr={tr} onChanged={() => { invalidate(); qc.invalidateQueries({ queryKey: ['transfers'] }) }} />
           )}
 
           {/* ── ERP Match Verification ── */}
