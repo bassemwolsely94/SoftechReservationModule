@@ -201,6 +201,7 @@ class Facility(models.Model):
 
     collateral_note = models.TextField(blank=True)
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='active')
+    closed_on = models.DateField(null=True, blank=True)
 
     dscr_min = models.DecimalField(max_digits=6, decimal_places=2, default=Decimal('1.25'))
     debt_ebitda_max = models.DecimalField(max_digits=6, decimal_places=2, default=Decimal('3.00'))
@@ -232,6 +233,10 @@ class Facility(models.Model):
                 errors['tenor_months'] = 'مدة القرض مطلوبة'
         if self.tenor_months is not None and self.grace_months >= self.tenor_months:
             errors['grace_months'] = 'فترة السماح يجب أن تكون أقل من المدة'
+        if self.status == 'closed' and self.closed_on is None:
+            errors['closed_on'] = 'تاريخ الإغلاق مطلوب للتسهيل المغلق'
+        if self.closed_on is not None and self.start is not None and self.closed_on < self.start:
+            errors['closed_on'] = 'تاريخ الإغلاق قبل تاريخ البداية'
         if errors:
             raise ValidationError(errors)
 

@@ -10,6 +10,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 import openpyxl
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.audit.models import AuditLog
@@ -153,7 +154,7 @@ def due_between(start, end):
 
 FACILITY_FIELDS = ['code', 'lender', 'kind', 'limit', 'principal', 'rate_type', 'fixed_rate', 'margin',
                    'start', 'tenor_months', 'grace_months', 'repayment', 'payment_day', 'upfront_fee',
-                   'annual_fee_pct', 'collateral_note', 'status', 'dscr_min', 'debt_ebitda_max',
+                   'annual_fee_pct', 'collateral_note', 'status', 'closed_on', 'dscr_min', 'debt_ebitda_max',
                    'utilisation_max_pct', 'note']
 MONTH_FIELDS = ['drawn_balance', 'interest', 'principal_paid', 'fees', 'note']
 AMOUNT_FIELDS = ['drawn_balance', 'interest', 'principal_paid', 'fees']
@@ -218,6 +219,8 @@ def _check_period(year, month):
 
 def _month_values(values):
     out = {}
+    if any(values.get(k) not in (None, '') for k in AMOUNT_FIELDS) and values.get('drawn_balance') in (None, ''):
+        raise FigureError('الرصيد المسحوب مطلوب')
     for k in AMOUNT_FIELDS:
         if k in values and values[k] not in (None, ''):
             v = money(values[k])
@@ -262,9 +265,10 @@ def template_xlsx(year) -> bytes:
     ws = wb.active
     ws.title = 'facility_months'
     ws.append(TEMPLATE_COLUMNS)
-    for f in Facility.objects.filter(status='active').order_by('code'):
+    for f in Facility.objects.order_by('code'):
         for m in range(1, 13):
-            ws.append([f.code, year, m])
+            if in_force(f, year, m):
+                ws.append([f.code, year, m])
     ws.column_dimensions['A'].width = 24
     buf = io.BytesIO()
     neutralise_formulas(wb).save(buf)
@@ -336,22 +340,41 @@ def load_xlsx(file, *, by) -> dict:
     if errors:
         return {'ok': False, 'errors': errors}
     with transaction.atomic():
+        overwritten = 0
         for fac, year, month, vals in items:
-            _upsert_month(fac, year, month, vals, by, 'upload')
+            _, before = _upsert_month(fac, year, month, vals, by, 'upload')
+            overwritten += before is not None
         AuditLog.log('bi_facility_upload', user=_staff_audit(by), note=f'{len(items)} facility months',
-                     extra={'saved': len(items), 'years': sorted({i[1] for i in items})})
+                     extra={'saved': len(items), 'overwritten': overwritten, 'years': sorted({i[1] for i in items})})
     return {'ok': True, 'saved': len(items)}
 
 
+def _bounds(year, month):
+    return date(year, month, 1), date(year, month, calendar.monthrange(year, month)[1])
+
+
+def in_force(facility, year, month) -> bool:
+    """In force in month M: not merely proposed, started by M's last day, not closed before M's first day."""
+    first, last = _bounds(year, month)
+    return (facility.status != 'proposed' and facility.start <= last
+            and (facility.closed_on is None or facility.closed_on >= first))
+
+
+def in_force_qs(year, month):
+    first, last = _bounds(year, month)
+    return (Facility.objects.exclude(status='proposed').filter(start__lte=last)
+            .filter(Q(closed_on__isnull=True) | Q(closed_on__gte=first)))
+
+
 def drawn_at(year, month):
-    """Total drawn balance at a month end across the facilities active then. None when no facility is
-    active, or when any active facility has no FacilityMonth row for that month (never estimated)."""
-    last = date(year, month, calendar.monthrange(year, month)[1])
-    active = list(Facility.objects.filter(status='active', start__lte=last))
-    if not active:
+    """Total drawn balance at a month end over the facilities in force that month. None when none is in
+    force, or when any in-force facility has no FacilityMonth row for it (never estimated)."""
+    year, month = _check_period(year, month)
+    force = list(in_force_qs(year, month))
+    if not force:
         return None
     rows = {m.facility_id: m.drawn_balance
-            for m in FacilityMonth.objects.filter(year=year, month=month, facility__in=active)}
-    if any(f.id not in rows for f in active):
+            for m in FacilityMonth.objects.filter(year=year, month=month, facility__in=force)}
+    if any(f.id not in rows for f in force):
         return None
-    return sum((rows[f.id] for f in active), ZERO)
+    return sum((rows[f.id] for f in force), ZERO)

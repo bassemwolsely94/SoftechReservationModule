@@ -1,13 +1,12 @@
 """Owner BI S2 — facility register and the deterministic repayment schedule (Task 1).
 
 Money logic: Decimal 2dp ROUND_HALF_UP, rates percent/year; nothing reads SOFTECH."""
+import io
 from datetime import date
 from decimal import Decimal as D
 
-from django.core.exceptions import ValidationError
-import io
-
 import openpyxl
+from django.core.exceptions import ValidationError
 from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
@@ -236,7 +235,7 @@ class ActualsTests(TestCase):
 
     def test_template_has_row_per_active_facility_month(self):
         _fac('a')
-        _fac('b', status='closed')
+        _fac('b', status='closed', closed_on=date(2025, 12, 31))
         wb = openpyxl.load_workbook(io.BytesIO(debt.template_xlsx(2026)))
         rows = list(wb.active.iter_rows(values_only=True))
         self.assertEqual(rows[0], tuple(debt.TEMPLATE_COLUMNS))
@@ -280,9 +279,55 @@ class ActualsTests(TestCase):
 
     def test_drawn_at_missing_when_one_facility_has_no_row(self):
         a, b = _fac('a'), _fac('b')
-        _fac('c', status='closed')
+        _fac('c', status='closed', closed_on=date(2026, 2, 28))
         self.assertIsNone(debt.drawn_at(2026, 3))
         debt.save_month(a, 2026, 3, {'drawn_balance': '100'}, by=None)
         self.assertIsNone(debt.drawn_at(2026, 3))
         debt.save_month(b, 2026, 3, {'drawn_balance': '50.5'}, by=None)
         self.assertEqual(debt.drawn_at(2026, 3), D('150.50'))
+
+
+class InForceTests(TestCase):
+    def test_closed_facility_counts_in_past_not_after_close(self):
+        a = _fac('a', start=date(2023, 1, 1))
+        c = _fac('c', start=date(2023, 1, 1), status='closed', closed_on=date(2025, 3, 31))
+        debt.save_month(a, 2024, 6, {'drawn_balance': '100'}, by=None)
+        self.assertIsNone(debt.drawn_at(2024, 6))          # c in force, no row
+        debt.save_month(c, 2024, 6, {'drawn_balance': '40'}, by=None)
+        self.assertEqual(debt.drawn_at(2024, 6), D('140.00'))
+        debt.save_month(a, 2025, 5, {'drawn_balance': '70'}, by=None)
+        self.assertEqual(debt.drawn_at(2025, 5), D('70.00'))   # c closed, not required
+
+    def test_proposed_and_future_never_required(self):
+        a = _fac('a')
+        _fac('p', status='proposed')
+        _fac('fut', start=date(2027, 1, 1))
+        debt.save_month(a, 2026, 3, {'drawn_balance': '10'}, by=None)
+        self.assertEqual(debt.drawn_at(2026, 3), D('10.00'))
+
+    def test_none_when_nothing_in_force(self):
+        self.assertIsNone(debt.drawn_at(2026, 3))
+
+    def test_clean_rules(self):
+        with self.assertRaises(ValidationError) as c:
+            _fac('x', status='closed').full_clean()
+        self.assertIn('closed_on', c.exception.message_dict)
+        with self.assertRaises(ValidationError) as c:
+            _fac('y', status='closed', closed_on=date(2025, 12, 31)).full_clean()
+        self.assertIn('closed_on', c.exception.message_dict)
+
+    def test_blank_drawn_balance_rejected(self):
+        f = _fac('a')
+        res = debt.load_xlsx(_xlsx([('a', 2026, 1, None, 5, 0, 0, '')]), by=None)
+        self.assertFalse(res['ok'])
+        self.assertEqual(res['errors'][0]['row'], 2)
+        self.assertEqual(FacilityMonth.objects.count(), 0)
+        with self.assertRaises(FigureError):
+            debt.save_month(f, 2026, 1, {'interest': '5'}, by=None)
+
+    def test_upload_audit_counts_overwritten(self):
+        f = _fac('a')
+        debt.save_month(f, 2026, 1, {'drawn_balance': '1'}, by=None)
+        debt.load_xlsx(_xlsx([('a', 2026, 1, 9, 0, 0, 0, ''), ('a', 2026, 2, 9, 0, 0, 0, '')]), by=None)
+        row = AuditLog.objects.get(action='bi_facility_upload')
+        self.assertEqual(row.extra['overwritten'], 1)
