@@ -92,7 +92,7 @@ def _current_ratio(month, official_other, end) -> Ratio:
     if any(end.get(c) is None for c in working_capital.FIELDS):
         return MISSING
     amt = {c: end[c]['amount'] for c in working_capital.FIELDS}
-    amt.update(other)
+    amt.update({c: other[c] for c in OFFICIAL_ONLY})   # month_end() already ranked entered > official > GL > captured
     assets = sum((amt[c] for c in ASSET_LINES), ZERO)
     liabilities = sum((amt[c] for c in LIABILITY_LINES), ZERO)
     return _div(assets, liabilities)

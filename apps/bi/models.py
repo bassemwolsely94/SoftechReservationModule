@@ -182,12 +182,12 @@ class Facility(models.Model):
     code = models.SlugField(max_length=60, unique=True)
     lender = models.CharField(max_length=200)
     kind = models.CharField(max_length=20, choices=KIND_CHOICES)
-    limit = models.DecimalField(max_digits=18, decimal_places=2)
-    principal = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
+    limit = models.DecimalField(max_digits=18, decimal_places=2, validators=[MinValueValidator(0)])
+    principal = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True, validators=[MinValueValidator(0)])
 
     rate_type = models.CharField(max_length=10, choices=RATE_CHOICES)
-    fixed_rate = models.DecimalField(max_digits=7, decimal_places=4, null=True, blank=True)
-    margin = models.DecimalField(max_digits=7, decimal_places=4, null=True, blank=True)
+    fixed_rate = models.DecimalField(max_digits=7, decimal_places=4, null=True, blank=True, validators=[MinValueValidator(0)])
+    margin = models.DecimalField(max_digits=7, decimal_places=4, null=True, blank=True, validators=[MinValueValidator(0)])
 
     start = models.DateField()
     tenor_months = models.PositiveSmallIntegerField(null=True, blank=True)
@@ -196,8 +196,8 @@ class Facility(models.Model):
     payment_day = models.PositiveSmallIntegerField(default=1, validators=[MinValueValidator(1),
                                                                           MaxValueValidator(31)])
 
-    upfront_fee = models.DecimalField(max_digits=18, decimal_places=2, default=0)
-    annual_fee_pct = models.DecimalField(max_digits=7, decimal_places=4, default=0)
+    upfront_fee = models.DecimalField(max_digits=18, decimal_places=2, default=0, validators=[MinValueValidator(0)])
+    annual_fee_pct = models.DecimalField(max_digits=7, decimal_places=4, default=0, validators=[MinValueValidator(0)])
 
     collateral_note = models.TextField(blank=True)
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='active')

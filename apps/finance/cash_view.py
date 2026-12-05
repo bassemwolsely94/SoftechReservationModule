@@ -269,7 +269,7 @@ def _fixed(g):
 
 def _facilities(g):
     """Instalments of the active BI facilities (ruling R5), each on its banking day. An instalment whose amount is
-    unknown (floating facility with no rate row) is left out and noted — never estimated.
+    unknown (no reference-rate row yet: floating loans, term or not) is left out and noted — never estimated.
     Fail-soft: if the BI side raises, the P-40 view still builds and the line carries a note."""
     from django.db import transaction
     try:
@@ -277,12 +277,14 @@ def _facilities(g):
             from apps.bi import debt
             from apps.bi.models import Facility
             from .models import FixedOutflow
-            unknown, items = [], []
+            unknown, items, on_limit = [], [], []
             for r in debt.due_between(g.as_of, g.end):
                 if r['amount'] is None:
                     if r['code'] not in unknown:
                         unknown.append(r['code'])
                     continue
+                if r.get('basis') == 'limit' and r['code'] not in on_limit:
+                    on_limit.append(r['code'])
                 items.append((g.week(r['date']), r['amount'],
                               {'label': f"{r['lender']} · {r['code']} · قسط {r['n']}",   # what the drill-down shows
                                'lender': r['lender'], 'code': r['code'], 'n': r['n'], 'phase': r['phase'],
@@ -291,6 +293,8 @@ def _facilities(g):
                 g.add('facility_instalments', week, amount, row)
             for code in unknown:
                 g.notes['facility_instalments'].append(f'تسهيل بلا سعر فائدة مسجل — لم يُحتسب: {code}')
+            for code in on_limit:
+                g.notes['facility_instalments'].append(f'فائدة محسوبة على الحد — لا يوجد رصيد فعلي مسجل: {code}')
             if (FixedOutflow.objects.filter(is_active=True, category='loans').exists()
                     and Facility.objects.filter(status='active').exists()):
                 g.notes['facility_instalments'].append(

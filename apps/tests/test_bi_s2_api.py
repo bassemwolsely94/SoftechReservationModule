@@ -155,6 +155,12 @@ class FacilityTests(S2Base):
         d = self.admin.get(f'{API}facilities/{f.id}/').json()
         self.assertEqual(len(d['schedule']), 120)
 
+    def test_negative_principal_is_a_400_with_field_errors(self):
+        r = self.admin.post(API + 'facilities/', {**TERM, 'code': 'negp', 'principal': '-5'}, format='json')
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('principal', str(r.json()))
+        self.assertFalse(Facility.objects.filter(code='negp').exists())
+
     def test_bad_terms_400(self):
         # a term loan without principal / tenor: the model's own checks, as {errors: {field: [messages]}}
         body = {k: v for k, v in TERM.items() if k not in ('principal', 'tenor_months')}

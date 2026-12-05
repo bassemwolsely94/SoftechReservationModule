@@ -328,6 +328,19 @@ class FacilityInstalmentsTests(TestCase):
         self.assertEqual(sum(ln['base']), Decimal('0'))
         self.assertIn('تسهيل بلا سعر فائدة مسجل — لم يُحتسب: rv9', ln['notes'])
 
+    def test_floating_term_loan_without_rate_row_skipped_and_noted(self):
+        from apps.finance.cash_view import build_cash_view
+        _facility('ft1', rate_type='floating', fixed_rate=None, margin=Decimal('1'))
+        ln = _line(build_cash_view(AS_OF), 'facility_instalments')
+        self.assertEqual(sum(ln['base']), Decimal('0'))
+        self.assertIn('تسهيل بلا سعر فائدة مسجل — لم يُحتسب: ft1', ln['notes'])
+
+    def test_interest_on_limit_is_noted(self):
+        from apps.finance.cash_view import build_cash_view
+        _facility('od1', kind='overdraft', repayment='revolving', principal=None, tenor_months=None)
+        ln = _line(build_cash_view(AS_OF), 'facility_instalments')
+        self.assertIn('فائدة محسوبة على الحد — لا يوجد رصيد فعلي مسجل: od1', ln['notes'])
+
     def test_double_count_note(self):
         from apps.finance.cash_view import build_cash_view
         from apps.finance.models import FixedOutflow

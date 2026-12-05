@@ -156,13 +156,24 @@ class CaptureTests(TestCase):
         self.assertEqual(sorted(WorkingCapitalFigure.objects.values_list('field', 'amount', 'basis')), s1)
         self.assertEqual(n1, 3)
         self.assertEqual(r1['skipped'], {})
-        self.assertEqual(len(r1['saved']), len(r2['saved']))
+        self.assertEqual((len(r1['saved']), r2['saved']), (3, []))     # the retry writes nothing new
         got = {f: a for f, a in WorkingCapitalFigure.objects.values_list('field', 'amount')}
         self.assertEqual(got, {'receivables': D('1234.50'), 'payables': D('999.00'),
                                'cash': D('321.00')})
         self.assertTrue(all(s == 'captured' for s in WorkingCapitalFigure.objects.values_list('source', flat=True)))
         self.assertEqual(AuditLog.objects.filter(action='bi_wc_captured').count(), 2)   # one per run
         self.mocks[0].assert_called_with(date(2026, 10, 31))
+
+    def test_retry_fills_only_the_gap_and_keeps_day_one_figures(self):
+        CashOpeningBalance.objects.all().delete()
+        r1 = wc.capture(2026, 10)
+        self.assertIn('cash', r1['skipped'])
+        self.mocks[1].return_value = D('5000.00')                       # payables moved on day 2
+        CashOpeningBalance.objects.create(as_of=date(2026, 11, 1), amount=D('321.00'))
+        r2 = wc.capture(2026, 10)
+        got = {f: a for f, a in WorkingCapitalFigure.objects.values_list('field', 'amount')}
+        self.assertEqual(got, {'receivables': D('1234.50'), 'payables': D('999.00'), 'cash': D('321.00')})
+        self.assertEqual([x['field'] for x in r2['saved']], ['cash'])
 
     def test_capture_never_touches_softech_stock_and_saves_no_inventory(self):
         import sys

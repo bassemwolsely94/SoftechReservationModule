@@ -144,6 +144,20 @@ class RatiosTests(TestCase):
         self.assertEqual(dec()['current_ratio'], ratios.Ratio(None, 'missing'))
         self.assertEqual(ratios.year_rows(YEAR)['months'][0]['current_ratio'], ratios.Ratio(None, 'missing'))
 
+    def test_current_ratio_entered_beats_official(self):
+        from apps.bi.models import WorkingCapitalFigure
+        actuals()
+        self._two_facilities()
+        vals = {'cash': 100, 'inventory': 200, 'receivables': 150, 'other_current_assets': 50,
+                'payables': 150, 'short_term_debt': 100, 'other_liabilities': 50}
+        for code, amount in vals.items():
+            OfficialFigure.objects.create(year=YEAR, period='FY', line=BiLine.objects.get(code=code),
+                                          amount=D(amount))
+        WorkingCapitalFigure.objects.create(year=YEAR, month=12, field='cash', amount=D('300'),
+                                            source='entered', basis='x')
+        # assets 300+200+150+50 = 700 over liabilities 300 -> 2.33 (official cash 100 would give 1.67)
+        self.assertEqual(dec()['current_ratio'], ratios.Ratio(D('2.33'), None))
+
     def test_no_facilities_all_missing(self):
         actuals()
         r = dec()

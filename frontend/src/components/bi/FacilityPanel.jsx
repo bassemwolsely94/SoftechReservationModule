@@ -264,7 +264,7 @@ export default function FacilityPanel({ id, onClose, onSavedNew }) {
   const d = q.data
 
   return (
-    <aside className="fixed inset-y-0 left-0 w-full max-w-2xl bg-white border-e border-gray-200 shadow-xl z-40 flex flex-col" dir="rtl"
+    <aside className="fixed inset-y-0 left-0 w-full max-w-2xl bg-white border-s border-gray-200 shadow-xl z-40 flex flex-col" dir="rtl"
       data-tour="bi-facility-panel">
       <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 shrink-0">
         <div className="font-semibold text-gray-800">{id === null ? 'تسهيل جديد' : d ? `${d.lender} · ${d.code}` : 'تسهيل'}</div>

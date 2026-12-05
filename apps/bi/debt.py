@@ -38,6 +38,7 @@ class Instalment:
     payment: 'Decimal | None'
     closing: Decimal
     rate_pct: 'Decimal | None'
+    basis: str = 'schedule'          # 'limit' = interest projected on the limit (no actual balance recorded)
 
 
 def _rates(facility):
@@ -119,14 +120,19 @@ def _term_loan(f, rates):
 def _interest_only(f, rates):
     last = (FacilityMonth.objects.filter(facility=f).order_by('-year', '-month').first())
     balance = q2(last.drawn_balance if last is not None else f.limit)
+    basis = 'balance' if last is not None else 'limit'
     today = timezone.localdate()
     base = max(today, f.start)
+    # with a tenor the projection stops at the end of it (start + tenor); without one it runs 12 months
+    end = _add_months(f.start, f.tenor_months, f.payment_day) if f.tenor_months else None
     out = []
     for k in range(1, (f.tenor_months or 12) + 1):
         day = _add_months(base, k, f.payment_day)
+        if end is not None and day > end:
+            break
         rate = rate_on(f, day, rates)
         interest = _interest(balance, rate)
-        out.append(Instalment(k, day, 'interest', balance, ZERO, interest, interest, balance, rate))
+        out.append(Instalment(k, day, 'interest', balance, ZERO, interest, interest, balance, rate, basis))
     return out
 
 
@@ -137,16 +143,20 @@ def schedule(facility, *, until=None):
 
 
 def due_between(start, end):
-    """Instalments of ACTIVE facilities dated within [start, end]. `amount` is the payment (the
-    interest when there is no payment); None when neither is known (floating, no rate row yet)."""
+    """Instalments of ACTIVE facilities dated within [start, end] (and not after the facility's closed_on).
+    `amount` is the payment (the interest when there is no payment); None when the interest is unknown
+    (floating, no rate row yet) - a term loan's principal alone is never reported as the instalment.
+    `basis` is 'limit' when the interest is projected on the limit for want of a recorded balance."""
     out = []
     for f in Facility.objects.filter(status='active').order_by('code'):
         for r in schedule(f, until=end):
             if r.date < start:
                 continue
-            amount = r.payment if r.payment is not None else r.interest
+            if f.closed_on is not None and r.date > f.closed_on:
+                continue
+            amount = None if r.interest is None else (r.payment if r.payment is not None else r.interest)
             out.append({'facility_id': f.id, 'code': f.code, 'lender': f.lender, 'n': r.n, 'date': r.date,
-                        'amount': amount, 'phase': r.phase})
+                        'amount': amount, 'phase': r.phase, 'basis': r.basis})
     return out
 
 
@@ -332,7 +342,10 @@ def load_xlsx(file, *, by) -> dict:
             continue
         seen.add((code, year, month))
         try:
-            vals = _month_values({**amounts, 'note': cell(r, 'note') or ''})
+            # the upload replaces the whole row exactly like the PUT: a blank amount is 0, a blank note is ''
+            vals = _month_values({**{k: (v if v is not None and str(v).strip() != '' or k == 'drawn_balance' else '0')
+                                     for k, v in amounts.items()},
+                                  'note': str(cell(r, 'note') or '')})
         except FigureError as e:
             errors.append({'row': rown, 'message': str(e)})
             continue

@@ -183,9 +183,9 @@ def _just_ended(today=None):
 
 def capture(year: int, month: int) -> dict:
     """Snapshot the month that just ended from P-41 (receivables), P-42 (payables) and the P-40 cash
-    entry into 'captured' rows, replacing that month's captured rows in one transaction. P-41/P-42
+    entry into 'captured' rows in one transaction; a field already captured for that month is kept, only gaps are filled. P-41/P-42
     have no as-of, so any other month raises ValueError (enter an older month by hand).
-    Returns {saved: [...], skipped: {field: reason}}. PostgreSQL only; nothing to or from SOFTECH."""
+    Returns {saved: [newly written], skipped: {field: reason}}. PostgreSQL only; nothing to or from SOFTECH."""
     from apps.finance import receivables, supplier_terms
     from apps.finance.recon_models import CashOpeningBalance
     year, month = _check(year, month, 'cash')
@@ -205,15 +205,19 @@ def capture(year: int, month: int) -> dict:
         found['cash'] = (opening.amount, 'p40')
 
     with transaction.atomic():
-        WorkingCapitalFigure.objects.filter(year=year, month=month, source='captured').delete()
+        # a retry only fills the gaps: a field captured on an earlier day keeps its first snapshot
+        have = set(WorkingCapitalFigure.objects.filter(year=year, month=month, source='captured')
+                   .values_list('field', flat=True))
+        fresh = {f: v for f, v in found.items() if f not in have}
         WorkingCapitalFigure.objects.bulk_create([
             WorkingCapitalFigure(year=year, month=month, field=f, amount=money(a), source='captured',
                                  basis=basis)
-            for f, (a, basis) in found.items()])
-        saved = [{'field': f, 'amount': str(money(a)), 'basis': basis} for f, (a, basis) in found.items()]
+            for f, (a, basis) in fresh.items()])
+        saved = [{'field': f, 'amount': str(money(a)), 'basis': basis} for f, (a, basis) in fresh.items()]
+        kept = sorted(have & set(found))
         AuditLog.log('bi_wc_captured', user=None,
-                     extra={'year': year, 'month': month, 'saved': saved, 'skipped': skipped},
-                     note=f'{year}-{month:02d}: {len(saved)} saved, {len(skipped)} skipped')
+                     extra={'year': year, 'month': month, 'saved': saved, 'kept': kept, 'skipped': skipped},
+                     note=f'{year}-{month:02d}: {len(saved)} saved, {len(kept)} kept, {len(skipped)} skipped')
     return {'saved': saved, 'skipped': skipped}
 
 

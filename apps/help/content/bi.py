@@ -88,7 +88,7 @@ SCREENS = [
                        '"Export Excel" downloads the grid for the branch you picked. A small line shows the progress of the historical back-fill of old months.')},
             {'key': 'debt', 'title': T('الديون والنقدية', 'Debt & cash'),
              'body': T('ثلاثة أقسام لسنة واحدة. «التسهيلات البنكية»: جدول بالجهة والنوع والحد والمسحوب والسعر والحالة؛ اضغط أي صف لتفتح لوحة جانبية فيها الشروط وأسعار الفائدة المرجعية وأرقام البنك الشهرية (تُحفظ كل خانة عند الخروج منها) والجدول المتوقع. '
-                       'الفائدة الشهرية المتوقعة = الرصيد × السعر السنوي ÷ 12؛ والجدول توقّع فقط، أما الحساب الفعلي فبأرقام البنك التي تدخلها. «تنزيل القالب» و«رفع ملف» لإدخال عدة أشهر دفعة واحدة؛ لو فيه أخطاء تظهر السطور المرفوضة ولا يُحفظ شيء. '
+                       'الفائدة الشهرية المتوقعة = الرصيد × السعر السنوي ÷ 12؛ والجدول توقّع فقط، أما الحساب الفعلي فبأرقام البنك التي تدخلها. «تنزيل القالب» و«رفع ملف» لإدخال عدة أشهر دفعة واحدة؛ الرفع يستبدل الصف كله مثل الحفظ اليدوي (الخانة الفارغة = 0)؛ لو فيه أخطاء تظهر السطور المرفوضة ولا يُحفظ شيء. '
                        'لو وُجدت قروض مكتوبة يدوياً في مدخلات النقدية يظهر شريط «تحويل»: اختر التسهيل ثم «تم التحويل إلى تسهيل» فيُوقَف البند اليدوي ويحمل التسهيل جدول سداده (لا يُحسب القرض مرتين). '
                        '«النقدية ورأس المال العامل»: النقدية والمخزون والعملاء والموردون في نهاية كل شهر، وأيام المخزون والتحصيل والسداد ودورة النقدية. مصدر كل رصيد بالترتيب: مدخل ← رسمي ← دفتر الأستاذ (لشهر مقفل) ← لقطة شهرية؛ ويظهر تحت الرقم. '
                        'الرقم المأخوذ من لقطة شهرية مائل وعليه «مبدئي» لأنه لم يُقفل بعد. اكتب رقماً في الخانة ليصير «مدخل» ويتقدّم على غيره؛ امسحه فيعود المصدر التالي. الأيام تُحسب على آخر 3 أشهر. الرقم غير المتاح يظهر «—» ولا يُقدَّر أبداً. '
@@ -96,7 +96,7 @@ SCREENS = [
                        'أي نسبة ينقصها مدخل تظهر «—»، والمقام الصفر أو السالب يظهر «غير ذي معنى». حدود التعهّد الافتراضية لكل تسهيل: DSCR لا يقل عن 1.25، والدين / EBITDA لا يزيد على 3.00، والاستخدام لا يزيد على 85%، وتُعدَّل من شروط التسهيل. '
                        'الخلية الحمراء = تجاوز لحدّ أحد التسهيلات (مرّر المؤشر لترى التسهيل والحد والقيمة الدقيقة). «تصدير Excel» ينزّل السنة.',
                        'Three sections for one year. "Bank facilities": a table of lender, type, limit, drawn, rate and status; click a row to open a side panel with the terms, the reference-rate rows, the bank\'s monthly figures (each cell saves when you leave it) and the projected schedule. '
-                       'Projected monthly interest = balance x annual rate / 12; the schedule is a projection only, and the actuals use the bank figures you enter. "Download template" and "Upload file" enter several months at once; if there are errors the rejected rows show and nothing is saved. '
+                       'Projected monthly interest = balance x annual rate / 12; the schedule is a projection only, and the actuals use the bank figures you enter. "Download template" and "Upload file" enter several months at once; an upload replaces the whole row like a manual save (a blank cell = 0); if there are errors the rejected rows show and nothing is saved. '
                        'When loans were typed by hand in the cash inputs a "Convert" strip shows: pick the facility and press "Converted to a facility" - the hand-typed row is switched off and the facility carries its repayment schedule (a loan is never counted twice). '
                        '"Cash and working capital": cash, inventory, receivables and payables at each month end, plus stock, receivable and supplier days and the cash cycle. Each balance comes from the first source that has it: entered, then official, then the ledger (a closed month), then a monthly snapshot; the source shows under the figure. '
                        'A figure from a monthly snapshot is italic and marked "Provisional" because the month is not closed yet. Type a number in the cell to make it "Entered", which wins over the others; clear it to go back to the next source. Days use the trailing 3 months. A figure that is not available shows "-" and is never estimated. '
@@ -211,7 +211,7 @@ SCREENS = [
                        'Give an employee a grant in their name to open the screen. "Revoke" in the table removes it.'),
              'open_hint': _ACCESS_TAB},
         ],
-        'updated': '2026-12-05',
+        'updated': '2026-12-06',
         'change_note': T('تبويب جديد «الديون والنقدية»: التسهيلات البنكية، النقدية ورأس المال العامل، والنسب البنكية',
                          'New "Debt & cash" tab: bank facilities, cash and working capital, and the bank ratios'),
     },

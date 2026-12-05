@@ -117,7 +117,7 @@ class ScheduleTests(TestCase):
         self.assertEqual({d['code'] for d in out}, {'a'})
         self.assertEqual([d['n'] for d in out], [1, 2])
         self.assertEqual(out[0]['amount'], D('142857.14') + D('10000.00'))
-        self.assertEqual(set(out[0]), {'facility_id', 'code', 'lender', 'n', 'date', 'amount', 'phase'})
+        self.assertEqual(set(out[0]), {'facility_id', 'code', 'lender', 'n', 'date', 'amount', 'phase', 'basis'})
 
     def test_clean_rejects_bad_terms(self):
         with self.assertRaises(ValidationError) as c:
@@ -385,3 +385,62 @@ class ConvertLoanOutflowTests(TestCase):
         o.refresh_from_db()
         self.assertTrue(o.is_active)
         self.assertFalse(AuditLog.objects.filter(action='bi_loan_outflow_converted').exists())
+
+
+class FinalReviewTests(TestCase):
+    def test_floating_term_loan_without_rate_has_no_amount(self):
+        _fac('fl', rate_type='floating', fixed_rate=None, margin=D('1'), grace_months=2)
+        out = debt.due_between(date(2026, 1, 1), date(2026, 12, 31))
+        self.assertTrue(out)
+        self.assertTrue(all(d['amount'] is None for d in out))        # grace rows too: never principal-only / 0.00
+
+    def test_interest_on_limit_is_flagged_and_balance_is_not(self):
+        a = _fac('a', kind='revolving', repayment='revolving', principal=None, tenor_months=None)
+        b = _fac('b', kind='revolving', repayment='revolving', principal=None, tenor_months=None)
+        FacilityMonth.objects.create(facility=b, year=2026, month=1, drawn_balance=D('500'))
+        out = debt.due_between(date(2020, 1, 1), date(2099, 1, 1))
+        self.assertEqual({d['basis'] for d in out if d['code'] == 'a'}, {'limit'})
+        self.assertEqual({d['basis'] for d in out if d['code'] == 'b'}, {'balance'})
+        self.assertEqual(a.limit, D('1000000'))
+
+    def test_due_between_stops_at_closed_on(self):
+        _fac('c', closed_on=date(2026, 3, 15))
+        out = debt.due_between(date(2026, 1, 1), date(2026, 12, 31))
+        self.assertEqual(max(d['date'] for d in out), date(2026, 3, 1))
+        self.assertEqual(len(out), 2)          # Feb 1 and Mar 1; Apr 1 is after closed_on
+
+    def test_interest_only_stops_at_end_of_tenor(self):
+        _fac('lc', kind='lc', repayment='bullet', principal=None, start=date(2020, 1, 1), tenor_months=6)
+        self.assertEqual(debt.due_between(date(2020, 1, 1), date(2099, 1, 1)), [])
+
+    def test_interest_only_without_tenor_runs_12_months(self):
+        _fac('od', kind='overdraft', repayment='revolving', principal=None, tenor_months=None)
+        self.assertEqual(len(debt.due_between(date(2020, 1, 1), date(2099, 1, 1))), 12)
+
+    def test_upload_replaces_whole_row_like_put(self):
+        f = _fac('a')
+        debt.save_month(f, 2026, 1, {'drawn_balance': '100', 'interest': '5', 'principal_paid': '7', 'fees': '2',
+                                     'note': 'old'}, by=None)
+        res = debt.load_xlsx(_xlsx([('a', 2026, 1, 90, None, None, 1, None)]), by=None)
+        self.assertTrue(res['ok'])
+        m = FacilityMonth.objects.get(facility=f, year=2026, month=1)
+        self.assertEqual((m.drawn_balance, m.interest, m.principal_paid, m.fees, m.note),
+                         (D('90'), D('0'), D('0'), D('1'), ''))
+
+    def test_upload_blank_drawn_balance_still_rejected(self):
+        _fac('a')
+        res = debt.load_xlsx(_xlsx([('a', 2026, 1, None, 5, None, None, '')]), by=None)
+        self.assertFalse(res['ok'])
+
+    def test_negative_terms_rejected(self):
+        for field, val in [('limit', D('-1')), ('principal', D('-1')), ('fixed_rate', D('-1')),
+                           ('upfront_fee', D('-1')), ('annual_fee_pct', D('-1'))]:
+            body = dict(code='n' + field.replace('_', ''), lender='B', kind='term_loan', limit=D('10'),
+                        principal=D('10'), rate_type='fixed', fixed_rate=D('1'), start=date(2026, 1, 1),
+                        tenor_months=5, repayment='bullet')
+            body[field] = val
+            with self.assertRaises(ValidationError, msg=field):
+                debt.save_facility(body, by=None)
+        with self.assertRaises(ValidationError):
+            debt.save_facility(dict(code='nm', lender='B', kind='overdraft', limit=D('10'), rate_type='floating',
+                                    margin=D('-1'), start=date(2026, 1, 1), repayment='revolving'), by=None)
