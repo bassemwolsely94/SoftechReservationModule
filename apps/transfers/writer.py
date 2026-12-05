@@ -463,7 +463,17 @@ def adopt_or_none(tr, profile, request=None) -> WriteOutcome | None:
 # ── S2 task 5: read-only preview of the document that would be written ───────────────────────────────
 
 PREVIEW_DOCNUMBER_NOTE = 'يُحدد عند الإدخال'
-_COST_LINE_KEYS = ('transprice', 'itemsaleprice_tax')
+# Allow-lists: without the money gate every other key is blanked, so a future cost column cannot leak.
+_SAFE_LINE_KEYS = frozenset({
+    'branchcode', 'doccode', 'docnumber', 'docdate', 'storecode', 'itemcode', 'transqty', 'newqty',
+    'itemexpirydate', 'dblitemflag', 'usercode', 'trans_time', 'personcode', 'storecode2', 'retqty',
+    'item_partno', 'vf1', 'vf2', 'vf3', 'vf4', 'r_docnumber', 'r_docdate', 'r_doccode', 's_doccode',
+    's_docnumber', 's_docdate', 'bonusqty', 'suppliercode', 'table_dumped', 'promsno', 'promtype'})
+_SAFE_HEADER_KEYS = frozenset({
+    'branchcode', 'doccode', 'docnumber', 'docdate', 'supp_main_code', 'docnumber2', 'comments',
+    'cust_branch_code', 'storecode', 'cust_branch_store', 'fatstatuscode', 'fatcurrentstatus', 'ptcode',
+    'ptclassifcode', 'docwritedate', 'cust_professional', 'usercode', 'trans_time', 'table_dumped', 'phcode',
+    'mitemsys', 'cashiercode', 'origdoc', 'refdoctorcode', 'docpaydue', 'vf1', 'vf2'})
 
 
 def _text(v):
@@ -488,16 +498,13 @@ def preview(tr, user) -> dict:
             refusal = recheck(conn, tr)
         except ValueError as exc:                      # a plan SOFTECH would refuse: say why, no rows
             return {'header': {}, 'lines': [], 'refusal': str(exc), 'docnumber_note': PREVIEW_DOCNUMBER_NOTE}
+        except Exception as exc:                       # read timeout, reviewed_by None …: like adopt_or_none
+            raise SenderUnreachable(MSG_UNREACHABLE) from exc
     finally:
         _close(conn)
     header = {k: _text(v) for k, v in rows['stktransm'][0].items()}
     lines = [{k: _text(v) for k, v in ln.items()} for ln in rows['stktrans']]
     if not can_cost:
-        for ln in lines:
-            for k in _COST_LINE_KEYS:
-                if k in ln:
-                    ln[k] = None
-        for k in header:
-            if k in _COST_LINE_KEYS or k.startswith('docvalue'):
-                header[k] = None
+        header = {k: (v if k in _SAFE_HEADER_KEYS else None) for k, v in header.items()}
+        lines = [{k: (v if k in _SAFE_LINE_KEYS else None) for k, v in ln.items()} for ln in lines]
     return {'header': header, 'lines': lines, 'refusal': refusal, 'docnumber_note': PREVIEW_DOCNUMBER_NOTE}

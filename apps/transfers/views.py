@@ -102,15 +102,21 @@ def _hq_blocked_payload():
 
 def _resolvable(t):
     """Resolve-write's state rule (checked on the entry copy AND on the locked row): a failed write, a stale
-    `writing` (a fresh retry may not be overridden), or a packed direct transfer whose switch is off."""
+    `writing` (a fresh retry may not be overridden), or a packed direct transfer that cannot be written (switch off, or the direct gate refuses)."""
     from datetime import timedelta
     from . import writer
     if t.status == 'write_failed':
         return True
     if t.status == 'writing':
         return t.updated_at <= timezone.now() - timedelta(seconds=writer.STALE_SECONDS)
-    return bool(t.status == 'packed' and t.vehicle == 'direct'
-                and not writer.writer_allowed(writer.WRITER_FLAG))
+    if not (t.status == 'packed' and t.vehicle == 'direct'):
+        return False
+    if not writer.writer_allowed(writer.WRITER_FLAG) or t.reviewed_by is None:
+        return True
+    try:                                    # the switch is on but the direct gate refuses: no other way out
+        return bool(writer.direct_refusal(t, t.reviewed_by))
+    except HQNotConfigured:
+        return True
 
 
 def _system_log(request_obj, message):

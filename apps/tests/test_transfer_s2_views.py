@@ -1,11 +1,17 @@
 """S2 task 4: approve with «مباشر», write on pack, cancel guard, detail flags."""
+from datetime import date, timedelta
 from decimal import Decimal
 from unittest import mock
 
+from django.utils import timezone
+
+from apps.audit.models import AuditLog
+from apps.branches.models import HQNotConfigured
 from apps.tests import test_transfer_workflow as wf
 from apps.tests.factories import make_hq
 from apps.transfers import writer as W
-from apps.transfers.models import TransferRequest
+from apps.transfers import writer_125
+from apps.transfers.models import TransferLot, TransferRequest
 from apps.transfers.writer import WriteOutcome
 
 ON = 'apps.transfers.writer.writer_allowed'
@@ -149,14 +155,6 @@ class ApprovePackTests(wf.WorkflowBase):
 
 
 # ── task 5: preview / retry / resolve ──────────────────────────────────────────────────────────────
-from datetime import date, timedelta  # noqa: E402
-
-from django.utils import timezone  # noqa: E402
-
-from apps.audit.models import AuditLog  # noqa: E402
-from apps.branches.models import HQNotConfigured  # noqa: E402
-from apps.transfers import writer_125  # noqa: E402
-from apps.transfers.models import TransferLot  # noqa: E402
 
 CONNECT = 'apps.transfers.writer.connect_sender'
 PLAN = 'apps.transfers.writer.build_plan'
@@ -204,7 +202,9 @@ class PreviewRetryResolveTests(ApprovePackTests):
         self.assertEqual(len(d['lines']), TransferLot.objects.filter(line__request=tr, packed_qty__gt=0).count())
         self.assertEqual(d['refusal'], '')
         self.assertEqual(d['docnumber_note'], 'يُحدد عند الإدخال')
-        self.assertIsNotNone(d['lines'][0]['transprice'])
+        for k in ('transprice', 'newcostprice', 'rcostprice', 'transprice_total'):
+            self.assertIsNotNone(d['lines'][0][k])
+        self.assertIsNotNone(d['header']['docvalue'])
 
     def test_preview_hides_cost_and_never_writes(self):
         tr = self.packed_direct()
@@ -217,6 +217,14 @@ class PreviewRetryResolveTests(ApprovePackTests):
         docvalues = [k for k in d['header'] if k.startswith('docvalue')]
         self.assertTrue(docvalues)
         self.assertTrue(all(d['header'][k] is None for k in docvalues))
+        bad = ('price', 'cost', 'value', 'total')
+        for row in [d['header']] + d['lines']:
+            self.assertTrue(all(v is None for k, v in row.items() if any(w in k for w in bad)), row)
+        for ln in d['lines']:
+            for k in ('newcostprice', 'rcostprice', 'transprice_total'):
+                self.assertIsNone(ln[k])
+            self.assertIsNotNone(ln['transqty'])
+            self.assertIsNotNone(ln['itemexpirydate'])
         boom.assert_not_called()
 
     def test_preview_unreachable_503(self):
@@ -376,3 +384,37 @@ class PreviewRetryResolveTests(ApprovePackTests):
         tr.refresh_from_db()
         self.assertEqual(tr.status, 'writing')
         self.assertFalse(AuditLog.objects.filter(action='transfer_write_to_manual', object_id=str(tr.pk)).exists())
+
+    def test_preview_read_error_503(self):
+        tr = self.packed_direct()
+        closed = mock.MagicMock()
+        with mock.patch(CONNECT, return_value=closed), mock.patch(PLAN, side_effect=RuntimeError('JZ0T3')):
+            r = self.mgr_c.get(_url(tr.id, 'preview-125'))
+        self.assertEqual(r.status_code, 503)
+        self.assertEqual(r.json()['detail'], W.MSG_UNREACHABLE)
+        closed.close.assert_called()
+
+    def test_resolve_packed_direct_switch_off_allowed(self):
+        tr = self.packed_direct()
+        with mock.patch(ON, return_value=False), mock.patch(ADOPT, return_value=None):
+            r = self.resolve(tr)
+        self.assertEqual(r.status_code, 200, r.content)
+        tr.refresh_from_db()
+        self.assertEqual((tr.vehicle, tr.status), ('manual', 'packed'))
+
+    def test_resolve_packed_direct_refused_gate_allowed(self):
+        tr = self.packed_direct()
+        self.b170.db_host = ''
+        self.b170.save()
+        with mock.patch(ON, return_value=True), mock.patch(ADOPT, return_value=None):
+            r = self.resolve(tr)
+        self.assertEqual(r.status_code, 200, r.content)
+        tr.refresh_from_db()
+        self.assertEqual((tr.vehicle, tr.status), ('manual', 'packed'))
+
+    def test_resolve_packed_direct_gate_open_refused(self):
+        tr = self.packed_direct()
+        with mock.patch(ON, return_value=True), mock.patch(ADOPT) as m:
+            r = self.resolve(tr)
+        self.assertEqual(r.status_code, 400)
+        m.assert_not_called()
