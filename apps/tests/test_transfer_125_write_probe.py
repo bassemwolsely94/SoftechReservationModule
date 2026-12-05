@@ -68,8 +68,9 @@ class BatchSqlTests(SimpleTestCase):
     def test_commit_only_when_counts_match(self):
         with mock.patch.object(W, 'S2_GUARDS_BUILT', True):      # the SQL shape, as S2 will use it
             low = W.batch_sql(_plan(2), commit=True).lower()
-        self.assertIn('if @exn = 0 and @hdr = 1 and @lines = 2 and @@trancount > 0 commit tran', low)
+        self.assertIn('if @ok = 1 commit tran', low)
         self.assertIn('else rollback tran', low)
+        self.assertIn('select @ok = case when @exn = 0 and @hdr = 1 and @lines = 2 and @@trancount > 0 then 1', low)
 
     def test_counter_modes(self):
         def order(mode):
@@ -126,7 +127,7 @@ class GuardSqlTests(SimpleTestCase):
         self.assertLess(low.index("vf2 = 'tr42'"), low.index('insert into stktransm'))
         self.assertLess(low.index('set lock wait 30'), low.index('begin tran'))
         self.assertIn('if @exn = 0', low)
-        commit_line = [l for l in low.splitlines() if 'rollback tran' in l and l.startswith('if ')][0]
+        commit_line = [l for l in low.splitlines() if l.startswith('select @ok = ')][0]
         self.assertIn('@exn = 0 and @hdr = 1', commit_line)
         self.assertEqual(W.LOCK_WAIT_SECONDS, 30)
 
@@ -143,6 +144,21 @@ class GuardSqlTests(SimpleTestCase):
         low = sql.lower()
         self.assertLess(low.index('insert into stktransm'), low.index('select @err = @@error'))
         self.assertLess(low.index('select @err = @@error'), low.index('insert into stktrans '))
+
+    def test_counter_bumps_guarded(self):
+        for mode in ('before', 'after'):
+            sql = W.batch_sql(self._ref_plan(), commit=False, counter_mode=mode)
+            bumps = [l for l in sql.splitlines() if l.lower().startswith('if') and 'update lastdocnumbers' in l.lower()]
+            self.assertEqual(len(bumps), 1, mode)
+            self.assertIn('@@trancount > 0', bumps[0])
+            self.assertEqual([l for l in sql.splitlines() if l.startswith('update lastdocnumbers')], [], mode)
+
+    def test_verified_is_ok_flag(self):
+        low = W.batch_sql(self._ref_plan(), commit=False).lower()
+        self.assertRegex(low, r'select @ok = case when .*@@trancount > 0 then 1 else 0 end')
+        self.assertIn('if @ok = 1 rollback tran', low)
+        self.assertIn('@ok as verified', low)
+        self.assertNotIn('case when @exn = 0 and @hdr = 1 and @lines = 2 then 1 else 0 end as verified', low)
 
     def test_batch_no_reference_no_guard_query(self):
         low = W.batch_sql(_plan(), commit=False).lower()

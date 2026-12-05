@@ -248,7 +248,7 @@ def batch_sql(plan: Doc125Plan, *, commit: bool, counter_mode: str = DEFAULT_COU
     stmts = [
         'set lock wait ' + str(LOCK_WAIT_SECONDS),
         'set chained off',
-        'declare @dn numeric(9,0), @lines int, @hdr int, @err int, @ex numeric(9,0), @exn int, @again int',
+        'declare @dn numeric(9,0), @lines int, @hdr int, @err int, @ex numeric(9,0), @exn int, @again int, @ok int',
         'begin tran',
         "select @dn = lastdocnumberout + 1 from lastdocnumbers holdlock where branchcode = " + bc,
         guard,      # after the counter lock: a concurrent attempt with the same key waits, then sees this one
@@ -264,7 +264,7 @@ def batch_sql(plan: Doc125Plan, *, commit: bool, counter_mode: str = DEFAULT_COU
                   'select @err = @err + abs(@@error)', *stage(f'line {i} inserted')]
     stmts += [
         *([] if markers else [counter]),
-        *([bump] + stage('counter updated') if counter_mode == 'after' else []),
+        *(['if ' + live + ' ' + bump] + stage('counter updated') if counter_mode == 'after' else []),
         "select @hdr = count(*) from stktransm where " + doc,
         "select @lines = count(*) from stktrans where " + doc,
         *(["select lastdocnumberout as counter_now from lastdocnumbers where branchcode = " + bc] if markers else
@@ -273,10 +273,13 @@ def batch_sql(plan: Doc125Plan, *, commit: bool, counter_mode: str = DEFAULT_COU
            stkbal, lots, counter]),
         *(["select @again = count(*) from stktransm where branchcode = " + bc + " and doccode = '" + DOC_ISSUE +
            "' and vf2 = '" + ref + "'"] if guard_echo and ref else []),
-        "if " + ok + " and @@trancount > 0 " + final,
+        # verified = «this batch can still commit»: a lock timeout that rolled the tran back after the counts were read
+        # must not report success
+        "select @ok = case when " + ok + " and @@trancount > 0 then 1 else 0 end",
+        "if @ok = 1 " + final,
         'else rollback tran',
         "select @dn as docnumber, @hdr as hdr, @lines as lines, isnull(@err, 0) as err, "
-        "case when " + ok + " then 1 else 0 end as verified, isnull(@ex, 0) as existing, "
+        "@ok as verified, isnull(@ex, 0) as existing, "
         "isnull(@exn, 0) as existing_count, isnull(@again, -1) as guard_again",
     ]
     return '\n'.join(stmts)
