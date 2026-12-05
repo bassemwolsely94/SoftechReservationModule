@@ -2078,8 +2078,9 @@ def _run_bi_rebuild_recent():
 
 def _run_bi_capture_month_end():
     """Owner-BI month-end capture (apps/bi/working_capital.capture): snapshot receivables (P-41),
-    payables (P-42), stock valuation and the P-40 cash entry for each of the last 2 completed months
-    with no captured row. Day 1 does the work, day 2 is the retry (a no-op once captured). PG only."""
+    payables (P-42) and the P-40 cash entry for the month that just ended, while any is missing.
+    Day 1 does the work, day 2 retries a partial capture (a no-op once complete). PostgreSQL only;
+    nothing read from or written to SOFTECH."""
     from apps.bi import working_capital
     done = []
     try:

@@ -1,10 +1,9 @@
 """Owner BI S2 (Task 4) — monthly cash and working-capital history.
 
 Source order (entered > official > GL > captured), trailing-3-month days, month-end capture.
-Nothing here reads SOFTECH: the stock valuation, receivables and payables engines are mocked."""
+Nothing here reads SOFTECH: the receivables and payables engines are mocked."""
 from datetime import date
 from decimal import Decimal as D
-from types import SimpleNamespace
 from unittest import mock
 
 from django.test import TestCase
@@ -142,8 +141,7 @@ class CaptureTests(TestCase):
             mock.patch('apps.finance.receivables.summary',
                        return_value={'totals': {'net_receivable': D('1234.50')}}),
             mock.patch('apps.finance.supplier_terms.open_total', return_value=D('999.00')),
-            mock.patch('apps.finance.gl.softech_stock.valuation',
-                       return_value=SimpleNamespace(total=D('5555.00'), missing_stores=[])),
+            mock.patch('django.utils.timezone.localdate', return_value=date(2026, 11, 5)),
         ]
         self.mocks = [p.start() for p in self.patches]
         self.addCleanup(mock.patch.stopall)
@@ -156,22 +154,30 @@ class CaptureTests(TestCase):
         r2 = wc.capture(2026, 10)
         self.assertEqual(WorkingCapitalFigure.objects.count(), n1)
         self.assertEqual(sorted(WorkingCapitalFigure.objects.values_list('field', 'amount', 'basis')), s1)
-        self.assertEqual(n1, 4)
+        self.assertEqual(n1, 3)
         self.assertEqual(r1['skipped'], {})
         self.assertEqual(len(r1['saved']), len(r2['saved']))
         got = {f: a for f, a in WorkingCapitalFigure.objects.values_list('field', 'amount')}
         self.assertEqual(got, {'receivables': D('1234.50'), 'payables': D('999.00'),
-                               'inventory': D('5555.00'), 'cash': D('321.00')})
+                               'cash': D('321.00')})
         self.assertTrue(all(s == 'captured' for s in WorkingCapitalFigure.objects.values_list('source', flat=True)))
         self.assertEqual(AuditLog.objects.filter(action='bi_wc_captured').count(), 2)   # one per run
         self.mocks[0].assert_called_with(date(2026, 10, 31))
 
-    def test_capture_skips_inventory_when_stores_missing(self):
-        self.mocks[2].return_value = SimpleNamespace(total=D('1.00'), missing_stores=['S1'])
-        r = wc.capture(2026, 10)
-        self.assertIn('inventory', r['skipped'])
+    def test_capture_never_touches_softech_stock_and_saves_no_inventory(self):
+        import sys
+        sys.modules.pop('apps.finance.gl.softech_stock', None)
+        with mock.patch('apps.finance.gl.softech_stock.valuation', side_effect=AssertionError) as v:
+            wc.capture(2026, 10)
+        v.assert_not_called()
         self.assertFalse(WorkingCapitalFigure.objects.filter(field='inventory').exists())
-        self.assertEqual(WorkingCapitalFigure.objects.count(), 3)
+
+    def test_capture_refuses_other_than_the_month_just_ended(self):
+        for ym in ((2026, 9), (2026, 11), (2025, 10)):
+            with self.assertRaises(ValueError):
+                wc.capture(*ym)
+        self.assertFalse(WorkingCapitalFigure.objects.exists())
+        self.assertFalse(AuditLog.objects.filter(action='bi_wc_captured').exists())
 
     def test_capture_skips_cash_without_exact_next_month_entry(self):
         CashOpeningBalance.objects.all().delete()
@@ -182,7 +188,8 @@ class CaptureTests(TestCase):
 
     def test_capture_december_looks_at_next_january(self):
         CashOpeningBalance.objects.create(as_of=date(2027, 1, 1), amount=D('42'))
-        wc.capture(2026, 12)
+        with mock.patch("django.utils.timezone.localdate", return_value=date(2027, 1, 1)):
+            wc.capture(2026, 12)
         self.assertEqual(WorkingCapitalFigure.objects.get(year=2026, month=12, field='cash').amount, D('42'))
 
     def test_capture_leaves_entered_rows_alone(self):
@@ -190,14 +197,25 @@ class CaptureTests(TestCase):
         wc.capture(2026, 10)
         self.assertTrue(WorkingCapitalFigure.objects.filter(source='entered', field='cash').exists())
 
-    def test_capture_due_picks_up_missed_month(self):
-        # today 2026-12-01: completed months are Nov and Oct
-        self.assertEqual(wc.capture_due(date(2026, 12, 1)), [(2026, 10), (2026, 11)])
-        _captured(2026, 11, 'cash', '1')
-        self.assertEqual(wc.capture_due(date(2026, 12, 1)), [(2026, 10)])
-        _captured(2026, 10, 'cash', '1')
+    def test_capture_due_only_the_month_just_ended(self):
+        # today 2026-12-01: only November; an older missed month (October) is NOT returned
+        self.assertEqual(wc.capture_due(date(2026, 12, 1)), [(2026, 11)])
+        for f in wc.CAPTURE_FIELDS:
+            _captured(2026, 11, f, '1')
         self.assertEqual(wc.capture_due(date(2026, 12, 2)), [])
-        self.assertEqual(wc.capture_due(date(2026, 1, 1)), [(2025, 11), (2025, 12)])
+        self.assertEqual(wc.capture_due(date(2026, 1, 1)), [(2025, 12)])
+
+    def test_day_two_reruns_when_day_one_saved_only_some_fields(self):
+        CashOpeningBalance.objects.all().delete()                     # cash not entered yet on day 1
+        with mock.patch('django.utils.timezone.localdate', return_value=date(2026, 11, 1)):
+            r1 = wc.capture(2026, 10)
+        self.assertIn('cash', r1['skipped'])
+        self.assertEqual(wc.capture_due(date(2026, 11, 2)), [(2026, 10)])
+        CashOpeningBalance.objects.create(as_of=date(2026, 11, 1), amount=D('50'))
+        with mock.patch('django.utils.timezone.localdate', return_value=date(2026, 11, 2)):
+            wc.capture(2026, 10)
+        self.assertEqual(WorkingCapitalFigure.objects.filter(source='captured').count(), 3)
+        self.assertEqual(wc.capture_due(date(2026, 11, 3)), [])
 
 
 class EnteredTests(TestCase):

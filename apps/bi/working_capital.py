@@ -3,12 +3,15 @@
 Month-end balances come from the first source that has them: entered > official > GL (closed month)
 > captured (provisional). A missing balance is None, never 0. Days are trailing-3-month:
 balance / (3-month cost of sales or net sales) x calendar days of those 3 months. Reads PostgreSQL
-and the finance engines only; nothing is read from or written to SOFTECH here."""
+only (S1 tables, the GL, P-41, P-42 and the P-40 opening balance); nothing is read from or written
+to SOFTECH. Month-end capture covers receivables, payables and cash for the month that just ended
+only (P-41/P-42 have no as-of); inventory comes from entered, official or closed-GL figures."""
 import calendar
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import transaction
+from django.utils import timezone
 
 from apps.audit.models import AuditLog
 
@@ -70,11 +73,11 @@ def month_end(year: int, month: int) -> dict:
     return out
 
 
-def _flow_series(years, code):
+def _flow_series(grids, code):
     """{(year, month): Decimal|None} of one official-view income-statement line."""
     out = {}
-    for y in years:
-        for ln in grid.year_grid(y, view='official')['lines']:
+    for y, g in grids.items():
+        for ln in g['lines']:
             if ln['code'] == code:
                 for m, v in enumerate(ln['values'], start=1):
                     out[(y, m)] = None if v is None else Decimal(str(v))
@@ -96,8 +99,9 @@ def _days(balance, flow, window):
 
 
 def year_rows(year: int) -> dict:
-    cogs = _flow_series((year - 1, year), 'cost_of_sales')
-    sales = _flow_series((year - 1, year), 'net_sales')
+    grids = {y: grid.year_grid(y, view='official') for y in (year - 1, year)}
+    cogs = _flow_series(grids, 'cost_of_sales')
+    sales = _flow_series(grids, 'net_sales')
     balances = {}
     for y, m in [(year - 1, 12)] + [(year, m) for m in range(1, 13)]:
         balances[(y, m)] = month_end(y, m)
@@ -167,24 +171,29 @@ def clear_entered(year, month, field, *, by):
 
 # ── month-end capture ────────────────────────────────────────────────────────────────────────────
 
+CAPTURE_FIELDS = ('receivables', 'payables', 'cash')
+
+
+def _just_ended(today=None):
+    return _prev(*(lambda d: (d.year, d.month))(today or timezone.localdate()))
+
+
 def capture(year: int, month: int) -> dict:
-    """Snapshot one month-end from the live engines into 'captured' rows (replacing that month's
-    captured rows in one transaction). Returns {saved: [...], skipped: {field: reason}}."""
+    """Snapshot the month that just ended from P-41 (receivables), P-42 (payables) and the P-40 cash
+    entry into 'captured' rows, replacing that month's captured rows in one transaction. P-41/P-42
+    have no as-of, so any other month raises ValueError (enter an older month by hand).
+    Returns {saved: [...], skipped: {field: reason}}. PostgreSQL only; nothing to or from SOFTECH."""
     from apps.finance import receivables, supplier_terms
-    from apps.finance.gl import softech_stock
     from apps.finance.recon_models import CashOpeningBalance
     year, month = _check(year, month, 'cash')
+    if (year, month) != _just_ended():
+        raise ValueError(f'capture only covers the month that just ended, not {year}-{month:02d}')
     last = _last_day(year, month)
     found: dict[str, tuple[Decimal, str]] = {}
     skipped: dict[str, str] = {}
 
     found['receivables'] = (Decimal(receivables.summary(last)['totals']['net_receivable']), 'p41')
     found['payables'] = (Decimal(supplier_terms.open_total()), 'p42')
-    val = softech_stock.valuation(last)
-    if val.missing_stores:
-        skipped['inventory'] = 'stores without a valuation snapshot: ' + ', '.join(map(str, val.missing_stores))
-    else:
-        found['inventory'] = (Decimal(val.total), 'stock_valuation')
     ny, nm = _next(year, month)
     opening = (CashOpeningBalance.objects.filter(as_of=date(ny, nm, 1)).order_by('-entered_at').first())
     if opening is None:
@@ -199,16 +208,16 @@ def capture(year: int, month: int) -> dict:
                                  basis=basis)
             for f, (a, basis) in found.items()])
         saved = [{'field': f, 'amount': str(money(a)), 'basis': basis} for f, (a, basis) in found.items()]
-        result = {'year': year, 'month': month, 'saved': saved, 'skipped': skipped}
-        AuditLog.log('bi_wc_captured', user=None, new_data={'saved': saved}, extra=result,
+        AuditLog.log('bi_wc_captured', user=None,
+                     extra={'year': year, 'month': month, 'saved': saved, 'skipped': skipped},
                      note=f'{year}-{month:02d}: {len(saved)} saved, {len(skipped)} skipped')
     return {'saved': saved, 'skipped': skipped}
 
 
 def capture_due(today: date) -> list[tuple[int, int]]:
-    """The last 2 completed months (oldest first) that have no captured row yet."""
-    y, m = _prev(today.year, today.month)
-    months = [_prev(y, m), (y, m)]
-    done = set(WorkingCapitalFigure.objects.filter(source='captured', year__in={y for y, _ in months})
-               .values_list('year', 'month'))
-    return [ym for ym in months if ym not in done]
+    """[the month that just ended] while it lacks any captured field (so day 2 retries a partial
+    day-1 capture), else []. Older missed months are entered by hand, never captured late."""
+    y, m = _just_ended(today)
+    have = set(WorkingCapitalFigure.objects.filter(year=y, month=m, source='captured')
+               .values_list('field', flat=True))
+    return [(y, m)] if not set(CAPTURE_FIELDS) <= have else []
