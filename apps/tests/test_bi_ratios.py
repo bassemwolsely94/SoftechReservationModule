@@ -11,6 +11,7 @@ from apps.bi import ratios
 from apps.bi.models import ActualMonth, BiLine, Facility, FacilityMonth, OfficialFigure
 
 YEAR = 2025
+MISSING_NO_FAC = ratios.Ratio(None, 'missing')
 
 
 def put(year, month, code, amount, source='softech'):
@@ -75,7 +76,7 @@ class RatiosTests(TestCase):
         self.assertEqual(r['drawn'], D('3000000.00'))
         self.assertEqual(r['limit'], D('4000000.00'))
         self.assertEqual(r['debt_ebitda'], ratios.Ratio(D('1.92'), None))
-        self.assertEqual(r['utilisation_pct'], D('75.00'))
+        self.assertEqual(r['utilisation_pct'], ratios.Ratio(D('75.00'), None))
 
     def test_missing_month_makes_ratio_none(self):
         actuals()
@@ -147,7 +148,7 @@ class RatiosTests(TestCase):
         r = dec()
         for key in ('dscr', 'interest_cover', 'debt_ebitda'):
             self.assertEqual(r[key], ratios.Ratio(None, 'missing'))
-        self.assertIsNone(r['utilisation_pct'])
+        self.assertEqual(r['utilisation_pct'], ratios.Ratio(None, 'missing'))
         self.assertEqual(r['breaches'], [])
         self.assertEqual(r['ebitda_ttm'], D('1560000.00'))
 
@@ -155,3 +156,74 @@ class RatiosTests(TestCase):
         actuals()
         self.assertIn('cash_cycle', dec())
         self.assertEqual(len(ratios.year_rows(YEAR)['months']), 12)
+
+    # ── fix round 1 ──────────────────────────────────────────────────────────────────────────────
+    def test_breach_uses_exact_quotient_not_rounded(self):
+        # EBITDA 130,000 x 12 = 1,560,000; service 1,248,128 -> DSCR 1.24990 (rounds to 1.25, still < 1.25)
+        actuals()
+        f = facility('x', limit='2000000')
+        months(f, drawn='4686000', interest='0', principal='104010.67')   # service = 1,248,128.04
+        r = dec()
+        self.assertEqual(r['dscr'].value, D('1.25'))
+        self.assertEqual([b['ratio'] for b in r['breaches'] if b['ratio'] == 'dscr'], ['dscr'])
+        # debt/EBITDA 4,686,000 / 1,560,000 = 3.0038 -> 3.00 displayed, still above 3.00
+        self.assertEqual(r['debt_ebitda'].value, D('3.00'))
+        self.assertIn('debt_ebitda', [b['ratio'] for b in r['breaches']])
+
+    def test_utilisation_exact_boundary(self):
+        actuals()
+        f = facility('u', limit='10000000')
+        months(f, drawn='8500400')                                          # 85.004 %
+        r = dec()
+        self.assertEqual(r['utilisation_pct'], ratios.Ratio(D('85.00'), None))
+        self.assertIn('utilisation', [b['ratio'] for b in r['breaches']])
+
+    def test_facility_starting_in_october_gives_dscr_with_zero_before(self):
+        actuals()
+        f = facility('oct')
+        f.start = date(2025, 10, 1)
+        f.save()
+        for m in (10, 11, 12):
+            FacilityMonth.objects.create(facility=f, year=YEAR, month=m, drawn_balance=D('1000000'),
+                                         interest=D('10000'), principal_paid=D('20000'))
+        r = dec()
+        self.assertEqual(r['debt_service_ttm'], D('90000.00'))
+        self.assertEqual(r['dscr'], ratios.Ratio(D('17.33'), None))
+        self.assertEqual(r['debt_ebitda'], ratios.Ratio(D('0.64'), None))
+        self.assertEqual(ratios.year_rows(YEAR)['months'][8]['dscr'], MISSING_NO_FAC)
+
+    def test_zero_drawn_month_end_is_zero_debt_ebitda(self):
+        actuals()
+        f = facility('z')
+        months(f, drawn='0', interest='0', principal='0')
+        self.assertEqual(dec()['debt_ebitda'], ratios.Ratio(D('0.00'), None))
+
+    def test_other_in_force_facility_missing_a_row_is_missing(self):
+        actuals()
+        a, b = self._two_facilities()
+        FacilityMonth.objects.filter(facility=b, month=7).delete()
+        self.assertEqual(dec()['dscr'], ratios.Ratio(None, 'missing'))
+
+    def test_utilisation_zero_limit_is_nm(self):
+        actuals()
+        f = facility('zl', limit='0')
+        months(f, drawn='0')
+        self.assertEqual(dec()['utilisation_pct'], ratios.Ratio(None, 'n/m'))
+
+    def test_window_crosses_year_boundary_and_excludes_old_month(self):
+        actuals(2025)
+        actuals(2026, sales='130000')
+        ActualMonth.objects.filter(year=2025, month=2, line__code='net_sales').update(amount=D('9000000'))
+        f = facility('w')
+        months(f, year=2025)
+        months(f, year=2026)
+        feb = ratios.year_rows(2026)['months'][1]       # Mar 2025 - Feb 2026: Feb 2025 excluded
+        self.assertEqual(feb['ebitda_ttm'], D('1560000.00'))
+        jan = ratios.year_rows(2026)['months'][0]       # Feb 2025 - Jan 2026: includes it
+        self.assertGreater(jan['ebitda_ttm'], D('1560000.00'))
+
+    def test_zero_interest_makes_cover_nm(self):
+        actuals()
+        f = facility('zi')
+        months(f, interest='0', principal='25000')
+        self.assertEqual(dec()['interest_cover'], ratios.Ratio(None, 'n/m'))

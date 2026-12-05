@@ -40,14 +40,19 @@ def q2(x):
     return Decimal(x).quantize(CENT, rounding=ROUND_HALF_UP)
 
 
-def _div(num, den, *, earnings_num=False) -> Ratio:
-    """num / den. n/m when den <= 0, and (earnings_num) when the numerator is an earnings figure <= 0:
-    a negative DSCR or interest cover carries no meaning."""
+def _calc(num, den, *, earnings_num=False):
+    """(Ratio, exact): `exact` is the unrounded quotient (None unless a value exists). n/m when den <= 0,
+    and (earnings_num) when the numerator is an earnings figure <= 0: a negative DSCR or cover has no meaning."""
     if num is None or den is None:
-        return MISSING
+        return MISSING, None
     if den <= 0 or (earnings_num and num <= 0):
-        return Ratio(None, 'n/m')
-    return Ratio(q2(num / den), None)
+        return Ratio(None, 'n/m'), None
+    exact = num / den
+    return Ratio(q2(exact), None), exact
+
+
+def _div(num, den, *, earnings_num=False) -> Ratio:
+    return _calc(num, den, earnings_num=earnings_num)[0]
 
 
 def _prev(year, month):
@@ -108,12 +113,13 @@ def year_rows(year: int) -> dict:
                                            ).select_related('line'):
         official_other.setdefault(f.period, {})[f.line.code] = f.amount
 
-    # per month: facilities in force, plus interest / principal / drawn (None when a row is missing)
+    # per month: facilities in force, plus interest / principal / drawn. No facility in force = a true zero;
+    # an in-force facility without its FacilityMonth row = None (missing, never estimated).
     force, interest, principal, drawn, limit = {}, {}, {}, {}, {}
     for y, m in [(year - 1, mm) for mm in range(1, 13)] + [(year, mm) for mm in range(1, 13)]:
         inforce = [f for f in facilities if debt.in_force(f, y, m)]
         rows = [fm.get((f.id, y, m)) for f in inforce]
-        complete = bool(inforce) and all(r is not None for r in rows)
+        complete = all(r is not None for r in rows)
         force[(y, m)] = inforce
         interest[(y, m)] = sum((r.interest for r in rows), ZERO) if complete else None
         principal[(y, m)] = sum((r.principal_paid for r in rows), ZERO) if complete else None
@@ -131,25 +137,31 @@ def year_rows(year: int) -> dict:
         e_ttm, d_ttm = _ttm(ebitda, window), _ttm(dep, window)
         s_ttm, i_ttm = _ttm(service, window), _ttm(interest, window)
         has_facilities = any(force[k] for k in window)
+        dscr = cover = lev = MISSING
+        x_dscr = x_lev = x_util = None
         if has_facilities:
-            dscr = _div(e_ttm, s_ttm, earnings_num=True)
-            cover = _div(None if None in (e_ttm, d_ttm) else e_ttm - d_ttm, i_ttm,
-                         earnings_num=True)
-            lev = _div(drawn[end], e_ttm) if drawn[end] is not None and e_ttm is not None else MISSING
+            dscr, x_dscr = _calc(e_ttm, s_ttm, earnings_num=True)
+            cover = _div(None if None in (e_ttm, d_ttm) else e_ttm - d_ttm, i_ttm, earnings_num=True)
+            lev, x_lev = _calc(drawn[end], e_ttm)
+        if not force[end]:
+            util = MISSING
+        elif limit[end] is not None and limit[end] <= 0:
+            util = Ratio(None, 'n/m')
+        elif drawn[end] is None:
+            util = MISSING
         else:
-            dscr = cover = lev = MISSING
-        util = None
-        if drawn[end] is not None and limit[end]:
-            util = q2(drawn[end] / limit[end] * HUNDRED)
+            x_util = drawn[end] / limit[end] * HUNDRED
+            util = Ratio(q2(x_util), None)
+        # covenants compare the exact quotient; the rounded value is for display only
         breaches = []
         for f in force[end]:
-            if dscr.value is not None and dscr.value < f.dscr_min:
+            if x_dscr is not None and x_dscr < f.dscr_min:
                 breaches.append({'facility': f.code, 'ratio': 'dscr', 'value': dscr.value, 'limit': f.dscr_min})
-            if lev.value is not None and lev.value > f.debt_ebitda_max:
+            if x_lev is not None and x_lev > f.debt_ebitda_max:
                 breaches.append({'facility': f.code, 'ratio': 'debt_ebitda', 'value': lev.value,
                                  'limit': f.debt_ebitda_max})
-            if util is not None and util > f.utilisation_max_pct:
-                breaches.append({'facility': f.code, 'ratio': 'utilisation', 'value': util,
+            if x_util is not None and x_util > f.utilisation_max_pct:
+                breaches.append({'facility': f.code, 'ratio': 'utilisation', 'value': util.value,
                                  'limit': f.utilisation_max_pct})
         out.append({'month': m,
                     'ebitda_ttm': None if e_ttm is None else q2(e_ttm),
