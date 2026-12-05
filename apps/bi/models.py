@@ -3,6 +3,10 @@
 Company-level by design: nothing here is branch-scoped (finance ruling R7 / security decision B-1) —
 the module is for the owners and their accountant, behind two locks (role + named grant), see access.py.
 """
+from decimal import Decimal
+
+from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
 
@@ -162,3 +166,107 @@ class ReferencePlan(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class Facility(models.Model):
+    """A bank facility (overdraft, revolving line, term loan, L/C, supplier credit). Company-level.
+    Terms only: fees here are recorded terms (not in the schedule); the bank's actual charges go in
+    FacilityMonth.fees. Money is Decimal 2dp, rates are percent per year with 4dp."""
+    KIND_CHOICES = [('overdraft', 'جاري مدين'), ('revolving', 'خط متجدد'), ('term_loan', 'قرض لأجل'),
+                    ('lc', 'اعتماد مستندي'), ('supplier_credit', 'ائتمان موردين')]
+    RATE_CHOICES = [('fixed', 'ثابت'), ('floating', 'متغير')]
+    REPAYMENT_CHOICES = [('equal_principal', 'أقساط أصل متساوية'), ('annuity', 'قسط ثابت'),
+                         ('bullet', 'دفعة واحدة'), ('revolving', 'متجدد')]
+    STATUS_CHOICES = [('proposed', 'مقترح'), ('active', 'ساري'), ('closed', 'مغلق')]
+
+    code = models.SlugField(max_length=60, unique=True)
+    lender = models.CharField(max_length=200)
+    kind = models.CharField(max_length=20, choices=KIND_CHOICES)
+    limit = models.DecimalField(max_digits=18, decimal_places=2)
+    principal = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
+
+    rate_type = models.CharField(max_length=10, choices=RATE_CHOICES)
+    fixed_rate = models.DecimalField(max_digits=7, decimal_places=4, null=True, blank=True)
+    margin = models.DecimalField(max_digits=7, decimal_places=4, null=True, blank=True)
+
+    start = models.DateField()
+    tenor_months = models.PositiveSmallIntegerField(null=True, blank=True)
+    grace_months = models.PositiveSmallIntegerField(default=0)
+    repayment = models.CharField(max_length=20, choices=REPAYMENT_CHOICES)
+    payment_day = models.PositiveSmallIntegerField(default=1, validators=[MinValueValidator(1),
+                                                                          MaxValueValidator(31)])
+
+    upfront_fee = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    annual_fee_pct = models.DecimalField(max_digits=7, decimal_places=4, default=0)
+
+    collateral_note = models.TextField(blank=True)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='active')
+
+    dscr_min = models.DecimalField(max_digits=6, decimal_places=2, default=Decimal('1.25'))
+    debt_ebitda_max = models.DecimalField(max_digits=6, decimal_places=2, default=Decimal('3.00'))
+    utilisation_max_pct = models.DecimalField(max_digits=6, decimal_places=2, default=Decimal('85.00'))
+
+    note = models.CharField(max_length=255, blank=True)
+    entered_by = models.ForeignKey('users.StaffProfile', on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name='+')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['code']
+        verbose_name = 'تسهيل بنكي'
+        verbose_name_plural = 'التسهيلات البنكية'
+
+    def __str__(self):
+        return self.code
+
+    def clean(self):
+        errors = {}
+        if self.rate_type == 'fixed' and self.fixed_rate is None:
+            errors['fixed_rate'] = 'السعر الثابت مطلوب'
+        if self.rate_type == 'floating' and self.margin is None:
+            errors['margin'] = 'الهامش مطلوب للسعر المتغير'
+        if self.kind == 'term_loan':
+            if self.principal is None:
+                errors['principal'] = 'أصل القرض مطلوب'
+            if self.tenor_months is None:
+                errors['tenor_months'] = 'مدة القرض مطلوبة'
+        if self.tenor_months is not None and self.grace_months >= self.tenor_months:
+            errors['grace_months'] = 'فترة السماح يجب أن تكون أقل من المدة'
+        if errors:
+            raise ValidationError(errors)
+
+
+class FacilityRate(models.Model):
+    """A reference-rate observation for a floating facility (rate = reference_rate + facility margin)."""
+    facility = models.ForeignKey(Facility, on_delete=models.CASCADE, related_name='rates')
+    effective_from = models.DateField()
+    reference_rate = models.DecimalField(max_digits=7, decimal_places=4)
+    note = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        ordering = ['facility', 'effective_from']
+        constraints = [models.UniqueConstraint(fields=['facility', 'effective_from'],
+                                               name='uniq_bi_facility_rate')]
+
+
+class FacilityMonth(models.Model):
+    """What the bank actually did in a month: drawn balance, interest, principal paid, fees."""
+    SOURCE_CHOICES = [('manual', 'manual'), ('upload', 'upload')]
+
+    facility = models.ForeignKey(Facility, on_delete=models.PROTECT, related_name='months')
+    year = models.PositiveIntegerField()
+    month = models.PositiveSmallIntegerField()
+    drawn_balance = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    interest = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    principal_paid = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    fees = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    source = models.CharField(max_length=10, choices=SOURCE_CHOICES, default='manual')
+    note = models.CharField(max_length=255, blank=True)
+    entered_by = models.ForeignKey('users.StaffProfile', on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name='+')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['facility', 'year', 'month']
+        constraints = [models.UniqueConstraint(fields=['facility', 'year', 'month'],
+                                               name='uniq_bi_facility_month')]
