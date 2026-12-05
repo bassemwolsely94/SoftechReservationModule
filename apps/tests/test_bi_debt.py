@@ -5,9 +5,16 @@ from datetime import date
 from decimal import Decimal as D
 
 from django.core.exceptions import ValidationError
-from django.test import TestCase
+import io
 
+import openpyxl
+from django.db import connection
+from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
+
+from apps.audit.models import AuditLog
 from apps.bi import debt
+from apps.bi.official import FigureError
 from apps.bi.models import Facility, FacilityMonth, FacilityRate
 
 
@@ -126,3 +133,156 @@ class ScheduleTests(TestCase):
         with self.assertRaises(ValidationError) as c:
             _fac('w', rate_type='floating', fixed_rate=None, margin=None).full_clean()
         self.assertIn('margin', c.exception.message_dict)
+
+
+class ScheduleExtraTests(TestCase):
+    def test_schedule_query_count_is_flat(self):
+        def counted(tenor):
+            f = _fac(f'fl{tenor}', rate_type='floating', fixed_rate=None, margin=D('2'),
+                     principal=D('120000'), tenor_months=tenor, repayment='annuity')
+            for i in range(1, 6):
+                FacilityRate.objects.create(facility=f, effective_from=date(2026, i, 1), reference_rate=D('18') + i)
+            with CaptureQueriesContext(connection) as ctx:
+                rows = debt.schedule(f)
+            self.assertEqual(len(rows), tenor)
+            return len(ctx)
+        n60 = counted(60)
+        self.assertEqual(counted(12), n60)
+        self.assertLessEqual(n60, 3)
+
+    def test_interest_only_query_count_is_flat(self):
+        f = _fac('rv', kind='revolving', repayment='revolving', principal=None, rate_type='floating',
+                 fixed_rate=None, margin=D('1'), tenor_months=None)
+        FacilityRate.objects.create(facility=f, effective_from=date(2020, 1, 1), reference_rate=D('20'))
+        with CaptureQueriesContext(connection) as ctx:
+            debt.schedule(f)
+        self.assertLessEqual(len(ctx), 3)
+
+    def test_due_between_amount_none_for_floating_without_rate(self):
+        _fac('rv2', kind='revolving', repayment='revolving', principal=None, rate_type='floating',
+             fixed_rate=None, margin=D('1'), tenor_months=None)
+        out = debt.due_between(date(2020, 1, 1), date(2099, 1, 1))
+        self.assertTrue(out)
+        self.assertTrue(all(d['amount'] is None for d in out))
+
+    def test_annuity_after_grace(self):
+        rows = debt.schedule(_fac(principal=D('120000'), tenor_months=12, grace_months=3,
+                                  repayment='annuity'))
+        self.assertEqual([r.phase for r in rows], ['grace'] * 3 + ['repay'] * 9)
+        self.assertTrue(all(r.principal == D('0.00') for r in rows[:3]))
+        pay = rows[3].payment
+        self.assertTrue(all(r.payment == pay for r in rows[3:-1]))
+        self.assertLessEqual(abs(rows[-1].payment - pay), D('0.10'))
+        self.assertEqual(rows[-1].closing, D('0.00'))
+        self.assertEqual(sum(r.principal for r in rows), D('120000.00'))
+
+
+def _xlsx(rows, header=('code', 'year', 'month', 'drawn_balance', 'interest', 'principal_paid', 'fees', 'note')):
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(list(header))
+    for r in rows:
+        ws.append(list(r))
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return buf
+
+
+class ActualsTests(TestCase):
+    def test_save_facility_audits_before_after(self):
+        data = dict(code='nf', lender='B', kind='term_loan', limit='500000', principal='500000',
+                    rate_type='fixed', fixed_rate='10', start=date(2026, 1, 1), tenor_months=12,
+                    grace_months=0, repayment='equal_principal', payment_day=1)
+        f = debt.save_facility(data, by=None)
+        debt.save_facility({'limit': '600000'}, by=None, pk=f.pk)
+        rows = list(AuditLog.objects.filter(action='bi_facility_changed').order_by('id'))
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[1].old_data['limit'], '500000.00')
+        self.assertEqual(rows[1].new_data['limit'], '600000.00')
+        self.assertIsNone(rows[0].old_data)
+
+    def test_save_facility_runs_full_clean(self):
+        with self.assertRaises(Exception):
+            debt.save_facility(dict(code='bad', lender='B', kind='term_loan', limit='1', rate_type='fixed',
+                                    start=date(2026, 1, 1), repayment='annuity'), by=None)
+        self.assertFalse(Facility.objects.filter(code='bad').exists())
+
+    def test_rate_save_and_delete_audited(self):
+        f = _fac(rate_type='floating', fixed_rate=None, margin=D('2'))
+        r = debt.save_rate(f, date(2026, 1, 1), '18.5', by=None)
+        debt.save_rate(f, date(2026, 1, 1), '19', by=None)
+        debt.delete_rate(r, by=None)
+        self.assertEqual(AuditLog.objects.filter(action='bi_facility_rate_changed').count(), 3)
+        self.assertFalse(FacilityRate.objects.exists())
+
+    def test_save_month_upsert_and_audit(self):
+        f = _fac()
+        debt.save_month(f, 2026, 3, {'drawn_balance': '100', 'interest': '5'}, by=None)
+        debt.save_month(f, 2026, 3, {'drawn_balance': '90', 'interest': '4'}, by=None)
+        self.assertEqual(FacilityMonth.objects.count(), 1)
+        self.assertEqual(AuditLog.objects.filter(action='bi_facility_month_changed').count(), 2)
+        last = AuditLog.objects.filter(action='bi_facility_month_changed').order_by('-id').first()
+        self.assertEqual(last.old_data['drawn_balance'], '100.00')
+        self.assertEqual(last.new_data['drawn_balance'], '90.00')
+
+    def test_save_month_rejects_negative_and_bad_month(self):
+        f = _fac()
+        with self.assertRaises(FigureError):
+            debt.save_month(f, 2026, 3, {'interest': '-1'}, by=None)
+        with self.assertRaises(FigureError):
+            debt.save_month(f, 2026, 13, {'interest': '1'}, by=None)
+        self.assertFalse(FacilityMonth.objects.exists())
+
+    def test_template_has_row_per_active_facility_month(self):
+        _fac('a')
+        _fac('b', status='closed')
+        wb = openpyxl.load_workbook(io.BytesIO(debt.template_xlsx(2026)))
+        rows = list(wb.active.iter_rows(values_only=True))
+        self.assertEqual(rows[0], tuple(debt.TEMPLATE_COLUMNS))
+        self.assertEqual(len(rows), 13)
+        self.assertEqual(rows[1][:3], ('a', 2026, 1))
+
+    def test_upload_all_or_nothing(self):
+        _fac('a')
+        res = debt.load_xlsx(_xlsx([('a', 2026, 1, 100, 1, 0, 0, ''),
+                                    ('nope', 2026, 2, 100, 1, 0, 0, '')]), by=None)
+        self.assertFalse(res['ok'])
+        self.assertEqual(res['errors'][0]['row'], 3)
+        self.assertEqual(FacilityMonth.objects.count(), 0)
+        self.assertFalse(AuditLog.objects.filter(action='bi_facility_upload').exists())
+
+    def test_upload_rejects_bad_month_negative_text(self):
+        _fac('a')
+        res = debt.load_xlsx(_xlsx([('a', 2026, 13, 1, 0, 0, 0, ''), ('a', 2026, 2, -5, 0, 0, 0, ''),
+                                    ('a', 2026, 3, 'abc', 0, 0, 0, '')]), by=None)
+        self.assertFalse(res['ok'])
+        self.assertEqual([e['row'] for e in res['errors']], [2, 3, 4])
+        self.assertEqual(FacilityMonth.objects.count(), 0)
+
+    def test_upload_saves_and_one_audit_row(self):
+        _fac('a')
+        _fac('b')
+        res = debt.load_xlsx(_xlsx([('a', 2026, 1, 100, 1, 0, 0, ''), ('a', 2026, 2, 90, 1, 10, 0, 'x'),
+                                    ('b', 2026, 1, 50, 1, 0, 0, ''), ('b', 2026, 2, None, None, None, None, '')]),
+                             by=None)
+        self.assertEqual(res, {'ok': True, 'saved': 3})
+        self.assertEqual(FacilityMonth.objects.filter(source='upload').count(), 3)
+        self.assertEqual(AuditLog.objects.filter(action='bi_facility_upload').count(), 1)
+        self.assertFalse(AuditLog.objects.filter(action='bi_facility_month_changed').exists())
+
+    def test_upload_rejects_duplicate_key(self):
+        _fac('a')
+        res = debt.load_xlsx(_xlsx([('a', 2026, 1, 100, 1, 0, 0, ''), ('a', 2026, 1, 90, 1, 0, 0, '')]), by=None)
+        self.assertFalse(res['ok'])
+        self.assertEqual(res['errors'][0]['row'], 3)
+        self.assertEqual(FacilityMonth.objects.count(), 0)
+
+    def test_drawn_at_missing_when_one_facility_has_no_row(self):
+        a, b = _fac('a'), _fac('b')
+        _fac('c', status='closed')
+        self.assertIsNone(debt.drawn_at(2026, 3))
+        debt.save_month(a, 2026, 3, {'drawn_balance': '100'}, by=None)
+        self.assertIsNone(debt.drawn_at(2026, 3))
+        debt.save_month(b, 2026, 3, {'drawn_balance': '50.5'}, by=None)
+        self.assertEqual(debt.drawn_at(2026, 3), D('150.50'))

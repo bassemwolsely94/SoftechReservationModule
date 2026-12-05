@@ -3,13 +3,20 @@ rates are percent per year (monthly interest = balance x rate / 1200). Nothing h
 
 Fees (upfront_fee, annual_fee_pct) are recorded terms only; they are not part of the schedule."""
 import calendar
+import io
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
+import openpyxl
+from django.db import transaction
 from django.utils import timezone
 
+from apps.audit.models import AuditLog
+from core.export_safety import neutralise_formulas
+
 from .models import Facility, FacilityMonth, FacilityRate
+from .official import FigureError, _staff_audit, money
 
 CENT = Decimal('0.01')
 ZERO = Decimal('0.00')
@@ -32,12 +39,24 @@ class Instalment:
     rate_pct: 'Decimal | None'
 
 
-def rate_on(facility, day):
-    """Annual rate (percent) in force on `day`; None when a floating facility has no rate row yet."""
+def _rates(facility):
+    """The facility's reference-rate rows, oldest first (one query)."""
+    return list(FacilityRate.objects.filter(facility=facility).order_by('effective_from'))
+
+
+def rate_on(facility, day, rates=None):
+    """Annual rate (percent) in force on `day`; None when a floating facility has no rate row yet.
+    `rates` = the facility's rows from _rates(); loaded here when omitted (one query per call)."""
     if facility.rate_type == 'fixed':
         return facility.fixed_rate
-    row = (FacilityRate.objects.filter(facility=facility, effective_from__lte=day)
-           .order_by('-effective_from').first())
+    if rates is None:
+        rates = _rates(facility)
+    row = None
+    for r in rates:                               # ascending: the last one on/before `day` wins
+        if r.effective_from <= day:
+            row = r
+        else:
+            break
     if row is None or facility.margin is None:
         return None
     return row.reference_rate + facility.margin
@@ -60,7 +79,7 @@ def _annuity_payment(balance, rate, n):
     return q2(balance * r / (1 - (1 + r) ** -n))
 
 
-def _term_loan(f):
+def _term_loan(f, rates):
     if not f.tenor_months or f.principal is None:
         return []
     tenor, grace = f.tenor_months, f.grace_months
@@ -69,7 +88,7 @@ def _term_loan(f):
     out, pmt, prev_rate, step = [], None, object(), q2(balance / repay_n) if repay_n > 0 else ZERO
     for k in range(1, tenor + 1):
         day = _add_months(f.start, k, f.payment_day)
-        rate = rate_on(f, day)
+        rate = rate_on(f, day, rates)
         interest = _interest(balance, rate)
         if k <= grace:
             principal, phase = ZERO, 'grace'
@@ -96,7 +115,7 @@ def _term_loan(f):
     return out
 
 
-def _interest_only(f):
+def _interest_only(f, rates):
     last = (FacilityMonth.objects.filter(facility=f).order_by('-year', '-month').first())
     balance = q2(last.drawn_balance if last is not None else f.limit)
     today = timezone.localdate()
@@ -104,14 +123,15 @@ def _interest_only(f):
     out = []
     for k in range(1, (f.tenor_months or 12) + 1):
         day = _add_months(base, k, f.payment_day)
-        rate = rate_on(f, day)
+        rate = rate_on(f, day, rates)
         interest = _interest(balance, rate)
         out.append(Instalment(k, day, 'interest', balance, ZERO, interest, interest, balance, rate))
     return out
 
 
 def schedule(facility, *, until=None):
-    rows = _term_loan(facility) if facility.kind == 'term_loan' else _interest_only(facility)
+    rates = _rates(facility) if facility.rate_type == 'floating' else []   # loaded once per call
+    rows = _term_loan(facility, rates) if facility.kind == 'term_loan' else _interest_only(facility, rates)
     return [r for r in rows if until is None or r.date <= until]
 
 
@@ -127,3 +147,211 @@ def due_between(start, end):
             out.append({'facility_id': f.id, 'code': f.code, 'lender': f.lender, 'n': r.n, 'date': r.date,
                         'amount': amount, 'phase': r.phase})
     return out
+
+
+# ── Writes (every one audited with before/after) ─────────────────────────────────────────────────
+
+FACILITY_FIELDS = ['code', 'lender', 'kind', 'limit', 'principal', 'rate_type', 'fixed_rate', 'margin',
+                   'start', 'tenor_months', 'grace_months', 'repayment', 'payment_day', 'upfront_fee',
+                   'annual_fee_pct', 'collateral_note', 'status', 'dscr_min', 'debt_ebitda_max',
+                   'utilisation_max_pct', 'note']
+MONTH_FIELDS = ['drawn_balance', 'interest', 'principal_paid', 'fees', 'note']
+AMOUNT_FIELDS = ['drawn_balance', 'interest', 'principal_paid', 'fees']
+
+
+def _snap(obj, fields):
+    """Field dict with Decimals/dates as strings (JSON-safe audit payload)."""
+    return {f: (None if getattr(obj, f) is None else str(getattr(obj, f))) for f in fields}
+
+
+def save_facility(data, *, by, pk=None) -> Facility:
+    """Create (pk None) or edit a facility: full_clean, save, one bi_facility_changed audit row."""
+    f = Facility.objects.get(pk=pk) if pk is not None else Facility()
+    before = _snap(f, FACILITY_FIELDS) if pk is not None else None
+    for k, v in data.items():
+        if k in FACILITY_FIELDS:
+            setattr(f, k, v)
+    f.entered_by = _staff_audit(by)
+    f.full_clean()
+    with transaction.atomic():
+        f.save()
+        f.refresh_from_db()                  # canonical 2dp/4dp values for the after-snapshot
+        AuditLog.log('bi_facility_changed', user=_staff_audit(by), obj=f, old_data=before,
+                     new_data=_snap(f, FACILITY_FIELDS), note=f.code)
+    return f
+
+
+def save_rate(facility, effective_from, reference_rate, *, by, note='') -> FacilityRate:
+    ref = Decimal(str(reference_rate)).quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP)
+    old = FacilityRate.objects.filter(facility=facility, effective_from=effective_from).first()
+    before = {'reference_rate': str(old.reference_rate), 'note': old.note} if old else None
+    with transaction.atomic():
+        rate, _ = FacilityRate.objects.update_or_create(
+            facility=facility, effective_from=effective_from,
+            defaults={'reference_rate': ref, 'note': (note or '')[:255]})
+        AuditLog.log('bi_facility_rate_changed', user=_staff_audit(by), obj=rate, old_data=before,
+                     new_data={'reference_rate': str(ref), 'note': rate.note},
+                     extra={'facility': facility.code, 'effective_from': str(effective_from)},
+                     note=facility.code)
+    return rate
+
+
+def delete_rate(rate, *, by):
+    with transaction.atomic():
+        AuditLog.log('bi_facility_rate_changed', user=_staff_audit(by), obj=rate,
+                     old_data={'reference_rate': str(rate.reference_rate), 'note': rate.note},
+                     new_data=None,
+                     extra={'facility': rate.facility.code, 'effective_from': str(rate.effective_from),
+                            'deleted': True},
+                     note=rate.facility.code)
+        rate.delete()
+
+
+def _check_period(year, month):
+    year, month = int(year), int(month)
+    if not 1 <= month <= 12:
+        raise FigureError('الشهر يجب أن يكون من 1 إلى 12')
+    if not 1990 <= year <= 2200:
+        raise FigureError('السنة غير صالحة')
+    return year, month
+
+
+def _month_values(values):
+    out = {}
+    for k in AMOUNT_FIELDS:
+        if k in values and values[k] not in (None, ''):
+            v = money(values[k])
+            if v < 0:
+                raise FigureError('لا يمكن إدخال رقم سالب')
+            out[k] = v
+    if 'note' in values:
+        out['note'] = (values['note'] or '')[:255]
+    return out
+
+
+def _upsert_month(facility, year, month, vals, by, source):
+    """Upsert one FacilityMonth. Returns (row, before_snapshot_or_None)."""
+    old = FacilityMonth.objects.filter(facility=facility, year=year, month=month).first()
+    before = _snap(old, MONTH_FIELDS) if old else None
+    row, _ = FacilityMonth.objects.update_or_create(
+        facility=facility, year=year, month=month,
+        defaults={**vals, 'source': source, 'entered_by': _staff_audit(by)})
+    return row, before
+
+
+def save_month(facility, year, month, values, *, by, source='manual') -> FacilityMonth:
+    year, month = _check_period(year, month)
+    vals = _month_values(values)
+    with transaction.atomic():
+        row, before = _upsert_month(facility, year, month, vals, by, source)
+        AuditLog.log('bi_facility_month_changed', user=_staff_audit(by), obj=row, old_data=before,
+                     new_data=_snap(row, MONTH_FIELDS),
+                     extra={'facility': facility.code, 'year': year, 'month': month, 'source': source},
+                     note=f'{facility.code} {year}-{month:02d}')
+    return row
+
+
+# ── Excel template + upload ──────────────────────────────────────────────────────────────────────
+
+TEMPLATE_COLUMNS = ['code', 'year', 'month', 'drawn_balance', 'interest', 'principal_paid', 'fees', 'note']
+
+
+def template_xlsx(year) -> bytes:
+    year = int(year)
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = 'facility_months'
+    ws.append(TEMPLATE_COLUMNS)
+    for f in Facility.objects.filter(status='active').order_by('code'):
+        for m in range(1, 13):
+            ws.append([f.code, year, m])
+    ws.column_dimensions['A'].width = 24
+    buf = io.BytesIO()
+    neutralise_formulas(wb).save(buf)
+    return buf.getvalue()
+
+
+def _int_cell(v):
+    if isinstance(v, bool) or v is None:
+        return None
+    if isinstance(v, str):
+        v = v.strip()
+        return int(v) if v.isdigit() else None
+    if isinstance(v, (int, float)) and int(v) == v:
+        return int(v)
+    return None
+
+
+def load_xlsx(file, *, by) -> dict:
+    """Validate the whole file first; save (source 'upload') in one transaction only when it is clean.
+    One bi_facility_upload audit row, no per-row rows."""
+    try:
+        wb = openpyxl.load_workbook(file, data_only=True)
+    except Exception:
+        return {'ok': False, 'errors': [{'row': 0, 'message': 'الملف ليس ملف إكسل صالحاً'}]}
+    rows = list(wb.worksheets[0].iter_rows())
+    hdr = next((i for i, r in enumerate(rows) if r and r[0].value == 'code'), None)
+    if hdr is None:
+        return {'ok': False, 'errors': [{'row': 1, 'message': 'صف العناوين (code) غير موجود'}]}
+    cols = {str(c.value).strip(): c.column - 1 for c in rows[hdr] if c.value is not None}
+    missing = [c for c in TEMPLATE_COLUMNS if c not in cols]
+    if missing:
+        return {'ok': False, 'errors': [{'row': hdr + 1, 'message': 'أعمدة ناقصة: ' + ', '.join(missing)}]}
+    known = {f.code: f for f in Facility.objects.all()}
+    errors, items, seen = [], [], set()
+
+    def cell(r, name):
+        i = cols[name]
+        return r[i].value if i < len(r) else None
+
+    for r in rows[hdr + 1:]:
+        rown = r[0].row if r else 0
+        code = cell(r, 'code')
+        if code is None or str(code).strip() == '':
+            continue
+        amounts = {k: cell(r, k) for k in AMOUNT_FIELDS}
+        if all(v is None or str(v).strip() == '' for v in amounts.values()):
+            continue                                   # a template row nobody filled in
+        code = str(code).strip()
+        if code not in known:
+            errors.append({'row': rown, 'message': f'تسهيل غير معروف: {code}'})
+            continue
+        year, month = _int_cell(cell(r, 'year')), _int_cell(cell(r, 'month'))
+        if year is None or month is None or not 1990 <= year <= 2200:
+            errors.append({'row': rown, 'message': 'السنة أو الشهر غير صالح'})
+            continue
+        if not 1 <= month <= 12:
+            errors.append({'row': rown, 'message': 'الشهر يجب أن يكون من 1 إلى 12'})
+            continue
+        if (code, year, month) in seen:
+            errors.append({'row': rown, 'message': f'تكرار: {code} {year}-{month:02d}'})
+            continue
+        seen.add((code, year, month))
+        try:
+            vals = _month_values({**amounts, 'note': cell(r, 'note') or ''})
+        except FigureError as e:
+            errors.append({'row': rown, 'message': str(e)})
+            continue
+        items.append((known[code], year, month, vals))
+    if errors:
+        return {'ok': False, 'errors': errors}
+    with transaction.atomic():
+        for fac, year, month, vals in items:
+            _upsert_month(fac, year, month, vals, by, 'upload')
+        AuditLog.log('bi_facility_upload', user=_staff_audit(by), note=f'{len(items)} facility months',
+                     extra={'saved': len(items), 'years': sorted({i[1] for i in items})})
+    return {'ok': True, 'saved': len(items)}
+
+
+def drawn_at(year, month):
+    """Total drawn balance at a month end across the facilities active then. None when no facility is
+    active, or when any active facility has no FacilityMonth row for that month (never estimated)."""
+    last = date(year, month, calendar.monthrange(year, month)[1])
+    active = list(Facility.objects.filter(status='active', start__lte=last))
+    if not active:
+        return None
+    rows = {m.facility_id: m.drawn_balance
+            for m in FacilityMonth.objects.filter(year=year, month=month, facility__in=active)}
+    if any(f.id not in rows for f in active):
+        return None
+    return sum((rows[f.id] for f in active), ZERO)
