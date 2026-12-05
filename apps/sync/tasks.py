@@ -71,13 +71,13 @@ class _LaneConnection:
     def __init__(self):
         self.retried = False
         try:
-            self.conn = get_sybase_connection()
+            self.conn = get_sybase_connection(isolation0=True)
         except Exception as exc:
             if not _is_connection_error(exc):
                 raise
             self.retried = True
             logger.warning('[sync] SOFTECH connect failed (%s) — retrying once', exc)
-            self.conn = get_sybase_connection()
+            self.conn = get_sybase_connection(isolation0=True)
 
     def run(self, step, *args, **kwargs):
         try:
@@ -89,7 +89,7 @@ class _LaneConnection:
             logger.warning('[sync] %s lost the SOFTECH connection (%s) — reconnecting once',
                            getattr(step, '__name__', 'step'), exc)
             self.close()
-            self.conn = get_sybase_connection()
+            self.conn = get_sybase_connection(isolation0=True)
             return step(self.conn, *args, **kwargs)
 
     def close(self):
@@ -152,6 +152,7 @@ def run_full_sync(full_history=False, manual=False):
     """
     sync_run = SyncRun.objects.create(status='running', lane='full', manual=manual)
     total = 0
+    lc = None
     try:
         lc = _LaneConnection()
 
@@ -166,6 +167,7 @@ def run_full_sync(full_history=False, manual=False):
         total += lc.run(_maybe_sync_permissions, sync_run)
 
         lc.close()
+        lc = None   # closed cleanly; the finally has nothing to do
 
         sync_run.status = 'success'
         sync_run.records_synced = total
@@ -186,6 +188,11 @@ def run_full_sync(full_history=False, manual=False):
         sync_run.completed_at = timezone.now()
         sync_run.save()
         logger.error(f"Sync failed: {e}", exc_info=True)
+    finally:
+        # Fix 1: a failed/timed-out run must still close the connection — otherwise
+        # it (and its still-running query) hangs on SOFTECH until the server notices.
+        if lc is not None:
+            lc.close()
 
     return sync_run
 
@@ -298,6 +305,7 @@ def run_fast_sync(manual=False):
     """
     sync_run = SyncRun.objects.create(status='running', lane='fast', manual=manual)
     total = 0
+    lc = None
 
     def _p(step, phase, message):
         # live progress for the on-screen bar (same shape as the items lane)
@@ -314,6 +322,7 @@ def run_fast_sync(manual=False):
         _p(3, 'sales', 'سحب حركات البيع (stktrans)…')
         total += lc.run(sync_sales, sync_run, full_history=False)
         lc.close()
+        lc = None
         sync_run.progress = {'phase': 'done', 'message': 'اكتملت مزامنة الأرصدة والمبيعات', 'step': 4, 'steps': 4}
 
         sync_run.status = 'success'
@@ -330,6 +339,9 @@ def run_fast_sync(manual=False):
         sync_run.completed_at = timezone.now()
         sync_run.save()
         logger.error(f"Fast sync failed: {e}", exc_info=True)
+    finally:
+        if lc is not None:   # Fix 1: never leak a timed-out connection on SOFTECH
+            lc.close()
     return sync_run
 
 
@@ -342,6 +354,7 @@ def run_slow_sync(manual=False):
     """
     sync_run = SyncRun.objects.create(status='running', lane='slow', manual=manual)
     total = 0
+    lc = None
     try:
         lc = _LaneConnection()
         total += lc.run(sync_categories, sync_run)
@@ -351,6 +364,7 @@ def run_slow_sync(manual=False):
         total += lc.run(sync_users, sync_run)
         total += lc.run(_maybe_sync_permissions, sync_run)
         lc.close()
+        lc = None
 
         sync_run.status = 'success'
         sync_run.records_synced = total
@@ -366,6 +380,9 @@ def run_slow_sync(manual=False):
         sync_run.completed_at = timezone.now()
         sync_run.save()
         logger.error(f"Slow sync failed: {e}", exc_info=True)
+    finally:
+        if lc is not None:   # Fix 1: never leak a timed-out connection on SOFTECH
+            lc.close()
     return sync_run
 
 
@@ -416,9 +433,57 @@ def _slow_lane_first_run(slow_min, now=None):
     return max(earliest, last + _d.timedelta(minutes=slow_min))
 
 
+def _parse_peak_hours():
+    """SYNC_PEAK_HOURS 'H-H' (Cairo local) → (start, end) ints, or None when unset/invalid."""
+    from django.conf import settings
+    raw = str(getattr(settings, 'SYNC_PEAK_HOURS', '') or '').strip()
+    if '-' not in raw:
+        return None
+    try:
+        a, b = raw.split('-', 1)
+        return int(a) % 24, int(b) % 24
+    except Exception:
+        return None
+
+
+def _in_peak_hours(local_now=None):
+    """True when the Cairo-local hour is inside the configured business-hours window."""
+    win = _parse_peak_hours()
+    if not win:
+        return False
+    start, end = win
+    if start == end:
+        return False
+    h = (local_now or timezone.localtime()).hour
+    return start <= h < end if start < end else (h >= start or h < end)   # end<start wraps midnight
+
+
+def _slow_tick_throttled(now=None):
+    """During peak hours, keep at least SYNC_SLOW_MINUTES_PEAK between slow runs so the heavy
+    lane hits SOFTECH less often while employees are busy. Off-peak or unset → never throttles
+    (default behaviour). Manual/full runs are never affected."""
+    import datetime as _d
+    from django.conf import settings
+    now = now or timezone.now()
+    if not _in_peak_hours(timezone.localtime(now)):
+        return False
+    gap = int(getattr(settings, 'SYNC_SLOW_MINUTES_PEAK', 180))
+    try:
+        last = _last_slow_run_start()
+    except Exception:
+        return False
+    if last is None or (now - last) >= _d.timedelta(minutes=gap):
+        return False
+    logger.info('[sync] slow lane tick throttled — peak hours; last run %d min ago (peak gap %d)',
+                int((now - last).total_seconds() // 60), gap)
+    return True
+
+
 def _scheduled_slow_sync():
     if _manual_run_in_flight('slow'):
         logger.info('[sync] slow lane tick skipped — a manual run is in flight')
+        return None
+    if _slow_tick_throttled():
         return None
     return run_slow_sync()
 
