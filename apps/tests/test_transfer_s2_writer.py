@@ -4,6 +4,7 @@ from decimal import Decimal
 from unittest import mock
 
 from apps.tests import test_transfer_workflow as wf
+from apps.tests.factories import make_hq
 from apps.transfers import writer as W
 from apps.transfers.models import TransferLot, TransferRequest, TransferRequestItem
 
@@ -32,6 +33,7 @@ class FakeRows:
 class PlanAndChecksTests(wf.WorkflowBase):
     def setUp(self):
         super().setUp()
+        self.hq = make_hq('100', testcase=self)
         self.b170.db_host = '10.0.0.170'
         self.tr =TransferRequest.objects.create(
             requesting_branch=self.b150, supplying_branch=self.b170, created_by=self.req,
@@ -68,8 +70,7 @@ class PlanAndChecksTests(wf.WorkflowBase):
             self.tr.requesting_branch = self.b150
             self.tr.supplying_branch = b110
             self.assertEqual(W.direct_refusal(self.tr, self.mgr), 'الفرع 110 مغلق — لا تحويل منه أو إليه')
-            hq = wf.make_branch('المركز', '100')
-            self.tr.supplying_branch = hq
+            self.tr.supplying_branch = self.hq            # HQ = hq_code(), never a literal
             self.assertEqual(W.direct_refusal(self.tr, self.mgr),
                              'الإدخال المباشر غير متاح من المركز الرئيسي — يُرسل بطلب ISR')
             self.tr.supplying_branch = self.b170
@@ -177,6 +178,9 @@ def batch_sets(docnumber=26200, hdr=1, lines=1, err=0, verified=1, existing=0, e
 class WriteTransferTests(wf.WorkflowBase):
     def setUp(self):
         super().setUp()
+        self.hq = make_hq('100', testcase=self)
+        self.b170.db_host = '10.0.0.170'
+        self.b170.save()
         self.mgr.softech_user_id = '1509'
         self.mgr.save()
         self.tr = TransferRequest.objects.create(
@@ -427,6 +431,47 @@ class WriteTransferTests(wf.WorkflowBase):
         out = self.write()
         self.assertEqual(out.kind, 'written')
         self.assertEqual(self.reload().write_error, '')
+
+    # ── defence in depth: the static direct conditions are re-checked before any claim ──
+    def assert_blocked_untouched(self, out, detail, run):
+        self.assertEqual((out.kind, out.detail), ('blocked', detail))
+        self.assertEqual(self.reload().status, 'packed')
+        self.assertEqual(self.audits('transfer_write_claimed'), 0)
+        run.assert_not_called()
+
+    @SWITCH_ON
+    def test_write_refuses_hq_sender_blocked(self):
+        self.hq.db_host = '10.0.0.100'
+        self.hq.save()
+        TransferRequest.objects.filter(pk=self.tr.pk).update(supplying_branch=self.hq)
+        self.tr = TransferRequest.objects.get(pk=self.tr.pk)
+        run, _audit = self.patches()
+        self.assert_blocked_untouched(self.write(), 'الإدخال المباشر غير متاح من المركز الرئيسي — يُرسل بطلب ISR', run)
+
+    @SWITCH_ON
+    def test_write_refuses_no_reviewer_usercode_blocked(self):
+        run, _audit = self.patches()
+        no_user = 'ليس لديك كود مستخدم في سوفتك — لا يمكن اختيار الإدخال المباشر'
+        self.mgr.softech_user_id = ''
+        self.mgr.save()
+        self.assert_blocked_untouched(self.write(), no_user, run)
+        TransferRequest.objects.filter(pk=self.tr.pk).update(reviewed_by=None)
+        self.tr = TransferRequest.objects.get(pk=self.tr.pk)
+        self.assert_blocked_untouched(self.write(), no_user, run)
+
+    @SWITCH_ON
+    def test_writer_disabled_mid_flight_failed_not_audited_as_sent(self):
+        run, audit = self.patches()
+        # the switch flips off after write_transfer's gate: batch_sql (its own writer_allowed) refuses
+        with mock.patch('config.writers.writer_allowed', return_value=False):
+            out = self.write()
+        self.assertEqual((out.kind, out.detail), ('failed', 'تعذّر الإدخال: الإدخال المباشر غير مفعّل'))
+        tr = self.reload()
+        self.assertEqual((tr.status, tr.write_error), ('write_failed', 'الإدخال المباشر غير مفعّل'))
+        self.assertEqual(self.audits('transfer_125_write_failed'), 1)
+        self.assertEqual(self.audits('transfer_125_write_unclear'), 0)
+        audit.assert_not_called()                     # nothing was sent: no SOFTECH batch audit
+        run.assert_not_called()
 
     # ── adopt_or_none (Task 5's resolve) ──
     def test_adopt_or_none(self):

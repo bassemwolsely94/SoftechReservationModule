@@ -32,7 +32,6 @@ from apps.transfers.writer_125 import NEVER_STORES, WRITER_FLAG, Doc125Line, Doc
 
 logger = logging.getLogger(__name__)
 
-HQ_CODE = '100'
 DEADLINE_SECONDS = 60
 STALE_SECONDS = 120
 LOCK_NS = 125
@@ -75,7 +74,8 @@ def direct_refusal(tr, approver_profile) -> str:
     sender, receiver = tr.supplying_branch, tr.requesting_branch
     if _code(sender) in NEVER_STORES or _code(receiver) in NEVER_STORES:
         return REFUSE_110
-    if _code(sender) == HQ_CODE:
+    from apps.branches.models import hq_code     # HQNotConfigured propagates: no HQ known → no direct write
+    if _code(sender) == str(hq_code()).strip():
         return REFUSE_HQ
     if not (sender.db_host or '').strip():
         return REFUSE_NO_HOST
@@ -298,9 +298,13 @@ def _attempt_on(conn, tr, profile, key) -> tuple:
     except Exception as exc:
         return 'unclear', None, '', exc
     # From here the batch may reach SOFTECH: any exception (timeout, dropped connection, 3903, a trigger
-    # aborting the batch) is unclear — never failed.
+    # aborting the batch) is unclear — never failed. The one exception is WriterDisabled (raised before sending).
     try:
         res = writer_125._write_tx(conn, plan, commit=True, timeout=DEADLINE_SECONDS)
+    except writer_125.WriterDisabled:
+        # batch_sql refused before sending (switch / WRITER_INSTANCE flipped after the gate): nothing reached
+        # SOFTECH, so this is a clean, retryable failure — and not an audited batch
+        return 'failed', None, REFUSE_SWITCH_OFF, None
     except Exception as exc:
         _audit_batch(tr, profile, key, 'unclear', None, {}, note=type(exc).__name__)
         return 'unclear', None, '', exc
@@ -394,6 +398,13 @@ def write_transfer(tr, profile, request=None) -> WriteOutcome:
     from apps.transfers.transitions import TransitionRefused, transition
     if not writer_allowed(WRITER_FLAG):
         return WriteOutcome('blocked', None, REFUSE_SWITCH_OFF, _reread(tr))
+    # defence in depth: the static direct conditions again (HQ sender, 110, no own host, no SOFTECH user),
+    # so no caller can bring such a transfer to a batch
+    if tr.reviewed_by is None:
+        return WriteOutcome('blocked', None, REFUSE_NO_USER, _reread(tr))
+    refusal = direct_refusal(tr, tr.reviewed_by)
+    if refusal:
+        return WriteOutcome('blocked', None, refusal, _reread(tr))
     if not _try_lock(tr.pk):
         return WriteOutcome('blocked', None, MSG_BUSY, _reread(tr))
     try:
