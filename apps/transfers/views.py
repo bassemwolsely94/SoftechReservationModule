@@ -395,9 +395,19 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
 
         serializer = ApproveSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        if serializer.validated_data['vehicle'] != 'manual':
+        vehicle = serializer.validated_data['vehicle']
+        if vehicle not in ('manual', 'direct'):
             return Response({'detail': 'غير متاح بعد — يأتي في المرحلة التالية'},
                             status=status.HTTP_400_BAD_REQUEST)
+        if vehicle == 'direct':
+            from apps.branches.models import HQNotConfigured
+            from . import writer
+            try:
+                why = writer.direct_refusal(tr, profile)
+            except HQNotConfigured:
+                why = writer.REFUSE_HQ
+            if why:
+                return Response({'detail': why}, status=status.HTTP_400_BAD_REQUEST)
         items_data = {
             i['item_id']: i['approved_quantity']
             for i in serializer.validated_data.get('items', [])
@@ -425,7 +435,7 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
                 before = {'status': tr.status, 'vehicle': tr.vehicle,
                           'approved': {str(ln.item_id): str(ln.approved_quantity) for ln in lines}}
                 tr.status = 'approved'
-                tr.vehicle = 'manual'
+                tr.vehicle = vehicle
                 tr.reviewed_by = profile
                 tr.reviewed_at = timezone.now()
                 tr.save(update_fields=['status', 'vehicle', 'reviewed_by', 'reviewed_at', 'updated_at'])
@@ -435,7 +445,7 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
                 after = {'status': tr.status, 'vehicle': tr.vehicle,
                          'approved': {str(ln.item_id): str(ln.approved_quantity) for ln in lines}}
                 AuditLog.log('transfer_approved', user=profile, obj=tr, old_data=before, new_data=after,
-                             note='اعتماد تحويل بين الفروع (يدوي)', request=request)
+                             note='اعتماد تحويل بين الفروع (مباشر)' if vehicle == 'direct' else 'اعتماد تحويل بين الفروع (يدوي)', request=request)
         except workflow.WorkflowError as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -460,8 +470,7 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
         """Pack an approved transfer: quantities may only go DOWN. All zero closes the request."""
         tr = self.get_object()
         profile = _profile(request)
-        if not profile or not (profile.role in roles.TRANSFER_PACK_HQ_ROLES
-                               or (profile.branch_id and profile.branch_id == tr.supplying_branch_id)):
+        if not approval.may_pack(profile, tr):
             return Response({'detail': 'التجهيز للفرع المصدر أو الإدارة فقط'},
                             status=status.HTTP_403_FORBIDDEN)
         if not tr.can_pack:
@@ -518,7 +527,15 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
         _system_log(tr, f'تم تجهيز الطلب بواسطة {profile.full_name}' if tr.status == 'packed'
                     else f'أُغلق الطلب عند التجهيز بواسطة {profile.full_name} — لم يُرسل شيء')
         phone_alert_hooks.on_transfer_status(tr, profile)
-        return Response(TransferRequestDetailSerializer(tr, context={'request': request}).data)
+        outcome = None
+        if tr.status == 'packed' and tr.vehicle == 'direct':
+            from . import writer
+            outcome = writer.write_transfer(tr, profile, request)    # outside any atomic block
+            tr = outcome.transfer
+        data = dict(TransferRequestDetailSerializer(tr, context={'request': request}).data)
+        data['write'] = ({'kind': outcome.kind, 'docnumber': outcome.docnumber, 'detail': outcome.detail}
+                         if outcome else None)
+        return Response(data)
 
     # ── Reject ────────────────────────────────────────────────────────────────
 
@@ -832,6 +849,8 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
         tr = self.get_object()
         profile = _profile(request)
 
+        if tr.status == 'writing':
+            return Response({'detail': 'جارٍ الإدخال — تحقق أولاً'}, status=status.HTTP_400_BAD_REQUEST)
         if tr.status == 'packed':
             return self._cancel_packed(request, tr, profile)
         if not _can_request_side(profile, tr):
