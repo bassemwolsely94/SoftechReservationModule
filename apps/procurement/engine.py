@@ -99,7 +99,7 @@ def sync_purchase_lines(run: ProcurementEngineRun, lookback_days: int = DEFAULT_
     branch_map = {b.softech_branch_id: b for b in Branch.objects.only('id', 'softech_branch_id')}
 
     try:
-        conn = get_sybase_connection()
+        conn = get_sybase_connection(isolation0=True)   # dirty reads: no shared locks on SOFTECH
         cur  = conn.cursor()
         cur.execute(purchases_query(lookback_days))
         rows = cur.fetchall()
@@ -240,7 +240,7 @@ def sync_supplier_profiles(run: ProcurementEngineRun) -> int:
     """
     logger.info('[ProcurementEngine] Stage 2: syncing supplier master')
     try:
-        conn = get_sybase_connection()
+        conn = get_sybase_connection(isolation0=True)   # dirty reads: no shared locks on SOFTECH
         cur  = conn.cursor()
         cur.execute(QUERY_SUPPLIERS)
         rows = cur.fetchall()
@@ -867,7 +867,7 @@ def classify_supplier_segments(run: ProcurementEngineRun) -> int:
     # Fetch ALL persons from Sybase (no ptcode filter)
     raw_rows = []
     try:
-        conn = get_sybase_connection()
+        conn = get_sybase_connection(isolation0=True)   # dirty reads: no shared locks on SOFTECH
         cur  = conn.cursor()
         cur.execute(QUERY_SUPPLIERS_SEGMENTED)
         raw_rows = cur.fetchall()

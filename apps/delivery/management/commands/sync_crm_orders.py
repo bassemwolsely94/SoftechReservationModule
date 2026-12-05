@@ -366,8 +366,9 @@ class Command(BaseCommand):
 
         # ── HQ sync (call center orders) ─────────────────────────────────────
         if source in ('hq', 'all'):
+            hq_conn = None
             try:
-                hq_conn   = get_sybase_connection()
+                hq_conn   = get_sybase_connection(isolation0=True)   # dirty reads: no shared locks on HQ
                 hq_cursor = hq_conn.cursor()
                 hq_query  = (
                     QUERY_PICCRMORDERS_ACTIVE.format(days=lookback_days) if full
@@ -378,10 +379,15 @@ class Command(BaseCommand):
                     'call_center', created, updated, skipped, errors,
                     create_lookback_days=lookback_days,
                 )
-                hq_conn.close()
                 self.stdout.write(f'  HQ: c={created} u={updated} sk={skipped} err={errors}')
             except Exception as e:
                 self.stdout.write(self.style.ERROR(f'  HQ failed: {e}'))
+            finally:
+                if hq_conn is not None:   # always close — never leak a running query on HQ
+                    try:
+                        hq_conn.close()
+                    except Exception:
+                        pass
 
         # ── Branch sync (branch POS orders + status updates) ─────────────────
         watchdog_results = {}   # host → {branch_id, ok, elapsed_ms, error}
@@ -393,9 +399,10 @@ class Command(BaseCommand):
             for branch in branch_dbs:
                 prefix = f'  Branch {branch.softech_branch_id} ({branch.db_host})'
                 _t0 = _time.monotonic()
+                br_conn = None
                 try:
                     br_conn   = get_branch_connection(
-                        branch.db_host, branch.db_port, branch.db_name
+                        branch.db_host, branch.db_port, branch.db_name, isolation0=True
                     )
                     br_cursor = br_conn.cursor()
                     # Reachable — record connect latency for the watchdog
@@ -446,8 +453,6 @@ class Command(BaseCommand):
                     if sa:
                         self.stdout.write(f'{prefix} status updates applied: {sa}')
 
-                    br_conn.close()
-
                 except Exception as e:
                     self.stdout.write(self.style.ERROR(f'{prefix} failed: {e}'))
                     logger.error(f'Branch sync failed ({branch.db_host}): {e}')
@@ -457,6 +462,12 @@ class Command(BaseCommand):
                         'elapsed_ms': (_time.monotonic() - _t0) * 1000,
                         'error':      str(e),
                     }
+                finally:
+                    if br_conn is not None:   # always close — never leak a running query on the branch
+                        try:
+                            br_conn.close()
+                        except Exception:
+                            pass
 
         # ── Watchdog: record reachability, surface chronic offline branches ──
         if watchdog_results:
