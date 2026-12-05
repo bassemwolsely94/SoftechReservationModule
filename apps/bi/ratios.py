@@ -6,9 +6,9 @@ expenses + income tax + depreciation. Debt service = the bank's actual interest 
 makes it None ('n/m'). Facilities count in a month by debt.in_force, never by their current status.
 Covenants are checked per facility. Reads PostgreSQL only; nothing is read from or written to SOFTECH.
 
-Queries stay flat: two Official grids, one facility query, one FacilityMonth query, one OfficialFigure
-query, plus working_capital.year_rows and (only for a half-year/year end with a full official balance
-sheet) working_capital.month_end."""
+Queries stay flat (they never grow with facilities or rows): two Official grids (shared with
+working_capital.year_rows), one facility query, one FacilityMonth query, one OfficialFigure query, plus
+working_capital.year_rows, whose month-end balances the current ratio reuses."""
 from decimal import ROUND_HALF_UP, Decimal
 from typing import NamedTuple
 
@@ -16,6 +16,7 @@ from . import debt, grid, working_capital
 from .models import Facility, FacilityMonth, OfficialFigure
 
 CENT = Decimal('0.01')
+Q4 = Decimal('0.0001')
 ZERO = Decimal('0.00')
 HUNDRED = Decimal(100)
 
@@ -55,6 +56,11 @@ def _div(num, den, *, earnings_num=False) -> Ratio:
     return _calc(num, den, earnings_num=earnings_num)[0]
 
 
+def q4(x):
+    """The exact quotient to 4 dp: a breach shows this, so a flagged 1.2499 against 1.25 reads as a breach."""
+    return Decimal(x).quantize(Q4, rounding=ROUND_HALF_UP)
+
+
 def _prev(year, month):
     return (year - 1, 12) if month == 1 else (year, month - 1)
 
@@ -75,14 +81,14 @@ def _ttm(series, window):
     return None if any(v is None for v in vals) else sum(vals, ZERO)
 
 
-def _current_ratio(year, month, official_other) -> Ratio:
+def _current_ratio(month, official_other, end) -> Ratio:
     """Needs all seven balance-sheet lines at the month end. Only a half-year / year end has the three
-    non-GL lines (official), so any other month is 'missing'; the four others come from month_end()."""
+    non-GL lines (official), so any other month is 'missing'; the four others come from `end`, that month's
+    working_capital.month_end() (already loaded by working_capital.year_rows)."""
     period = 'FY' if month == 12 else 'H1' if month == 6 else None
     other = official_other.get(period) if period else None
     if other is None or any(c not in other for c in OFFICIAL_ONLY):
         return MISSING
-    end = working_capital.month_end(year, month)
     if any(end.get(c) is None for c in working_capital.FIELDS):
         return MISSING
     amt = {c: end[c]['amount'] for c in working_capital.FIELDS}
@@ -127,7 +133,7 @@ def year_rows(year: int) -> dict:
         limit[(y, m)] = sum((f.limit for f in inforce), ZERO) if inforce else None
     service = {k: (None if interest[k] is None else interest[k] + principal[k]) for k in interest}
 
-    cycles = working_capital.year_rows(year)['months']
+    cycles = working_capital.year_rows(year, grids=grids)['months']
     out = []
     for m in range(1, 13):
         end = (year, m)
@@ -156,13 +162,14 @@ def year_rows(year: int) -> dict:
         breaches = []
         for f in force[end]:
             if x_dscr is not None and x_dscr < f.dscr_min:
-                breaches.append({'facility': f.code, 'ratio': 'dscr', 'value': dscr.value, 'limit': f.dscr_min})
+                breaches.append({'facility': f.code, 'ratio': 'dscr', 'value': dscr.value,
+                                 'value_exact': q4(x_dscr), 'limit': f.dscr_min})
             if x_lev is not None and x_lev > f.debt_ebitda_max:
                 breaches.append({'facility': f.code, 'ratio': 'debt_ebitda', 'value': lev.value,
-                                 'limit': f.debt_ebitda_max})
+                                 'value_exact': q4(x_lev), 'limit': f.debt_ebitda_max})
             if x_util is not None and x_util > f.utilisation_max_pct:
                 breaches.append({'facility': f.code, 'ratio': 'utilisation', 'value': util.value,
-                                 'limit': f.utilisation_max_pct})
+                                 'value_exact': q4(x_util), 'limit': f.utilisation_max_pct})
         out.append({'month': m,
                     'ebitda_ttm': None if e_ttm is None else q2(e_ttm),
                     'debt_service_ttm': None if s_ttm is None else q2(s_ttm),
@@ -170,6 +177,6 @@ def year_rows(year: int) -> dict:
                     'drawn': drawn[end], 'limit': limit[end],
                     'dscr': dscr, 'interest_cover': cover, 'debt_ebitda': lev, 'utilisation_pct': util,
                     'cash_cycle': cycles[m - 1]['cash_cycle'],
-                    'current_ratio': _current_ratio(year, m, official_other),
+                    'current_ratio': _current_ratio(m, official_other, cycles[m - 1]),
                     'breaches': breaches})
     return {'months': out}

@@ -98,8 +98,11 @@ def _days(balance, flow, window):
     return (balance['amount'] / total * ndays).quantize(ONE_DP, rounding=ROUND_HALF_UP)
 
 
-def year_rows(year: int) -> dict:
-    grids = {y: grid.year_grid(y, view='official') for y in (year - 1, year)}
+def year_rows(year: int, grids=None) -> dict:
+    """`grids` = {year: grid.year_grid(y, view='official')} for year-1 and year, when the caller already has
+    them (ratios.year_rows does): saves rebuilding both grids."""
+    if grids is None:
+        grids = {y: grid.year_grid(y, view='official') for y in (year - 1, year)}
     cogs = _flow_series(grids, 'cost_of_sales')
     sales = _flow_series(grids, 'net_sales')
     balances = {}

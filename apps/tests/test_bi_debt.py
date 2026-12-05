@@ -375,3 +375,13 @@ class ConvertLoanOutflowTests(TestCase):
         with self.assertRaises(FigureError):
             debt.convert_loan_outflow(o.id, _fac('conv3'), by=None)
         self.assertFalse(AuditLog.objects.filter(action='bi_loan_outflow_converted').exists())
+
+    def test_convert_refuses_a_facility_that_is_not_active(self):
+        o = self._outflow()
+        for status in ('proposed', 'closed'):
+            fac = _fac(f'conv-{status}', status=status, closed_on=date(2026, 3, 1) if status == 'closed' else None)
+            with self.assertRaises(ValueError):
+                debt.convert_loan_outflow(o.id, fac, by=None)
+        o.refresh_from_db()
+        self.assertTrue(o.is_active)
+        self.assertFalse(AuditLog.objects.filter(action='bi_loan_outflow_converted').exists())

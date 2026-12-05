@@ -15,10 +15,20 @@ Owner BI API (/api/bi/). Every view: [IsAuthenticated, matrix_permission('bi'), 
   GET       branch-history/   PATCH branch-history/<id>/  source → manual, rebuilds affected months
   GET       recon/?year=      PUT recon/<year>/<line_code>/note/
   GET       backfill/         {counts, rows}             GET reference-plans/ {rows}
+S2 (debt & cash):
+  GET|POST  facilities/           list (+ latest month's drawn balance) / create     GET|PATCH facilities/<id>/
+  POST      facilities/<id>/rates/        DELETE facilities/<id>/rates/<rate_id>/
+  PUT       facilities/<id>/months/<year>/<month>/       the WHOLE month row (replaces it)
+  GET       facility-months/template/?year=  xlsx        POST facility-months/upload/ (file)
+  GET       loan-outflows/        POST loan-outflows/<id>/convert/  {facility_id}
+  GET       cash/?year=           PUT|DELETE cash/<year>/<month>/<field>/  {amount, note}
+  GET       ratios/?year=         GET debt-cash/export/?year=   xlsx (three sheets)
 Lists answer {rows: [...]}. Money goes out as strings (Decimal), never floats. Errors: core.errors.public_error.
 """
-from decimal import Decimal
+from datetime import date
+from decimal import Decimal, InvalidOperation
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Count
 from django.http import HttpResponse
@@ -32,11 +42,14 @@ from apps.audit.models import AuditLog
 from core.errors import public_error
 from core.permissions import matrix_permission
 
-from . import access, actuals, grid, official, recon
+from . import access, actuals, debt, debt_export, grid, official, ratios, recon, working_capital
 from .access import BiAccessPermission
-from .models import BackfillMonth, BiAccess, BiLine, BranchHistory, OfficialFigure, ReferencePlan, TopUp
-from .serializers import (YEAR_MAX, YEAR_MIN, BiLineSerializer, BranchHistorySerializer, TopUpSerializer,
-                          affected_months, history_snapshot, topup_snapshot, used_line_ids)
+from .models import (BackfillMonth, BiAccess, BiLine, BranchHistory, Facility, FacilityMonth, FacilityRate,
+                     OfficialFigure, ReferencePlan, TopUp)
+from .serializers import (YEAR_MAX, YEAR_MIN, BiLineSerializer, BranchHistorySerializer, FacilityInputSerializer,
+                          TopUpSerializer, affected_months, facility_json, facility_month_json, facility_rate_json,
+                          history_snapshot, instalment_json, jsonable, ratio_months_json, topup_snapshot,
+                          used_line_ids)
 
 BI = [IsAuthenticated, matrix_permission('bi'), BiAccessPermission]
 BI_EXPORT = [IsAuthenticated, matrix_permission('bi', get=('export',)), BiAccessPermission]
@@ -506,3 +519,218 @@ def reference_plans(request):
              'assumptions_text': p.assumptions_text, 'imported_at': p.imported_at}
             for p in ReferencePlan.objects.order_by('name')]
     return Response({'rows': rows})
+
+
+# ── S2: debt & cash ────────────────────────────────────────────────────────────────────────────────
+# Company-level like the rest of BI (R7 / B-1): the two locks are the whole gate, no branch scoping.
+
+def _year_or_current(value):
+    return _year(value) if value not in (None, '') else timezone.localdate().year
+
+
+def _errors_of(exc: DjangoValidationError) -> dict:
+    """A Django ValidationError as {field: [messages]} ('__all__' for model-wide ones)."""
+    if hasattr(exc, 'error_dict'):
+        return {k: [str(m) for m in v] for k, v in exc.message_dict.items()}
+    return {'__all__': [str(m) for m in exc.messages]}
+
+
+def _facility_errors(errors: dict):
+    return Response({'errors': errors}, status=status.HTTP_400_BAD_REQUEST)
+
+
+def _latest_months(facility_ids=None) -> dict:
+    """{facility_id: newest FacilityMonth}: one query (DISTINCT ON)."""
+    qs = FacilityMonth.objects.order_by('facility_id', '-year', '-month').distinct('facility_id')
+    if facility_ids is not None:
+        qs = qs.filter(facility_id__in=facility_ids)
+    return {m.facility_id: m for m in qs}
+
+
+@api_view(['GET', 'POST'])
+@permission_classes(BI)
+def facilities(request):
+    if request.method == 'GET':
+        rows = list(Facility.objects.order_by('code'))
+        latest = _latest_months()
+        return Response({'rows': [facility_json(f, latest.get(f.id)) for f in rows]})
+    return _save_facility(request, None)
+
+
+def _save_facility(request, pk):
+    ser = FacilityInputSerializer(data=request.data)
+    if not ser.is_valid():
+        return _facility_errors({k: [str(m) for m in v] for k, v in ser.errors.items()})
+    try:
+        f = debt.save_facility(ser.validated_data, by=request.user.staff_profile, pk=pk)
+    except DjangoValidationError as exc:
+        return _facility_errors(_errors_of(exc))
+    return Response(facility_json(f, _latest_months([f.id]).get(f.id)),
+                    status=status.HTTP_201_CREATED if pk is None else status.HTTP_200_OK)
+
+
+@api_view(['GET', 'PATCH'])
+@permission_classes(BI)
+def facility_detail(request, pk):
+    f = Facility.objects.filter(pk=pk).first()
+    if f is None:
+        return _not_found()
+    if request.method == 'PATCH':
+        return _save_facility(request, f.pk)
+    months = FacilityMonth.objects.filter(facility=f).order_by('-year', '-month')[:24]
+    out = facility_json(f, _latest_months([f.id]).get(f.id))
+    out['rates'] = [facility_rate_json(r) for r in FacilityRate.objects.filter(facility=f)
+                    .order_by('effective_from')]
+    out['months'] = [facility_month_json(m) for m in months]
+    out['schedule'] = [instalment_json(i) for i in debt.schedule(f)[:120]]
+    return Response(out)
+
+
+@api_view(['POST'])
+@permission_classes(BI)
+def facility_rates(request, pk):
+    f = Facility.objects.filter(pk=pk).first()
+    if f is None:
+        return _not_found()
+    try:
+        effective_from = date.fromisoformat(str(request.data.get('effective_from') or ''))
+    except ValueError:
+        return _bad('تاريخ السريان غير صالح — invalid effective_from')
+    raw = request.data.get('reference_rate')
+    try:
+        reference = Decimal(str(raw).strip())
+        if isinstance(raw, bool) or not reference.is_finite() or not 0 <= reference < 1000:
+            raise InvalidOperation
+    except (InvalidOperation, ValueError):
+        return _bad('السعر المرجعي غير صالح (نسبة مئوية بين 0 و 1000) — invalid reference_rate')
+    rate = debt.save_rate(f, effective_from, reference, by=request.user.staff_profile,
+                          note=str(request.data.get('note') or ''))
+    return Response(facility_rate_json(rate), status=status.HTTP_201_CREATED)
+
+
+@api_view(['DELETE'])
+@permission_classes(BI)
+def facility_rate_delete(request, pk, rate_id):
+    rate = FacilityRate.objects.select_related('facility').filter(pk=rate_id, facility_id=pk).first()
+    if rate is None:
+        return _not_found()
+    debt.delete_rate(rate, by=request.user.staff_profile)
+    return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+MONTH_AMOUNTS = ('drawn_balance', 'interest', 'principal_paid', 'fees')
+
+
+@api_view(['PUT'])
+@permission_classes(BI)
+def facility_month(request, pk, year, month):
+    """Upsert one month. The body is the WHOLE row: an amount left out is 0 (it replaces the row, so a
+    figure the bank did not charge is not carried over from an older entry)."""
+    f = Facility.objects.filter(pk=pk).first()
+    if f is None:
+        return _not_found()
+    data = request.data
+    if data.get('drawn_balance') in (None, ''):
+        return _bad('الرصيد المسحوب مطلوب — drawn_balance is required')
+    values = {k: (data.get(k) if data.get(k) not in (None, '') else '0') for k in MONTH_AMOUNTS}
+    values['note'] = str(data.get('note') or '')
+    try:
+        row = debt.save_month(f, year, month, values, by=request.user.staff_profile)
+    except official.FigureError as e:
+        return _bad(str(e))
+    return Response(facility_month_json(row))
+
+
+@api_view(['GET'])
+@permission_classes(BI_EXPORT)
+def facility_months_template(request):
+    try:
+        year = _year_or_current(request.query_params.get('year'))
+    except _BadParam as e:
+        return _bad(str(e))
+    return _xlsx(debt.template_xlsx(year), f'bi-facility-months-{year}.xlsx')
+
+
+@api_view(['POST'])
+@permission_classes(BI)
+def facility_months_upload(request):
+    f = request.FILES.get('file')
+    if f is None:
+        return Response({'detail': 'اختر ملف إكسل', 'rows': []}, status=status.HTTP_400_BAD_REQUEST)
+    if f.size > upload_max_bytes():
+        return Response({'detail': f'الملف أكبر من {upload_max_bytes() // (1024 * 1024)} ميجا — file too large',
+                         'rows': []}, status=status.HTTP_400_BAD_REQUEST)
+    result = debt.load_xlsx(f, by=request.user.staff_profile)
+    if not result['ok']:
+        rows = [{'row': e.get('row'), 'error': e.get('message')} for e in result['errors']]
+        return Response({'detail': 'الملف به أخطاء — لم يُحفظ أي رقم', 'rows': rows},
+                        status=status.HTTP_400_BAD_REQUEST)
+    return Response({'saved': result['saved']})
+
+
+@api_view(['GET'])
+@permission_classes(BI)
+def loan_outflows(request):
+    return Response({'rows': jsonable(debt.loan_outflows())})
+
+
+@api_view(['POST'])
+@permission_classes(BI)
+def loan_outflow_convert(request, pk):
+    try:
+        facility = Facility.objects.filter(pk=int(request.data.get('facility_id'))).first()
+    except (TypeError, ValueError):
+        return _bad('معرّف التسهيل غير صالح — invalid facility_id')
+    if facility is None:
+        return _bad('تسهيل غير موجود — unknown facility')
+    try:
+        debt.convert_loan_outflow(pk, facility, by=request.user.staff_profile)
+    except ValueError as e:                      # FigureError is a ValueError: not found / not a loan / inactive
+        return _bad(str(e))
+    return Response({'converted': pk, 'facility': facility.code})
+
+
+@api_view(['GET'])
+@permission_classes(BI)
+def cash(request):
+    try:
+        year = _year_or_current(request.query_params.get('year'))
+    except _BadParam as e:
+        return _bad(str(e))
+    return Response({'year': year, 'months': jsonable(working_capital.year_rows(year)['months'])})
+
+
+@api_view(['PUT', 'DELETE'])
+@permission_classes(BI)
+def cash_entry(request, year, month, field):
+    by = request.user.staff_profile
+    try:
+        if request.method == 'DELETE':
+            working_capital.clear_entered(year, month, field, by=by)
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        row = working_capital.set_entered(year, month, field, request.data.get('amount'), by=by,
+                                          note=str(request.data.get('note') or ''))
+    except official.FigureError as e:
+        return _bad(str(e))
+    return Response({'year': row.year, 'month': row.month, 'field': row.field, 'amount': str(row.amount),
+                     'source': row.source, 'note': row.note})
+
+
+@api_view(['GET'])
+@permission_classes(BI)
+def bank_ratios(request):
+    try:
+        year = _year_or_current(request.query_params.get('year'))
+    except _BadParam as e:
+        return _bad(str(e))
+    return Response({'year': year, 'months': ratio_months_json(ratios.year_rows(year)['months'])})
+
+
+@api_view(['GET'])
+@permission_classes(BI_EXPORT)
+def debt_cash_export(request):
+    try:
+        year = _year_or_current(request.query_params.get('year'))
+    except _BadParam as e:
+        return _bad(str(e))
+    return _xlsx(debt_export.export_xlsx(year), f'bi-debt-cash-{year}.xlsx')

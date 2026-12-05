@@ -341,3 +341,15 @@ class FacilityInstalmentsTests(TestCase):
                       ln['notes'])
         self.assertEqual(ln['base'][2], Decimal('107000.00'))                   # both still counted
         self.assertEqual(_line(v, 'fixed_outflows')['base'][0], Decimal('50000.00'))
+
+    def test_facility_failure_never_takes_down_the_view(self):
+        from unittest import mock
+
+        from apps.finance.cash_view import build_cash_view
+        _facility()
+        with mock.patch('apps.bi.debt.due_between', side_effect=RuntimeError('boom')),                 self.assertLogs('apps.finance.cash_view', level='ERROR'):
+            v = build_cash_view(AS_OF)
+        ln = _line(v, 'facility_instalments')
+        self.assertIn('تعذر حساب أقساط التسهيلات — راجع ذكاء الأعمال', ln['notes'])
+        self.assertEqual(sum(ln['base']), Decimal('0'))
+        self.assertEqual(len(v['lines']), len(build_cash_view(AS_OF)['lines']))      # every other line is still there

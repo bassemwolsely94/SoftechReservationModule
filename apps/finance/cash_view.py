@@ -30,10 +30,13 @@ import calendar as _cal
 import datetime as dt
 import hashlib
 import json
+import logging
 from collections import defaultdict
 from decimal import ROUND_HALF_UP, Decimal
 
 from . import supplier_terms as ST
+
+logger = logging.getLogger(__name__)
 
 ZERO = Decimal('0')
 CENT = Decimal('0.01')
@@ -266,25 +269,32 @@ def _fixed(g):
 
 def _facilities(g):
     """Instalments of the active BI facilities (ruling R5), each on its banking day. An instalment whose amount is
-    unknown (floating facility with no rate row) is left out and noted — never estimated."""
-    from apps.bi import debt
-    from apps.bi.models import Facility
-    from .models import FixedOutflow
-    unknown = []
-    for r in debt.due_between(g.as_of, g.end):
-        if r['amount'] is None:
-            if r['code'] not in unknown:
-                unknown.append(r['code'])
-            continue
-        g.add('facility_instalments', g.week(r['date']), r['amount'],
-              {'lender': r['lender'], 'code': r['code'], 'n': r['n'], 'phase': r['phase'], 'date': r['date'],
-               'amount': r['amount']})
-    for code in unknown:
-        g.notes['facility_instalments'].append(f'تسهيل بلا سعر فائدة مسجل — لم يُحتسب: {code}')
-    if (FixedOutflow.objects.filter(is_active=True, category='loans').exists()
-            and Facility.objects.filter(status='active').exists()):
-        g.notes['facility_instalments'].append(
-            'قد يتكرر: يوجد بند قروض يدوي في المصروفات الثابتة — حوّله إلى تسهيل من شاشة ذكاء الأعمال')
+    unknown (floating facility with no rate row) is left out and noted — never estimated.
+    Fail-soft: if the BI side raises, the P-40 view still builds and the line carries a note."""
+    from django.db import transaction
+    try:
+        with transaction.atomic():       # a failed query must not poison the caller's transaction
+            from apps.bi import debt
+            from apps.bi.models import Facility
+            from .models import FixedOutflow
+            unknown = []
+            for r in debt.due_between(g.as_of, g.end):
+                if r['amount'] is None:
+                    if r['code'] not in unknown:
+                        unknown.append(r['code'])
+                    continue
+                g.add('facility_instalments', g.week(r['date']), r['amount'],
+                      {'lender': r['lender'], 'code': r['code'], 'n': r['n'], 'phase': r['phase'], 'date': r['date'],
+                       'amount': r['amount']})
+            for code in unknown:
+                g.notes['facility_instalments'].append(f'تسهيل بلا سعر فائدة مسجل — لم يُحتسب: {code}')
+            if (FixedOutflow.objects.filter(is_active=True, category='loans').exists()
+                    and Facility.objects.filter(status='active').exists()):
+                g.notes['facility_instalments'].append(
+                    'قد يتكرر: يوجد بند قروض يدوي في المصروفات الثابتة — حوّله إلى تسهيل من شاشة ذكاء الأعمال')
+    except Exception:
+        logger.exception('facility instalments failed — P-40 continues without them')
+        g.notes['facility_instalments'].append('تعذر حساب أقساط التسهيلات — راجع ذكاء الأعمال')
 
 
 def _planned(g):

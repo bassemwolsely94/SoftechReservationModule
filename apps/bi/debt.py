@@ -404,6 +404,8 @@ def convert_loan_outflow(outflow_id, facility, *, by) -> None:
     """Retire a hand-typed loans row now that `facility` carries its schedule: is_active=False, audited twice
     (our bi_loan_outflow_converted + finance's own cash_input_changed, as P-40's edit does)."""
     from apps.finance.models import FixedOutflow, ReconAuditEvent
+    if facility.status != 'active':
+        raise ValueError('لا يمكن التحويل إلى تسهيل غير ساري — the facility must be active')
     with transaction.atomic():
         o = FixedOutflow.objects.select_for_update().filter(pk=outflow_id).first()
         if o is None:

@@ -108,7 +108,8 @@ class RatiosTests(TestCase):
         actuals()
         self._two_facilities(dscr_min=D('2.00'))
         breaches = dec()['breaches']
-        self.assertEqual(breaches, [{'facility': 'b', 'ratio': 'dscr', 'value': D('1.86'), 'limit': D('2.00')}])
+        self.assertEqual(breaches, [{'facility': 'b', 'ratio': 'dscr', 'value': D('1.86'), 'value_exact': D('1.8571'),
+                                     'limit': D('2.00')}])
 
     def test_breach_debt_and_utilisation(self):
         actuals()
@@ -166,6 +167,8 @@ class RatiosTests(TestCase):
         r = dec()
         self.assertEqual(r['dscr'].value, D('1.25'))
         self.assertEqual([b['ratio'] for b in r['breaches'] if b['ratio'] == 'dscr'], ['dscr'])
+        # the breach carries the exact quotient to 4 dp: 1.2499, not the 1.25 the display rounds to
+        self.assertEqual([b['value_exact'] for b in r['breaches'] if b['ratio'] == 'dscr'], [D('1.2499')])
         # debt/EBITDA 4,686,000 / 1,560,000 = 3.0038 -> 3.00 displayed, still above 3.00
         self.assertEqual(r['debt_ebitda'].value, D('3.00'))
         self.assertIn('debt_ebitda', [b['ratio'] for b in r['breaches']])
