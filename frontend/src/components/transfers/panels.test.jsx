@@ -7,11 +7,13 @@ vi.mock('../../api/client', () => ({
   transfersApi: {
     prepare: (...a) => prepare(...a),
     saveLots: vi.fn(), approve: vi.fn(), pack: vi.fn(),
+    retryWrite: vi.fn(), resolveWrite: vi.fn(), preview125: vi.fn(),
   },
 }))
 
 const { default: PreparePanel } = await import('./PreparePanel')
 const { default: PackPanel } = await import('./PackPanel')
+const { default: WriteStuckPanel } = await import('./WriteStuckPanel')
 
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 
@@ -90,5 +92,43 @@ describe('PackPanel', () => {
     const input = screen.getByLabelText(/الكمية المُجهَّزة/)
     expect(input.getAttribute('max')).toBe('3')
     expect(screen.getByText('✓ تم التجهيز')).toBeTruthy()
+  })
+})
+
+describe('PackPanel — a refused direct write (R15)', () => {
+  const refused = { id: 7, status: 'approved', items, vehicle: 'direct', write_error: 'الرصيد تغيّر: «BRUFEN» — أعد التجهيز' }
+
+  it('shows the refusal reason back at «معتمد»', () => {
+    wrap(<PackPanel tr={refused} onChanged={() => {}} />)
+    expect(screen.getByText(/رُفض الإدخال المباشر: الرصيد تغيّر/)).toBeTruthy()
+  })
+
+  it('does not repeat it when the page already shows the same pack result', () => {
+    wrap(<PackPanel tr={refused} packWrite={{ kind: 'refused', detail: refused.write_error }} onChanged={() => {}} />)
+    expect(screen.queryByText(/رُفض الإدخال المباشر:/)).toBeNull()
+  })
+
+  it('shows nothing for the manual route', () => {
+    wrap(<PackPanel tr={{ ...refused, vehicle: 'manual' }} onChanged={() => {}} />)
+    expect(screen.queryByText(/رُفض الإدخال المباشر:/)).toBeNull()
+  })
+})
+
+describe('WriteStuckPanel — the way out (I1 / R15)', () => {
+  it('packed + direct the writer may not write: switch to manual or cancel, no «stuck» wording', () => {
+    wrap(<WriteStuckPanel tr={{ id: 7, status: 'packed', vehicle: 'direct', can_resolve_write: true }} onChanged={() => {}} />)
+    expect(screen.getByText(/الإدخال المباشر غير متاح الآن/)).toBeTruthy()
+    expect(screen.queryByText(/تعذّر الإدخال/)).toBeNull()
+    expect(screen.getByText('حوّل إلى إدخال يدوي')).toBeTruthy()
+    expect(screen.getByText('إلغاء')).toBeTruthy()
+  })
+
+  it('a refused write at «معتمد»: manual only', () => {
+    wrap(<WriteStuckPanel tr={{ id: 7, status: 'approved', vehicle: 'direct', can_resolve_write: true,
+      write_error: 'الرصيد تغيّر' }} onChanged={() => {}} />)
+    expect(screen.getByText(/رُفض الإدخال المباشر/)).toBeTruthy()
+    expect(screen.getByText('الرصيد تغيّر')).toBeTruthy()
+    expect(screen.getByText('حوّل إلى إدخال يدوي')).toBeTruthy()
+    expect(screen.queryByText('إلغاء')).toBeNull()
   })
 })

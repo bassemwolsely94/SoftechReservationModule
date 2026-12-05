@@ -1358,12 +1358,13 @@ export default function TransferDetailPage() {
 
           {/* ── Packing, after approval, at the sending branch (tr.can_pack from the server) ── */}
           {tr.can_pack && (
-            <PackPanel tr={tr} onChanged={w => { setPackWrite(w || null); invalidate(); qc.invalidateQueries({ queryKey: ['transfers'] }) }} />
+            <PackPanel tr={tr} packWrite={packWrite} onChanged={w => { setPackWrite(w || null); invalidate(); qc.invalidateQueries({ queryKey: ['transfers'] }) }} />
           )}
 
           {/* ── The direct SOFTECH write: the outcome of «تم التجهيز», and the stuck states ── */}
-          {packWrite && !tr.can_pack && <WriteResult write={packWrite} />}
-          {(['writing', 'write_failed'].includes(tr.status) || tr.can_retry_write) && (
+          {/* always shown: a refused write is back at «معتمد» (can_pack again) and its reason must stay visible */}
+          {packWrite && <WriteResult write={packWrite} />}
+          {(['writing', 'write_failed'].includes(tr.status) || tr.can_retry_write || tr.can_resolve_write) && (
             <WriteStuckPanel tr={tr} packWrite={packWrite}
               onChanged={w => { if (w) setPackWrite(w); invalidate(); qc.invalidateQueries({ queryKey: ['transfers'] }) }} />
           )}

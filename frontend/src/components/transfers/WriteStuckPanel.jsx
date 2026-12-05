@@ -1,5 +1,7 @@
 /**
- * WriteStuckPanel — a direct write that did not finish («جارٍ الإدخال» / «تعذّر الإدخال»).
+ * WriteStuckPanel — a direct write that did not finish («جارٍ الإدخال» / «تعذّر الإدخال»), or one that cannot go on:
+ * a packed direct transfer the writer may not write (switch off / gate refuses), or a refused write back at
+ * «معتمد» (R15: «manual» only — the server refuses cancel there). tr.can_resolve_write is the server's flag.
  *
  * Shows the server's write_error, «تحقق وأعد المحاولة» (tr.can_retry_write) and the approver's way out
  * (tr.can_resolve_write): «حوّل إلى إدخال يدوي» / «إلغاء» with an inline reason (no modal). Every
@@ -35,13 +37,21 @@ export default function WriteStuckPanel({ tr, onChanged, packWrite }) {
   const retry = () => run('retry', () => transfersApi.retryWrite(tr.id))
   const resolve = () => run('resolve', () => transfersApi.resolveWrite(tr.id, { action, reason: reason.trim() }))
   const reasonOk = reason.trim().length >= 5
+  const isApproved = tr.status === 'approved'
+  const title = tr.status === 'writing' ? '⏳ الإدخال في سوفتك جارٍ'
+    : tr.status === 'write_failed' ? '⚠️ تعذّر الإدخال في سوفتك'
+    : isApproved ? 'رُفض الإدخال المباشر — يمكن تحويله إلى الإدخال اليدوي'
+    : 'الإدخال المباشر غير متاح الآن — يمكن تحويله إلى الإدخال اليدوي'
+  // a refused write at «معتمد»: the pack panel already shows the reason and the preview to whoever packs
+  const packShows = isApproved && tr.can_pack
+  const showError = tr.write_error && tr.write_error !== packWrite?.detail && !packShows
 
   return (
     <div className="card animate-fade-in" data-tour="transfers-write-panel">
       <h2 className="font-bold text-gray-800 text-sm mb-2">
-        {tr.status === 'writing' ? '⏳ الإدخال في سوفتك جارٍ' : '⚠️ تعذّر الإدخال في سوفتك'}
+        {title}
       </h2>
-      {tr.write_error && tr.write_error !== packWrite?.detail && (
+      {showError && (
         <div className="text-xs bg-red-50 border border-red-200 text-red-700 rounded-lg px-3 py-2 mb-2">{tr.write_error}</div>
       )}
       <WriteResult write={write} />
@@ -60,10 +70,12 @@ export default function WriteStuckPanel({ tr, onChanged, packWrite }) {
               className="text-sm px-4 py-2 rounded-lg border border-blue-300 text-blue-700 hover:bg-blue-50 disabled:opacity-50">
               حوّل إلى إدخال يدوي
             </button>
-            <button type="button" onClick={() => setAction(a => (a === 'cancel' ? '' : 'cancel'))} disabled={!!busy}
-              className="text-sm px-4 py-2 rounded-lg border border-red-300 text-red-700 hover:bg-red-50 disabled:opacity-50">
-              إلغاء
-            </button>
+            {!isApproved && (
+              <button type="button" onClick={() => setAction(a => (a === 'cancel' ? '' : 'cancel'))} disabled={!!busy}
+                className="text-sm px-4 py-2 rounded-lg border border-red-300 text-red-700 hover:bg-red-50 disabled:opacity-50">
+                إلغاء
+              </button>
+            )}
           </>
         )}
       </div>
@@ -81,7 +93,7 @@ export default function WriteStuckPanel({ tr, onChanged, packWrite }) {
         </div>
       )}
 
-      <Preview125 tr={tr} />
+      {!packShows && <Preview125 tr={tr} />}
     </div>
   )
 }
