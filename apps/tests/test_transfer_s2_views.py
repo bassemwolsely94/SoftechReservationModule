@@ -396,21 +396,97 @@ class PreviewRetryResolveTests(ApprovePackTests):
 
     def test_resolve_packed_direct_switch_off_allowed(self):
         tr = self.packed_direct()
-        with mock.patch(ON, return_value=False), mock.patch(ADOPT, return_value=None):
+        with mock.patch(ON, return_value=False), mock.patch(CONNECT) as conn:
             r = self.resolve(tr)
         self.assertEqual(r.status_code, 200, r.content)
+        conn.assert_not_called()                    # R16: never claimed → no stamp lookup
         tr.refresh_from_db()
         self.assertEqual((tr.vehicle, tr.status), ('manual', 'packed'))
 
     def test_resolve_packed_direct_refused_gate_allowed(self):
+        """R16: the real path (adopt_or_none NOT mocked) works with the sender's db_host blank — a packed
+        direct transfer was never claimed, so resolve does no lookup and needs no SOFTECH host."""
         tr = self.packed_direct()
         self.b170.db_host = ''
         self.b170.save()
-        with mock.patch(ON, return_value=True), mock.patch(ADOPT, return_value=None):
+        with mock.patch(ON, return_value=True), \
+                mock.patch('apps.transfers.writer.get_branch_connection') as gc, \
+                mock.patch('apps.transfers.writer.lookup_stamp') as look:
+            detail = self.mgr_c.get(_url(tr.id)).json()
+            self.assertTrue(detail['can_resolve_write'])           # the serializer flag uses the same rule
             r = self.resolve(tr)
         self.assertEqual(r.status_code, 200, r.content)
+        gc.assert_not_called()
+        look.assert_not_called()
         tr.refresh_from_db()
-        self.assertEqual((tr.vehicle, tr.status), ('manual', 'packed'))
+        self.assertEqual((tr.vehicle, tr.status, tr.write_error), ('manual', 'packed', ''))
+        a = AuditLog.objects.filter(action='transfer_write_to_manual', object_id=str(tr.pk)).first()
+        self.assertEqual((a.old_data['vehicle'], a.new_data['vehicle']), ('direct', 'manual'))
+
+    def test_resolve_packed_direct_cancel_no_lookup(self):
+        tr = self.packed_direct()
+        with mock.patch(ON, return_value=False), mock.patch(ADOPT) as adopt:
+            r = self.resolve(tr, action='cancel', reason='لن يُرسل')
+        self.assertEqual(r.status_code, 200, r.content)
+        adopt.assert_not_called()
+        tr.refresh_from_db()
+        self.assertEqual(tr.status, 'cancelled')
+
+    def test_detail_can_resolve_packed_direct_switch_off(self):
+        tr = self.packed_direct()
+        with mock.patch(ON, return_value=False):
+            self.assertTrue(self.mgr_c.get(_url(tr.id)).json()['can_resolve_write'])
+            self.assertFalse(self.req_c.get(_url(tr.id)).json()['can_resolve_write'])    # not an approver
+        with mock.patch(ON, return_value=True):
+            self.assertFalse(self.mgr_c.get(_url(tr.id)).json()['can_resolve_write'])   # the writer goes on
+
+    # ── R15: a refused direct write comes back to «معتمد» with the reason; the way out is «manual» ──
+    def refused(self, reason='الرصيد تغيّر: «صنف» — أعد التجهيز'):
+        tr = self.approved_direct()
+        TransferRequest.objects.filter(pk=tr.pk).update(write_error=reason)
+        tr.refresh_from_db()
+        return tr
+
+    def test_resolve_refused_to_manual_stays_approved(self):
+        tr = self.refused()
+        lots_before = list(TransferLot.objects.filter(line__request=tr).values_list('id', 'expiry', 'qty'))
+        detail = self.mgr_c.get(_url(tr.id)).json()
+        self.assertTrue(detail['can_resolve_write'])
+        self.assertEqual(detail['write_error'], tr.write_error)
+        with mock.patch(ADOPT) as adopt, mock.patch(CONNECT) as conn:
+            r = self.resolve(tr, reason='الصنف نفد من التشغيلة')
+        self.assertEqual(r.status_code, 200, r.content)
+        adopt.assert_not_called()
+        conn.assert_not_called()
+        tr.refresh_from_db()
+        self.assertEqual((tr.status, tr.vehicle, tr.write_error), ('approved', 'manual', ''))
+        self.assertTrue(tr.can_pack)                                 # re-pack on the manual route
+        self.assertEqual(list(TransferLot.objects.filter(line__request=tr).values_list('id', 'expiry', 'qty')),
+                         lots_before)                                # lot choice untouched
+        a = AuditLog.objects.filter(action='transfer_write_to_manual', object_id=str(tr.pk)).first()
+        self.assertEqual(a.note, 'الصنف نفد من التشغيلة')
+        self.assertEqual((a.old_data['status'], a.new_data['status'], a.new_data['vehicle']),
+                         ('approved', 'approved', 'manual'))
+        self.assertTrue(tr.messages.filter(message__contains='الصنف نفد من التشغيلة').exists())
+
+    def test_resolve_refused_cancel_not_allowed(self):
+        tr = self.refused()
+        r = self.resolve(tr, action='cancel')
+        self.assertEqual(r.status_code, 400)
+        tr.refresh_from_db()
+        self.assertEqual((tr.status, tr.vehicle), ('approved', 'direct'))
+
+    def test_resolve_refused_non_approver_403(self):
+        tr = self.refused()
+        r = self.resolve(tr, client=self.req_c)
+        self.assertEqual(r.status_code, 403)
+        self.assertFalse(self.req_c.get(_url(tr.id)).json()['can_resolve_write'])
+
+    def test_resolve_approved_without_error_400(self):
+        tr = self.approved_direct()
+        r = self.resolve(tr)
+        self.assertEqual(r.status_code, 400)
+        self.assertFalse(self.mgr_c.get(_url(tr.id)).json()['can_resolve_write'])
 
     def test_resolve_packed_direct_gate_open_refused(self):
         tr = self.packed_direct()
@@ -418,3 +494,32 @@ class PreviewRetryResolveTests(ApprovePackTests):
             r = self.resolve(tr)
         self.assertEqual(r.status_code, 400)
         m.assert_not_called()
+
+
+# ── R18: resolve-write's matrix gate is `view`; approval.approver_refusal is the real gate ──────────────
+from django.core.management import call_command                        # noqa: E402  (keeps the S2 test blocks in order)
+from apps.tests.factories import make_user                              # noqa: E402
+
+
+class ResolveWriteSeededMatrixTests(wf.WorkflowBase):
+    # borrowed helpers only — inheriting the S2 classes would re-run all their tests
+    approve, pack_body, approved_direct = ApprovePackTests.approve, ApprovePackTests.pack_body,         ApprovePackTests.approved_direct
+    packed_direct, stuck, resolve = PreviewRetryResolveTests.packed_direct, PreviewRetryResolveTests.stuck,         PreviewRetryResolveTests.resolve
+
+    def setUp(self):
+        call_command('seed_permissions', verbosity=0)                     # the real matrix (unseeded fails open)
+        super().setUp()
+        make_hq('100', testcase=self)
+        self.b170.db_host = '10.0.0.170'
+        self.b170.save()
+        self.mgr.softech_user_id = '1509'
+        self.mgr.save()
+        _, self.qa, self.qa_c = make_user('s2_qa', role='quality_manager', branch=self.b150, access_all=True)
+
+    def test_quality_manager_approver_can_resolve(self):
+        tr = self.stuck()
+        with mock.patch(ADOPT, return_value=None):
+            r = self.resolve(tr, client=self.qa_c)
+        self.assertEqual(r.status_code, 200, r.content)
+        tr.refresh_from_db()
+        self.assertEqual((tr.vehicle, tr.status), ('manual', 'packed'))

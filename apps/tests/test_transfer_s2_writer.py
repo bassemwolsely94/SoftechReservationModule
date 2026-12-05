@@ -152,6 +152,18 @@ class PlanAndChecksTests(wf.WorkflowBase):
         self.assertNotIn('10.9.9.9', str(cm.exception))
         self.assertNotIn('secret', str(cm.exception))
 
+    def test_connect_sender_never_asks_for_isolation_0(self):
+        # M6: the stamp lookup / adoption must only see committed rows — no dirty-read option is passed
+        self.b170.db_host = '10.0.0.170'
+        with mock.patch('apps.transfers.writer.get_branch_connection') as gc:
+            W.connect_sender(self.tr)
+        gc.assert_called_once()
+        self.assertEqual(len(gc.call_args.args), 3)            # host, port, db name — nothing else
+        self.assertEqual(gc.call_args.kwargs, {})
+        flat = ' '.join(str(a).lower() for a in gc.call_args.args)
+        for word in ('isolation', 'dirty', 'read_uncommitted'):
+            self.assertNotIn(word, flat)
+
 
 # ── S2 task 3: write_transfer — lock, claim, lookup, re-check, guarded batch, settle ─────────────────
 from django.db import connection                                       # noqa: E402
@@ -369,13 +381,18 @@ class WriteTransferTests(wf.WorkflowBase):
     # ── clean refusal ──
     @SWITCH_ON
     def test_clean_refusal_failed(self):
-        self.patches(run=batch_sets(hdr=0, lines=0, err=2601, verified=0, existing_count=0))
+        _run, audit = self.patches(run=batch_sets(hdr=0, lines=0, err=2601, verified=0, existing_count=0))
         out = self.write()
         self.assertEqual(out.kind, 'failed')
         tr = self.reload()
-        self.assertEqual((tr.status, tr.write_error), ('write_failed', 'err 2601, header 0, lines 0'))
+        # M4: plain Arabic for the user; the technical counts only in the SOFTECH audit detail
+        self.assertEqual((tr.status, tr.write_error), ('write_failed', W.MSG_NOT_SAVED))
+        self.assertEqual(out.detail, W.MSG_NOT_SAVED)
+        self.assertNotIn('err', tr.write_error)
         self.assertEqual(self.audits('transfer_125_write_failed'), 1)
-        self.assertTrue(tr.messages.filter(message='تعذّر الإدخال: err 2601, header 0, lines 0').exists())
+        self.assertTrue(tr.messages.filter(message=W.MSG_NOT_SAVED).exists())
+        self.assertFalse(tr.messages.filter(message__contains='err 2601').exists())
+        self.assertIn('err 2601, header 0, lines 0', audit.call_args.kwargs['note'])
 
     # ── concurrency / repeat ──
     @SWITCH_ON
@@ -487,6 +504,56 @@ class WriteTransferTests(wf.WorkflowBase):
         self.patches(connect={'side_effect': W.SenderUnreachable('x')})
         with self.assertRaises(W.SenderUnreachable):
             W.adopt_or_none(self.tr, self.mgr)
+
+    # ── D1: the «written» notice has its own dedup key ──
+    @SWITCH_ON
+    def test_written_notice_not_swallowed_by_approve_notice(self):
+        self.patches()
+        with mock.patch('apps.transfers.views._notify') as notify:
+            self.write()
+        notify.assert_called_once()
+        self.assertEqual(notify.call_args.kwargs['dedup_key'], f'transfer_written_{self.tr.pk}')
+        self.assertNotEqual(notify.call_args.kwargs['dedup_key'], f'transfer_response_{self.tr.pk}')
+
+    def test_notify_passes_dedup_key(self):
+        from apps.transfers import views as V
+        with mock.patch('apps.notifications.models.Notification.send_to_branch') as send:
+            V._notify(self.tr, 't', 'b', 'transfer_response', branch=self.b150)
+            V._notify(self.tr, 't', 'b', 'transfer_response', branch=self.b150, dedup_key='transfer_written_1')
+        keys = [c.kwargs['dedup_key'] for c in send.call_args_list]
+        self.assertEqual(keys, [f'transfer_response_{self.tr.pk}', 'transfer_written_1'])
+
+    # ── resolve_case: the one shared state rule (views.resolve_write + serializer can_resolve_write) ──
+    def test_resolve_case(self):
+        t = self.tr
+        self.assertEqual(W.resolve_case(t), W.RESOLVE_PACKED)          # packed + direct, switch off
+        with SWITCH_ON:
+            self.assertEqual(W.resolve_case(t), '')                    # gate open: the writer goes on
+            self.b170.db_host = ''
+            self.assertEqual(W.resolve_case(t), W.RESOLVE_PACKED)      # gate refuses (no own host)
+            self.b170.db_host = '10.0.0.170'
+        t.status, t.write_error = 'approved', ''
+        self.assertEqual(W.resolve_case(t), '')
+        t.write_error = 'الرصيد تغيّر'
+        self.assertEqual(W.resolve_case(t), W.RESOLVE_REFUSED)
+        t.vehicle = 'manual'
+        self.assertEqual(W.resolve_case(t), '')
+        t.vehicle, t.status = 'direct', 'write_failed'
+        self.assertEqual(W.resolve_case(t), W.RESOLVE_STUCK)
+        t.status, t.updated_at = 'writing', timezone.now()
+        self.assertEqual(W.resolve_case(t), '')
+        t.updated_at = timezone.now() - datetime.timedelta(seconds=W.STALE_SECONDS + 5)
+        self.assertEqual(W.resolve_case(t), W.RESOLVE_STUCK)
+
+    # ── D2: a failed preview read is logged ──
+    def test_preview_read_failure_logged(self):
+        with mock.patch('apps.transfers.writer.connect_sender', return_value=self.conn), \
+                mock.patch('apps.transfers.writer.build_plan', side_effect=RuntimeError('timeout')), \
+                self.assertLogs('apps.transfers.writer', level='ERROR') as logs:
+            with self.assertRaises(W.SenderUnreachable):
+                W.preview(self.tr, self.mgr.user)
+        self.assertIn(f'TR{self.tr.pk}', logs.output[0])
+        self.assertNotIn('10.0.0.170', '\n'.join(logs.output))
 
     # ── flags and choices ──
     def test_guards_built_flag(self):

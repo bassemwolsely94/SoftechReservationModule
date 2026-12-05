@@ -100,36 +100,19 @@ def _hq_blocked_payload():
     return {'kind': 'blocked', 'docnumber': None, 'detail': writer.REFUSE_HQ}
 
 
-def _resolvable(t):
-    """Resolve-write's state rule (checked on the entry copy AND on the locked row): a failed write, a stale
-    `writing` (a fresh retry may not be overridden), or a packed direct transfer that cannot be written (switch off, or the direct gate refuses)."""
-    from datetime import timedelta
-    from . import writer
-    if t.status == 'write_failed':
-        return True
-    if t.status == 'writing':
-        return t.updated_at <= timezone.now() - timedelta(seconds=writer.STALE_SECONDS)
-    if not (t.status == 'packed' and t.vehicle == 'direct'):
-        return False
-    if not writer.writer_allowed(writer.WRITER_FLAG) or t.reviewed_by is None:
-        return True
-    try:                                    # the switch is on but the direct gate refuses: no other way out
-        return bool(writer.direct_refusal(t, t.reviewed_by))
-    except HQNotConfigured:
-        return True
-
-
 def _system_log(request_obj, message):
     TransferRequestMessage.log_system(request_obj, message)
 
 
-def _notify(transfer_request, title, body, notif_type, *, branch=None, include_admins=True):
+def _notify(transfer_request, title, body, notif_type, *, branch=None, include_admins=True, dedup_key=None):
     """
     Fire in-app notification — non-fatal wrapper.
 
     branch: Branch instance to notify (defaults to supplying_branch).
             Pass requesting_branch for response notifications (approve/reject/revision).
     include_admins: also notifies admin/purchasing roles via send_to_branch's include_admins flag.
+    dedup_key: defaults to '<notif_type>_<id>'; a notice that must not be swallowed by an earlier one of the
+            same type within the dedup window passes its own (S2 D1: the 125-written notice).
 
     Uses Notification.send_to_branch() so WS push, dedup, and NotificationLog all work.
     """
@@ -143,7 +126,7 @@ def _notify(transfer_request, title, body, notif_type, *, branch=None, include_a
                 title=title,
                 body=body or '',
                 transfer_id=transfer_request.id,
-                dedup_key=f'{notif_type}_{transfer_request.id}',
+                dedup_key=dedup_key or f'{notif_type}_{transfer_request.id}',
                 include_admins=include_admins,
             )
     except Exception:
@@ -158,14 +141,16 @@ from core.permissions import RouteModuleDeletePermission  # round 2, owner answe
 # removing an item needs edit. The supply / request side checks and branch scoping below stay.
 # PUT lots/ is the preparer's save, not an «edit» of someone else's request: a salesperson (create) and a
 # supervisor (approve, no edit) prepare too, so it needs any of create / edit / approve (the view's
-# approval.can_prepare role check stays the narrower gate). approve/ and cancel-packed/ need only `view`: approval.approve_refusal / approver_refusal is the real gate (approver role flags, the
+# approval.can_prepare role check stays the narrower gate). approve/, cancel-packed/ and resolve-write/ need only
+# `view`: approval.approve_refusal / approver_refusal is the real gate (approver role flags, the
 # group-11 «مدير صيدلية» of the sending branch — app role salesperson, owner D5 — and the two-person rule);
 # granting the quality manager the `approve` matrix action would also open transits and the ERP-match tools.
 # cancel/ keeps the old POST grants; a packed transfer is cancelled through its own cancel-packed/ action.
 TRANSFERS = matrix_permission('transfers', post=('create', 'edit', 'approve', 'finalize'),
                               delete=('edit', 'delete'),
                               actions={'lots': ('create', 'edit', 'approve'),
-                                       'approve': ('view',), 'cancel_packed': ('view',)})
+                                       'approve': ('view',), 'cancel_packed': ('view',),
+                                       'resolve_write': ('view',)})
 
 
 class TransferRequestViewSet(viewsets.ModelViewSet):
@@ -613,8 +598,12 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'], url_path='resolve-write')
     def resolve_write(self, request, pk=None):
         """POST /transfers/{id}/resolve-write/ {action: manual|cancel, reason} - the approver's way out of a
-        stuck direct write. Looks the stamped 125 up first (adopts it if it exists); only then switches the
-        transfer to the manual route or cancels it."""
+        direct write that cannot go on (writer.resolve_case):
+          stuck   (write_failed / stale writing): looks the stamped 125 up first (adopts it if it exists); only
+                  then switches the transfer to the manual route (→ packed) or cancels it;
+          packed  (packed + direct, switch off / gate refuses): never claimed (R16) → no lookup; manual / cancel;
+          refused (approved + direct after a refused write, R15): no lookup; manual only — vehicle → manual,
+                  status stays approved, the lots chosen at pack time are not touched."""
         from . import writer
         tr = self.get_object()
         profile = _profile(request)
@@ -628,15 +617,19 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
         if len(reason) < 5:
             return Response({'detail': 'اكتب السبب (٥ أحرف على الأقل)'}, status=status.HTTP_400_BAD_REQUEST)
         not_now = 'لا يمكن تنفيذ هذا الإجراء في حالته الحالية'
-        if not _resolvable(tr):
+        case = writer.resolve_case(tr)
+        if not case or (case == writer.RESOLVE_REFUSED and act != 'manual'):
             return Response({'detail': not_now}, status=status.HTTP_400_BAD_REQUEST)
-        try:
-            outcome = writer.adopt_or_none(tr, profile, request)
-        except writer.SenderUnreachable:
-            return Response({'detail': writer.MSG_UNREACHABLE}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
-        except HQNotConfigured:
-            payload = _hq_blocked_payload()
-            return Response({'detail': payload['detail'], 'write': payload}, status=status.HTTP_400_BAD_REQUEST)
+        outcome = None
+        if case == writer.RESOLVE_STUCK:       # a batch may have been sent: adopt the stamped 125 if it exists
+            try:
+                outcome = writer.adopt_or_none(tr, profile, request)
+            except writer.SenderUnreachable:
+                return Response({'detail': writer.MSG_UNREACHABLE}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+            except HQNotConfigured:
+                payload = _hq_blocked_payload()
+                return Response({'detail': payload['detail'], 'write': payload},
+                                status=status.HTTP_400_BAD_REQUEST)
         if outcome is not None:
             payload = _write_payload(outcome)
             data = self._detail_with_write(request, outcome.transfer, payload)
@@ -648,14 +641,19 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
         def apply(t):
             before = {'status': t.status, 'vehicle': t.vehicle, 'write_error': t.write_error}
             if act == 'manual':
-                t.vehicle, t.status, t.write_error = 'manual', 'packed', ''
+                # refused case: stays approved (re-pack on the manual route); otherwise the lots are packed
+                new_status = 'approved' if t.status == 'approved' else 'packed'
+                t.vehicle, t.status, t.write_error = 'manual', new_status, ''
                 return (['vehicle', 'status', 'write_error'], before,
-                        {'status': 'packed', 'vehicle': 'manual', 'reason': reason})
+                        {'status': new_status, 'vehicle': 'manual', 'reason': reason})
             t.status = 'cancelled'
             return ['status'], before, {'status': 'cancelled', 'reason': reason}
 
+        def still(t):                          # the locked row must still be in the SAME case
+            return writer.resolve_case(t) == case
+
         try:
-            tr = transition(tr, allowed=_resolvable, refusal=not_now,
+            tr = transition(tr, allowed=still, refusal=not_now,
                             action='transfer_write_to_manual' if act == 'manual' else 'transfer_cancelled',
                             profile=profile, request=request, apply=apply, note=reason)
         except TransitionRefused as e:

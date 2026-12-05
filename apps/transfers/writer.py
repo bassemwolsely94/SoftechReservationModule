@@ -48,6 +48,8 @@ MSG_WRITTEN = 'تم إدخال إذن الصرف رقم {n} في سوفتك'
 MSG_ADOPTED = 'الإذن موجود بالفعل — رقم {n}'
 MSG_UNCLEAR = 'نتيجة الإدخال غير مؤكدة — تحقق وأعد المحاولة'
 MSG_FAILED = 'تعذّر الإدخال: {reason}'
+# M4: what the user sees when the batch came back «not committed» — the technical counts stay in the audit only
+MSG_NOT_SAVED = 'تعذّر الإدخال في سوفتك — لم يُحفظ شيء. أعد المحاولة أو حوّل إلى يدوي.'
 MSG_DUPLICATE = 'وُجد أكثر من إذن بنفس المفتاح — راجع سوفتك'
 MSG_UNREACHABLE = 'تعذّر الاتصال بخادم الفرع المصدر — أعد المحاولة'
 MSG_BUSY = 'جارٍ الإدخال بواسطة طلب آخر — انتظر لحظة'
@@ -85,7 +87,12 @@ def direct_refusal(tr, approver_profile) -> str:
 
 
 def connect_sender(tr):
-    """A connection to the sending branch's OWN server. Never falls back to another host."""
+    """A connection to the sending branch's OWN server. Never falls back to another host.
+
+    M6: opened at the driver's default isolation on purpose — no isolation-0 / dirty-read option. The stamp
+    lookup (lookup_stamp, adoption, the in-batch vf2 guard) must only ever see COMMITTED rows: a dirty read
+    could find another session's uncommitted 125 and move this transfer to sent_to_erp for a document that is
+    then rolled back."""
     b = tr.supplying_branch
     host = (b.db_host or '').strip()
     if not host:
@@ -271,7 +278,12 @@ def _classify(res: dict) -> tuple:
         return 'unclear', None, 'رقم المستند الموجود غير معروف'
     if count > 1:
         return 'failed', None, MSG_DUPLICATE
-    return 'failed', None, f"err {res.get('err')}, header {res.get('hdr')}, lines {res.get('lines')}"
+    return 'failed', None, MSG_NOT_SAVED
+
+
+def _technical(res: dict) -> str:
+    """The batch's counts for the audit detail only (M4) — never shown to the user."""
+    return f"err {res.get('err')}, header {res.get('hdr')}, lines {res.get('lines')}"
 
 
 def _attempt_on(conn, tr, profile, key) -> tuple:
@@ -309,7 +321,8 @@ def _attempt_on(conn, tr, profile, key) -> tuple:
         _audit_batch(tr, profile, key, 'unclear', None, {}, note=type(exc).__name__)
         return 'unclear', None, '', exc
     kind, docnumber, reason = _classify(res)
-    _audit_batch(tr, profile, key, kind, docnumber, res.get('capture'), note=reason)
+    note = f'{reason} — {_technical(res)}' if kind == 'failed' and reason == MSG_NOT_SAVED else reason
+    _audit_batch(tr, profile, key, kind, docnumber, res.get('capture'), note=note)
     return kind, docnumber, reason, None
 
 
@@ -334,8 +347,9 @@ def _after_save(tr, kind, docnumber, detail, profile) -> None:
     if kind in ('written', 'adopted'):
         try:
             phone_alert_hooks.on_transfer_status(tr, profile)
+            # D1: its own dedup key — the approve notice (transfer_response_<id>) must not swallow this one
             _notify(tr, f'تم إدخال إذن الصرف — {tr.request_number}', detail, 'transfer_response',
-                    branch=tr.requesting_branch)
+                    branch=tr.requesting_branch, dedup_key=f'transfer_written_{tr.id}')
         except Exception as exc:
             logger.error('[transfer-write] TR%s: alert failed (%s)', tr.pk, type(exc).__name__)
 
@@ -362,7 +376,10 @@ def _settle(tr, profile, request, kind, docnumber, reason, exc, *, from_statuses
                      'erp_check_attempts', 'write_error'], before,
                     {'status': 'sent_to_erp', 'erp_reference': str(docnumber), 'write_key': write_key(t)})
     elif kind in ('failed', 'refused'):
-        detail = MSG_FAILED.format(reason=reason) if kind == 'failed' else reason
+        if kind == 'refused':
+            detail = reason
+        else:                                   # M4: the plain «nothing saved» text is shown as it is
+            detail = reason if reason == MSG_NOT_SAVED else MSG_FAILED.format(reason=reason)
         new_status = 'write_failed' if kind == 'failed' else 'approved'
 
         def apply(t):
@@ -435,6 +452,40 @@ def write_transfer(tr, profile, request=None) -> WriteOutcome:
         _unlock(tr.pk)
 
 
+# ── resolve-write: which way out applies (shared by views.resolve_write and the serializer flag) ───────
+
+RESOLVE_STUCK = 'stuck'        # write_failed / stale writing: a batch may have been sent → look the stamp up first
+RESOLVE_PACKED = 'packed'      # packed + direct that cannot be written (switch off / gate refuses): never claimed
+RESOLVE_REFUSED = 'refused'    # approved + direct after a refused write (R15): never claimed since the refusal
+
+
+def resolve_case(t) -> str:
+    """'' when resolve-write does not apply to this transfer's state, else one of the RESOLVE_* cases.
+    Checked on the entry copy AND on the locked row (transitions.transition).
+
+    R16 (verified 2026-12-06): a batch is only ever sent after the claim (→ writing); no transition brings a
+    claimed transfer back to `packed` with vehicle direct (writing → sent_to_erp / write_failed / approved
+    (refused, before sending, after a lookup that found nothing) / packed+manual / cancelled). So the packed
+    and refused cases need no stamp lookup — and no reachable sender host."""
+    if t.status == 'write_failed':
+        return RESOLVE_STUCK
+    if t.status == 'writing':
+        return RESOLVE_STUCK if t.updated_at <= timezone.now() - timedelta(seconds=STALE_SECONDS) else ''
+    if t.vehicle != 'direct':
+        return ''
+    if t.status == 'approved':
+        return RESOLVE_REFUSED if (t.write_error or '').strip() else ''
+    if t.status != 'packed':
+        return ''
+    if not writer_allowed(WRITER_FLAG) or t.reviewed_by is None:
+        return RESOLVE_PACKED
+    from apps.branches.models import HQNotConfigured
+    try:                                    # the switch is on but the direct gate refuses: no other way out
+        return RESOLVE_PACKED if direct_refusal(t, t.reviewed_by) else ''
+    except HQNotConfigured:
+        return RESOLVE_PACKED
+
+
 def adopt_or_none(tr, profile, request=None) -> WriteOutcome | None:
     """Task 5's resolve: adopt the stamped 125 if it exists. None when the lookup finds nothing.
     Raises SenderUnreachable when the sender cannot be read. Two or more stamped documents → a `failed`
@@ -499,6 +550,8 @@ def preview(tr, user) -> dict:
         except ValueError as exc:                      # a plan SOFTECH would refuse: say why, no rows
             return {'header': {}, 'lines': [], 'refusal': str(exc), 'docnumber_note': PREVIEW_DOCNUMBER_NOTE}
         except Exception as exc:                       # read timeout, reviewed_by None …: like adopt_or_none
+            # D2: logged (exception type + traceback; the transfer key only — no host, phone or credential)
+            logger.exception('[transfer-preview] %s: preview read failed (%s)', write_key(tr), type(exc).__name__)
             raise SenderUnreachable(MSG_UNREACHABLE) from exc
     finally:
         _close(conn)

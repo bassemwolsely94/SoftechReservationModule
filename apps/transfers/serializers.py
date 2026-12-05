@@ -344,15 +344,12 @@ class TransferRequestDetailSerializer(PhoneAlertStatusMixin, serializers.ModelSe
                     and (obj.status == 'write_failed' or self._stale_writing(obj)))
 
     def get_can_resolve_write(self, obj):
-        from . import approval, writer, writer_125
-        from config.writers import writer_allowed
+        """The same state rule as the resolve-write view (writer.resolve_case) + the approver rule."""
+        from . import approval, writer
         request = self.context.get('request')
         if not request or approval.approver_refusal(request.user, obj) is not None:
             return False
-        if obj.status == 'write_failed' or self._stale_writing(obj):
-            return True
-        return bool(obj.status == 'packed' and obj.vehicle == 'direct'
-                    and not writer_allowed(writer_125.WRITER_FLAG))
+        return bool(writer.resolve_case(obj))
 
     def get_prepared_by_name(self, obj):
         return obj.prepared_by.full_name if obj.prepared_by_id else None
