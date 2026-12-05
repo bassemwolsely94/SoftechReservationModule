@@ -200,29 +200,8 @@ def bi_actuals_export():
     return r.content
 
 
-def bi_debt_cash_export():
-    """Owner BI debt & cash workbook (/bi → الديون والنقدية → تصدير Excel): facility register + schedule, cash history
-    and bank ratios. Company-level: it has no branch dimension, so the branches never appear (pending / closed / call
-    center stay absent). One facility is planted, its lender labelled with the new branch's token so the
-    presence check has something to find; the caller needs the BI role AND a named grant."""
-    from datetime import date
-    from decimal import Decimal
-
-    from apps.bi.access import grant
-    from apps.bi.models import Facility
-    from apps.tests.factories import make_admin
-
-    _, profile, client = make_admin('new_value_bi_debt')
-    grant(profile, profile)
-    Facility.objects.create(code='nv-fac', lender='NV-230', kind='term_loan', limit=Decimal('700000'),
-                            principal=Decimal('700000'), rate_type='fixed', fixed_rate=Decimal('12'),
-                            start=date(2026, 1, 1), tenor_months=7, repayment='equal_principal', payment_day=18)
-    r = client.get('/api/bi/debt-cash/export/?year=2026')
-    if r.status_code != 200:
-        raise AssertionError(f'bi debt-cash export answered {r.status_code}')
-    return r.content
-
-
+# Not registered by design: the owner BI debt & cash workbook (/api/bi/debt-cash/export/) is company-level
+# (facilities, month-end balances, ratios), so it has no branch dimension and no branch to show or hide.
 # Not registered by design: the owner BI official-figures template (/api/bi/official/template/) is lines ×
 # years with no branch at all (company-level official statements), so there is no branch to show or hide.
 
@@ -256,6 +235,4 @@ EXPORTS = [
     # rows = the branches that have BI actuals in the year (a closed branch's history legitimately shows):
     # presence only
     ('bi_actuals_export', bi_actuals_export, frozenset()),
-    # company-level facilities: no branch rows at all, so every pending / closed / call-center code stays absent
-    ('bi_debt_cash_export', bi_debt_cash_export, ABSENT_ALL),
 ]

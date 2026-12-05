@@ -297,6 +297,44 @@ class LoanOutflowTests(S2Base):
         self.assertFalse(AuditLog.objects.filter(action='bi_loan_outflow_converted').exists())
 
 
+class BodyShapeTests(S2Base):
+
+    def test_non_object_body_is_400_not_500(self):
+        f = fac('bs1')
+        o = _outflow()
+        for method, path in (('put', f'facilities/{f.id}/months/2026/3/'), ('post', f'facilities/{f.id}/rates/'),
+                             ('put', 'cash/2026/3/cash/'), ('post', f'loan-outflows/{o.id}/convert/')):
+            r = getattr(self.admin, method)(API + path, [1, 2], format='json')
+            self.assertEqual(r.status_code, 400, path)
+            self.assertIn('detail', r.json())
+
+    def test_facility_id_must_be_a_real_integer(self):
+        f = fac('bs2')
+        o = _outflow()
+        for bad in (True, 'true', '1.5', '-1', ' 1', [1]):
+            r = self.admin.post(f'{API}loan-outflows/{o.id}/convert/', {'facility_id': bad}, format='json')
+            self.assertEqual(r.status_code, 400, bad)
+        o.refresh_from_db()
+        self.assertTrue(o.is_active)
+        r = self.admin.post(f'{API}loan-outflows/{o.id}/convert/', {'facility_id': str(f.id)}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+
+
+class ExportAuditTests(S2Base):
+
+    def test_exports_write_the_same_audit_row_as_the_s1_export(self):
+        def taken():
+            return AuditLog.objects.filter(action='export_taken').count()
+        n = taken()
+        self.assertEqual(self.admin.get(API + 'actuals/export/', {'year': 2026}).status_code, 200)
+        s1 = taken() - n
+        self.assertGreaterEqual(s1, 1)
+        for path in ('debt-cash/export/?year=2026', 'facility-months/template/?year=2026'):
+            before = taken()
+            self.assertEqual(self.admin.get(API + path).status_code, 200, path)
+            self.assertEqual(taken() - before, s1, path)
+
+
 class CashTests(S2Base):
 
     def test_cash_put_and_delete(self):

@@ -405,7 +405,7 @@ def convert_loan_outflow(outflow_id, facility, *, by) -> None:
     (our bi_loan_outflow_converted + finance's own cash_input_changed, as P-40's edit does)."""
     from apps.finance.models import FixedOutflow, ReconAuditEvent
     if facility.status != 'active':
-        raise ValueError('لا يمكن التحويل إلى تسهيل غير ساري — the facility must be active')
+        raise FigureError('لا يمكن التحويل إلى تسهيل غير ساري — the facility must be active')
     with transaction.atomic():
         o = FixedOutflow.objects.select_for_update().filter(pk=outflow_id).first()
         if o is None:

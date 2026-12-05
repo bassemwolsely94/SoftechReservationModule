@@ -347,9 +347,24 @@ class FacilityInstalmentsTests(TestCase):
 
         from apps.finance.cash_view import build_cash_view
         _facility()
-        with mock.patch('apps.bi.debt.due_between', side_effect=RuntimeError('boom')),                 self.assertLogs('apps.finance.cash_view', level='ERROR'):
+        with mock.patch('apps.bi.debt.due_between', side_effect=RuntimeError('boom')), \
+                self.assertLogs('apps.finance.cash_view', level='ERROR'):
             v = build_cash_view(AS_OF)
         ln = _line(v, 'facility_instalments')
         self.assertIn('تعذر حساب أقساط التسهيلات — راجع ذكاء الأعمال', ln['notes'])
         self.assertEqual(sum(ln['base']), Decimal('0'))
         self.assertEqual(len(v['lines']), len(build_cash_view(AS_OF)['lines']))      # every other line is still there
+
+    def test_second_instalment_failing_adds_none_of_them(self):
+        from unittest import mock
+
+        from apps.finance.cash_view import build_cash_view
+        good = {'facility_id': 1, 'code': 'a', 'lender': 'L', 'n': 1, 'date': D(2026, 11, 18),
+                'amount': Decimal('100'), 'phase': 'repay'}
+        bad = {**good, 'n': 2, 'date': 'not-a-date'}          # g.week() raises on this one
+        with mock.patch('apps.bi.debt.due_between', return_value=[good, bad]), \
+                self.assertLogs('apps.finance.cash_view', level='ERROR'):
+            v = build_cash_view(AS_OF)
+        ln = _line(v, 'facility_instalments')
+        self.assertEqual(sum(ln['base']), Decimal('0'))
+        self.assertIn('تعذر حساب أقساط التسهيلات — راجع ذكاء الأعمال', ln['notes'])

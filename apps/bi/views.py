@@ -25,6 +25,7 @@ S2 (debt & cash):
   GET       ratios/?year=         GET debt-cash/export/?year=   xlsx (three sheets)
 Lists answer {rows: [...]}. Money goes out as strings (Decimal), never floats. Errors: core.errors.public_error.
 """
+from collections.abc import Mapping
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
@@ -535,6 +536,15 @@ def _errors_of(exc: DjangoValidationError) -> dict:
     return {'__all__': [str(m) for m in exc.messages]}
 
 
+def _object_body(request):
+    """The request body when it is a JSON object (or form data), else None (the caller answers 400)."""
+    return request.data if isinstance(request.data, Mapping) else None
+
+
+def _bad_body():
+    return _bad('الجسم يجب أن يكون كائناً — body must be a JSON object')
+
+
 def _facility_errors(errors: dict):
     return Response({'errors': errors}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -592,6 +602,8 @@ def facility_rates(request, pk):
     f = Facility.objects.filter(pk=pk).first()
     if f is None:
         return _not_found()
+    if _object_body(request) is None:
+        return _bad_body()
     try:
         effective_from = date.fromisoformat(str(request.data.get('effective_from') or ''))
     except ValueError:
@@ -629,7 +641,9 @@ def facility_month(request, pk, year, month):
     f = Facility.objects.filter(pk=pk).first()
     if f is None:
         return _not_found()
-    data = request.data
+    data = _object_body(request)
+    if data is None:
+        return _bad_body()
     if data.get('drawn_balance') in (None, ''):
         return _bad('الرصيد المسحوب مطلوب — drawn_balance is required')
     values = {k: (data.get(k) if data.get(k) not in (None, '') else '0') for k in MONTH_AMOUNTS}
@@ -677,15 +691,19 @@ def loan_outflows(request):
 @api_view(['POST'])
 @permission_classes(BI)
 def loan_outflow_convert(request, pk):
-    try:
-        facility = Facility.objects.filter(pk=int(request.data.get('facility_id'))).first()
-    except (TypeError, ValueError):
+    data = _object_body(request)
+    if data is None:
+        return _bad_body()
+    raw = data.get('facility_id')
+    if isinstance(raw, bool) or not (isinstance(raw, int) or (isinstance(raw, str) and raw.isascii()
+                                                              and raw.isdigit())):
         return _bad('معرّف التسهيل غير صالح — invalid facility_id')
+    facility = Facility.objects.filter(pk=int(raw)).first()
     if facility is None:
         return _bad('تسهيل غير موجود — unknown facility')
     try:
         debt.convert_loan_outflow(pk, facility, by=request.user.staff_profile)
-    except ValueError as e:                      # FigureError is a ValueError: not found / not a loan / inactive
+    except official.FigureError as e:            # not found / not a loan / inactive / facility not active
         return _bad(str(e))
     return Response({'converted': pk, 'facility': facility.code})
 
@@ -704,6 +722,8 @@ def cash(request):
 @permission_classes(BI)
 def cash_entry(request, year, month, field):
     by = request.user.staff_profile
+    if request.method == 'PUT' and _object_body(request) is None:
+        return _bad_body()
     try:
         if request.method == 'DELETE':
             working_capital.clear_entered(year, month, field, by=by)

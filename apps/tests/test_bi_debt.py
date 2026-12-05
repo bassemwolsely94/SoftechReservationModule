@@ -380,7 +380,7 @@ class ConvertLoanOutflowTests(TestCase):
         o = self._outflow()
         for status in ('proposed', 'closed'):
             fac = _fac(f'conv-{status}', status=status, closed_on=date(2026, 3, 1) if status == 'closed' else None)
-            with self.assertRaises(ValueError):
+            with self.assertRaises(FigureError):
                 debt.convert_loan_outflow(o.id, fac, by=None)
         o.refresh_from_db()
         self.assertTrue(o.is_active)
