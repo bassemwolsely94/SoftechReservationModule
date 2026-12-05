@@ -275,3 +275,28 @@ class FacilityMonth(models.Model):
         ordering = ['facility', 'year', 'month']
         constraints = [models.UniqueConstraint(fields=['facility', 'year', 'month'],
                                                name='uniq_bi_facility_month')]
+
+
+class WorkingCapitalFigure(models.Model):
+    """A month-end balance (cash / inventory / receivables / payables) for the cash-cycle history.
+    'entered' = the accountant's figure; 'captured' = the month-end job's snapshot of the live engines
+    (P-41 receivables, P-42 payables, stock valuation, P-40 cash). Company-level; missing is never 0."""
+    FIELD_CHOICES = [('cash', 'cash'), ('inventory', 'inventory'), ('receivables', 'receivables'),
+                     ('payables', 'payables')]
+    SOURCE_CHOICES = [('entered', 'entered'), ('captured', 'captured')]
+
+    year = models.PositiveIntegerField()
+    month = models.PositiveSmallIntegerField()
+    field = models.CharField(max_length=12, choices=FIELD_CHOICES)
+    amount = models.DecimalField(max_digits=18, decimal_places=2)
+    source = models.CharField(max_length=10, choices=SOURCE_CHOICES)
+    basis = models.CharField(max_length=40, blank=True)
+    note = models.CharField(max_length=255, blank=True)
+    entered_by = models.ForeignKey('users.StaffProfile', on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name='+')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['year', 'month', 'field']
+        constraints = [models.UniqueConstraint(fields=['year', 'month', 'field', 'source'],
+                                               name='uniq_bi_working_capital')]
