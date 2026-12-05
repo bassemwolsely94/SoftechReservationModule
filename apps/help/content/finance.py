@@ -647,8 +647,8 @@ SCREENS = [
         'audience': T('المالية والإدارة (الإدارة فقط — بيانات على مستوى الشركة).', 'Finance and management (management only — company-level data).'),
         'tabs': [
             {'key': 'view', 'title': T('العرض', 'View'),
-             'body': T('كل بند في صف وكل أسبوع في عمود. اضغط أي رقم تشوف الفواتير أو الشيكات أو البنود اللي وراه. الرصيد بثلاث حالات: متشائم (التحصيل متأخر + المستحقات بدون شروط في أول أسبوع)، أساسي، متفائل (أعلى أسبوع مبيعات). خانة «لو اشترينا أسبوعيًا» بتجرّب ميزانية مشتريات ومش بتتحفظ.',
-                       'Each line is a row and each week a column. Click any figure to see the invoices, cheques or items behind it. The balance has three cases: low (late collections + payables without terms in week 1), base, and high (best sales week). The «if we buy weekly» box tries a purchase budget and is not saved.')},
+             'body': T('كل بند في صف وكل أسبوع في عمود. اضغط أي رقم تشوف الفواتير أو الشيكات أو البنود اللي وراه. الرصيد بثلاث حالات: متشائم (التحصيل متأخر + المستحقات بدون شروط في أول أسبوع)، أساسي، متفائل (أعلى أسبوع مبيعات). خانة «لو اشترينا أسبوعيًا» بتجرّب ميزانية مشتريات ومش بتتحفظ. وفي الخارج سطر «أقساط التسهيلات»: أقساط القروض البنكية المسجّلة في «ذكاء الأعمال ← الديون والنقدية» (ملاحظته بتقول من أي تسهيل)، وبيحلّ محل أي قرض مكتوب يدوياً في المدخلات بعد تحويله.',
+                       'Each line is a row and each week a column. Click any figure to see the invoices, cheques or items behind it. The balance has three cases: low (late collections + payables without terms in week 1), base, and high (best sales week). The «if we buy weekly» box tries a purchase budget and is not saved. Out also has an «instalments of facilities» line: the bank-loan instalments recorded in Business intelligence > Debt & cash (its note names the facility); it replaces any hand-typed loan in the inputs once that is converted.')},
             {'key': 'inputs', 'title': T('المدخلات', 'Inputs'),
              'body': T('رصيد النقدية الافتتاحي (الخزائن والبنوك) كل أسبوع، والمصروفات الثابتة: مرتبات، إيجار، مرافق، ضرائب، قروض — أسبوعي أو شهري أو مرة واحدة. كل تعديل يتسجل باسمك.',
                        'The opening cash balance (boxes and banks) each week, and the fixed outflows: salaries, rent, utilities, taxes, loans — weekly, monthly or one-off. Every change is logged under your name.')},
@@ -690,8 +690,8 @@ SCREENS = [
              'when': T('لما الشريط يقول إن البيانات قديمة وإنت محتاج أرقام دلوقتي.', 'When the bar says the data is old and you need current figures.'),
              'open_hint': T('للمدير ومسؤول النظام بس.', 'Admins and system staff only.')},
         ],
-        'updated': '2026-11-15',
-        'change_note': T('زر «🔄 تحديث الآن» على شريط عمر البيانات يعمل الآن للمدير', 'The "🔄 Refresh now" button on the data-age bar now works for admins'),
+        'updated': '2026-12-05',
+        'change_note': T('سطر جديد «أقساط التسهيلات» في الخارج من تسهيلات «ذكاء الأعمال»', 'New «instalments of facilities» out line, from the Business intelligence facilities'),
     },
     {
         'key': 'finance.gl_accounts',
