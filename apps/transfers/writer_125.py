@@ -235,6 +235,8 @@ def batch_sql(plan: Doc125Plan, *, commit: bool, counter_mode: str = DEFAULT_COU
     counter = "select lastdocnumberout from lastdocnumbers where branchcode = " + bc
     final = 'commit tran' if commit else 'rollback tran'
     ok = "@exn = 0 and @hdr = 1 and @lines = " + str(n)
+    live = "@exn = 0 and @@trancount > 0"      # an insert may only run inside the still-open transaction
+    # (a lock-wait timeout, error 12205, can roll the tran back mid-batch; the batch keeps going unchained)
     ref = str(plan.reference or '')       # already validated by _check (via _sql_rows → build_rows): TR<digits>
     guard = ("select @exn = count(*), @ex = max(docnumber) from stktransm where branchcode = " + bc +
              " and doccode = '" + DOC_ISSUE + "' and vf2 = '" + ref + "'") if ref else "select @exn = 0"
@@ -252,17 +254,15 @@ def batch_sql(plan: Doc125Plan, *, commit: bool, counter_mode: str = DEFAULT_COU
         guard,      # after the counter lock: a concurrent attempt with the same key waits, then sees this one
         *([] if markers else [stkbal, lots, counter]),
         *stage('allocated'),
-        'if @exn = 0',
-        'begin',
-        *([bump] + stage('counter updated') if counter_mode == 'before' else []),
-        _insert_sql('stktransm', rows['stktransm'][0]),
+        *(['if ' + live + ' ' + bump] + stage('counter updated') if counter_mode == 'before' else []),
+        'if ' + live + ' ' + _insert_sql('stktransm', rows['stktransm'][0]),
+        'select @err = @@error',
         *stage('header inserted'),
     ]
     for i, r in enumerate(rows['stktrans'], start=1):
-        stmts += [_insert_sql('stktrans', r), *stage(f'line {i} inserted')]
+        stmts += ['if ' + live + ' and @err = 0 ' + _insert_sql('stktrans', r),
+                  'select @err = @err + abs(@@error)', *stage(f'line {i} inserted')]
     stmts += [
-        'end',
-        'select @err = @@error',
         *([] if markers else [counter]),
         *([bump] + stage('counter updated') if counter_mode == 'after' else []),
         "select @hdr = count(*) from stktransm where " + doc,
@@ -273,7 +273,7 @@ def batch_sql(plan: Doc125Plan, *, commit: bool, counter_mode: str = DEFAULT_COU
            stkbal, lots, counter]),
         *(["select @again = count(*) from stktransm where branchcode = " + bc + " and doccode = '" + DOC_ISSUE +
            "' and vf2 = '" + ref + "'"] if guard_echo and ref else []),
-        "if " + ok + " " + final,
+        "if " + ok + " and @@trancount > 0 " + final,
         'else rollback tran',
         "select @dn as docnumber, @hdr as hdr, @lines as lines, isnull(@err, 0) as err, "
         "case when " + ok + " then 1 else 0 end as verified, isnull(@ex, 0) as existing, "

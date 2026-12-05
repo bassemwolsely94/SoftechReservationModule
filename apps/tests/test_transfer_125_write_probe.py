@@ -68,7 +68,7 @@ class BatchSqlTests(SimpleTestCase):
     def test_commit_only_when_counts_match(self):
         with mock.patch.object(W, 'S2_GUARDS_BUILT', True):      # the SQL shape, as S2 will use it
             low = W.batch_sql(_plan(2), commit=True).lower()
-        self.assertIn('if @exn = 0 and @hdr = 1 and @lines = 2 commit tran', low)
+        self.assertIn('if @exn = 0 and @hdr = 1 and @lines = 2 and @@trancount > 0 commit tran', low)
         self.assertIn('else rollback tran', low)
 
     def test_counter_modes(self):
@@ -129,6 +129,20 @@ class GuardSqlTests(SimpleTestCase):
         commit_line = [l for l in low.splitlines() if 'rollback tran' in l and l.startswith('if ')][0]
         self.assertIn('@exn = 0 and @hdr = 1', commit_line)
         self.assertEqual(W.LOCK_WAIT_SECONDS, 30)
+
+    def test_every_insert_guarded_by_trancount(self):
+        sql = W.batch_sql(self._ref_plan(), commit=False)
+        inserts = [l for l in sql.splitlines() if 'insert into' in l.lower()]
+        self.assertEqual(len(inserts), 3)
+        for l in inserts:
+            head = l.lower().split('insert into')[0]
+            self.assertIn('@@trancount > 0', head)
+            self.assertIn('@exn = 0', head)
+            if 'insert into stktrans ' in l.lower():
+                self.assertIn('@err = 0', head)
+        low = sql.lower()
+        self.assertLess(low.index('insert into stktransm'), low.index('select @err = @@error'))
+        self.assertLess(low.index('select @err = @@error'), low.index('insert into stktrans '))
 
     def test_batch_no_reference_no_guard_query(self):
         low = W.batch_sql(_plan(), commit=False).lower()
