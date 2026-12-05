@@ -331,3 +331,47 @@ class InForceTests(TestCase):
         debt.load_xlsx(_xlsx([('a', 2026, 1, 9, 0, 0, 0, ''), ('a', 2026, 2, 9, 0, 0, 0, '')]), by=None)
         row = AuditLog.objects.get(action='bi_facility_upload')
         self.assertEqual(row.extra['overwritten'], 1)
+
+
+class ConvertLoanOutflowTests(TestCase):
+    def _outflow(self, **kw):
+        from apps.finance.models import FixedOutflow
+        base = dict(label='قسط بنك', category='loans', amount=D('50000'), frequency='monthly', day_of_month=5)
+        base.update(kw)
+        return FixedOutflow.objects.create(**base)
+
+    def test_loan_outflows_lists_active_loans_only(self):
+        a = self._outflow()
+        self._outflow(label='x', category='rent')
+        self._outflow(label='old', is_active=False)
+        rows = debt.loan_outflows()
+        self.assertEqual([r['id'] for r in rows], [a.id])
+        self.assertEqual(set(rows[0]), {'id', 'label', 'amount', 'frequency', 'start', 'end'})
+
+    def test_convert_loan_outflow_deactivates_and_audits(self):
+        from apps.finance.models import ReconAuditEvent
+        o = self._outflow()
+        fac = _fac('conv1')
+        debt.convert_loan_outflow(o.id, fac, by=None)
+        o.refresh_from_db()
+        self.assertFalse(o.is_active)
+        a = AuditLog.objects.get(action='bi_loan_outflow_converted')
+        self.assertEqual((a.old_data['is_active'], a.new_data['is_active']), (True, False))
+        self.assertEqual(a.new_data['facility'], 'conv1')
+        e = ReconAuditEvent.objects.get(action='cash_input_changed')
+        self.assertEqual((e.before_state['is_active'], e.after_state['is_active']), (True, False))
+        self.assertEqual(e.before_state['amount'], '50000.00')
+
+    def test_convert_refuses_non_loans(self):
+        o = self._outflow(category='rent')
+        with self.assertRaises(FigureError):
+            debt.convert_loan_outflow(o.id, _fac('conv2'), by=None)
+        o.refresh_from_db()
+        self.assertTrue(o.is_active)
+        self.assertFalse(AuditLog.objects.filter(action='bi_loan_outflow_converted').exists())
+
+    def test_convert_refuses_already_inactive(self):
+        o = self._outflow(is_active=False)
+        with self.assertRaises(FigureError):
+            debt.convert_loan_outflow(o.id, _fac('conv3'), by=None)
+        self.assertFalse(AuditLog.objects.filter(action='bi_loan_outflow_converted').exists())

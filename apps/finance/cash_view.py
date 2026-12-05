@@ -18,6 +18,7 @@ Lines
        new_purchases         13-week run rate per supplier × category (or the "what if" weekly budget, same mix)
                              placed at that supplier's terms; suppliers without terms are not placed
        fixed_outflows        FixedOutflow schedules (finance input)
+       facility_instalments  active owner-BI facilities' repayment schedule (apps.bi.debt.due_between)
        planned_cheques       pending instalments of active cheque plans (apps/cheques)
   Memo internal_accounts     cheques + payables of `finance_internal_supplier_codes` — never in the closings
        early_pay             P-42 early_pay_by_week: discount on offer per week (foregone in the note)
@@ -51,6 +52,7 @@ LINES = [
     ('supplier_payables',    'مستحقات الموردين',       'out',  'softech_mirror', 'ap_reconciliation'),
     ('new_purchases',        'مشتريات جديدة',          'out',  'estimate',       'purchases'),
     ('fixed_outflows',       'مصروفات ثابتة',          'out',  'finance_input',  ''),
+    ('facility_instalments', 'أقساط التسهيلات',        'out',  'finance_input',  ''),
     ('planned_cheques',      'شيكات مخططة',            'out',  'finance_input',  ''),
     ('internal_accounts',    'حسابات داخلية',          'memo', 'softech_mirror', 'ap_reconciliation'),
     ('early_pay',            'خصم دفع مبكر متاح',      'memo', 'finance_input',  'ap_reconciliation'),
@@ -262,6 +264,29 @@ def _fixed(g):
                   {'id': f.pk, 'label': f.label, 'category': f.get_category_display(), 'date': d, 'amount': f.amount})
 
 
+def _facilities(g):
+    """Instalments of the active BI facilities (ruling R5), each on its banking day. An instalment whose amount is
+    unknown (floating facility with no rate row) is left out and noted — never estimated."""
+    from apps.bi import debt
+    from apps.bi.models import Facility
+    from .models import FixedOutflow
+    unknown = []
+    for r in debt.due_between(g.as_of, g.end):
+        if r['amount'] is None:
+            if r['code'] not in unknown:
+                unknown.append(r['code'])
+            continue
+        g.add('facility_instalments', g.week(r['date']), r['amount'],
+              {'lender': r['lender'], 'code': r['code'], 'n': r['n'], 'phase': r['phase'], 'date': r['date'],
+               'amount': r['amount']})
+    for code in unknown:
+        g.notes['facility_instalments'].append(f'تسهيل بلا سعر فائدة مسجل — لم يُحتسب: {code}')
+    if (FixedOutflow.objects.filter(is_active=True, category='loans').exists()
+            and Facility.objects.filter(status='active').exists()):
+        g.notes['facility_instalments'].append(
+            'قد يتكرر: يوجد بند قروض يدوي في المصروفات الثابتة — حوّله إلى تسهيل من شاشة ذكاء الأعمال')
+
+
 def _planned(g):
     from apps.cheques.models import ChequeInstalment
     for c in (ChequeInstalment.objects.filter(plan__status='active', status='pending', due_date__lte=g.end)
@@ -295,6 +320,7 @@ def _grid(as_of, weeks, purchase_budget_weekly, only=None):
              (('supplier_cheques', 'supplier_payables', 'internal_accounts', 'no_terms'), lambda: _suppliers(g)),
              (('new_purchases',), lambda: _new_purchases(g, purchase_budget_weekly)),
              (('fixed_outflows',), lambda: _fixed(g)),
+             (('facility_instalments',), lambda: _facilities(g)),
              (('planned_cheques',), lambda: _planned(g)),
              (('early_pay',), lambda: _early_pay(g))]
     for keys, run in steps:

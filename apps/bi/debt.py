@@ -378,3 +378,47 @@ def drawn_at(year, month):
     if any(f.id not in rows for f in force):
         return None
     return sum((rows[f.id] for f in force), ZERO)
+
+
+# ── Hand-typed "loans" rows in P-40's fixed outflows → facilities ────────────────────────────────
+
+_OUTFLOW_FIELDS = ['label', 'category', 'amount', 'frequency', 'day_of_month', 'date', 'start', 'end', 'is_active']
+
+
+def _outflow_snap(o):
+    """Like _snap, but keeps the boolean (finance's cash_input_changed rows keep it as a JSON bool)."""
+    snap = _snap(o, _OUTFLOW_FIELDS)
+    snap['is_active'] = o.is_active
+    return snap
+
+
+def loan_outflows() -> list:
+    """The active FixedOutflow rows of category 'loans' (candidates to convert to a facility)."""
+    from apps.finance.models import FixedOutflow
+    return [{'id': o.id, 'label': o.label, 'amount': o.amount, 'frequency': o.frequency,
+             'start': o.start, 'end': o.end}
+            for o in FixedOutflow.objects.filter(category='loans', is_active=True).order_by('label', 'id')]
+
+
+def convert_loan_outflow(outflow_id, facility, *, by) -> None:
+    """Retire a hand-typed loans row now that `facility` carries its schedule: is_active=False, audited twice
+    (our bi_loan_outflow_converted + finance's own cash_input_changed, as P-40's edit does)."""
+    from apps.finance.models import FixedOutflow, ReconAuditEvent
+    with transaction.atomic():
+        o = FixedOutflow.objects.select_for_update().filter(pk=outflow_id).first()
+        if o is None:
+            raise FigureError('البند غير موجود')
+        if o.category != 'loans':
+            raise FigureError('البند ليس من فئة القروض')
+        if not o.is_active:
+            raise FigureError('البند غير مفعّل بالفعل')
+        before = _outflow_snap(o)
+        o.is_active = False
+        o.save(update_fields=['is_active', 'updated_at'])
+        after = _outflow_snap(o)
+        AuditLog.log('bi_loan_outflow_converted', user=_staff_audit(by), obj=o, old_data=before,
+                     new_data={**after, 'facility': facility.code}, extra={'facility': facility.code},
+                     note=f'{o.label} → {facility.code}')
+        ReconAuditEvent.objects.create(
+            action='cash_input_changed', before_state=before, after_state=after,
+            detail=f'تحويل بند قروض إلى تسهيل {facility.code}: {o.label}', performed_by=_staff_audit(by))

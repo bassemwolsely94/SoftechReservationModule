@@ -267,3 +267,77 @@ class CashApiTests(TestCase):
                 self.assertEqual(c.get(self.URL + path).status_code, 403, path)
             self.assertEqual(c.post(self.URL + 'opening-balance/', {'as_of': '2026-10-31', 'amount': '1'},
                                     format='json').status_code, 403)
+
+
+# ── Owner BI S2: facility instalments line ────────────────────────────────────────────────────────
+
+def _facility(code='tl1', **kw):
+    from apps.bi.models import Facility
+    base = dict(code=code, lender='بنك مصر', kind='term_loan', limit=Decimal('700000'), principal=Decimal('700000'),
+                rate_type='fixed', fixed_rate=Decimal('12'), start=D(2026, 10, 1), tenor_months=7,
+                grace_months=0, repayment='equal_principal', payment_day=18)
+    base.update(kw)
+    return Facility.objects.create(**base)
+
+
+class FacilityInstalmentsTests(TestCase):
+    """Instalments of active facilities (apps.bi.debt.due_between): 18 Nov (Wed) is week 3 of the AS_OF view;
+    principal 100,000 + interest 700,000 x 12% / 12 = 7,000."""
+
+    def test_facility_instalments_line_in_view(self):
+        from apps.finance.cash_view import build_cash_view
+        _facility()
+        v = build_cash_view(AS_OF)
+        ln = _line(v, 'facility_instalments')
+        self.assertEqual((ln['group'], ln['source']), ('out', 'finance_input'))
+        self.assertEqual(ln['base'][2], Decimal('107000.00'))
+        self.assertEqual((ln['low'][2], ln['high'][2]), (Decimal('107000.00'),) * 2)
+        self.assertEqual(v['totals']['out_base'][2], Decimal('107000.00'))
+
+    def test_facility_line_rows_drilldown(self):
+        from apps.finance.cash_view import line_rows
+        _facility()
+        rows = line_rows(AS_OF, 'facility_instalments', 2)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['lender'], 'بنك مصر')
+        self.assertEqual((rows[0]['code'], rows[0]['n'], rows[0]['phase']), ('tl1', 1, 'repay'))
+        self.assertEqual(rows[0]['date'], D(2026, 11, 18))
+        self.assertEqual(rows[0]['amount'], Decimal('107000.00'))
+
+    def test_non_banking_day_moves_to_next_banking_day(self):
+        from apps.finance.cash_view import build_cash_view, line_rows
+        _facility(payment_day=20)                      # Fri 20 Nov → Sun 22 Nov = week 4
+        v = build_cash_view(AS_OF)
+        ln = _line(v, 'facility_instalments')
+        self.assertEqual((ln['base'][2], ln['base'][3]), (Decimal('0.00'), Decimal('107000.00')))
+        self.assertEqual(line_rows(AS_OF, 'facility_instalments', 3)[0]['date'], D(2026, 11, 20))
+
+    def test_inactive_facility_not_in_view(self):
+        from apps.finance.cash_view import build_cash_view
+        _facility(status='closed', closed_on=D(2026, 10, 15))
+        self.assertEqual(sum(_line(build_cash_view(AS_OF), 'facility_instalments')['base']), Decimal('0'))
+
+    def test_unknown_rate_instalment_skipped_and_noted(self):
+        from apps.finance.cash_view import build_cash_view
+        as_of = D(2026, 12, 5)
+        _facility('rv9', kind='revolving', repayment='revolving', principal=None, rate_type='floating',
+                  fixed_rate=None, margin=Decimal('1'), tenor_months=6, start=D(2027, 1, 1), payment_day=20)
+        v = build_cash_view(as_of)
+        ln = _line(v, 'facility_instalments')
+        self.assertEqual(sum(ln['base']), Decimal('0'))
+        self.assertIn('تسهيل بلا سعر فائدة مسجل — لم يُحتسب: rv9', ln['notes'])
+
+    def test_double_count_note(self):
+        from apps.finance.cash_view import build_cash_view
+        from apps.finance.models import FixedOutflow
+        FixedOutflow.objects.create(label='قسط بنك', category='loans', amount=Decimal('50000'), frequency='monthly',
+                                    day_of_month=5, start=D(2026, 1, 1))
+        v = build_cash_view(AS_OF)
+        self.assertEqual(_line(v, 'facility_instalments')['notes'], [])        # no active facility yet → no note
+        _facility()
+        v = build_cash_view(AS_OF)
+        ln = _line(v, 'facility_instalments')
+        self.assertIn('قد يتكرر: يوجد بند قروض يدوي في المصروفات الثابتة — حوّله إلى تسهيل من شاشة ذكاء الأعمال',
+                      ln['notes'])
+        self.assertEqual(ln['base'][2], Decimal('107000.00'))                   # both still counted
+        self.assertEqual(_line(v, 'fixed_outflows')['base'][0], Decimal('50000.00'))
