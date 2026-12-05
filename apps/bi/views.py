@@ -587,7 +587,15 @@ def facility_detail(request, pk):
         return _not_found()
     if request.method == 'PATCH':
         return _save_facility(request, f.pk)
-    months = FacilityMonth.objects.filter(facility=f).order_by('-year', '-month')[:24]
+    months = FacilityMonth.objects.filter(facility=f).order_by('-year', '-month')
+    raw_year = request.query_params.get('year')
+    if raw_year not in (None, ''):
+        try:
+            months = months.filter(year=_year(raw_year))      # a chosen year: all of its rows, any count
+        except _BadParam as e:
+            return _bad(str(e))
+    else:
+        months = months[:24]
     out = facility_json(f, _latest_months([f.id]).get(f.id))
     out['rates'] = [facility_rate_json(r) for r in FacilityRate.objects.filter(facility=f)
                     .order_by('effective_from')]

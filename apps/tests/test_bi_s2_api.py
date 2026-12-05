@@ -129,6 +129,27 @@ class FacilityTests(S2Base):
         self.assertEqual(r.status_code, 200, r.content)
         self.assertEqual(r.json()['note'], 'مراجعة')
 
+    def test_detail_months_scoped_to_a_year(self):
+        f = fac('yr')
+        for m in range(1, 13):
+            FacilityMonth.objects.create(facility=f, year=2023, month=m, drawn_balance=D('100') + m)
+        for y in (2025, 2026):
+            for m in range(1, 13):
+                FacilityMonth.objects.create(facility=f, year=y, month=m, drawn_balance=D('200'))
+        d = self.admin.get(f'{API}facilities/{f.id}/').json()
+        self.assertEqual(len(d['months']), 24)                                # default: newest 24
+        d = self.admin.get(f'{API}facilities/{f.id}/?year=2023').json()
+        self.assertEqual(sorted(m['month'] for m in d['months']), list(range(1, 13)))
+        self.assertTrue(all(m['year'] == 2023 for m in d['months']))
+        self.assertEqual(self.admin.get(f'{API}facilities/{f.id}/?year=abc').status_code, 400)
+
+    def test_notes_can_be_cleared(self):
+        f = fac('nt', note='x', collateral_note='y')
+        r = self.admin.patch(f'{API}facilities/{f.id}/', {'note': '', 'collateral_note': ''}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        f.refresh_from_db()
+        self.assertEqual((f.note, f.collateral_note), ('', ''))
+
     def test_schedule_is_capped_at_120(self):
         f = fac('long', tenor_months=240, grace_months=0)
         d = self.admin.get(f'{API}facilities/{f.id}/').json()

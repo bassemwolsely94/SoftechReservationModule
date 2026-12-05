@@ -27,7 +27,8 @@ const FIELDS = [
   ['utilisation_max_pct', 'حد الاستخدام الأقصى %', 'number'],
   ['collateral_note', 'الضمانات', 'text'], ['note', 'ملاحظة', 'text'],
 ]
-const NULLABLE = new Set(['principal', 'fixed_rate', 'margin', 'tenor_months', 'closed_on'])
+// blank nullable terms clear to null; blank free-text notes clear to '' (the server accepts both)
+const NULLABLE = new Set(['principal', 'fixed_rate', 'margin', 'tenor_months', 'closed_on', 'note', 'collateral_note'])
 const BLANK = { kind: 'term_loan', rate_type: 'fixed', repayment: 'equal_principal', status: 'active', grace_months: '0', payment_day: '1' }
 
 const inputCls = 'block border border-gray-300 rounded px-2 py-1.5 text-sm w-full bg-white'
@@ -55,7 +56,7 @@ function Terms({ detail, onSaved }) {
 
   const save = async () => {
     setErrs({}); setBusy(true)
-    // blank non-nullable terms are left out (the server default / current value stays); blank nullable ones clear
+    // other blank terms are left out (the server default / current value stays); the NULLABLE ones are sent blank to clear
     const body = {}
     FIELDS.forEach(([k]) => { if (form[k] !== '' || NULLABLE.has(k)) body[k] = form[k] })
     try {
@@ -148,15 +149,25 @@ const MONTH_COLS = [['drawn_balance', 'الرصيد المسحوب'], ['interest
 
 function Months({ detail, refresh }) {
   const [year, setYear] = useState(new Date().getFullYear())
-  const byMonth = Object.fromEntries(detail.months.filter(m => m.year === year).map(m => [m.month, m]))
+  const [busy, setBusy] = useState(false)
+  // this year's rows only, all of them (the server returns exactly that year when ?year= is given), so a row
+  // that exists is never shown as blank and never overwritten with zeros
+  const q = useQuery({ queryKey: ['bi', 'facility', detail.id, 'months', year],
+    queryFn: () => biApi.facility(detail.id, { year }).then(r => r.data) })
+  const loaded = q.data && !q.isFetching
+  const byMonth = Object.fromEntries((q.data?.months || []).filter(m => m.year === year).map(m => [m.month, m]))
 
-  // the server wants the WHOLE row: send what is shown for the other fields plus the one just edited
+  // the server wants the WHOLE row: send the row's real values for the other fields plus the one just edited.
+  // One save at a time: the grid is locked until the save and the refetch finish, so no edit sends a stale row.
   const save = async (month, field, value) => {
     const row = byMonth[month] || {}
     const body = { drawn_balance: row.drawn_balance ?? '', interest: row.interest ?? '', principal_paid: row.principal_paid ?? '',
       fees: row.fees ?? '', note: row.note ?? '', [field]: value }
-    await biApi.saveFacilityMonth(detail.id, year, month, body)
-    refresh()
+    setBusy(true)
+    try {
+      await biApi.saveFacilityMonth(detail.id, year, month, body)
+      await refresh()
+    } finally { setBusy(false) }
   }
   return (
     <section className="space-y-2" data-tour="bi-facility-months">
@@ -165,6 +176,7 @@ function Months({ detail, refresh }) {
         <YearSelect value={year} onChange={setYear} count={6} />
       </div>
       <div className="text-xs text-gray-500">تُحفظ كل خانة عند الخروج منها. الرصيد المسحوب مطلوب أولاً لأي شهر جديد.</div>
+      {q.isError && <ErrorLine>{errText(q.error, 'تعذّر تحميل أرقام هذه السنة')}</ErrorLine>}
       <div className="overflow-x-auto">
         <table className="min-w-full text-sm">
           <thead className="text-gray-600 bg-gray-50">
@@ -183,10 +195,10 @@ function Months({ detail, refresh }) {
                   {MONTH_COLS.map(([k]) => (
                     <td key={k} className="px-1 py-1 min-w-24">
                       <InlineInput type="number" className="text-end tabular-nums" value={row ? row[k] : ''}
-                        onSave={v => save(i + 1, k, v)} />
+                        disabled={!loaded || busy} onSave={v => save(i + 1, k, v)} />
                     </td>
                   ))}
-                  <td className="px-1 py-1 min-w-28"><InlineInput value={row?.note || ''} onSave={v => save(i + 1, 'note', v)} /></td>
+                  <td className="px-1 py-1 min-w-28"><InlineInput value={row?.note || ''} disabled={!loaded || busy} onSave={v => save(i + 1, 'note', v)} /></td>
                 </tr>
               )
             })}
@@ -242,12 +254,12 @@ export default function FacilityPanel({ id, onClose, onSavedNew }) {
   const q = useQuery({ queryKey: ['bi', 'facility', id], enabled: id !== null,
     queryFn: () => biApi.facility(id).then(r => r.data) })
 
-  const refresh = () => {
-    qc.invalidateQueries({ queryKey: ['bi', 'facility'] })
-    qc.invalidateQueries({ queryKey: ['bi', 'facilities'] })
-    qc.invalidateQueries({ queryKey: ['bi', 'ratios'] })
-    qc.invalidateQueries({ queryKey: ['bi', 'cash'] })
-  }
+  const refresh = () => Promise.all([
+    qc.invalidateQueries({ queryKey: ['bi', 'facility'] }),
+    qc.invalidateQueries({ queryKey: ['bi', 'facilities'] }),
+    qc.invalidateQueries({ queryKey: ['bi', 'ratios'] }),
+    qc.invalidateQueries({ queryKey: ['bi', 'cash'] }),
+  ])
   const saved = (row) => { refresh(); if (id === null) onSavedNew(row) }
   const d = q.data
 

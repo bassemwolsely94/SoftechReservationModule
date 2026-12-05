@@ -3606,7 +3606,7 @@ export const biApi = {
   backfill:      ()              => api.get('/bi/backfill/'),
   // S2 — debt & cash
   facilities:    ()              => api.get('/bi/facilities/'),
-  facility:      (id)            => api.get(`/bi/facilities/${id}/`),
+  facility:      (id, params)    => api.get(`/bi/facilities/${id}/`, { params }),   // { year } = that year's months, all of them
   addFacility:   (data)          => api.post('/bi/facilities/', data),
   patchFacility: (id, data)      => api.patch(`/bi/facilities/${id}/`, data),
   addFacilityRate: (id, data)    => api.post(`/bi/facilities/${id}/rates/`, data),   // { effective_from, reference_rate, note }
