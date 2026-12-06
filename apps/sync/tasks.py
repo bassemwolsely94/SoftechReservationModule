@@ -2076,6 +2076,25 @@ def _run_bi_rebuild_recent():
         return None
 
 
+def _run_bi_capture_month_end():
+    """Owner-BI month-end capture (apps/bi/working_capital.capture): snapshot receivables (P-41),
+    payables (P-42) and the P-40 cash entry for the month that just ended, while any is missing.
+    Day 1 does the work, day 2 retries a partial capture (a no-op once complete). PostgreSQL only;
+    nothing read from or written to SOFTECH."""
+    from apps.bi import working_capital
+    done = []
+    try:
+        for y, m in working_capital.capture_due(timezone.localdate()):
+            try:
+                done.append({'month': f'{y}-{m:02d}', **working_capital.capture(y, m)})
+            except Exception:
+                logger.exception('[bi_capture] month-end capture %s-%02d failed', y, m)
+        return done
+    except Exception:
+        logger.exception('[bi_capture] month-end capture failed')
+        return None
+
+
 # ── ERP match polling ─────────────────────────────────────────────────────────
 
 # 96 polls × 30 min = 48 hours maximum wait before marking timeout
@@ -4151,6 +4170,12 @@ def start_scheduler():
     # rebuild the last 3 months of ActualMonth (BI rows only; one AuditLog row per run).
     _scheduler.add_job(
         _run_bi_rebuild_recent, 'cron', hour=6, minute=15, id='bi_rebuild_recent',
+        replace_existing=True, max_instances=1, misfire_grace_time=3600,
+    )
+    # Owner BI (S2) - 1st and 2nd of the month 06:30: capture the month-end cash / working-capital
+    # figures (day 2 is the retry; no-op when already captured). One AuditLog row per capture.
+    _scheduler.add_job(
+        _run_bi_capture_month_end, 'cron', day='1,2', hour=6, minute=30, id='bi_capture_month_end',
         replace_existing=True, max_instances=1, misfire_grace_time=3600,
     )
     # Daily retention (P-56) — 04:45, quiet hour: engine-run detail rows, old

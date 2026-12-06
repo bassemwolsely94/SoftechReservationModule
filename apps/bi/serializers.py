@@ -227,3 +227,89 @@ def affected_months(old: tuple, new: tuple, today: date) -> list[tuple[int, int]
             out.append((y, m))
         y, m = (y + 1, 1) if m == 12 else (y, m + 1)
     return out
+
+
+# ── S2: facilities, ratios (debt & cash) ───────────────────────────────────────────────────────────
+
+class FacilityInputSerializer(serializers.Serializer):
+    """The body of POST / PATCH facilities/: exactly debt.FACILITY_FIELDS, nothing else (an unknown key is a
+    400, not silently ignored). Values stay raw (strings / numbers); the model's full_clean in
+    debt.save_facility owns every rule and type check. A blank value of a nullable column becomes None."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        from .debt import FACILITY_FIELDS
+        from .models import Facility
+        self._nullable = {f.name for f in Facility._meta.get_fields()
+                          if f.name in FACILITY_FIELDS and getattr(f, 'null', False)}
+        for name in FACILITY_FIELDS:
+            self.fields[name] = serializers.CharField(required=False, allow_null=True, allow_blank=True)
+
+    def to_internal_value(self, data):
+        if not hasattr(data, 'keys'):
+            raise serializers.ValidationError({'non_field_errors': ['الجسم يجب أن يكون كائناً']})
+        unknown = sorted(set(data.keys()) - set(self.fields))
+        if unknown:
+            raise serializers.ValidationError({k: ['حقل غير معروف — unknown field'] for k in unknown})
+        out = super().to_internal_value(data)
+        return {k: (None if v in ('', None) and k in self._nullable else v) for k, v in out.items()}
+
+
+def jsonable(x):
+    """Decimals as strings, dates as ISO, a ratios.Ratio as {value, reason}; recursive. Money never floats."""
+    from datetime import date as _date
+    from decimal import Decimal as _D
+
+    from .ratios import Ratio
+    if isinstance(x, Ratio):
+        return {'value': None if x.value is None else str(x.value), 'reason': x.reason}
+    if isinstance(x, _D):
+        return str(x)
+    if isinstance(x, _date):
+        return x.isoformat()
+    if isinstance(x, dict):
+        return {k: jsonable(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [jsonable(v) for v in x]
+    return x
+
+
+def facility_json(f, latest=None) -> dict:
+    from .debt import FACILITY_FIELDS
+    row = {'id': f.id}
+    for name in FACILITY_FIELDS:
+        row[name] = jsonable(getattr(f, name))
+    row['kind_label'] = f.get_kind_display()
+    row['updated_at'] = f.updated_at
+    row['latest_month'] = None if latest is None else f'{latest.year}-{latest.month:02d}'
+    row['latest_drawn_balance'] = None if latest is None else str(latest.drawn_balance)
+    return row
+
+
+def facility_month_json(m) -> dict:
+    return {'id': m.id, 'year': m.year, 'month': m.month, 'drawn_balance': str(m.drawn_balance),
+            'interest': str(m.interest), 'principal_paid': str(m.principal_paid), 'fees': str(m.fees),
+            'source': m.source, 'note': m.note}
+
+
+def facility_rate_json(r) -> dict:
+    return {'id': r.id, 'effective_from': r.effective_from.isoformat(), 'reference_rate': str(r.reference_rate),
+            'note': r.note}
+
+
+def instalment_json(i) -> dict:
+    return {'n': i.n, 'date': i.date.isoformat(), 'phase': i.phase, 'opening': str(i.opening),
+            'principal': str(i.principal), 'interest': jsonable(i.interest), 'payment': jsonable(i.payment),
+            'closing': str(i.closing), 'rate_pct': jsonable(i.rate_pct)}
+
+
+def ratio_months_json(months) -> list:
+    """ratios.year_rows()['months'] as JSON: Ratios as {value, reason}, Decimals as strings, and each breach
+    with `value` = the exact quotient to 4 dp (what the covenant was compared on), not the 2 dp display."""
+    out = []
+    for m in months:
+        row = jsonable({k: v for k, v in m.items() if k != 'breaches'})
+        row['breaches'] = [{'facility': b['facility'], 'ratio': b['ratio'], 'value': str(b['value_exact']),
+                            'limit': str(b['limit'])} for b in m['breaches']]
+        out.append(row)
+    return out
