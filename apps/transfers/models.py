@@ -134,6 +134,10 @@ class TransferRequest(models.Model):
         max_length=40, blank=True, db_default='', default='',
         verbose_name='مفتاح الإدخال',
     )
+    write_error = models.TextField(
+        blank=True, db_default='', default='',
+        verbose_name='سبب تعذّر الإدخال',
+    )
 
     # ── Notes ─────────────────────────────────────────────────────────────────
     notes = models.TextField(blank=True, verbose_name='ملاحظات')

@@ -74,6 +74,7 @@ export default function PreparePanel({ tr, onChanged }) {
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [info, setInfo] = useState('')
+  const [vehicle, setVehicle] = useState('manual')   // 'manual' | 'direct' (direct only when the server offers it)
 
   const view = useQuery({
     queryKey: ['transfer-prepare', tr.id, tr.status],
@@ -124,12 +125,13 @@ export default function PreparePanel({ tr, onChanged }) {
   // Approve sends every line's figure: never before the grid has loaded, never a cleared / invalid input
   const gridReady = !!view.data && !view.isError && rows.length > 0
   const badQty = rows.some(r => !qtyOk(qtyOf(r)))
+  const directOk = !!tr.direct_available
   const approveBlocked = !canApprove || !gridReady || badQty || busy === 'approve'
 
   async function approve() {
     if (approveBlocked) return
     const items = rows.map(r => ({ item_id: r.item_id, approved_quantity: Number(qtyOf(r)) }))
-    const ok = await run('approve', () => transfersApi.approve(tr.id, { vehicle: 'manual', items }))
+    const ok = await run('approve', () => transfersApi.approve(tr.id, { vehicle: directOk ? vehicle : 'manual', items }))
     if (ok) onChanged?.()
   }
 
@@ -239,15 +241,21 @@ export default function PreparePanel({ tr, onChanged }) {
         )}
         {tr.status === 'pending' && (
           <>
+            {directOk && <div role="radiogroup" aria-label="طريقة الإدخال في سوفتك" data-tour="transfers-prepare-vehicle"
+              className="flex bg-gray-100 rounded-lg p-0.5 gap-0.5">
+              {[['manual', 'يدوي'], ['direct', 'مباشر في سوفتك']].map(([v, label]) => (
+                <button key={v} type="button" role="radio" aria-checked={vehicle === v} onClick={() => setVehicle(v)}
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${
+                    vehicle === v ? 'bg-white shadow text-gray-900' : 'text-gray-500 hover:text-gray-700'
+                  }`}>{label}</button>
+              ))}
+            </div>}
             <button type="button" data-tour="transfers-prepare-approve" onClick={approve}
               disabled={approveBlocked}
               className="text-sm px-4 py-2 rounded-lg font-semibold bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-40">
-              اعتماد ← إدخال يدوي
+              {directOk && vehicle === 'direct' ? 'اعتماد ← كتابة مباشرة في سوفتك' : 'اعتماد ← إدخال يدوي'}
             </button>
-            <button type="button" disabled title={NEXT_STAGE}
-              className="text-sm px-4 py-2 rounded-lg border border-gray-200 text-gray-400 cursor-not-allowed">
-              اعتماد ← كتابة في سوفتك <span className="text-[10px]">· {NEXT_STAGE}</span>
-            </button>
+            {!directOk && tr.direct_refusal && <span className="text-xs text-gray-600">{tr.direct_refusal}</span>}
             <button type="button" disabled title={NEXT_STAGE}
               className="text-sm px-4 py-2 rounded-lg border border-gray-200 text-gray-400 cursor-not-allowed">
               اعتماد ← الروبوت <span className="text-[10px]">· {NEXT_STAGE}</span>

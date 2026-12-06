@@ -14,6 +14,7 @@ that still holds stock), runs the real insert batch on the branch's own server w
 Needs SOFTECH_PROBES_ENABLED (switch on, run, switch off) and --confirm. Never commits.
 """
 import json
+import re
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -103,12 +104,18 @@ class Command(BaseCommand):
                             help='stage markers: report which statement the trigger refuses (doc 42 §9)')
         parser.add_argument('--counter', choices=W.COUNTER_MODES, default=W.DEFAULT_COUNTER_MODE,
                             help="update lastdocnumberout before / after the inserts, or 'none' (leave it to the trigger)")
+        parser.add_argument('--stamp', default=None,
+                            help='write-attempt key TR<n> → header vf2; proves the stamp survives the triggers and '
+                                 'the in-batch guard sees it (rollback only)')
         parser.add_argument('--table-dumped-now', action='store_true', dest='table_dumped_now',
                             help='header table_dumped = getdate(), as native 125 headers carry')
 
     def handle(self, *args, **o):
         from core.softech_switches import command_require_probes
         command_require_probes('probe_transfer_125_write')
+        stamp = o.get('stamp')
+        if stamp is not None and not re.match(r'^TR\d{1,13}$', str(stamp)):
+            raise CommandError('--stamp must look like TR<digits> (up to 13 digits).')
         if not o.get('confirm'):
             raise CommandError('--confirm مطلوب: الأمر يُدخل إذن صرف حقيقياً داخل معاملة ثم يتراجع عنها.')
         from apps.transfers.management.commands.probe_transfer_125 import _connect
@@ -131,7 +138,10 @@ class Command(BaseCommand):
             return
         try:
             plan = build_plan_like(conn, branch, o['like_doc'], max(1, int(o['lines'])), usercode)
-            res = W._write_tx(conn, plan, commit=False, counter_mode=o['counter'])   # the batch ends in ROLLBACK
+            if stamp:
+                plan.reference = stamp
+            res = W._write_tx(conn, plan, commit=False, counter_mode=o['counter'],      # the batch ends in ROLLBACK
+                              guard_echo=bool(stamp))
             cap = res['capture']
             expected = W.build_rows(plan, docnumber=res['docnumber'])
             diffs = {'header': compare(expected['stktransm'][0], (cap.get('header') or [{}])[0]),
@@ -161,4 +171,6 @@ class Command(BaseCommand):
             f'err {res["err"]} · verified {res["verified"]} · committed {res["committed"]}\n'
             f'column diffs: header {len(diffs["header"])} · lines {[len(d) for d in diffs["lines"]]}\n'
             f'after rollback: document left {"NO (clean)" if clean else "YES — CHECK NOW"} · '
-            f'counter {after["counter"]}\nreport → {path}')
+            f'counter {after["counter"]}\nreport → {path}'
+            + (f'\nvf2 kept: {(cap.get("header") or [{}])[0].get("vf2")} · guard_again: {res["guard_again"]} '
+               f'(expected {stamp} and 1)' if stamp else ''))
