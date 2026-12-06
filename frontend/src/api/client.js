@@ -3608,4 +3608,21 @@ export const biApi = {
   recon:         (params)        => api.get('/bi/recon/', { params }),
   saveReconNote: (year, code, data) => api.put(`/bi/recon/${year}/${code}/note/`, data), // { explanation }
   backfill:      ()              => api.get('/bi/backfill/'),
+  // S2 — debt & cash
+  facilities:    ()              => api.get('/bi/facilities/'),
+  facility:      (id, params)    => api.get(`/bi/facilities/${id}/`, { params }),   // { year } = that year's months, all of them
+  addFacility:   (data)          => api.post('/bi/facilities/', data),
+  patchFacility: (id, data)      => api.patch(`/bi/facilities/${id}/`, data),
+  addFacilityRate: (id, data)    => api.post(`/bi/facilities/${id}/rates/`, data),   // { effective_from, reference_rate, note }
+  deleteFacilityRate: (id, rid)  => api.delete(`/bi/facilities/${id}/rates/${rid}/`),
+  saveFacilityMonth: (id, y, m, data) => api.put(`/bi/facilities/${id}/months/${y}/${m}/`, data), // the whole row
+  facilityTemplate: (year)       => api.get('/bi/facility-months/template/', { params: { year }, responseType: 'blob' }),
+  uploadFacilityMonths: (file)   => { const f = new FormData(); f.append('file', file); return api.post('/bi/facility-months/upload/', f) },
+  loanOutflows:  ()              => api.get('/bi/loan-outflows/'),
+  convertLoanOutflow: (id, facility_id) => api.post(`/bi/loan-outflows/${id}/convert/`, { facility_id }),
+  cash:          (year)          => api.get('/bi/cash/', { params: { year } }),
+  saveCash:      (y, m, field, amount) => api.put(`/bi/cash/${y}/${m}/${field}/`, { amount }),
+  clearCash:     (y, m, field)   => api.delete(`/bi/cash/${y}/${m}/${field}/`),
+  ratios:        (year)          => api.get('/bi/ratios/', { params: { year } }),
+  exportDebtCash: (year)         => api.get('/bi/debt-cash/export/', { params: { year }, responseType: 'blob' }),
 }

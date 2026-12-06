@@ -397,3 +397,15 @@ def residue(as_of):
         rows.append({**r, 'account_class': cls, 'age_days': (as_of - r['docdate']).days})
     rows.sort(key=lambda r: (r['account_class'], -r['open_in_softech']))
     return {'as_of': as_of, **tot, 'rows': rows}
+
+
+def open_total():
+    """Open real-supplier payables: the sum of every P-42 slice's open_amount, internal accounts
+    (`internal_codes()`) excluded. The one definition the BI month-end capture uses."""
+    internal = internal_codes()
+    total = ZERO
+    for s in _slices():
+        if s.invoice.party.softech_personcode in internal:
+            continue
+        total += s.open_amount
+    return total

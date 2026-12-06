@@ -1,5 +1,6 @@
 from . import T
 
+_DEBT_TAB = T('افتح تبويب «الديون والنقدية».', 'Open the "Debt & cash" tab.')
 _OFFICIAL_TAB = T('افتح تبويب «القوائم الرسمية».', 'Open the "Official statements" tab.')
 _TOPUPS_TAB = T('افتح تبويب «مصروفات خارج سوفتيك».', 'Open the "Off-SOFTECH expenses" tab.')
 _RECON_TAB = T('افتح تبويب «المطابقة».', 'Open the "Reconciliation" tab.')
@@ -51,8 +52,8 @@ MODULE = {
                          'Monthly actuals → the official statements → the reconciliation and its explanations.'),
             'steps': [
                 {'target': 'bi-main-tabs', 'route': '/bi',
-                 'text': T('تبويبات الشاشة: الفعلي، القوائم الرسمية، مصروفات خارج سوفتيك، المطابقة، الفروع.',
-                           'The screen\'s tabs: Actuals, Official statements, Off-SOFTECH expenses, Reconciliation, Branches.')},
+                 'text': T('تبويبات الشاشة: الفعلي، الديون والنقدية، القوائم الرسمية، مصروفات خارج سوفتيك، المطابقة، الفروع.',
+                           'The screen\'s tabs: Actuals, Debt & cash, Official statements, Off-SOFTECH expenses, Reconciliation, Branches.')},
                 {'target': 'bi-actuals-grid', 'route': '/bi',
                  'text': T('الأرقام الفعلية لكل شهر يحسبها السيرفر؛ البنود العريضة إجماليات.',
                            'Each month\'s actuals, calculated by the server; bold lines are totals.')},
@@ -85,6 +86,23 @@ SCREENS = [
                        'In the "Official" view, "Reconciliation difference" rows show under the lines: official − system spread over the months, next to the figures and never added to them. '
                        'A year SOFTECH holds no data for is shown in "Official" from the official statements, spread evenly over the months (a first half over 6 months), with an "Official" badge; the "System" view stays empty for it. '
                        '"Export Excel" downloads the grid for the branch you picked. A small line shows the progress of the historical back-fill of old months.')},
+            {'key': 'debt', 'title': T('الديون والنقدية', 'Debt & cash'),
+             'body': T('ثلاثة أقسام لسنة واحدة. «التسهيلات البنكية»: جدول بالجهة والنوع والحد والمسحوب والسعر والحالة؛ اضغط أي صف لتفتح لوحة جانبية فيها الشروط وأسعار الفائدة المرجعية وأرقام البنك الشهرية (تُحفظ كل خانة عند الخروج منها) والجدول المتوقع. '
+                       'الفائدة الشهرية المتوقعة = الرصيد × السعر السنوي ÷ 12؛ والجدول توقّع فقط، أما الحساب الفعلي فبأرقام البنك التي تدخلها. «تنزيل القالب» و«رفع ملف» لإدخال عدة أشهر دفعة واحدة؛ الرفع يستبدل الصف كله مثل الحفظ اليدوي (الخانة الفارغة = 0)؛ لو فيه أخطاء تظهر السطور المرفوضة ولا يُحفظ شيء. '
+                       'لو وُجدت قروض مكتوبة يدوياً في مدخلات النقدية يظهر شريط «تحويل»: اختر التسهيل ثم «تم التحويل إلى تسهيل» فيُوقَف البند اليدوي ويحمل التسهيل جدول سداده (لا يُحسب القرض مرتين). '
+                       '«النقدية ورأس المال العامل»: النقدية والمخزون والعملاء والموردون في نهاية كل شهر، وأيام المخزون والتحصيل والسداد ودورة النقدية. مصدر كل رصيد بالترتيب: مدخل ← رسمي ← دفتر الأستاذ (لشهر مقفل) ← لقطة شهرية؛ ويظهر تحت الرقم. '
+                       'الرقم المأخوذ من لقطة شهرية مائل وعليه «مبدئي» لأنه لم يُقفل بعد. اكتب رقماً في الخانة ليصير «مدخل» ويتقدّم على غيره؛ امسحه فيعود المصدر التالي. الأيام تُحسب على آخر 3 أشهر. الرقم غير المتاح يظهر «—» ولا يُقدَّر أبداً. '
+                       '«النسب البنكية»: DSCR = EBITDA آخر 12 شهراً ÷ (الفوائد + الأصل المسدَّد) في 12 شهراً؛ تغطية الفوائد = (EBITDA − الإهلاك) ÷ الفوائد؛ الدين / EBITDA = الرصيد المسحوب ÷ EBITDA؛ الاستخدام % = المسحوب ÷ الحد × 100؛ ونسبة التداول من الميزانية الرسمية. '
+                       'أي نسبة ينقصها مدخل تظهر «—»، والمقام الصفر أو السالب يظهر «غير ذي معنى». حدود التعهّد الافتراضية لكل تسهيل: DSCR لا يقل عن 1.25، والدين / EBITDA لا يزيد على 3.00، والاستخدام لا يزيد على 85%، وتُعدَّل من شروط التسهيل. '
+                       'الخلية الحمراء = تجاوز لحدّ أحد التسهيلات (مرّر المؤشر لترى التسهيل والحد والقيمة الدقيقة). «تصدير Excel» ينزّل السنة.',
+                       'Three sections for one year. "Bank facilities": a table of lender, type, limit, drawn, rate and status; click a row to open a side panel with the terms, the reference-rate rows, the bank\'s monthly figures (each cell saves when you leave it) and the projected schedule. '
+                       'Projected monthly interest = balance x annual rate / 12; the schedule is a projection only, and the actuals use the bank figures you enter. "Download template" and "Upload file" enter several months at once; an upload replaces the whole row like a manual save (a blank cell = 0); if there are errors the rejected rows show and nothing is saved. '
+                       'When loans were typed by hand in the cash inputs a "Convert" strip shows: pick the facility and press "Converted to a facility" - the hand-typed row is switched off and the facility carries its repayment schedule (a loan is never counted twice). '
+                       '"Cash and working capital": cash, inventory, receivables and payables at each month end, plus stock, receivable and supplier days and the cash cycle. Each balance comes from the first source that has it: entered, then official, then the ledger (a closed month), then a monthly snapshot; the source shows under the figure. '
+                       'A figure from a monthly snapshot is italic and marked "Provisional" because the month is not closed yet. Type a number in the cell to make it "Entered", which wins over the others; clear it to go back to the next source. Days use the trailing 3 months. A figure that is not available shows "-" and is never estimated. '
+                       '"Bank ratios": DSCR = trailing-12-month EBITDA / (interest + principal paid) over 12 months; interest cover = (EBITDA - depreciation) / interest; debt / EBITDA = drawn balance / EBITDA; utilisation % = drawn / limit x 100; the current ratio comes from the official balance sheet. '
+                       'A ratio with a missing input shows "-", and a zero or negative denominator shows "Not meaningful". Default covenants per facility: DSCR at least 1.25, debt / EBITDA at most 3.00, utilisation at most 85%, editable in the facility terms. '
+                       'A red cell = a facility limit is breached (hover to see the facility, the limit and the exact value). "Export Excel" downloads the year.')},
             {'key': 'official', 'title': T('القوائم الرسمية', 'Official statements'),
              'body': T('بنود × سنوات لقائمة الدخل والميزانية. اختر «السنة كاملة» أو «النصف الأول»، واكتب الرقم في الخانة فيُحفظ عند الخروج منها. '
                        'البنود الإجمالية (مجمل الربح، صافي الأرباح) أرقام رسمية أيضاً: تُكتب كما في القائمة المعتمدة وتظهر بخط عريض. في الميزانية تظهر شارة «متوازنة / غير متوازنة» لكل سنة. '
@@ -141,6 +159,26 @@ SCREENS = [
                        'Income-statement lines over 12 months. "Provisional" = a month not complete yet. Bold lines are calculated by the server.')},
             {'target': 'bi-actuals-export', 'label': T('⬇ تصدير Excel', '⬇ Export Excel'),
              'text': T('ينزّل جدول السنة المعروض كملف Excel.', 'Downloads the year shown as an Excel file.')},
+            {'target': 'bi-facilities-table', 'label': T('التسهيلات البنكية', 'Bank facilities'),
+             'text': T('كل تسهيل في صف: الجهة والنوع والحد والمسحوب والسعر والحالة. اضغط الصف لتفتح لوحته الجانبية.',
+                       'One row per facility: lender, type, limit, drawn, rate and status. Click a row to open its side panel.'),
+             'open_hint': _DEBT_TAB},
+            {'target': 'bi-facility-add', 'label': T('+ تسهيل جديد', '+ New facility'),
+             'text': T('يفتح اللوحة الجانبية فارغة لتسجّل شروط تسهيل جديد (الجاري المدين، القرض لأجل…).',
+                       'Opens the side panel empty so you can record the terms of a new facility (overdraft, term loan…).'),
+             'open_hint': _DEBT_TAB},
+            {'target': 'bi-facility-files', 'label': T('⬇ تنزيل القالب · ⬆ رفع ملف', '⬇ Download template · ⬆ Upload file'),
+             'text': T('قالب Excel لأرقام البنك الشهرية لعدة تسهيلات. لو الملف فيه أخطاء لا يُحفظ شيء وتظهر السطور المرفوضة تحت الأزرار.',
+                       'An Excel template for the bank\'s monthly figures across facilities. If the file has errors nothing is saved and the rejected rows show under the buttons.'),
+             'open_hint': _DEBT_TAB},
+            {'target': 'bi-cash-grid', 'label': T('النقدية ورأس المال العامل', 'Cash and working capital'),
+             'text': T('أرصدة نهاية الشهر ومصدر كل رقم. «مبدئي» مائل = لقطة شهرية لم تُقفل. اكتب رقماً في الخانة ليصير «مدخل».',
+                       'Month-end balances and the source of each figure. Italic "Provisional" = a monthly snapshot not closed yet. Type a number in a cell to make it "Entered".'),
+             'open_hint': _DEBT_TAB},
+            {'target': 'bi-ratios-grid', 'label': T('النسب البنكية', 'Bank ratios'),
+             'text': T('DSCR وتغطية الفوائد والدين / EBITDA والاستخدام ودورة النقدية ونسبة التداول. الأحمر = تجاوز لحدّ تعهّد. «—» = رقم ناقص.',
+                       'DSCR, interest cover, debt / EBITDA, utilisation, cash cycle and current ratio. Red = a covenant limit is breached. "-" = a missing figure.'),
+             'open_hint': _DEBT_TAB},
             {'target': 'bi-official-files', 'label': T('⬇ تنزيل القالب · ⬆ رفع ملف', '⬇ Download template · ⬆ Upload file'),
              'text': T('قالب Excel لإدخال عدة سنوات دفعة واحدة. لو الملف فيه أخطاء لا يُحفظ شيء وتظهر السطور المرفوضة.',
                        'An Excel template to enter several years at once. If the file has errors nothing is saved and the rejected rows show.'),
@@ -173,8 +211,8 @@ SCREENS = [
                        'Give an employee a grant in their name to open the screen. "Revoke" in the table removes it.'),
              'open_hint': _ACCESS_TAB},
         ],
-        'updated': '2026-12-04',
-        'change_note': T('شاشة جديدة: ذكاء الأعمال (الفعلي، القوائم الرسمية، المصروفات، المطابقة، الفروع، الصلاحيات)',
-                         'New screen: business intelligence (actuals, official statements, expenses, reconciliation, branches, access)'),
+        'updated': '2026-12-06',
+        'change_note': T('تبويب جديد «الديون والنقدية»: التسهيلات البنكية، النقدية ورأس المال العامل، والنسب البنكية',
+                         'New "Debt & cash" tab: bank facilities, cash and working capital, and the bank ratios'),
     },
 ]

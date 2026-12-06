@@ -115,6 +115,15 @@ class SliceTests(Base):
         self.assertFalse(APInvoiceSlice.objects.exists())
 
 
+class OpenTotalTests(Base):
+
+    def test_open_total_sums_slices_and_excludes_internal_accounts(self):
+        from apps.finance.supplier_terms import open_total, recompute
+        _inv(_party('1268', 'Internal'), 9, D(2026, 10, 2), '500')
+        recompute()
+        self.assertEqual(open_total(), Decimal('1000'))     # i1 only; 1268 is an internal code
+
+
 class CalendarTests(Base):
 
     def test_weeks_start_saturday_overdue_no_terms_and_internal_apart(self):

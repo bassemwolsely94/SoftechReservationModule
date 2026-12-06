@@ -821,28 +821,44 @@ viewer POST /api/transfers/987654321/approve/
 # reason: BI S1 (2026-12-04) — the matrix grants accountant the bi module, but every /api/bi/ view also needs an
 #   active personal BiAccess grant (apps/bi/access.py, spec 2026-11-29 §access): the owner grants named staff.
 #   The sweep's accountant has no grant, so 403 is the intended answer.
+accountant DELETE /api/bi/cash/987654321/987654321/x/
+accountant DELETE /api/bi/facilities/987654321/rates/987654321/
 accountant DELETE /api/bi/topups/987654321/
 accountant GET /api/bi/access/
 accountant GET /api/bi/actuals/
 accountant GET /api/bi/actuals/export/
 accountant GET /api/bi/backfill/
 accountant GET /api/bi/branch-history/
+accountant GET /api/bi/cash/
+accountant GET /api/bi/debt-cash/export/
+accountant GET /api/bi/facilities/
+accountant GET /api/bi/facilities/987654321/
+accountant GET /api/bi/facility-months/template/
 accountant GET /api/bi/grants/
 accountant GET /api/bi/lines/
+accountant GET /api/bi/loan-outflows/
 accountant GET /api/bi/official/
 accountant GET /api/bi/official/balance/
 accountant GET /api/bi/official/template/
+accountant GET /api/bi/ratios/
 accountant GET /api/bi/recon/
 accountant GET /api/bi/reference-plans/
 accountant GET /api/bi/topups/
 accountant PATCH /api/bi/branch-history/987654321/
+accountant PATCH /api/bi/facilities/987654321/
 accountant PATCH /api/bi/lines/987654321/
 accountant PATCH /api/bi/topups/987654321/
+accountant POST /api/bi/facilities/
+accountant POST /api/bi/facilities/987654321/rates/
+accountant POST /api/bi/facility-months/upload/
 accountant POST /api/bi/grants/
 accountant POST /api/bi/grants/987654321/revoke/
 accountant POST /api/bi/lines/
+accountant POST /api/bi/loan-outflows/987654321/convert/
 accountant POST /api/bi/official/upload/
 accountant POST /api/bi/topups/
+accountant PUT /api/bi/cash/987654321/987654321/x/
+accountant PUT /api/bi/facilities/987654321/months/987654321/987654321/
 accountant PUT /api/bi/official/
 accountant PUT /api/bi/recon/987654321/x/note/
 
