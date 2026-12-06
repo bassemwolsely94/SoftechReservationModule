@@ -288,7 +288,9 @@ class ManifestTests(SimpleTestCase):
         from apps.tests.security.softech_write_manifest import WRITE_SITES
         site = WRITE_SITES['apps/transfers/writer_125.py::batch_sql']       # the scanner finds the SQL here
         self.assertEqual(site.flag, 'TRANSFER_125_WRITER_ENABLED')
-        self.assertTrue(site.dry_run_default)
+        # The pack click writes live once the switch is on; the read-only rehearsal is
+        # preview-125 plus the rollback probe, and the switch (default OFF) is the gate.
+        self.assertFalse(site.dry_run_default)
         self.assertIn('stktrans', site.tables)
 
     def test_switch_registered_off_by_default(self):
