@@ -16,7 +16,7 @@ const BS_ROWS = [['cash', 'النقدية'], ['inventory', 'المخزون'], ['
   ['fixed_assets_net', 'الأصول الثابتة (صافي)'], ['other_assets', 'أصول أخرى'], ['payables', 'الموردون'],
   ['short_term_debt', 'ديون قصيرة الأجل'], ['long_term_debt', 'ديون طويلة الأجل'], ['other_liabilities', 'خصوم أخرى'], ['equity', 'حقوق الملكية']]
 const RATIO_ROWS = [['dscr', 'DSCR (تغطية خدمة الدين)', 'ratio'], ['interest_cover', 'تغطية الفوائد', 'ratio'],
-  ['debt_ebitda', 'الدين / EBITDA', 'ratio'], ['current_ratio', 'نسبة التداول', 'ratio'], ['stock_days', 'أيام المخزون'],
+  ['debt_ebitda', 'الدين / EBITDA', 'ratio'], ['utilisation_pct', 'نسبة الاستخدام %', 'ratio'], ['current_ratio', 'نسبة التداول', 'ratio'], ['stock_days', 'أيام المخزون'],
   ['receivable_days', 'أيام التحصيل'], ['supplier_days', 'أيام السداد للموردين'], ['cash_cycle', 'دورة النقدية (يوم)']]
 
 function Head({ title, idx, months, extra }) {
@@ -87,7 +87,7 @@ export function RatiosTable({ ratios, months, idx }) {
             <td className="px-3 py-1.5 sticky start-0 bg-white whitespace-nowrap">{label}</td>
             {idx.map(i => (
               <td key={i} className="px-3 py-1.5 text-end">
-                {kind === 'ratio' ? <RatioCell cell={ratios[i][k]} /> : <span className="tabular-nums">{money(ratios[i][k])}</span>}
+                {kind === 'ratio' ? <RatioCell cell={ratios[i][k]} breaches={(ratios[i].breaches || []).filter(b => (b.ratio === 'utilisation' ? 'utilisation_pct' : b.ratio) === k)} /> : <span className="tabular-nums">{money(ratios[i][k])}</span>}
               </td>
             ))}
           </tr>

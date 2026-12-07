@@ -10,7 +10,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from . import actuals
 from .plan_assumptions import DEFAULTS, KEY_LABELS, LINE_CODES, PLAN_BALANCE_TOLERANCE, resolve
-from .ratios import MISSING, _div
+from .ratios import MISSING, _calc, _div
 
 ENGINE_VERSION = 2
 CENT = Decimal('0.01')
@@ -533,14 +533,29 @@ def _other_debt(ctx, op):
     return other
 
 
+def _started(f, key):
+    """A planned draw exists (counts its limit, has its covenants checked) from its first draw month; a register
+    facility always."""
+    if f['draws']:
+        return key >= min((y, m) for y, m, _a in f['draws'])
+    return not f['planned']
+
+
 def _debt(ctx, op):
     other = _other_debt(ctx, op)
     keys = ctx.months + _next_months(ctx.months[-1], 12)
     paths = [(f, _facility_path(f, keys)) for f in ctx.inputs['facilities']]
-    out = {c: [ZERO] * ctx.n for c in ('short', 'long', 'draws', 'repay', 'interest')}
+    out = {c: [ZERO] * ctx.n for c in ('short', 'long', 'draws', 'repay', 'interest', 'fac_balance', 'fac_limit')}
+    out['started'] = [[] for _ in range(ctx.n)]
     for t in range(ctx.n):
         out['short'][t], out['long'][t] = other['short'], other['long']
         for f, path in paths:
+            if _started(f, keys[t]):
+                out['started'][t].append(f)
+                limit = _d(f.get('limit'))
+                if limit > 0:                      # no usable limit: left out of both utilisation totals
+                    out['fac_limit'][t] += limit
+                    out['fac_balance'][t] += path[t]['bal']
             bal = path[t]['bal']
             due = sum((x['paid'] for x in path[t + 1:t + 13]), ZERO)
             short = bal if f['revolving'] else min(bal, due)       # never more than the balance itself
@@ -657,11 +672,33 @@ def _s(v):
     return None if v is None else str(q2(v))
 
 
+def _covenants_checked(ctx):
+    """False when a facility has no covenants (a stored engine-1 run): nothing is checked then."""
+    return all(isinstance(f.get('covenants'), dict) for f in ctx.inputs['facilities'])
+
+
+def _breaches(started, dscr, lev, util):
+    """Covenant breaches of one month, by facility code then ratio. Each argument is (Ratio, exact quotient); the
+    EXACT quotient is compared (as ratios.py does), the rounded value is shown. DSCR and debt/EBITDA are company
+    figures checked against every started facility's own limit; utilisation too (total balances ÷ total limits)."""
+    out = []
+    for f in sorted(started, key=lambda f: f['code']):
+        for name, (ratio, exact), key, worse in (('debt_ebitda', lev, 'debt_ebitda_max', lambda x, c: x > c),
+                                                  ('dscr', dscr, 'dscr_min', lambda x, c: x < c),
+                                                  ('utilisation', util, 'utilisation_max_pct', lambda x, c: x > c)):
+            limit = f['covenants'].get(key)
+            if exact is not None and limit is not None and worse(exact, _d(limit)):
+                out.append({'facility': f['code'], 'ratio': name, 'value': str(ratio.value), 'limit': str(q2(_d(limit)))})
+    return sorted(out, key=lambda b: (b['facility'], b['ratio']))
+
+
 def _ratios(ctx, total, days, balance, cf, debt):
     hist = ctx.inputs['history']
     fin, tax = _stored(total, 'financing_expenses'), _stored(total, 'income_tax')
     ebitda = [cf['net_profit'][t] + fin[t] + tax[t] + cf['depreciation'][t] for t in range(ctx.n)]
     has_facility = bool(ctx.inputs['facilities'])
+    checked = _covenants_checked(ctx)
+    none = (MISSING, None)
     out = []
     for t in range(ctx.n):
         eb = _ttm(hist['ebitda'], ebitda, t)
@@ -671,17 +708,20 @@ def _ratios(ctx, total, days, balance, cf, debt):
         service = None if interest is None or principal is None else interest + principal
         total_debt = balance['short_term_debt'][t] + balance['long_term_debt'][t]
         if has_facility:
-            dscr = _div(eb, service, earnings_num=True)
+            dscr = _calc(eb, service, earnings_num=True)
             cover = _div(None if eb is None or dep is None else eb - dep, interest, earnings_num=True)
-            lev = _div(total_debt, eb)
+            lev = _calc(total_debt, eb)
         else:
-            dscr = cover = lev = MISSING
+            dscr, lev, cover = none, none, MISSING
+        limit_total = debt['fac_limit'][t]
+        util = _calc(debt['fac_balance'][t] * HUNDRED, limit_total) if limit_total > 0 else none
+        breaches = _breaches(debt['started'][t], dscr, lev, util) if checked else []
         assets = sum((balance[c][t] for c in CURRENT_ASSETS), ZERO)
         liabilities = sum((balance[c][t] for c in CURRENT_LIABILITIES), ZERO)
         used = {k: days[k][t].quantize(ONE_DP, rounding=ROUND_HALF_UP) for k in DAY_KEYS}
         out.append({'ebitda_ttm': _s(eb), 'debt_service_ttm': _s(service), 'interest_ttm': _s(interest),
-                    'debt': str(total_debt), 'dscr': _ratio_json(dscr), 'interest_cover': _ratio_json(cover),
-                    'debt_ebitda': _ratio_json(lev), 'current_ratio': _ratio_json(_div(assets, liabilities)),
+                    'debt': str(total_debt), 'dscr': _ratio_json(dscr[0]), 'interest_cover': _ratio_json(cover),
+                    'debt_ebitda': _ratio_json(lev[0]), 'utilisation_pct': _ratio_json(util[0]), 'breaches': breaches, 'current_ratio': _ratio_json(_div(assets, liabilities)),
                     'stock_days': str(used['stock']), 'receivable_days': str(used['receivable']),
                     'supplier_days': str(used['supplier']),
                     'cash_cycle': str(used['stock'] + used['receivable'] - used['supplier'])})
@@ -738,5 +778,6 @@ def run(inputs: dict) -> dict:
         'defaults_used': [{'key': k, 'line': ln, 'line_label': ctx.label(ln) if ln else '', 'text': t} for (k, ln), t in sorted(ctx.defaults.items())],
         'notes': sorted(set(ctx.notes)),
         'locked': locked, 'balance': balance, 'cash_flow': cash_flow, 'ratios': ratios,
+        'covenants_checked': _covenants_checked(ctx),
         'break_even': _break_even(ctx, total),
     }

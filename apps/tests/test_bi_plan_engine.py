@@ -265,9 +265,18 @@ def bs_inputs(*, opening_over=None, days=True, **over):
     return base_inputs(**kw)
 
 
-def term_facility(code='P1', opening_balance='0.00', draws=(), rows=(), revolving=False):
-    return {'code': code, 'planned': True, 'revolving': revolving, 'opening': opening_balance,
-            'draws': [list(d) for d in draws], 'rows': [list(r) for r in rows]}
+def term_facility(code='P1', opening_balance='0.00', draws=(), rows=(), revolving=False, covenants=None, limit=None):
+    f = {'code': code, 'planned': True, 'revolving': revolving, 'opening': opening_balance,
+         'draws': [list(d) for d in draws], 'rows': [list(r) for r in rows]}
+    if covenants is not None:
+        f['covenants'] = covenants
+    if limit is not None:
+        f['limit'] = limit
+    return f
+
+
+def covs(dscr='1.25', lev='3.00', util='85.00'):
+    return {'dscr_min': dscr, 'debt_ebitda_max': lev, 'utilisation_max_pct': util}
 
 
 def monthly_rows(start_year, start_month, n, principal, interest='0.00'):
@@ -595,3 +604,70 @@ class PlanEnginePartYearTests(SimpleTestCase):
         self.assertNotIn('closed_branches', inputs)
         r = plan_engine.run(inputs)
         self.assertEqual(r['pl']['branches']['7']['net_sales'], ['100000.00'] * 12)
+
+
+class PlanEngineCovenantTests(SimpleTestCase):
+    def revolving(self, code, balance, limit, covenants, interest='0.00'):
+        f = term_facility(code, opening_balance=balance, revolving=True, limit=limit, covenants=covenants,
+                          rows=monthly_rows(2027, 1, 24, '0.00', interest))
+        f['planned'] = False                                       # a register facility: in force from the start
+        return f
+
+    def test_dscr_breach_names_the_facility(self):
+        probe = plan_engine.run(bs_inputs(facilities=[self.revolving('A', '0.00', '1000000.00', covs(dscr='1.50'))]))
+        ebitda = Decimal(probe['ratios'][11]['ebitda_ttm'])
+        interest = (ebitda / Decimal('1.40') / 12).quantize(Decimal('0.01'))
+        facilities = [self.revolving('A', '0.00', '1000000.00', covs(dscr='1.50'), interest=str(interest)),
+                      self.revolving('B', '0.00', '1000000.00', covs(dscr='1.25'))]
+        r = plan_engine.run(bs_inputs(facilities=facilities))
+        month12 = r['ratios'][11]
+        self.assertTrue(Decimal('1.25') < Decimal(month12['dscr']['value']) < Decimal('1.50'))
+        self.assertEqual(month12['breaches'], [{'facility': 'A', 'ratio': 'dscr', 'value': month12['dscr']['value'],
+                                                'limit': '1.50'}])
+        self.assertTrue(r['covenants_checked'])
+        self.assertEqual(r['ratios'][0]['breaches'], [])          # DSCR is missing before month 12: never a breach
+
+    def test_utilisation_uses_totals(self):
+        opening_over = {'short_term_debt': '160.00', 'cash': '50160.00'}
+        facilities = [self.revolving('A', '90.00', '100.00', covs(util='75.00')),
+                      self.revolving('B', '70.00', '100.00', covs(util='85.00'))]
+        r = plan_engine.run(bs_inputs(facilities=facilities, opening_over=opening_over,
+                                      register_debt={'short': '160.00', 'long': '0.00'}))
+        self.assertEqual(r['ratios'][0]['utilisation_pct'], {'value': '80.00', 'reason': None})
+        util = [b for b in r['ratios'][0]['breaches'] if b['ratio'] == 'utilisation']
+        self.assertEqual(util, [{'facility': 'A', 'ratio': 'utilisation', 'value': '80.00', 'limit': '75.00'}])
+
+    def test_facility_without_a_usable_limit_is_left_out_of_utilisation(self):
+        opening_over = {'short_term_debt': '160.00', 'cash': '50160.00'}
+        facilities = [self.revolving('A', '90.00', '100.00', covs(util='75.00')),
+                      self.revolving('B', '70.00', '0.00', covs(util='10.00'))]
+        r = plan_engine.run(bs_inputs(facilities=facilities, opening_over=opening_over,
+                                      register_debt={'short': '160.00', 'long': '0.00'}))
+        self.assertEqual(r['ratios'][0]['utilisation_pct']['value'], '90.00')
+        self.assertEqual([b['facility'] for b in r['ratios'][0]['breaches'] if b['ratio'] == 'utilisation'], ['A', 'B'])
+
+    def test_planned_draw_counts_its_limit_from_its_draw_month(self):
+        fac = term_facility('P', draws=[(2027, 3, '1000.00')], rows=monthly_rows(2027, 4, 22, '0.00'),
+                            limit='1000.00', covenants=covs(util='85.00'))
+        r = plan_engine.run(bs_inputs(facilities=[fac]))
+        self.assertEqual(r['ratios'][0]['utilisation_pct'], {'value': None, 'reason': 'missing'})
+        self.assertEqual(r['ratios'][1]['utilisation_pct'], {'value': None, 'reason': 'missing'})
+        self.assertEqual(r['ratios'][2]['utilisation_pct'], {'value': '100.00', 'reason': None})
+        self.assertEqual([b['ratio'] for b in r['ratios'][2]['breaches']], ['utilisation'])
+        self.assertEqual(r['ratios'][1]['breaches'], [])
+
+    def test_no_facility_no_breach_and_missing_ratio_no_breach(self):
+        r = plan_engine.run(bs_inputs())
+        self.assertTrue(r['covenants_checked'])
+        self.assertTrue(all(m['breaches'] == [] for m in r['ratios']))
+        fac = self.revolving('A', '0.00', '1000000.00', covs(dscr='9.00', lev='0.00', util='0.00'))
+        r = plan_engine.run(bs_inputs(facilities=[fac]))
+        self.assertEqual(r['ratios'][0]['dscr'], {'value': None, 'reason': 'missing'})
+        self.assertEqual(r['ratios'][0]['breaches'], [])
+
+    def test_facilities_without_covenants_are_not_checked(self):
+        fac = term_facility(opening_balance='100.00', revolving=True, rows=monthly_rows(2027, 1, 24, '0.00'))
+        r = plan_engine.run(bs_inputs(facilities=[fac], register_debt={'short': '100.00', 'long': '0.00'},
+                                      opening_over={'short_term_debt': '100.00', 'cash': '50100.00'}))
+        self.assertFalse(r['covenants_checked'])
+        self.assertTrue(all(m['breaches'] == [] for m in r['ratios']))

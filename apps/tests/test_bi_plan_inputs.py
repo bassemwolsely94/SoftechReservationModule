@@ -100,6 +100,19 @@ class FacilityTests(Base):
         self.assertEqual(inputs['register_debt'], {'short': '600000.00', 'long': '50000.00'})
         self.assertEqual([p for p in problems if p['level'] == 'blocks_all'], [])
 
+    def test_register_facility_carries_its_limit_and_covenants(self):
+        term_loan(dscr_min=D('1.50'), limit=D('900000'))
+        f = self.build()[0]['facilities'][0]
+        self.assertEqual(f['limit'], '900000.00')
+        self.assertEqual(f['covenants'], {'dscr_min': '1.50', 'debt_ebitda_max': '3.00', 'utilisation_max_pct': '85.00'})
+
+    def test_planned_draw_carries_the_default_covenants(self):
+        self.event(amount=D('600000'), fac_kind='term_loan', rate_pct=D('20'), tenor_months=24,
+                   repayment='equal_principal')
+        f = self.build()[0]['facilities'][0]
+        self.assertEqual(f['limit'], '600000.00')
+        self.assertEqual(f['covenants'], {'dscr_min': '1.25', 'debt_ebitda_max': '3.00', 'utilisation_max_pct': '85.00'})
+
     def test_revolving_facility_holds_its_balance(self):
         f = Facility.objects.create(code='od', lender='Bank', kind='overdraft', limit=D('2000000'),
                                     rate_type='fixed', fixed_rate=D('24'), start=date(2025, 1, 1),

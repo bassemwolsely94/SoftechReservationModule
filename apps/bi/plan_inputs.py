@@ -23,6 +23,7 @@ from .models import ActualMonth, BiLine, Facility, FacilityMonth, PlanAssumption
 CENT = Decimal('0.01')
 ZERO = Decimal('0.00')
 MIN_TRADED_MONTHS = 3                 # an opened branch is annualised only after this many traded months
+DEFAULT_COVENANTS = {'dscr_min': '1.25', 'debt_ebitda_max': '3.00', 'utilisation_max_pct': '85.00'}   # S2 / §11a
 TOLERANCE = Decimal('1.00')           # a term loan's actual balance vs its schedule balance
 EVENT_KINDS = ('branch_open', 'branch_close', 'capex')
 DAYS_KEYS = ('stock_days', 'receivable_days', 'supplier_days')     # assumption keys; inputs['days'] uses the short names
@@ -271,7 +272,9 @@ def _facilities(plan, plan_ms, draw_events, problems):
         if rate_missing:
             problems.append(_rate_missing(f.code))
         out.append({'code': f.code, 'planned': False, 'revolving': revolving, 'opening': _s(opening),
-                    'draws': [], 'rows': b.rows()})
+                    'draws': [], 'rows': b.rows(), 'limit': _s(f.limit),
+                    'covenants': {'dscr_min': _s(f.dscr_min), 'debt_ebitda_max': _s(f.debt_ebitda_max),
+                                  'utilisation_max_pct': _s(f.utilisation_max_pct)}})
 
     for n, e in enumerate(draw_events, start=1):
         code = f'planned-{e.year}{e.month:02d}-{n}'
@@ -293,7 +296,8 @@ def _facilities(plan, plan_ms, draw_events, problems):
         if rate_missing:
             problems.append(_rate_missing(code))
         out.append({'code': code, 'planned': True, 'revolving': revolving, 'opening': _s(ZERO),
-                    'draws': [[e.year, e.month, _s(amount)]], 'rows': b.rows()})
+                    'draws': [[e.year, e.month, _s(amount)]], 'rows': b.rows(), 'limit': _s(amount),
+                    'covenants': dict(DEFAULT_COVENANTS)})
     return out, {'short': _s(register_short), 'long': _s(register_long)}
 
 
