@@ -10,6 +10,7 @@ const GROUPS = [
   ['lines', 'المصروفات والإيرادات (بند بند)', ['line']],
   ['days', 'الأيام (مخزون · تحصيل · سداد)', ['stock_days', 'receivable_days', 'supplier_days']],
   ['tax', 'الضريبة والتضخم', ['tax_rate_pct', 'inflation_pct']],
+  ['drawings', 'مسحوبات الملاك', ['owner_drawings']],
 ]
 const inputCls = 'block border border-gray-300 rounded px-2 py-1.5 text-sm w-full bg-white'
 

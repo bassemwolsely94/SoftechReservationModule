@@ -50,7 +50,7 @@ def base_inputs(horizon=12, **over):
         return out
 
     inputs = {
-        'engine': 1, 'base': [2026, 12], 'months': months_from(2026, 12, horizon),
+        'engine': 2, 'base': [2026, 12], 'months': months_from(2026, 12, horizon),
         'window': [[2026, m] for m in range(1, 13)],
         'base_pl': {'company': lines(depreciation='1000.00'),
                     '7': lines(net_sales='100000.00', cost_of_sales='75000.00', general_expenses='10000.00')},
@@ -85,7 +85,7 @@ class PlanEngineIncomeStatementTests(SimpleTestCase):
         self.assertTrue({'sales_growth_pct', 'gross_margin_pct', 'inflation_pct', 'tax_rate_pct'} <= keys)
         self.assertEqual(r['defaults_used'], sorted(r['defaults_used'], key=lambda d: (d['key'], d['line'])))
         self.assertEqual(len({(d['key'], d['line']) for d in r['defaults_used']}), len(r['defaults_used']))
-        self.assertEqual(r['engine'], 1)
+        self.assertEqual(r['engine'], 2)
         self.assertEqual(r['months'][0], [2027, 1])
         self.assertEqual((r['cash_flow'], r['balance'], r['ratios']), (None,) * 3)
         self.assertEqual(r['locked'], ['opening_incomplete', 'days_missing'])
@@ -501,3 +501,54 @@ class PlanEngineBaseDaysTests(SimpleTestCase):
         self.assertEqual(r['locked'], [])
         keys = {d['key'] for d in r['defaults_used']}
         self.assertTrue({'stock_days', 'receivable_days', 'supplier_days'} <= keys)
+
+
+def drawings_inputs(*rows):
+    """The flat fixture (net profit 10,850 a month) with a balanced opening and the three days set."""
+    op = opening(cash='50000.00', equity='50000.00')
+    return base_inputs(opening=op, days={'stock': '60', 'receivable': '7', 'supplier': '45'},
+                       assumptions=list(rows))
+
+
+class PlanEngineOwnerDrawingsTests(SimpleTestCase):
+    def test_drawings_lower_cash_and_equity_not_profit(self):
+        base = plan_engine.run(drawings_inputs())
+        r = plan_engine.run(drawings_inputs(assumption('owner_drawings', 2000)))
+        self.assertEqual(r['cash_flow']['drawings'], ['2000.00'] * 12)
+        self.assertEqual(r['pl']['total']['net_profit'], base['pl']['total']['net_profit'])
+        self.assertEqual(Decimal(base['cash_flow']['cash_close'][0]) - Decimal(r['cash_flow']['cash_close'][0]),
+                         Decimal('2000.00'))
+        self.assertEqual(Decimal(base['balance']['equity'][11]) - Decimal(r['balance']['equity'][11]),
+                         Decimal('24000.00'))
+        self.assertEqual(Decimal(base['cash_flow']['net_cash_flow'][0]) - Decimal(r['cash_flow']['net_cash_flow'][0]),
+                         Decimal('2000.00'))
+
+    def test_drawings_month_row_beats_year_row(self):
+        r = plan_engine.run(drawings_inputs(assumption('owner_drawings', 2000),
+                                            assumption('owner_drawings', 5000, month=3)))
+        want = ['2000.00'] * 12
+        want[2] = '5000.00'
+        self.assertEqual(r['cash_flow']['drawings'], want)
+
+    def test_no_drawings_row_is_zero_and_not_a_default(self):
+        r = plan_engine.run(drawings_inputs())
+        self.assertEqual(r['cash_flow']['drawings'], ['0.00'] * 12)
+        self.assertNotIn('owner_drawings', {d['key'] for d in r['defaults_used']})
+
+    def test_drawings_above_cash_goes_negative_and_still_balances(self):
+        r = plan_engine.run(drawings_inputs(assumption('owner_drawings', 1000000)))
+        self.assertLess(Decimal(r['cash_flow']['cash_close'][0]), 0)
+
+    def test_drawings_leave_dscr_and_ebitda_alone(self):
+        fac = term_facility(opening_balance='100000.00', rows=monthly_rows(2027, 1, 24, '1000.00', '500.00'))
+        kw = {'facilities': [fac], 'register_debt': {'short': '0.00', 'long': '100000.00'}}
+        op = opening(cash='150000.00', long_term_debt='100000.00', equity='50000.00')
+        base = plan_engine.run(dict(drawings_inputs(), opening=op, **kw))
+        r = plan_engine.run(dict(drawings_inputs(assumption('owner_drawings', 2000)), opening=op, **kw))
+        for a, b in zip(base['ratios'], r['ratios']):
+            self.assertEqual(a['ebitda_ttm'], b['ebitda_ttm'])
+            self.assertEqual(a['dscr'], b['dscr'])
+
+    def test_engine_version_is_two(self):
+        self.assertEqual(plan_engine.ENGINE_VERSION, 2)
+        self.assertEqual(plan_engine.run(drawings_inputs())['engine'], 2)

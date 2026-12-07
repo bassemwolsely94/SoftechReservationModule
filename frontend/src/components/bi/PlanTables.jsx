@@ -10,7 +10,7 @@ const IS_ROWS = [['net_sales', 'المبيعات الصافية'], ['cost_of_sal
   ['income_tax', 'ضريبة الدخل'], ['net_profit', 'صافي الربح', 1]]
 const CF_ROWS = [['cash_open', 'النقدية أول الشهر'], ['net_profit', 'صافي الربح'], ['depreciation', 'الإهلاك'],
   ['change_inventory', '(−) التغير في المخزون'], ['change_receivables', '(−) التغير في العملاء'], ['change_payables', '(+) التغير في الموردين'],
-  ['capex', '(−) الإنفاق الرأسمالي'], ['draws', '(+) سحوبات التسهيلات'], ['repayments', '(−) السداد'],
+  ['capex', '(−) الإنفاق الرأسمالي'], ['draws', '(+) سحوبات التسهيلات'], ['repayments', '(−) السداد'], ['drawings', 'مسحوبات الملاك (−)'],
   ['net_cash_flow', 'صافي التدفق النقدي', 1], ['cash_close', 'النقدية آخر الشهر', 1]]
 const BS_ROWS = [['cash', 'النقدية'], ['inventory', 'المخزون'], ['receivables', 'العملاء'], ['other_current_assets', 'أصول متداولة أخرى'],
   ['fixed_assets_net', 'الأصول الثابتة (صافي)'], ['other_assets', 'أصول أخرى'], ['payables', 'الموردون'],

@@ -353,6 +353,7 @@ class PlanAssumption(models.Model):
         ('supplier_days', 'أيام السداد للموردين'),
         ('tax_rate_pct', 'معدل الضريبة %'),
         ('inflation_pct', 'التضخم %'),
+        ('owner_drawings', 'مسحوبات الملاك (شهريًا)'),
     ]
     MODE_CHOICES = [('', ''), ('growth', 'نمو'), ('pct_sales', '% من المبيعات'), ('fixed_branch', 'ثابت لكل فرع')]
 

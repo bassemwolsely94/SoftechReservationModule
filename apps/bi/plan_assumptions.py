@@ -102,6 +102,8 @@ def _check(data):
             raise PlanError('النسبة يجب أن تكون بين -100 و 1000')
         if key == 'tax_rate_pct' and not Decimal('0') <= value <= Decimal('100'):
             raise PlanError('معدل الضريبة يجب أن يكون بين 0 و 100')
+    elif key == 'owner_drawings' and value < 0:
+        raise PlanError('المسحوبات يجب ألا تكون سالبة')
     elif key in DAYS_KEYS and not Decimal('0') <= value <= Decimal('720'):
         raise PlanError('عدد الأيام يجب أن يكون بين 0 و 720')
     month = _int(data.get('month', 0), 'الشهر')

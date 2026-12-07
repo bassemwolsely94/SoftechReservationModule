@@ -12,7 +12,7 @@ from . import actuals
 from .plan_assumptions import DEFAULTS, KEY_LABELS, LINE_CODES, PLAN_BALANCE_TOLERANCE, resolve
 from .ratios import MISSING, _div
 
-ENGINE_VERSION = 1
+ENGINE_VERSION = 2
 CENT = Decimal('0.01')
 ZERO = Decimal('0.00')
 HUNDRED = Decimal(100)
@@ -566,10 +566,19 @@ def _fixed_assets(opening, capex, depreciation):
     return out
 
 
-def _equity(opening, net_profit):
+def _drawings(ctx):
+    """Owner drawings per plan month (company level, EGP a month); no row = 0 and no default note."""
+    out = []
+    for y, m in ctx.months:
+        row = resolve(ctx.rows, 'owner_drawings', y, m)
+        out.append(ZERO if row is None else q2(_d(row['value'])))
+    return out
+
+
+def _equity(opening, net_profit, drawings):
     out, cur = [], opening
-    for p in net_profit:
-        cur = q2(cur + p)
+    for p, w in zip(net_profit, drawings):
+        cur = q2(cur + p - w)
         out.append(cur)
     return out
 
@@ -578,17 +587,17 @@ def _changes(series, first):
     return [v - prev for v, prev in zip(series, [first] + series[:-1])]
 
 
-def _cash_flow(ctx, op, st, wc, capex, debt):
+def _cash_flow(ctx, op, st, wc, capex, debt, drawings):
     d_inv = _changes(wc['inventory'], op['inventory'])
     d_rec = _changes(wc['receivables'], op['receivables'])
     d_pay = _changes(wc['payables'], op['payables'])
     cf = {'net_profit': st['net_profit'], 'depreciation': st['depreciation'], 'change_inventory': d_inv,
           'change_receivables': d_rec, 'change_payables': d_pay, 'capex': capex, 'draws': debt['draws'],
-          'repayments': debt['repay'], 'net_cash_flow': [], 'cash_open': [], 'cash_close': []}
+          'repayments': debt['repay'], 'drawings': drawings, 'net_cash_flow': [], 'cash_open': [], 'cash_close': []}
     cash = op['cash']
     for t in range(ctx.n):
         net = (st['net_profit'][t] + st['depreciation'][t] - d_inv[t] - d_rec[t] + d_pay[t] - capex[t]
-               + debt['draws'][t] - debt['repay'][t])
+               + debt['draws'][t] - debt['repay'][t] - drawings[t])
         cf['cash_open'].append(cash)
         cash = q2(cash + net)
         cf['net_cash_flow'].append(net)
@@ -611,11 +620,12 @@ def _balance_block(ctx, total, days):
     op = {k: q2(_d(v)) for k, v in ctx.inputs['opening'].items()}
     st = {c: _stored(total, c) for c in ('net_profit', 'depreciation')}
     wc, debt, capex = _working_capital(ctx, total, days), _debt(ctx, op), _capex(ctx)
-    cf = _cash_flow(ctx, op, st, wc, capex, debt)
+    drawings = _drawings(ctx)
+    cf = _cash_flow(ctx, op, st, wc, capex, debt, drawings)
     balance = {'cash': cf['cash_close'], 'inventory': wc['inventory'], 'receivables': wc['receivables'],
                'payables': wc['payables'], 'short_term_debt': debt['short'], 'long_term_debt': debt['long'],
                'fixed_assets_net': _fixed_assets(op['fixed_assets_net'], capex, st['depreciation']),
-               'equity': _equity(op['equity'], st['net_profit'])}
+               'equity': _equity(op['equity'], st['net_profit'], drawings)}
     for c in FLAT_LINES:
         balance[c] = [op[c]] * ctx.n
     _check_identity(ctx, balance)
