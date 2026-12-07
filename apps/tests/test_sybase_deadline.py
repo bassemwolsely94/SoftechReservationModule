@@ -503,6 +503,15 @@ class BranchReaderLoadTests(SimpleTestCase):
         self.assertNotIn('conn = get_sybase_connection()\n', src)   # no bare (locking) reader left
         self.assertIn('get_sybase_connection(isolation0=True)', src)
 
+    def test_procurement_closes_connection_in_finally(self):
+        import ast
+        tree = ast.parse(self._src('apps/procurement/engine.py'))
+        finals = ' '.join(ast.unparse(t) for n in ast.walk(tree)
+                          if isinstance(n, ast.Try) for t in n.finalbody)
+        self.assertIn('conn.close()', finals)
+        # all three SOFTECH reads close in finally, not just on the success path
+        self.assertGreaterEqual(finals.count('conn.close()'), 3)
+
     def test_probe_concurrency_is_capped_by_setting(self):
         src = self._src('apps/sync/network_health.py')
         self.assertIn('SYBASE_PROBE_CONCURRENCY', src)
