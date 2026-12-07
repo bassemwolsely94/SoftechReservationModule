@@ -313,7 +313,7 @@ class Plan(models.Model):
 
     name = models.CharField(max_length=200)
     kind = models.CharField(max_length=12, choices=KIND_CHOICES)
-    base_year = models.PositiveIntegerField()
+    base_year = models.PositiveIntegerField(validators=[MinValueValidator(2020), MaxValueValidator(2100)])
     base_month = models.PositiveSmallIntegerField(validators=[MinValueValidator(1), MaxValueValidator(12)])
     horizon_months = models.PositiveSmallIntegerField(validators=[MinValueValidator(1), MaxValueValidator(72)])
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='draft')
@@ -323,6 +323,9 @@ class Plan(models.Model):
     approved_by = models.ForeignKey('users.StaffProfile', on_delete=models.SET_NULL, null=True, blank=True,
                                     related_name='+')
     approved_at = models.DateTimeField(null=True, blank=True)
+    # the run this plan was approved with: an approved plan never changes, so the results it shows are this one
+    approved_run = models.ForeignKey('PlanRun', on_delete=models.PROTECT, null=True, blank=True,
+                                     related_name='+')
     entered_by = models.ForeignKey('users.StaffProfile', on_delete=models.SET_NULL, null=True, blank=True,
                                    related_name='+')
     updated_at = models.DateTimeField(auto_now=True)
@@ -430,6 +433,15 @@ class PlanEvent(models.Model):
                 errors['repayment'] = 'طريقة السداد مطلوبة'
             if self.fac_kind == 'term_loan' and not self.tenor_months:
                 errors['tenor_months'] = 'مدة القرض مطلوبة'
+        if self.ramp_months is not None and not 1 <= self.ramp_months <= 36:
+            errors['ramp_months'] = 'مدة النمو حتى النضج بين 1 و 36 شهرًا'
+        for field, text in (('rate_pct', 'سعر الفائدة'), ('mature_sales', 'المبيعات عند النضج'),
+                            ('monthly_cost', 'التكلفة الشهرية'), ('upfront_fee', 'الرسوم المقدّمة')):
+            v = getattr(self, field)
+            if v is not None and v < 0:
+                errors.setdefault(field, f'{text} لا يكون سالبًا')
+        if self.tenor_months and (self.grace_months or 0) >= self.tenor_months:
+            errors['grace_months'] = 'مدة السماح يجب أن تكون أقل من مدة القرض'
         if errors:
             raise ValidationError(errors)
 

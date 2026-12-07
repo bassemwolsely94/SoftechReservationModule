@@ -15,14 +15,16 @@ from decimal import ROUND_HALF_UP, Decimal
 from django.db.models import Sum
 
 from . import debt, grid, plan_assumptions, plans, ratios, working_capital
+from .plan_engine import ENGINE_VERSION          # one constant (the engine owns it)
+from apps.branches.models import Branch
+
 from .models import ActualMonth, BiLine, Facility, FacilityMonth, PlanAssumption, PlanEvent, PlanOpening
 
-ENGINE_VERSION = 1
 CENT = Decimal('0.01')
 ZERO = Decimal('0.00')
 TOLERANCE = Decimal('1.00')           # a term loan's actual balance vs its schedule balance
 EVENT_KINDS = ('branch_open', 'branch_close', 'capex')
-DAYS_KEYS = ('stock_days', 'receivable_days', 'supplier_days')
+DAYS_KEYS = ('stock_days', 'receivable_days', 'supplier_days')     # assumption keys; inputs['days'] uses the short names
 
 plan_months = plans.plan_months       # one implementation (Task 2)
 
@@ -96,6 +98,31 @@ def _base_pl(plan, window, grids, problems):
     return out
 
 
+def _partial_year(base_pl, window, problems):
+    """One `info` problem per branch whose 12 base months start or end with months of zero sales while it
+    sold in the others (it opened or closed inside the window): its plan repeats those zero months."""
+    found = []
+    for key, lines in base_pl.items():
+        if key == 'company':
+            continue
+        zero = [Decimal(v) == 0 for v in lines['net_sales']]
+        if all(zero) or not any(zero):
+            continue
+        lead = next((i for i, z in enumerate(zero) if not z), 12)
+        tail = next((i for i, z in enumerate(reversed(zero)) if not z), 12)
+        months = [window[i] for i in list(range(lead)) + list(range(12 - tail, 12))]
+        if months:
+            found.append((int(key), months))
+    if not found:
+        return
+    names = dict(Branch.objects.filter(pk__in=[b for b, _ in found]).values_list('pk', 'name'))
+    for bid, months in sorted(found):
+        problems.append(_problem(
+            'info', 'branch_partial_year',
+            f'الفرع {names.get(bid, bid)} بلا مبيعات في الأشهر {"، ".join(f"{y}-{m:02d}" for y, m in months)} '
+            'من فترة الأساس (فتح أو أُغلق داخلها): خطته تكرر هذه الأشهر الصفرية ما لم تضف افتراضًا أو حدث إغلاق'))
+
+
 # ── assumptions and events ───────────────────────────────────────────────────────────────────────
 
 def _assumptions(plan):
@@ -156,11 +183,19 @@ def _facilities(plan, plan_ms, draw_events, problems):
     span_end = _last_day(*span[-1])
     out, register_short, register_long = [], ZERO, ZERO
 
-    active = [f for f in Facility.objects.filter(status='active').order_by('code') if debt.in_force(f, by, bm)]
-    latest = {}
+    register = list(Facility.objects.filter(status='active').order_by('code'))
+    active = [f for f in register if debt.in_force(f, by, bm)]
+    for f in register:
+        if f.start > base_end and (f.closed_on is None or f.closed_on >= f.start):
+            problems.append(_problem(
+                'info', 'facility_starts_later',
+                f'التسهيل {f.code} يبدأ في {f.start:%Y-%m} بعد شهر الأساس: غير مُدرَج في الخطة — '
+                'أضفه كحدث «سحب تسهيل» إن أردت إدراجه'))
+    latest, latest_at = {}, {}
     for r in (FacilityMonth.objects.filter(facility__in=active, year__lte=by).order_by('year', 'month')):
         if (r.year, r.month) <= (by, bm):
             latest[r.facility_id] = r.drawn_balance            # ascending: the last one wins
+            latest_at[r.facility_id] = (r.year, r.month)
 
     for f in active:
         fee = q2(f.annual_fee_pct * f.limit / Decimal(1200))
@@ -183,6 +218,15 @@ def _facilities(plan, plan_ms, draw_events, problems):
             register_long += opening - short
         else:
             opening = q2(latest[f.id] if f.id in latest else f.limit)
+            if f.id not in latest:
+                problems.append(_problem(
+                    'info', 'facility_balance_assumed',
+                    f'لا يوجد رصيد مسجّل للتسهيل {f.code}: استُخدم حدّه {opening} كرصيد افتتاحي'))
+            elif latest_at[f.id] != (by, bm):
+                problems.append(_problem(
+                    'info', 'facility_balance_assumed',
+                    f'رصيد التسهيل {f.code} المستخدم {opening} هو رصيد شهر {latest_at[f.id][0]}-{latest_at[f.id][1]:02d} '
+                    'وليس شهر الأساس'))
             b, rate_missing = _revolving(f, opening, span, rates, fee)
             revolving = True
             register_short += opening
@@ -239,9 +283,9 @@ def _days(plan, plan_ms, assumptions, grids, problems):
     row = working_capital.year_rows(plan.base_year, grids=grids)['months'][plan.base_month - 1]
     out = {}
     for key in DAYS_KEYS:
-        v = row[key]
-        out[key] = None if v is None else str(v)
-        if v is None and plan_assumptions.resolve(assumptions, key, plan_ms[0][0], plan_ms[0][1]) is None:
+        v, short = row[key], key[:-5]                 # the engine's contract: stock / receivable / supplier
+        out[short] = None if v is None else str(v)
+        if v is None and any(plan_assumptions.resolve(assumptions, key, y, m) is None for y, m in plan_ms):
             problems.append(_problem('blocks_balance', 'days_missing',
                                      f'أيام الأساس غير متوفرة ولا يوجد افتراض بديل: {key_labels.get(key, key)}'))
     return out
@@ -278,12 +322,14 @@ def build(plan):
                                    -1 if r['branch'] is None else r['branch']))
     facilities, register_debt = _facilities(plan, plan_ms, draws, problems)
     labels = _labels()
+    base_pl = _base_pl(plan, window, grids, problems)
+    _partial_year(base_pl, window, problems)
     inputs = {
         'engine': ENGINE_VERSION,
         'base': [plan.base_year, plan.base_month],
         'months': [list(k) for k in plan_ms],
         'window': [list(k) for k in window],
-        'base_pl': _base_pl(plan, window, grids, problems),
+        'base_pl': base_pl,
         'assumptions': assumptions,
         'events': events,
         'facilities': facilities,

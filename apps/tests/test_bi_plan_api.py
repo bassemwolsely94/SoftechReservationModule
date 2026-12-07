@@ -14,7 +14,7 @@ from django.test import TestCase
 from apps.audit.models import AuditLog
 from apps.bi import access, plan_assumptions as pa, plan_engine, plan_runs, plans
 from apps.bi.models import (ActualMonth, BiLine, Facility, Plan, PlanAssumption, PlanEvent, PlanOpening,
-                            PlanRun)
+                            PlanRun, WorkingCapitalFigure)
 from apps.tests.factories import make_branch, make_user
 
 API = '/api/bi/'
@@ -372,3 +372,147 @@ class LifecycleApiTests(ApiBase):
         self.assertEqual(self.owner.post(f'{API}plans/{pid}/lock/', {}, format='json').status_code, 400)
         r = self.owner.post(f'{API}plans/{v2}/lock/', {}, format='json')
         self.assertEqual((r.status_code, r.data['status']), (200, 'locked'))
+
+
+OPENING = {'cash': '1000000', 'inventory': '450000', 'receivables': '300000', 'other_current_assets': '0',
+           'fixed_assets_net': '500000', 'other_assets': '0', 'payables': '450000', 'short_term_debt': '0',
+           'long_term_debt': '0', 'other_liabilities': '0', 'equity': '1800000'}
+
+
+class ShownRunTests(ApiBase):
+    def growth(self, pid, value):
+        r = self.owner.put(f'{API}plans/{pid}/assumptions/', {**ASSUMP, 'value': value}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+
+    def sales(self, data):
+        return data['results']['pl']['total']['net_sales'][0]
+
+    def test_going_back_to_an_earlier_input_shows_that_run(self):
+        self.seed_actuals()
+        pid = self.make_plan()
+        self.growth(pid, '10')
+        a = self.do_run(pid)
+        self.growth(pid, '15')
+        b = self.do_run(pid)
+        self.growth(pid, '10')
+        again = self.do_run(pid)
+        self.assertTrue(again.data['reused'])
+        self.assertEqual(again.data['run_id'], a.data['run_id'])
+        self.assertNotEqual(a.data['run_id'], b.data['run_id'])
+        res = self.owner.get(f'{API}plans/{pid}/results/')
+        self.assertEqual((res.data['run_id'], res.data['is_current']), (a.data['run_id'], True))
+        self.assertEqual(self.sales(res.data), '110000.00')
+        d = self.owner.get(f'{API}plans/{pid}/').data
+        self.assertTrue(d['is_current'])
+        self.assertTrue(d['can_approve'])
+
+    def test_stale_draft_shows_the_newest_run_and_is_not_current(self):
+        self.seed_actuals()
+        pid = self.make_plan()
+        self.growth(pid, '10')
+        self.do_run(pid)
+        self.growth(pid, '15')
+        res = self.owner.get(f'{API}plans/{pid}/results/')
+        self.assertFalse(res.data['is_current'])
+        self.assertEqual(self.sales(res.data), '110000.00')
+
+    def test_approval_pins_the_run_and_blocks_new_runs(self):
+        self.seed_actuals()
+        pid = self.make_plan()
+        self.growth(pid, '10')
+        run = self.do_run(pid)
+        r = self.owner.post(f'{API}plans/{pid}/approve/', {}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        plan = Plan.objects.get(pk=pid)
+        self.assertEqual(plan.approved_run_id, run.data['run_id'])
+        row = AuditLog.objects.filter(action='bi_plan_status_changed', object_id=str(pid)).order_by('-id').first()
+        self.assertEqual(row.new_data['inputs_hash'], run.data['inputs_hash'])
+        self.assertEqual(row.new_data['run_id'], run.data['run_id'])
+        ActualMonth.objects.filter(year=2026, month=1, branch=self.branch, line__code='net_sales').update(
+            amount=D('999999'))
+        runs, audits = PlanRun.objects.count(), AuditLog.objects.filter(action='bi_plan_run').count()
+        again = self.do_run(pid)
+        self.assertEqual((again.status_code, again.data['reused'], again.data['problems']), (200, True, []))
+        self.assertEqual(again.data['run_id'], run.data['run_id'])
+        self.assertEqual(self.sales(again.data), '110000.00')
+        self.assertEqual(PlanRun.objects.count(), runs)
+        self.assertEqual(AuditLog.objects.filter(action='bi_plan_run').count(), audits)
+        res = self.owner.get(f'{API}plans/{pid}/results/')
+        self.assertEqual((res.data['run_id'], res.data['is_current'], self.sales(res.data)),
+                         (run.data['run_id'], True, '110000.00'))
+        d = self.owner.get(f'{API}plans/{pid}/').data
+        self.assertEqual((d['is_current'], d['problems'], d['can_approve']), (True, [], False))
+
+
+class DaysDefaultEndToEndTests(ApiBase):
+    def test_base_month_days_unlock_the_balance_block(self):
+        self.seed_actuals()
+        for field, amount in (('inventory', '450000'), ('receivables', '300000'), ('payables', '450000')):
+            WorkingCapitalFigure.objects.create(year=2026, month=12, field=field, amount=D(amount),
+                                                source='entered')
+        pid = self.make_plan()
+        for code, amount in OPENING.items():
+            self.assertEqual(self.owner.put(f'{API}plans/{pid}/opening/{code}/', {'amount': amount},
+                                            format='json').status_code, 200)
+        r = self.do_run(pid)
+        self.assertFalse([p for p in r.data['problems'] if p['level'] == 'blocks_all'], r.data['problems'])
+        res = r.data['results']
+        self.assertEqual(res['locked'], [])
+        self.assertIsNotNone(res['balance'])
+        self.assertTrue({'stock_days', 'receivable_days', 'supplier_days'} <= {d['key'] for d in res['defaults_used']})
+
+
+class OpeningToleranceApiTests(ApiBase):
+    def test_off_by_forty_cents_locks_with_opening_incomplete(self):
+        self.seed_actuals()
+        pid = self.make_plan()
+        for code, amount in {**OPENING, 'equity': '1800000.40'}.items():
+            self.owner.put(f'{API}plans/{pid}/opening/{code}/', {'amount': amount}, format='json')
+        d = self.owner.get(f'{API}plans/{pid}/').data
+        self.assertFalse(d['opening_status']['balanced'])
+        self.assertEqual(D(d['opening_status']['difference']), D('0.40'))
+        r = self.do_run(pid)
+        self.assertFalse([p for p in r.data['problems'] if p['code'] == 'engine_error'])
+        res = r.data['results']
+        self.assertIn('opening_incomplete', res['locked'])
+        self.assertEqual((res['cash_flow'], res['balance'], res['ratios']), (None, None, None))
+
+
+class GuardsApiTests(ApiBase):
+    def test_base_year_typo_is_a_400_in_arabic(self):
+        r = self.owner.post(API + 'plans/', {**DATA, 'base_year': 20266}, format='json')
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('2020', r.data['errors'][0])
+        self.assertEqual(Plan.objects.count(), 0)
+
+    def test_basis_change_with_children_is_a_400(self):
+        pid = self.make_plan()
+        self.owner.put(f'{API}plans/{pid}/assumptions/', ASSUMP, format='json')
+        r = self.owner.patch(f'{API}plans/{pid}/', {'horizon_months': 24}, format='json')
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('errors', r.data)
+
+    def test_non_string_note_is_a_400(self):
+        pid = self.make_plan()
+        r = self.owner.put(f'{API}plans/{pid}/assumptions/', {**ASSUMP, 'note': 5}, format='json')
+        self.assertEqual(r.status_code, 400)
+        r = self.owner.post(f'{API}plans/{pid}/events/', {**CAPEX, 'note': 5}, format='json')
+        self.assertEqual(r.status_code, 400)
+
+    def test_child_ids_of_another_plan_are_404(self):
+        a, b = self.make_plan(), self.make_plan(name='أخرى')
+        self.owner.put(f'{API}plans/{a}/assumptions/', ASSUMP, format='json')
+        aid = PlanAssumption.objects.get(plan_id=a).id
+        eid = self.owner.post(f'{API}plans/{a}/events/', CAPEX, format='json').data['id']
+        self.assertEqual(self.owner.delete(f'{API}plans/{b}/assumptions/{aid}/').status_code, 404)
+        self.assertEqual(self.owner.patch(f'{API}plans/{b}/events/{eid}/', {'note': 'y'}, format='json').status_code, 404)
+        self.assertEqual(self.owner.delete(f'{API}plans/{b}/events/{eid}/').status_code, 404)
+        self.assertEqual((PlanAssumption.objects.count(), PlanEvent.objects.count()), (1, 1))
+
+    def test_blocks_balance_run_returns_null_blocks(self):
+        self.seed_actuals()
+        pid = self.make_plan()
+        res = self.do_run(pid).data['results']
+        self.assertIn('opening_incomplete', res['locked'])
+        self.assertEqual((res['cash_flow'], res['balance'], res['ratios']), (None, None, None))
+        self.assertIsNotNone(res['pl'])

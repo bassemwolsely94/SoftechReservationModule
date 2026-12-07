@@ -8,7 +8,8 @@ Owner BI S3a — the plans API (/api/bi/plans/, /api/bi/plan-meta/). Same two lo
   POST      plans/<id>/events/          PATCH|DELETE plans/<id>/events/<eid>/
   PUT       plans/<id>/opening/<code>/  {amount} set, or null / blank to clear
   POST      plans/<id>/run/             run (or reuse) — 200 {problems, results|null}
-  GET       plans/<id>/results/         the latest stored run (404 when none) with is_current
+  GET       plans/<id>/results/         the shown run (draft: the run for the current inputs, else the newest;
+                                        not a draft: the run it was approved with), 404 when none, with is_current
   POST      plans/<id>/revise|approve|lock/
   GET       plan-meta/                  keys, lines, modes, kinds, defaults, live branches — Arabic labels
 Errors: body shape → 400 {detail}; PlanError / FigureError / ValidationError → 400 {errors: [...]}.
@@ -21,7 +22,7 @@ from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 
-from . import access, actuals, plan_assumptions, plan_runs, plans
+from . import access, actuals, plan_assumptions, plan_engine, plan_runs, plans
 from .models import (BiLine, Facility, Plan, PlanAssumption, PlanEvent, PlanOpening, PlanRun)
 from .official import FigureError
 from .serializers import jsonable
@@ -83,8 +84,11 @@ def _get_plan(pk):
 
 
 def detail_json(plan, profile) -> dict:
-    current, problems = plan_runs.current(plan)       # ONE full build per request
-    last = plan_runs.latest(plan)
+    if plan.status == 'draft':
+        current, problems = plan_runs.current(plan)       # ONE full build per request (a draft only)
+    else:
+        current, problems = None, []                      # approved / locked: never changes, nothing to re-run
+    last = plan_runs.shown(plan, current)
     out = plan_json(plan, last.ran_at if last else None)
     out['opening'] = _opening_rows(plan)
     out['opening_status'] = jsonable(plan_assumptions.opening_status(plan))
@@ -92,9 +96,10 @@ def detail_json(plan, profile) -> dict:
                                                                                 'branch_id')]
     out['events'] = [event_json(e) for e in plan.events.all()]
     out['problems'] = problems
-    out['is_current'] = last is not None and last.inputs_hash == current
+    out['is_current'] = plan_runs.is_current(plan, last, current)
     out['can_approve'] = (plan.status == 'draft' and access.can_manage_grants(profile)
-                          and PlanRun.objects.filter(plan=plan, inputs_hash=current).exists())
+                          and PlanRun.objects.filter(plan=plan, inputs_hash=current,
+                                                     engine_version=plan_engine.ENGINE_VERSION).exists())
     return out
 
 
@@ -240,12 +245,13 @@ def plan_results(request, pk):
     plan = _get_plan(pk)
     if plan is None:
         return _not_found()
-    run = plan_runs.latest(plan)
+    digest = plan_runs.current_hash(plan) if plan.status == 'draft' else None     # one build per request
+    run = plan_runs.shown(plan, digest)
     if run is None:
         return Response({'detail': 'لا يوجد تشغيل لهذه الخطة — No run yet'}, status=status.HTTP_404_NOT_FOUND)
     return Response({'run_id': run.id, 'inputs_hash': run.inputs_hash, 'engine_version': run.engine_version,
                      'ran_at': run.ran_at, 'ran_by': _name(run.ran_by) if run.ran_by_id else '',
-                     'is_current': run.inputs_hash == plan_runs.current_hash(plan), 'results': run.results})
+                     'is_current': plan_runs.is_current(plan, run, digest), 'results': run.results})
 
 
 @api_view(['POST'])

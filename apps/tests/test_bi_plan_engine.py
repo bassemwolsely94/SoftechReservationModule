@@ -230,7 +230,8 @@ class PlanEngineIncomeStatementTests(SimpleTestCase):
         r = plan_engine.run(inputs)
         b = r['pl']['branches']['9']
         self.assertEqual(b['cost_of_sales'], ['0.00'] * 12)
-        self.assertEqual(b['general_expenses'], ['800.00'] * 12)
+        # P5 «per live branch»: a unit with no sales that month gets no fixed amount (was 800.00 before I3)
+        self.assertEqual(b['general_expenses'], ['0.00'] * 12)
 
     def test_unprojected_lines_are_left_out_with_a_note(self):
         inputs = base_inputs()
@@ -412,3 +413,91 @@ class PlanEngineBalanceTests(SimpleTestCase):
             with self.assertRaises(plan_engine.EngineError) as cm:
                 plan_engine.run(bs_inputs())
         self.assertIn('2027-01', str(cm.exception))
+
+
+def ramp_inputs(ramp, horizon=36, growth_2029=10, **ev):
+    e = event('branch_open', 2027, 1, mature_sales='600000.00', ramp_months=ramp, label='فرع الشروق', **ev)
+    rows = [assumption('sales_growth_pct', growth_2029, 2029)] if growth_2029 else []
+    return base_inputs(horizon=horizon, events=[e], assumptions=rows)
+
+
+class PlanEngineNewBranchRampTests(SimpleTestCase):
+    def sales(self, inputs):
+        return plan_engine.run(inputs)['pl']['branches']['new:0']['net_sales']
+
+    def test_ramp_twelve_is_flat_then_grows_once_a_year(self):
+        s = self.sales(ramp_inputs(12))
+        self.assertEqual(s[0], '50000.00')
+        self.assertEqual(s[11], '600000.00')
+        self.assertEqual(s[12:24], ['600000.00'] * 12)          # every month of 2028
+        self.assertEqual(s[24], '660000.00')                      # Jan 2029 = Jan 2028 x 1.10
+
+    def test_blank_ramp_defaults_to_twelve_and_is_listed(self):
+        r = plan_engine.run(ramp_inputs(None))
+        self.assertEqual(r['pl']['branches']['new:0']['net_sales'][0], '50000.00')
+        d = [x for x in r['defaults_used'] if x['key'] == 'ramp_months']
+        self.assertEqual(len(d), 1)
+        self.assertIn('فرع الشروق', d[0]['text'])
+        self.assertIn('12', d[0]['text'])
+        self.assertEqual(r['unit_labels'], {'new:0': 'فرع الشروق'})
+
+    def test_ramp_longer_than_a_year_does_not_collapse(self):
+        s = self.sales(ramp_inputs(18, growth_2029=0))
+        self.assertEqual(s[11], '400000.00')
+        self.assertEqual(s[12], '433333.33')
+        self.assertEqual(s[17], '600000.00')
+        self.assertEqual(s[18:30], ['600000.00'] * 12)
+
+
+class PlanEngineFixedBranchTests(SimpleTestCase):
+    def fixed(self, **kw):
+        return base_inputs(assumptions=[assumption('line', line='general_expenses', mode='fixed_branch', value=8000)], **kw)
+
+    def test_company_level_base_left_out_is_noted(self):
+        inputs = self.fixed()
+        inputs['base_pl']['company']['general_expenses'] = ['500.00'] * 12
+        r = plan_engine.run(inputs)
+        self.assertTrue(any('6000.00' in n for n in r['notes']), r['notes'])
+        self.assertEqual(r['pl']['company']['general_expenses'], ['0.00'] * 12)
+        self.assertFalse(any('6000.00' in n for n in plan_engine.run(self.fixed())['notes']))
+
+    def test_closed_branch_gets_no_fixed_amount(self):
+        r = plan_engine.run(self.fixed(events=[event('branch_close', 2027, 7, branch=7)]))
+        g = r['pl']['branches']['7']['general_expenses']
+        self.assertEqual(g[:6], ['8000.00'] * 6)
+        self.assertEqual(g[6:], ['0.00'] * 6)
+
+    def test_inflation_default_is_listed_when_the_index_is_used(self):
+        inputs = self.fixed(horizon=24)
+        inputs['assumptions'].append(assumption('line', year=2028, line='general_expenses', mode='fixed_branch', value=8000))
+        r = plan_engine.run(inputs)
+        self.assertIn(('inflation_pct', ''), {(d['key'], d['line']) for d in r['defaults_used']})
+
+
+class PlanEngineDebtSplitTests(SimpleTestCase):
+    def test_draw_in_month_six_leaves_earlier_months_at_zero(self):
+        fac = term_facility(draws=[(2027, 6, '1200000.00')], rows=monthly_rows(2027, 7, 24, '50000.00'))
+        r = plan_engine.run(bs_inputs(facilities=[fac]))
+        b = r['balance']
+        for i in range(5):
+            self.assertEqual((b['short_term_debt'][i], b['long_term_debt'][i]), ('0.00', '0.00'), i)
+        for i in range(12):
+            self.assertGreaterEqual(Decimal(b['short_term_debt'][i]), 0)
+            self.assertGreaterEqual(Decimal(b['long_term_debt'][i]), 0)
+
+    def test_instalment_is_cut_to_the_balance(self):
+        fac = term_facility(draws=[(2027, 1, '30000.00')], rows=monthly_rows(2027, 2, 24, '50000.00'))
+        r = plan_engine.run(bs_inputs(facilities=[fac]))
+        self.assertEqual(r['cash_flow']['repayments'][1], '30000.00')
+        self.assertEqual(r['cash_flow']['repayments'][2], '0.00')
+        for i in range(12):
+            self.assertGreaterEqual(Decimal(r['balance']['short_term_debt'][i]), 0)
+        self.assertEqual(r['balance']['short_term_debt'][11], '0.00')
+
+
+class PlanEngineBaseDaysTests(SimpleTestCase):
+    def test_base_month_days_are_listed_and_unlock(self):
+        r = plan_engine.run(bs_inputs())
+        self.assertEqual(r['locked'], [])
+        keys = {d['key'] for d in r['defaults_used']}
+        self.assertTrue({'stock_days', 'receivable_days', 'supplier_days'} <= keys)

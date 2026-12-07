@@ -139,3 +139,83 @@ class ModelTests(PlanBase):
         with self.assertRaises(IntegrityError), transaction.atomic():
             PlanAssumption.objects.create(**kw, branch=self.branch)
         self.assertEqual(p.assumptions.count(), 2)
+
+
+class ApprovedRunAndBasisTests(PlanBase):
+    def test_approve_pins_the_run_and_audits_the_hash(self):
+        p = plans.create(DATA, by=self.owner)
+        run = PlanRun.objects.create(plan=p, inputs_hash='h' * 64, inputs={}, results={}, engine_version=1)
+        p = plans.approve(p, by=self.owner, inputs_hash='h' * 64)
+        self.assertEqual(p.approved_run_id, run.id)
+        row = AuditLog.objects.filter(action='bi_plan_status_changed').order_by('-id').first()
+        self.assertEqual((row.new_data['inputs_hash'], row.new_data['run_id']), ('h' * 64, run.id))
+
+    def test_approve_ignores_a_run_of_another_engine_version(self):
+        p = plans.create(DATA, by=self.owner)
+        PlanRun.objects.create(plan=p, inputs_hash='h' * 64, inputs={}, results={}, engine_version=99)
+        with self.assertRaises(plans.PlanError):
+            plans.approve(p, by=self.owner, inputs_hash='h' * 64)
+
+    def test_revision_has_no_approved_run(self):
+        p = self.approved()
+        self.assertIsNotNone(p.approved_run_id)
+        self.assertIsNone(plans.revise(p, by=self.owner).approved_run_id)
+
+    def test_base_year_range(self):
+        for bad in (20266, 1999, 2101):
+            with self.assertRaises(plans.PlanError) as cm:
+                plans.create({**DATA, 'name': f'y{bad}', 'base_year': bad}, by=self.owner)
+            self.assertIn('2020', str(cm.exception))
+
+    def test_basis_change_refused_with_children_allowed_without(self):
+        p = plans.create(DATA, by=self.owner)
+        updated = plans.update(p, {'base_month': 11, 'horizon_months': 6}, by=self.owner)
+        self.assertEqual((updated.base_month, updated.horizon_months), (11, 6))
+        PlanAssumption.objects.create(plan=p, key='inflation_pct', year=2026, month=0, value=D('5'), note='n')
+        with self.assertRaises(plans.PlanError):
+            plans.update(p, {'horizon_months': 12}, by=self.owner)
+        plans.update(p, {'note': 'ok', 'horizon_months': 6}, by=self.owner)       # unchanged value is fine
+        p.refresh_from_db()
+        self.assertEqual((p.horizon_months, p.note), (6, 'ok'))
+        p2 = plans.create({**DATA, 'name': 'ev'}, by=self.owner)
+        PlanEvent.objects.create(plan=p2, kind='capex', year=2027, month=3, label='x', amount=D('1'),
+                                 life_months=12, note='n')
+        with self.assertRaises(plans.PlanError):
+            plans.update(p2, {'base_month': 6}, by=self.owner)
+        p3 = plans.create({**DATA, 'name': 'op'}, by=self.owner)
+        PlanOpening.objects.create(plan=p3, line=BiLine.objects.filter(kind='bs').first(), amount=D('1'),
+                                   source='entered')
+        with self.assertRaises(plans.PlanError):
+            plans.update(p3, {'base_year': 2025}, by=self.owner)
+
+    def test_basis_change_reseeds_the_opening(self):
+        from apps.tests.test_bi_plan_assumptions import fill_official
+        fill_official(self.owner)                       # FY 2026 balanced
+        p = plans.create({**DATA, 'name': 'seed', 'base_month': 11}, by=self.owner)
+        self.assertEqual(p.openings.count(), 0)
+        p = plans.update(p, {'base_month': 12}, by=self.owner)
+        self.assertEqual(p.openings.count(), 11)
+
+
+class EventGuardTests(PlanBase):
+    def setUp(self):
+        super().setUp()
+        self.plan = plans.create(DATA, by=self.owner)
+
+    def ev(self, **kw):
+        base = dict(kind='branch_open', year=2027, month=1, label='x', mature_sales=D('1'), monthly_cost=D('1'),
+                    note='n')
+        base.update(kw)
+        return PlanEvent(plan=self.plan, **base)
+
+    def test_bad_values_refused(self):
+        for kw in ({'ramp_months': 0}, {'ramp_months': 37}, {'mature_sales': D('-1')}, {'monthly_cost': D('-1')}):
+            with self.assertRaises(ValidationError, msg=str(kw)):
+                self.ev(**kw).full_clean(exclude=['plan'])
+        self.ev(ramp_months=36).full_clean(exclude=['plan'])
+        draw = dict(kind='facility_draw', fac_kind='term_loan', rate_pct=D('10'), repayment='annuity',
+                    tenor_months=12, mature_sales=None, monthly_cost=None)
+        for kw in ({'rate_pct': D('-1')}, {'upfront_fee': D('-1')}, {'grace_months': 12}, {'grace_months': 13}):
+            with self.assertRaises(ValidationError, msg=str(kw)):
+                self.ev(**{**draw, **kw}).full_clean(exclude=['plan'])
+        self.ev(**{**draw, 'grace_months': 11}).full_clean(exclude=['plan'])

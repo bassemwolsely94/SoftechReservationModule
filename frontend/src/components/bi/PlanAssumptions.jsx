@@ -4,6 +4,7 @@
 import { useState } from 'react'
 import { MONTHS_AR, ErrorLine, errText, money } from './shared'
 
+// Display grouping only: keys, modes and required fields come from plan-meta, never from this table.
 const GROUPS = [
   ['sales', 'المبيعات والهامش', ['sales_growth_pct', 'gross_margin_pct']],
   ['lines', 'المصروفات والإيرادات (بند بند)', ['line']],

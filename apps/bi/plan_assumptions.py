@@ -17,12 +17,14 @@ from .models import BiLine, OfficialFigure, PlanAssumption, PlanEvent, PlanOpeni
 from .plans import PlanError, _locked, plan_months, require_draft
 
 KEYS = tuple(k for k, _ in PlanAssumption.KEY_CHOICES)
+KEY_LABELS = dict(PlanAssumption.KEY_CHOICES)
 LINE_CODES = ('general_expenses', 'selling_expenses', 'other_revenue', 'interest_income', 'capital_gains')
 BRANCH_KEYS = ('sales_growth_pct', 'gross_margin_pct', 'line')
 DEFAULTS = {'sales_growth_pct': Decimal('0'), 'tax_rate_pct': Decimal('22.5'), 'inflation_pct': Decimal('0')}
 PCT_KEYS = ('sales_growth_pct', 'gross_margin_pct', 'tax_rate_pct', 'inflation_pct')
 DAYS_KEYS = ('stock_days', 'receivable_days', 'supplier_days')
 LINE_MODES = ('growth', 'pct_sales', 'fixed_branch')
+PLAN_BALANCE_TOLERANCE = Decimal('0.05')   # a plan's opening must balance to the engine's own identity check
 MAX_VALUE = Decimal('99999999999999.9999')   # DecimalField(18, 4)
 ASSUMPTION_FIELDS = ['key', 'line', 'mode', 'year', 'month', 'branch_id', 'value', 'note']
 EVENT_FIELDS = ['kind', 'year', 'month', 'label', 'branch_id', 'amount', 'life_months', 'mature_sales',
@@ -89,6 +91,8 @@ def _check(data):
     bid = _branch_id(data.get('branch'))
     if bid is not None and key not in BRANCH_KEYS:
         raise PlanError('هذا الافتراض على مستوى الشركة فقط — لا يقبل فرعًا')
+    if not isinstance(data.get('note') or '', str):
+        raise PlanError('الملاحظة يجب أن تكون نصًا')
     note = (data.get('note') or '').strip()
     if not note:
         raise PlanError('سبب الافتراض (الملاحظة) مطلوب')
@@ -96,6 +100,8 @@ def _check(data):
     if key in PCT_KEYS or (key == 'line' and mode in ('growth', 'pct_sales')):
         if not Decimal('-100') <= value <= Decimal('1000'):
             raise PlanError('النسبة يجب أن تكون بين -100 و 1000')
+        if key == 'tax_rate_pct' and not Decimal('0') <= value <= Decimal('100'):
+            raise PlanError('معدل الضريبة يجب أن يكون بين 0 و 100')
     elif key in DAYS_KEYS and not Decimal('0') <= value <= Decimal('720'):
         raise PlanError('عدد الأيام يجب أن يكون بين 0 و 720')
     month = _int(data.get('month', 0), 'الشهر')
@@ -156,6 +162,9 @@ def save_event(plan, data, *, by, pk=None) -> PlanEvent:
             if ev is None:
                 raise PlanError('الحدث غير موجود')
             before = _snap(ev, EVENT_FIELDS)
+        for f in ('note', 'label'):
+            if f in data and not isinstance(data[f], str):
+                raise PlanError('الملاحظة والتسمية يجب أن تكونا نصًا')
         for f in EVENT_FIELDS:
             k = 'branch' if f == 'branch_id' else f
             if k in data:
@@ -256,6 +265,6 @@ def opening_status(plan) -> dict:
         else:
             missing.append(l.code)
     diff = abs(tot['asset'] - (tot['liability'] + tot['equity']))
-    return {'balanced': diff <= official.BALANCE_TOLERANCE and not missing, 'assets': tot['asset'],
+    return {'balanced': diff <= PLAN_BALANCE_TOLERANCE and not missing, 'assets': tot['asset'],
             'liabilities': tot['liability'], 'equity': tot['equity'], 'difference': diff,
             'missing': missing}

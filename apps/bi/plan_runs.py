@@ -29,6 +29,30 @@ def latest(plan):
     return PlanRun.objects.filter(plan=plan).defer('inputs').select_related('ran_by').order_by('-ran_at', '-id').first()
 
 
+def _runs(plan):
+    return PlanRun.objects.filter(plan=plan).defer('inputs').select_related('ran_by')
+
+
+def shown(plan, current_digest=None):
+    """The run the screen shows (spec 8: an approved plan never changes). Not a draft: the run it was approved
+    with. A draft: the run for the current inputs and engine version when there is one, else the newest run.
+    `current_digest` saves a second build when the caller already has the hash."""
+    if plan.status != 'draft':
+        return None if plan.approved_run_id is None else _runs(plan).filter(pk=plan.approved_run_id).first()
+    digest = current_digest if current_digest is not None else current_hash(plan)
+    run = _runs(plan).filter(inputs_hash=digest, engine_version=plan_engine.ENGINE_VERSION).first()
+    return run if run is not None else latest(plan)
+
+
+def is_current(plan, run, current_digest=None) -> bool:
+    """A non-draft plan is always current (it never changes); a draft is current when its shown run is for the
+    current inputs."""
+    if plan.status != 'draft':
+        return True
+    digest = current_digest if current_digest is not None else current_hash(plan)
+    return run is not None and run.inputs_hash == digest and run.engine_version == plan_engine.ENGINE_VERSION
+
+
 def _audit(plan, by, inputs_hash, run_id, reused, note, blocked=False):
     AuditLog.log('bi_plan_run', user=_staff_audit(by), obj=plan, old_data=None,
                  new_data={'inputs_hash': inputs_hash, 'run_id': run_id, 'reused': reused, 'blocked': blocked},
@@ -36,7 +60,12 @@ def _audit(plan, by, inputs_hash, run_id, reused, note, blocked=False):
 
 
 def run_plan(plan, *, by) -> dict:
-    """{'run_id' | None, 'inputs_hash', 'reused', 'problems', 'results' | None}."""
+    """{'run_id' | None, 'inputs_hash', 'reused', 'problems', 'results' | None}. A plan that is not a draft
+    never runs again: nothing is stored or audited and the run it was approved with comes back."""
+    if plan.status != 'draft':
+        run = PlanRun.objects.filter(pk=plan.approved_run_id).first() if plan.approved_run_id else None
+        return {'run_id': None if run is None else run.id, 'inputs_hash': None if run is None else run.inputs_hash,
+                'reused': True, 'problems': [], 'results': None if run is None else run.results}
     inputs, problems = plan_inputs.build(plan)
     digest = plan_inputs.inputs_hash(inputs)
     out = {'run_id': None, 'inputs_hash': digest, 'reused': False, 'problems': problems, 'results': None}

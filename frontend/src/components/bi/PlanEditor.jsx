@@ -30,6 +30,7 @@ export default function PlanEditor({ id, meta, onOpenPlan }) {
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
   const [runProblems, setRunProblems] = useState(null)
+  const [confirmDelete, setConfirmDelete] = useState(false)
 
   const q = useQuery({ queryKey: ['bi', 'plan', id], queryFn: () => biApi.plan(id).then(r => r.data) })
   const plan = q.data
@@ -61,6 +62,7 @@ export default function PlanEditor({ id, meta, onOpenPlan }) {
   const approve = () => action(() => biApi.approvePlan(id), refetch)
   const lock = () => action(() => biApi.lockPlan(id), refetch)
   const revise = () => action(() => biApi.revisePlan(id), async (res) => { await qc.invalidateQueries({ queryKey: ['bi', 'plans'] }); onOpenPlan(res.data.id) })
+  const remove = () => action(() => biApi.deletePlan(id), async () => { await qc.invalidateQueries({ queryKey: ['bi', 'plans'] }); onOpenPlan(null) })
   const btn = 'px-4 py-1.5 text-sm rounded-lg disabled:opacity-40'
 
   return (
@@ -72,8 +74,15 @@ export default function PlanEditor({ id, meta, onOpenPlan }) {
           <span className="text-sm text-gray-500">النسخة {plan.version}</span>
           <span className="text-sm text-gray-500">{plan.kind_label}</span>
           <div className="ms-auto flex flex-wrap gap-2">
-            <button data-tour="bi-plan-run" disabled={busy} onClick={run} className={`${btn} bg-brand-600 text-white`}>تشغيل</button>
+            {editable && <button data-tour="bi-plan-run" disabled={busy} onClick={run} className={`${btn} bg-brand-600 text-white`}>تشغيل</button>}
             {plan.can_approve && <button disabled={busy} onClick={approve} className={`${btn} bg-green-600 text-white`}>اعتماد</button>}
+            {editable && !confirmDelete && <button disabled={busy} onClick={() => setConfirmDelete(true)} className={`${btn} border border-red-200 text-red-700`}>حذف</button>}
+            {editable && confirmDelete && (
+              <>
+                <button disabled={busy} onClick={remove} className={`${btn} bg-red-600 text-white`}>تأكيد الحذف</button>
+                <button disabled={busy} onClick={() => setConfirmDelete(false)} className={`${btn} text-gray-500`}>تراجع</button>
+              </>
+            )}
             {plan.status === 'approved' && <button disabled={busy} onClick={revise} className={`${btn} border border-gray-300`}>نسخة معدلة</button>}
             {plan.status === 'approved' && access.data?.can_manage_grants && <button disabled={busy} onClick={lock} className={`${btn} border border-gray-300`}>قفل</button>}
           </div>

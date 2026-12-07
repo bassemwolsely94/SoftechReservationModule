@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { MONTHS_AR, ErrorLine, errText, money } from './shared'
 
+// Display labels only: which fields exist, which are required and the allowed values come from plan-meta.
 // [label, type] for every field an event can carry; `tenor_months (term_loan only)` in the meta shows for a term loan only
 const FIELD = {
   amount: ['المبلغ', 'number'], life_months: ['العمر الإنتاجي (شهر)', 'number'], mature_sales: ['المبيعات الشهرية عند النضج', 'number'],

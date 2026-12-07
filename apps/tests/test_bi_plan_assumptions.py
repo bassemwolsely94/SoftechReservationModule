@@ -77,6 +77,10 @@ class AssumptionTests(Base):
             self.good(value='1001'),
             self.good(key='stock_days', value='721'),
             self.good(month=13),
+            self.good(key='tax_rate_pct', value='101'),
+            self.good(key='tax_rate_pct', value='-1'),
+            self.good(note=5),
+            self.good(note=['x']),
         ]
         for data in bad:
             with self.assertRaises(plans.PlanError, msg=str(data)):
@@ -125,6 +129,11 @@ class EventTests(Base):
             with self.assertRaises(plans.PlanError):
                 pa.save_event(self.plan, self.ev(year=y, month=m), by=self.owner)
         self.assertEqual(PlanEvent.objects.count(), 0)
+
+    def test_non_string_note_or_label_is_a_plan_error(self):
+        for over in ({'note': 5}, {'label': 7}, {'note': ['a']}):
+            with self.assertRaises(plans.PlanError, msg=str(over)):
+                pa.save_event(self.plan, self.ev(**over), by=self.owner)
 
     def test_event_clean_error_is_arabic_plan_error(self):
         with self.assertRaises(plans.PlanError) as cm:
@@ -209,3 +218,16 @@ class OpeningTests(Base):
             pa.set_opening(self.plan, 'net_sales', 1, by=self.owner)
         with self.assertRaises(plans.PlanError):
             pa.set_opening(self.plan, 'cash', 'abc', by=self.owner)
+
+
+class OpeningToleranceTests(Base):
+    def test_opening_off_by_forty_cents_is_not_balanced(self):
+        codes = list(BiLine.objects.filter(kind='bs').order_by('order').values_list('code', flat=True))
+        for c in codes:
+            pa.set_opening(self.plan, c, {'cash': 320000, 'payables': 100000, 'equity': '219999.60'}.get(c, 0),
+                           by=self.owner)
+        st = pa.opening_status(self.plan)
+        self.assertFalse(st['balanced'])
+        self.assertEqual(st['difference'], D('0.40'))
+        pa.set_opening(self.plan, 'equity', '219999.97', by=self.owner)
+        self.assertTrue(pa.opening_status(self.plan)['balanced'])

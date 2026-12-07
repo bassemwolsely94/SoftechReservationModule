@@ -9,7 +9,7 @@ from calendar import monthrange
 from decimal import ROUND_HALF_UP, Decimal
 
 from . import actuals
-from .plan_assumptions import DEFAULTS, LINE_CODES, resolve
+from .plan_assumptions import DEFAULTS, KEY_LABELS, LINE_CODES, PLAN_BALANCE_TOLERANCE, resolve
 from .ratios import MISSING, _div
 
 ENGINE_VERSION = 1
@@ -17,13 +17,15 @@ CENT = Decimal('0.01')
 ZERO = Decimal('0.00')
 HUNDRED = Decimal(100)
 DEFAULT_LIFE = 60                      # months, a new branch's set-up cost (P6)
+DEFAULT_RAMP = 12                      # months, a new branch's ramp to maturity (P9)
+YEAR = 12
 EXPENSE_LINES = ('general_expenses', 'selling_expenses')    # default: grow with inflation (P4)
 TOTAL_LINES = ('gross_profit', 'net_profit')
 IS_LINES = ('net_sales', 'cost_of_sales', 'gross_profit', 'other_revenue', 'interest_income', 'capital_gains',
             'general_expenses', 'selling_expenses', 'depreciation', 'operating_expenses', 'financing_expenses',
             'unclassified', 'income_tax', 'net_profit')
 DAY_KEYS = ('stock', 'receivable', 'supplier')
-TOLERANCE = Decimal('0.05')
+TOLERANCE = PLAN_BALANCE_TOLERANCE      # one constant: the opening must balance to what the identity check allows
 ONE_DP = Decimal('0.1')
 FLAT_LINES = ('other_current_assets', 'other_assets', 'other_liabilities')
 CURRENT_ASSETS = ('cash', 'inventory', 'receivables', 'other_current_assets')
@@ -65,6 +67,7 @@ class _Ctx:
         self.defaults = {}
         self.notes = []
         self.labels = inputs.get('labels') or {}
+        self.index_defaulted = []
 
     def label(self, code):
         return self.labels.get(code) or code
@@ -104,12 +107,15 @@ def _inflation(ctx, y, m):
 
 def _inflation_index(ctx):
     """1 in the first plan calendar year, × (1 + inflation/100) at each later January."""
-    idx, cur, first_year = [], Decimal(1), ctx.months[0][0]
+    idx, cur, first_year, defaulted = [], Decimal(1), ctx.months[0][0], False
+    ctx.index_defaulted = []
     for y, m in ctx.months:
         if m == 1 and y > first_year:
             v, _ = _inflation(ctx, y, 1)
+            defaulted = defaulted or v is None
             cur = cur * (1 + (DEFAULTS['inflation_pct'] if v is None else v) / HUNDRED)
         idx.append(cur)
+        ctx.index_defaulted.append(defaulted)
     return idx
 
 
@@ -128,23 +134,39 @@ def _grown(ctx, unit, series, t, y, m):
     return q2(prev * (1 + g / HUNDRED))
 
 
-def _ramped(unit, t):
-    e, k = unit['event'], t - unit['open'] + 1
-    ramp = max(1, e['ramp_months'] or 1)
-    return q2(_d(e['mature_sales']) * min(k, ramp) / ramp)
+def _ramp(ctx, unit):
+    """The ramp length of a new branch: its own, else 12 months (P9), and the default is reported."""
+    e = unit['event']
+    if e['ramp_months']:
+        return e['ramp_months']
+    label = e['label'] or unit['key']
+    ctx.defaults.setdefault(('ramp_months', label),
+                            f'مدة النمو غير محددة للفرع الجديد «{label}»: الافتراضي {DEFAULT_RAMP} شهرًا')
+    return DEFAULT_RAMP
+
+
+def _new_branch_month(ctx, unit, series, t, y, m, ramp):
+    """Month k of a new branch's life (k = 1 in its opening month): the ramp to the mature level, then flat while the
+    month a year earlier was still before the mature level, then that month's own stored value grown (P9)."""
+    k = t - unit['open'] + 1
+    mature = _d(unit['event']['mature_sales'])
+    if k <= ramp:
+        return q2(mature * k / ramp)
+    if k - YEAR < ramp:
+        return q2(mature)
+    return _grown(ctx, unit, series, t, y, m)
 
 
 def _sales(ctx, unit):
     series = ctx.base(unit['key'], 'net_sales')
+    ramp = _ramp(ctx, unit) if unit['event'] is not None else None
     for t, (y, m) in enumerate(ctx.months):
         closed = unit['close'] is not None and t >= unit['close']
         if unit['event'] is not None:
             if unit['open'] is None or t < unit['open']:
                 v = ZERO
-            elif t - unit['open'] + 1 <= 12:
-                v = _ramped(unit, t)
             else:
-                v = _grown(ctx, unit, series, t, y, m)
+                v = _new_branch_month(ctx, unit, series, t, y, m, ramp)
         else:
             v = ZERO if closed else _grown(ctx, unit, series, t, y, m)
         series.append(v)
@@ -212,6 +234,12 @@ def _default_line(ctx, code, prev, y, m):
     return prev
 
 
+def _used_index(ctx, t):
+    """A figure was multiplied by the inflation index: when that index used the default, say so."""
+    if ctx.index_defaulted and ctx.index_defaulted[t]:
+        ctx.default('inflation_pct')
+
+
 def _line_value(ctx, unit, code, series, sales_t, t, y, m, index):
     prev = series[t]
     row = resolve(ctx.rows, 'line', y, m, line=code, branch=unit['bid'])
@@ -223,7 +251,16 @@ def _line_value(ctx, unit, code, series, sales_t, t, y, m, index):
     if row['mode'] == 'pct_sales':
         return sales_t * value / HUNDRED
     if row['mode'] == 'fixed_branch':
-        return value * index[t] if unit['key'] != 'company' else ZERO
+        if unit['key'] == 'company':
+            left = sum(ctx.base('company', code), ZERO)
+            if left != 0:
+                ctx.notes.append(f'البند {ctx.label(code)}: «ثابت لكل فرع» لا يُطبَّق على مستوى الشركة — '
+                                 f'مبلغ {q2(left)} سنويًا من أساس الشركة غير مُدرَج في الخطة')
+            return ZERO
+        if sales_t <= 0:                       # per LIVE branch (P5): a closed branch or one without sales gets 0
+            return ZERO
+        _used_index(ctx, t)
+        return value * index[t]
     raise EngineError(f'طريقة بند غير معروفة: {row["mode"]}')
 
 
@@ -243,6 +280,7 @@ def _lines(ctx, unit, sales, index):
                 v = _line_value(ctx, unit, code, series, sales[12 + t], t, y, m, index)
                 if unit['event'] is not None and code == 'general_expenses':
                     running = _d(unit['event']['monthly_cost']) * index[t]
+                    _used_index(ctx, t)
             series.append(q2(v))
             stored.append(q2(v + running))
         out[code] = stored
@@ -399,6 +437,16 @@ def _days_series(ctx, key):
     return out
 
 
+def _note_base_days(ctx):
+    """P4: a day figure that came from the base month (no assumption for some plan month) is listed."""
+    for k in DAY_KEYS:
+        v = ctx.inputs['days'].get(k)
+        if v is not None and any(resolve(ctx.rows, f'{k}_days', y, m) is None for y, m in ctx.months):
+            ctx.defaults.setdefault((f'{k}_days', ''),
+                                    f'لا يوجد افتراض {KEY_LABELS[f"{k}_days"]}: يُستخدم رقم شهر الأساس '
+                                    f'{Decimal(str(v)).quantize(ONE_DP, rounding=ROUND_HALF_UP)}')
+
+
 def _locks(ctx):
     locked, days = [], {}
     if ctx.inputs['opening'] is None:
@@ -487,7 +535,8 @@ def _debt(ctx, op):
         out['short'][t], out['long'][t] = other['short'], other['long']
         for f, path in paths:
             bal = path[t]['bal']
-            short = bal if f['revolving'] else sum((x['paid'] for x in path[t + 1:t + 13]), ZERO)
+            due = sum((x['paid'] for x in path[t + 1:t + 13]), ZERO)
+            short = bal if f['revolving'] else min(bal, due)       # never more than the balance itself
             out['short'][t] += short
             out['long'][t] += bal - short
             out['draws'][t] += path[t]['drawn']
@@ -650,6 +699,8 @@ def run(inputs: dict) -> dict:
     units, full, total = _income_statement(ctx)
     years, partial = _years(ctx, total)
     locked, days = _locks(ctx)
+    if not locked:
+        _note_base_days(ctx)
     balance, cash_flow, ratios = _projection(ctx, total, days) if not locked else (None, None, None)
     return {
         'engine': ENGINE_VERSION,
@@ -657,6 +708,7 @@ def run(inputs: dict) -> dict:
         'pl': {'total': _strings(total), 'company': _strings(full['company']),
                'branches': {u['key']: _strings(full[u['key']]) for u in units if u['key'] != 'company'}},
         'years': years,
+        'unit_labels': {u['key']: u['event']['label'] for u in units if u['event'] is not None},
         'partial_years': partial,
         'defaults_used': [{'key': k, 'line': ln, 'line_label': ctx.label(ln) if ln else '', 'text': t} for (k, ln), t in sorted(ctx.defaults.items())],
         'notes': sorted(set(ctx.notes)),

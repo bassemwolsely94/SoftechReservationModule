@@ -179,7 +179,7 @@ class OpeningDaysHashTests(Base):
 
     def test_days_from_s2_or_problem(self):
         inputs, problems = self.build()
-        self.assertEqual(inputs['days'], {'stock_days': None, 'receivable_days': None, 'supplier_days': None})
+        self.assertEqual(inputs['days'], {'stock': None, 'receivable': None, 'supplier': None})
         self.assertEqual(len([p for p in problems if p['code'] == 'days_missing']), 3)
         self.assertTrue(all(p['level'] == 'blocks_balance' for p in problems if p['code'] == 'days_missing'))
         # a company-level assumption for the first plan year covers one of them
@@ -194,8 +194,8 @@ class OpeningDaysHashTests(Base):
         inputs, problems = self.build()
         expect = working_capital.year_rows(2026)['months'][11]
         self.assertIsNotNone(expect['stock_days'])
-        self.assertEqual(inputs['days']['stock_days'], str(expect['stock_days']))
-        self.assertEqual(inputs['days']['supplier_days'], str(expect['supplier_days']))
+        self.assertEqual(inputs['days']['stock'], str(expect['stock_days']))
+        self.assertEqual(inputs['days']['supplier'], str(expect['supplier_days']))
         self.assertEqual([p for p in problems if p['code'] == 'days_missing'], [])
 
     def test_history_has_twelve_entries_each(self):
@@ -233,3 +233,73 @@ class QueryCountTests(Base):
         self.assertGreater(len(self.build()[0]['base_pl']), 5)
         with self.assertNumQueries(measured):
             self.build()
+
+
+class DaysAllMonthsTests(Base):
+    def test_days_missing_covers_every_plan_month(self):
+        # a company row for 2027 only; a 24-month plan has 2028 months without one -> still a problem
+        plan = plans.create({**DATA, 'name': 'ثنائية', 'horizon_months': 24}, by=self.owner)
+        for k in ('stock_days', 'receivable_days', 'supplier_days'):
+            PlanAssumption.objects.create(plan=plan, key=k, year=2027, month=0, value=D('30'), note='سبب')
+        _, problems = pi.build(plan)
+        self.assertEqual(len([p for p in problems if p['code'] == 'days_missing']), 3)
+        for k in ('stock_days', 'receivable_days', 'supplier_days'):
+            PlanAssumption.objects.create(plan=plan, key=k, year=2028, month=0, value=D('30'), note='سبب')
+        _, problems = pi.build(plan)
+        self.assertEqual([p for p in problems if p['code'] == 'days_missing'], [])
+
+
+class PartialYearTests(Base):
+    def test_branch_opened_inside_the_window(self):
+        b2 = make_branch('فرع جديد', 'B02')
+        for m in range(9, 13):
+            put(m, 'net_sales', '40000', b2)
+        _, problems = self.build()
+        p = problem(problems, 'branch_partial_year')
+        self.assertEqual(p['level'], 'info')
+        self.assertIn('فرع جديد', p['text'])
+        self.assertIn('2026-01', p['text'])
+        self.assertIn('2026-08', p['text'])
+        self.assertNotIn('2026-09', p['text'])
+
+    def test_branch_closed_inside_the_window(self):
+        b2 = make_branch('فرع مغلق', 'B02')
+        for m in range(1, 7):
+            put(m, 'net_sales', '40000', b2)
+        _, problems = self.build()
+        p = problem(problems, 'branch_partial_year')
+        self.assertIn('فرع مغلق', p['text'])
+        self.assertIn('2026-07', p['text'])
+        self.assertIn('2026-12', p['text'])
+        self.assertEqual(len([x for x in problems if x['code'] == 'branch_partial_year']), 1)
+
+    def test_full_year_branch_has_no_problem(self):
+        self.assertIsNone(problem(self.build()[1], 'branch_partial_year'))
+
+
+class FacilityGuessTests(Base):
+    def test_revolving_without_a_balance_uses_the_limit_and_says_so(self):
+        Facility.objects.create(code='od2', lender='Bank', kind='overdraft', limit=D('2000000'),
+                                rate_type='fixed', fixed_rate=D('24'), start=date(2025, 1, 1),
+                                repayment='revolving')
+        inputs, problems = self.build()
+        p = problem(problems, 'facility_balance_assumed')
+        self.assertEqual(p['level'], 'info')
+        self.assertIn('od2', p['text'])
+        self.assertEqual(inputs['facilities'][0]['opening'], '2000000.00')
+
+    def test_older_balance_names_its_month(self):
+        f = Facility.objects.create(code='od3', lender='Bank', kind='overdraft', limit=D('2000000'),
+                                    rate_type='fixed', fixed_rate=D('24'), start=date(2025, 1, 1),
+                                    repayment='revolving')
+        FacilityMonth.objects.create(facility=f, year=2026, month=9, drawn_balance=D('1000000'))
+        p = problem(self.build()[1], 'facility_balance_assumed')
+        self.assertIn('2026-09', p['text'])
+
+    def test_facility_starting_after_the_base_month(self):
+        term_loan(code='later', start=date(2027, 3, 1))
+        inputs, problems = self.build()
+        p = problem(problems, 'facility_starts_later')
+        self.assertEqual(p['level'], 'info')
+        self.assertIn('later', p['text'])
+        self.assertEqual(inputs['facilities'], [])

@@ -37,7 +37,7 @@ def _locked(plan):
 FIELD_TEXT = {
     'name': 'اسم الخطة مطلوب (حتى 200 حرف)',
     'kind': 'نوع الخطة غير صالح',
-    'base_year': 'سنة الأساس غير صالحة',
+    'base_year': 'سنة الأساس يجب أن تكون بين 2020 و 2100',
     'base_month': 'شهر الأساس يجب أن يكون من 1 إلى 12',
     'horizon_months': 'مدة الخطة يجب أن تكون من 1 إلى 72 شهرًا',
     'note': 'الملاحظة غير صالحة',
@@ -88,10 +88,33 @@ def create(data: dict, *, by) -> Plan:
     return plan
 
 
+BASIS_FIELDS = ('base_year', 'base_month', 'horizon_months')
+
+
+def _basis_changes(plan, data) -> bool:
+    for k in BASIS_FIELDS:
+        if k in data:
+            try:
+                if int(data[k]) == getattr(plan, k):
+                    continue
+            except (TypeError, ValueError):
+                pass
+            return True
+    return False
+
+
+def _has_children(plan) -> bool:
+    return plan.assumptions.exists() or plan.events.exists() or plan.openings.exists()
+
+
 def update(plan, data: dict, *, by) -> Plan:
     with transaction.atomic():
         plan = _locked(plan)
         require_draft(plan)
+        changes_basis = _basis_changes(plan, data)
+        if changes_basis and _has_children(plan):
+            raise PlanError('لا يمكن تغيير سنة الأساس أو شهره أو مدة الخطة بعد إدخال افتراضات أو أحداث أو أرصدة '
+                            'افتتاحية — احذفها أولًا أو أنشئ خطة جديدة')
         before = _snap(plan)
         for k in PLAN_FIELDS:
             if k in data:
@@ -99,6 +122,8 @@ def update(plan, data: dict, *, by) -> Plan:
         plan.entered_by = _staff_audit(by)
         _validate(plan)
         plan.save()
+        if changes_basis:
+            _seed_opening(plan, by)
         AuditLog.log('bi_plan_changed', user=_staff_audit(by), obj=plan, old_data=before,
                      new_data=_snap(plan), note=plan.name)
     return plan
@@ -129,7 +154,7 @@ def revise(plan, *, by) -> Plan:
             horizon_months=src.horizon_months, note=src.note, status='draft',
             version=(Plan.objects.filter(name=src.name).order_by('-version').values_list('version', flat=True)
                      .first() or src.version) + 1,
-            parent=src, entered_by=staff)
+            parent=src, approved_run=None, entered_by=staff)
         for model, rel in ((PlanAssumption, src.assumptions), (PlanEvent, src.events),
                            (PlanOpening, src.openings)):
             rows = list(rel.all())
@@ -148,15 +173,20 @@ def approve(plan, *, by, inputs_hash) -> Plan:
     with transaction.atomic():
         plan = _locked(plan)
         require_draft(plan)
-        if not inputs_hash or not PlanRun.objects.filter(plan=plan, inputs_hash=inputs_hash).exists():
+        from .plan_engine import ENGINE_VERSION   # lazy: plan_engine imports plan_assumptions, which imports this
+        run = None if not inputs_hash else PlanRun.objects.filter(
+            plan=plan, inputs_hash=inputs_hash, engine_version=ENGINE_VERSION).first()
+        if run is None:
             raise PlanError('شغّل الخطة أولًا — لا يوجد تشغيل مطابق للمدخلات الحالية')
         before = _snap(plan)
         plan.status = 'approved'
+        plan.approved_run = run
         plan.approved_by = _staff_audit(by)
         plan.approved_at = timezone.now()
         plan.save()
         AuditLog.log('bi_plan_status_changed', user=_staff_audit(by), obj=plan, old_data=before,
-                     new_data=_snap(plan), note=f'approve {plan.name} v{plan.version}')
+                     new_data={**_snap(plan), 'inputs_hash': run.inputs_hash, 'run_id': run.id},
+                     note=f'approve {plan.name} v{plan.version}')
         if plan.parent_id:
             parent = Plan.objects.select_for_update().get(pk=plan.parent_id)
             if parent.status == 'approved':

@@ -42,7 +42,7 @@ export default function PlanResults({ id, meta, problems, hasRun }) {
   const y = yearKeys.includes(year) ? year : yearKeys[0]
   const idx = res ? res.months.map((m, i) => (String(m[0]) === y ? i : -1)).filter(i => i >= 0) : []
   const unitName = (k) => k === 'total' ? 'الإجمالي' : k === 'company' ? 'مستوى الشركة'
-    : k.startsWith('new:') ? `فرع جديد ${k.slice(4)}` : (meta.branches.find(b => String(b.id) === k)?.name || `فرع ${k}`)
+    : k.startsWith('new:') ? (res?.unit_labels?.[k] || `فرع جديد ${Number(k.slice(4)) + 1}`) : (meta.branches.find(b => String(b.id) === k)?.name || `فرع ${k}`)
   const units = res ? ['total', 'company', ...Object.keys(res.pl.branches)] : []
   const block = res ? (unit === 'total' ? res.pl.total : unit === 'company' ? res.pl.company : res.pl.branches[unit]) : null
 
@@ -56,7 +56,7 @@ export default function PlanResults({ id, meta, problems, hasRun }) {
       {run && !run.is_current && <div className="text-sm text-amber-800 bg-amber-50 rounded-lg px-3 py-2">تغيّرت المدخلات — شغّل الخطة لتحديث النتائج</div>}
       {res && (
         <>
-          <div className="text-xs text-gray-500">آخر تشغيل: {String(run.ran_at).slice(0, 16).replace('T', ' ')}{run.ran_by ? ` — ${run.ran_by}` : ''}</div>
+          <div className="text-xs text-gray-500">آخر تشغيل: {new Date(run.ran_at).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })}{run.ran_by ? ` — ${run.ran_by}` : ''}</div>
           <div data-tour="bi-plan-years" className="flex flex-wrap gap-1">
             {yearKeys.map(k => (
               <button key={k} onClick={() => setYear(k)}
