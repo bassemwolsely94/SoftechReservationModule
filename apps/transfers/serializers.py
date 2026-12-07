@@ -251,6 +251,10 @@ class TransferRequestDetailSerializer(PhoneAlertStatusMixin, serializers.ModelSe
     approve_refusal      = serializers.SerializerMethodField()
     prepared_by_name     = serializers.SerializerMethodField()
     packed_by_name       = serializers.SerializerMethodField()
+    direct_available     = serializers.SerializerMethodField()
+    direct_refusal       = serializers.SerializerMethodField()
+    can_retry_write      = serializers.SerializerMethodField()
+    can_resolve_write    = serializers.SerializerMethodField()
 
     def _profile(self):
         # Cache so we don't traverse the request → user → staff_profile chain
@@ -300,12 +304,52 @@ class TransferRequestDetailSerializer(PhoneAlertStatusMixin, serializers.ModelSe
         return approval.can_prepare(self._profile())
 
     def get_can_pack(self, obj):
-        from apps.users import roles
-        profile = self._profile()
-        if not obj.can_pack or profile is None:
+        from . import approval
+        return bool(obj.can_pack and approval.may_pack(self._profile(), obj))
+
+    def _direct_reason(self, obj):
+        """'' when direct is available for the requesting user; only meaningful while pending."""
+        if not hasattr(self, '_direct_cache'):
+            self._direct_cache = {}
+        if obj.pk not in self._direct_cache:
+            profile = self._profile()
+            if profile is None or obj.status != 'pending':
+                reason = None
+            else:
+                from apps.branches.models import HQNotConfigured
+                from . import writer
+                try:
+                    reason = writer.direct_refusal(obj, profile)
+                except HQNotConfigured:
+                    reason = writer.REFUSE_HQ
+            self._direct_cache[obj.pk] = reason
+        return self._direct_cache[obj.pk]
+
+    def get_direct_available(self, obj):
+        return self._direct_reason(obj) == ''
+
+    def get_direct_refusal(self, obj):
+        return self._direct_reason(obj) or ''
+
+    @staticmethod
+    def _stale_writing(obj):
+        from datetime import timedelta
+        from django.utils import timezone
+        from . import writer
+        return obj.status == 'writing' and obj.updated_at <= timezone.now() - timedelta(seconds=writer.STALE_SECONDS)
+
+    def get_can_retry_write(self, obj):
+        from . import approval
+        return bool(approval.may_pack(self._profile(), obj)
+                    and (obj.status == 'write_failed' or self._stale_writing(obj)))
+
+    def get_can_resolve_write(self, obj):
+        """The same state rule as the resolve-write view (writer.resolve_case) + the approver rule."""
+        from . import approval, writer
+        request = self.context.get('request')
+        if not request or approval.approver_refusal(request.user, obj) is not None:
             return False
-        return bool(profile.role in roles.TRANSFER_PACK_HQ_ROLES
-                    or (profile.branch_id and profile.branch_id == obj.supplying_branch_id))
+        return bool(writer.resolve_case(obj))
 
     def get_prepared_by_name(self, obj):
         return obj.prepared_by.full_name if obj.prepared_by_id else None
@@ -424,6 +468,7 @@ class TransferRequestDetailSerializer(PhoneAlertStatusMixin, serializers.ModelSe
             'prepared_by', 'prepared_at', 'packed_by', 'packed_at',
             'vehicle', 'source_kind', 'source_ref', 'can_pack', 'can_prepare', 'approve_refusal',
             'prepared_by_name', 'packed_by_name',
+            'direct_available', 'direct_refusal', 'write_error', 'can_retry_write', 'can_resolve_write',
         ]
         read_only_fields = [
             'prepared_by', 'prepared_at', 'packed_by', 'packed_at',

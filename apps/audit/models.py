@@ -45,6 +45,14 @@ class AuditLog(models.Model):
         ('transfer_dispatched',        'تحويل — تسجيل الإرسال'),
         ('transfer_erp_validated',     'تحويل — تحقق ERP'),
         ('transfer_route_changed',     'تحويل — تغيير مسار فرعين'),
+        # S2 direct doc-125 writer (spec 2026-12-05 §6.8)
+        ('transfer_write_claimed',     'تحويل — بدء الإدخال في سوفتك'),
+        ('transfer_125_written',       'تحويل — إدخال إذن صرف في سوفتك'),
+        ('transfer_125_adopted',       'تحويل — اعتماد إذن صرف موجود'),
+        ('transfer_125_write_failed',  'تحويل — تعذّر إدخال إذن الصرف'),
+        ('transfer_125_write_unclear', 'تحويل — نتيجة الإدخال غير مؤكدة'),
+        ('transfer_125_write_refused', 'تحويل — رُفض الإدخال (الرصيد تغيّر)'),
+        ('transfer_write_to_manual',   'تحويل — تحويل إلى إدخال يدوي'),
 
         # Customer
         ('customer_created',           'عميل — إنشاء'),
@@ -148,6 +156,13 @@ class AuditLog(models.Model):
         ('bi_recon_note',                 'ذكاء الأعمال — ملاحظة تسوية'),
         ('bi_topup_changed',              'ذكاء الأعمال — تعديل تسوية محاسب'),
         ('bi_branch_history_changed',     'ذكاء الأعمال — تعديل تاريخ فتح/إغلاق فرع'),
+        ('bi_facility_changed',           'ذكاء الأعمال — تعديل تسهيل بنكي'),
+        ('bi_facility_rate_changed',      'ذكاء الأعمال — تعديل سعر مرجعي لتسهيل'),
+        ('bi_facility_month_changed',     'ذكاء الأعمال — تعديل أرقام شهر تسهيل'),
+        ('bi_facility_upload',            'ذكاء الأعمال — رفع ملف أرقام التسهيلات'),
+        ('bi_wc_changed',                 'ذكاء الأعمال — تعديل رأس المال العامل'),
+        ('bi_wc_captured',                'ذكاء الأعمال — التقاط رأس المال العامل (نهاية الشهر)'),
+        ('bi_loan_outflow_converted',     'ذكاء الأعمال — تحويل دفعة قرض إلى تسهيل'),
         ('pic_phone_labelled',            'تحليلات العملاء — تصنيف رقم هاتف'),
         ('pic_phone_unlabelled',          'تحليلات العملاء — إلغاء تصنيف رقم هاتف'),
         ('pic_analytics_dialled',         'تحليلات العملاء — اتصال من التقرير'),

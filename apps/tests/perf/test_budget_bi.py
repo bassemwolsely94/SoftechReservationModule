@@ -8,8 +8,8 @@ from decimal import Decimal as D
 from django.test import TestCase
 
 from apps.bi import access
-from apps.bi.models import (ActualMonth, BackfillMonth, BiLine, BranchHistory, OfficialFigure, ReconNote,
-                            ReferencePlan, TopUp)
+from apps.bi.models import (ActualMonth, BackfillMonth, BiLine, BranchHistory, Facility, FacilityMonth,
+                            FacilityRate, OfficialFigure, ReconNote, ReferencePlan, TopUp, WorkingCapitalFigure)
 
 from ..factories import make_branch, make_user
 from .budget import assert_budget
@@ -129,3 +129,64 @@ class BiBudgets(TestCase):
         grow(1)
         assert_budget(self, 'bi/reference-plans', self.client, '/api/bi/reference-plans/', grow=grow, min_rows=20,
                       rows_of=_rows)
+
+
+class BiDebtCashBudgets(TestCase):
+    """S2: facilities, loan outflows, cash history, bank ratios. Rows = facilities / months of figures."""
+
+    def setUp(self):
+        self.branch = make_branch('فرع أداء', 'PB9')
+        _, self.profile, self.client = make_user('perf_bi_s2', role='accountant', branch=self.branch)
+        access.grant(self.profile, self.profile)
+        self.n = 0
+
+    def _facilities(self, n=10):
+        for _ in range(n):
+            self.n += 1
+            f = Facility.objects.create(
+                code=f'perf-f{self.n}', lender='Bank', kind='term_loan', limit=D('1000000'), principal=D('1000000'),
+                rate_type='floating', margin=D('2'), start=date(2023, 1, 1), tenor_months=36, grace_months=0,
+                repayment='annuity', payment_day=5)
+            FacilityRate.objects.create(facility=f, effective_from=date(2023, 1, 1), reference_rate=D('18'))
+            FacilityMonth.objects.bulk_create([
+                FacilityMonth(facility=f, year=YEAR, month=m, drawn_balance=D('900000'), interest=D('1000'),
+                              principal_paid=D('10000')) for m in range(1, 13)])
+
+    def test_facilities(self):
+        self._facilities(2)
+        assert_budget(self, 'bi/facilities', self.client, '/api/bi/facilities/', grow=self._facilities, min_rows=12,
+                      rows_of=_rows)
+
+    def test_loan_outflows(self):
+        from apps.finance.models import FixedOutflow
+
+        def grow(n=20):
+            for i in range(n):
+                FixedOutflow.objects.create(label=f'قسط {i}', category='loans', amount=D('100'), frequency='monthly',
+                                            day_of_month=5)
+        grow(2)
+        assert_budget(self, 'bi/loan-outflows', self.client, '/api/bi/loan-outflows/', grow=grow, min_rows=20,
+                      rows_of=_rows)
+
+    def _cash_rows(self, resp):
+        return sum(m['cash'] is not None for m in resp.data['months'])
+
+    def test_cash(self):
+        WorkingCapitalFigure.objects.create(year=YEAR, month=1, field='cash', amount=D('1'), source='entered')
+
+        def grow():
+            for m in range(2, 13):
+                for field in ('cash', 'inventory', 'receivables', 'payables'):
+                    WorkingCapitalFigure.objects.create(year=YEAR, month=m, field=field, amount=D('1000'),
+                                                        source='entered')
+        assert_budget(self, 'bi/cash', self.client, f'/api/bi/cash/?year={YEAR}', grow=grow, min_rows=12,
+                      rows_of=self._cash_rows)
+
+    def test_ratios(self):
+        self._facilities(1)
+
+        def grow():
+            self._facilities(10)
+        # December's drawn total is 900,000 per facility: it reaches the response only if the facilities did
+        assert_budget(self, 'bi/ratios', self.client, f'/api/bi/ratios/?year={YEAR}', grow=grow, min_rows=11,
+                      rows_of=lambda r: int(D(r.data['months'][11]['drawn']) / D('900000')))

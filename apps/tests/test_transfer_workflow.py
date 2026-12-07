@@ -117,9 +117,9 @@ class WorkflowTests(WorkflowBase):
         tr.refresh_from_db()
         self.assertEqual(tr.status, 'pending')
 
-    def test_vehicle_direct_or_robot_not_yet(self):
+    def test_vehicle_robot_not_yet(self):
         tr = self.pending()
-        for v in ('direct', 'robot'):
+        for v in ('robot',):
             with mock.patch(LIVE, return_value=_live()):
                 r = self.mgr_c.post(_url(tr.id, 'approve'), {'vehicle': v}, format='json')
             self.assertEqual(r.status_code, 400)

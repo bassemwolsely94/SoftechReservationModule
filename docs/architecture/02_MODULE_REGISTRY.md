@@ -351,17 +351,18 @@ Every module in the platform is registered here with its purpose, status, and de
 |-------|-------|
 | App | `apps/bi` |
 | Purpose | Owner-only monthly actual P&L by branch (S1 Actuals). Spec: `docs/superpowers/specs/2026-11-29-business-intelligence-base-design.md` |
-| Status | **S1 BUILT** (2026-12-03) |
+| Status | **S1 BUILT** (2026-12-03); **S2 BUILT** (2026-12-06) — debt register, facility instalments, monthly cash / working capital, bank ratios |
 | Access | Two locks: RBAC module `bi` + an active `BiAccess` grant (granted by admin/owners; `manage.py bi_grant`; «الصلاحيات» tab) |
-| Models | `BiAccess`, `BiLine`, `OfficialFigure`, `TopUp`, `BranchHistory`, `BackfillMonth`, `ActualMonth`, `ReconNote`, `ReferencePlan` |
+| Models | `BiAccess`, `BiLine`, `OfficialFigure`, `TopUp`, `BranchHistory`, `BackfillMonth`, `ActualMonth`, `ReconNote`, `ReferencePlan`; S2: `Facility`, `FacilityRate`, `FacilityMonth`, `WorkingCapitalFigure` (migrations 0007–0009; audit 0057 adds 7 actions) |
 | Lines | Totals are never stored: only `gross_profit` and `net_profit` are totals (`BiLine.is_total`); `operating_expenses` and unclassified «حسابات بدون بند» are normal lines; HQ is company-level (branch null), never a branch |
 | SOFTECH | Read-only via the existing `FinanceSyncEngine`; back-fill `bi_backfill` (one month per run, `BackfillMonth` ledger, night window `bi_backfill_window`); nothing is ever written to SOFTECH |
 | Engine | `backfill.py`, `allocation.py` (branch allocation), `actuals.py` (`ActualMonth` rebuild; nightly `bi_rebuild_recent` 06:15 for the last 3 months), `official.py` (official figures + Excel template/upload), `recon.py` (reconciliation + notes; a note goes stale when the difference moves by more than 1.00 EGP), `grid.py` |
 | Top-ups | Rules `sales` / `equal_live` / `fixed`; a whole-year split by sales only when all 12 months have data, else 1/12 |
 | Branch history | Open/close dates derived or manual (`BranchHistory`) |
+| S2 Debt & Cash | `debt.py` (facilities, rate history, monthly balance/interest/principal/fees grid, bank Excel template + upload, loan-outflow conversion), `working_capital.py` (month-end cash/receivables/inventory/payables: entered > official > closed GL > captured (provisional); stock/receivable/payable days (cash cycle); `bi_capture_month_end` scheduler job, cron day 1,2 at 06:30, PostgreSQL only), `ratios.py` (debt/EBITDA, DSCR, interest cover, current ratio, utilisation, consumes the cash cycle, covenant breaches; `n/m` and `missing` never estimated), `debt_export.py`. P-40 line `facility_instalments` in `apps/finance/cash_view.py` |
 | Commands | `bi_backfill`, `bi_rebuild`, `bi_import_workbook`, `bi_grant` |
-| Key APIs | `/api/bi/` — `access/`, `grants/`, `lines/`, `actuals/` (+`export/`), `official/` (+`template/`, `upload/`, `balance/`), `topups/`, `branch-history/`, `recon/`, `backfill/`, `reference-plans/` |
-| Screens | `BiPage` (`/bi` «ذكاء الأعمال») — tabs actuals, official, topups, recon, branches, access |
+| Key APIs | `/api/bi/` — `access/`, `grants/`, `lines/`, `actuals/` (+`export/`), `official/` (+`template/`, `upload/`, `balance/`), `topups/`, `branch-history/`, `recon/`, `backfill/`, `reference-plans/`; S2: `facilities/`, `facilities/<id>/` (+`?year=`, `rates`, `months`), `facility-months/template` + `upload`, `loan-outflows` + `convert`, `cash/` + `cash/<y>/<m>/<field>/`, `ratios/`, `debt-cash/export/` |
+| Screens | `BiPage` (`/bi` «ذكاء الأعمال») — tabs actuals, official, topups, recon, branches, debt («الديون والنقدية», `DebtCashTab.jsx` + `FacilityPanel.jsx`), access |
 | Help | `apps/help/content/bi.py` |
 | Rollout (owner) | `bi_grant` for Bassem, Admin, Dr Fady, Magy (an owner grants the accountant from «الصلاحيات») → `bi_import_workbook` (2020–2023, H1 2024, reference plan) → accountant uploads official 2024–2025 income statements and 2020–2025 balance sheets → `bi_backfill --max-months 1` nightly in the window until 2020-01…2025-12 are done/no_source → `bi_rebuild` |
 

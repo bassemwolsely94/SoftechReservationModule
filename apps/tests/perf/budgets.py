@@ -75,6 +75,12 @@ BUDGETS: dict[str, Budget] = {
                                            'not measured yet (no-tests window), set from the first run'),
     'bi/reference-plans': Budget('list', 8, 'BI final wave, 2026-12-04: auth + grant + one query; '
                                             'not measured yet (no-tests window), set from the first run'),
+    'bi/facilities': Budget('list', 9, 'BI S2 T6, 2026-12-05: measured 7 (auth + grant + facilities + one DISTINCT ON latest-month query)'),
+    'bi/loan-outflows': Budget('list', 8, 'BI S2 T6, 2026-12-05: measured 6 (auth + grant + one loans query)'),
+    'bi/cash': Budget('report', 44, 'BI S2 T6, 2026-12-05: measured 41, flat in rows (auth + grant + 2 official grids + 13 month-end '
+                                 'figure reads + official half/year figures); GL-closed months add the GL statement reads'),
+    'bi/ratios': Budget('report', 47, 'BI S2 T6, 2026-12-05: measured 44, flat in facilities and months (grids shared with the '
+                                  'cash history, one facility + one facility-month query)'),
     'bi/backfill': Budget('list', 9, 'BI S1 T7, 2026-12-03: measured 7 (auth + grant + counts + one month query)'),
     'transfers/{id}/prepare': Budget('list', 22, 'Branch transfer S1, 2026-11-29: measured 19 (engine config pre-seeded); '
                                                  'transfer + lines (lots prefetched) + one stock-expiry lot query + '

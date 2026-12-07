@@ -297,6 +297,8 @@ export default function TransfersPage() {
             { label: 'بانتظار الموافقة',    value: 'pending' },
             { label: 'معتمد',               value: 'approved' },
             { label: 'يحتاج تعديل',         value: 'needs_revision' },
+            { label: 'جارٍ الإدخال في سوفتك', value: 'writing' },
+            { label: 'تعذّر الإدخال — يحتاج شخصاً', value: 'write_failed' },
             { label: 'تم الإرسال للـ ERP',  value: 'sent_to_erp' },
             { label: 'مكتمل',               value: 'completed' },
             { label: 'ملغي',                value: 'cancelled' },

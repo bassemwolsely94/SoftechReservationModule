@@ -200,6 +200,8 @@ def bi_actuals_export():
     return r.content
 
 
+# Not registered by design: the owner BI debt & cash workbook (/api/bi/debt-cash/export/) is company-level
+# (facilities, month-end balances, ratios), so it has no branch dimension and no branch to show or hide.
 # Not registered by design: the owner BI official-figures template (/api/bi/official/template/) is lines ×
 # years with no branch at all (company-level official statements), so there is no branch to show or hide.
 

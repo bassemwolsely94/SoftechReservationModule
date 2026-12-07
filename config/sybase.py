@@ -912,6 +912,9 @@ class CursorWrapper:
         # Cached column-type list — populated lazily after execute(); persists
         # across fetchmany() calls so the metadata is read only once per query.
         self._col_types = None
+        # DB-API rowcount: rows changed by the last non-SELECT statement (JDBC getUpdateCount),
+        # -1 for a SELECT / unknown. Writers rely on it for their exactly-one-row guards.
+        self.rowcount   = -1
 
     def __enter__(self):
         return self
@@ -941,6 +944,7 @@ class CursorWrapper:
         self._col_types = None   # reset cached metadata for the new result set
         self._rs        = None   # default: no result set until confirmed
         self._exhausted = False
+        self.rowcount   = -1
         t0 = time.monotonic()
         try:
             self._execute(sql, params, timeout)
@@ -995,6 +999,11 @@ class CursorWrapper:
         if has_rs:
             self._rs = self._stmt.getResultSet()
             _apply_fetch_timeout(self._stmt, timeout)
+        else:
+            try:
+                self.rowcount = int(self._stmt.getUpdateCount())
+            except Exception:
+                self.rowcount = -1
 
     # ── Metadata helpers ──────────────────────────────────────────────────────
 

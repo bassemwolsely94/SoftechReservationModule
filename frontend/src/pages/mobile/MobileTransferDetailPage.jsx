@@ -95,6 +95,10 @@ export default function MobileTransferDetailPage() {
   // packed transfer a written reason:
   // neither exists on the phone, so say where to do them instead of offering a button that would 400.
   const desktopOnly = !!(t.can_approve || t.can_pack || (t.can_cancel && t.status === 'packed'))
+  // A direct SOFTECH write that needs a person (retry / switch to manual) is a desktop action too (M3): the phone
+  // shows the server's write_error and says where to fix it — read-only, no retry/resolve button here.
+  const writeFix = !!(t.can_retry_write || t.can_resolve_write)
+  const writeError = (t.write_error || '').trim()
 
   return (
     <div className="p-3 space-y-3">
@@ -115,6 +119,11 @@ export default function MobileTransferDetailPage() {
         {t.rejection_reason && <p className="text-xs text-red-600 mt-2">سبب الرفض: {t.rejection_reason}</p>}
         {t.revision_notes &&   <p className="text-xs text-yellow-700 mt-2">التعديل المطلوب: {t.revision_notes}</p>}
         {t.erp_reference &&    <p className="text-xs text-gray-500 mt-2 font-mono" dir="ltr">ERP: {t.erp_reference}</p>}
+        {writeError && (
+          <p role="status" data-tour="transfers-detail-write-error" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-2 py-1.5 mt-2">
+            {writeError}
+          </p>
+        )}
       </div>
 
       {/* Items */}
@@ -139,6 +148,12 @@ export default function MobileTransferDetailPage() {
         <div data-tour="transfers-detail-desktop-note"
           className="bg-amber-50 border border-amber-200 text-amber-800 text-xs rounded-2xl p-3">
           الاعتماد والتجهيز وإلغاء التحويل المجهّز من شاشة الكمبيوتر
+        </div>
+      )}
+      {writeFix && (
+        <div data-tour="transfers-detail-write-desktop-note"
+          className="bg-amber-50 border border-amber-200 text-amber-800 text-xs rounded-2xl p-3">
+          «تحقق وأعد المحاولة» و«حوّل إلى إدخال يدوي» من شاشة الكمبيوتر
         </div>
       )}
 
