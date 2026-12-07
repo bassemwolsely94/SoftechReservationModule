@@ -194,7 +194,7 @@ Totals always come from `actuals.with_totals`.
 
 **Files:**
 - Modify: `apps/bi/models.py`, `apps/audit/models.py`
-- Create: `apps/bi/plans.py`, `apps/bi/migrations/0011_plans.py`, `apps/audit/migrations/0058_bi_s3_plan_actions.py`
+- Create: `apps/bi/plans.py`, `apps/bi/migrations/0011_plans.py`, `apps/audit/migrations/0059_bi_s3_plan_actions.py`
 - Test: `apps/tests/test_bi_plans.py`
 
 **Interfaces:**
