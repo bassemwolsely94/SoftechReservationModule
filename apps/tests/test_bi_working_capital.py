@@ -176,8 +176,8 @@ class CaptureTests(TestCase):
         self.assertEqual([x['field'] for x in r2['saved']], ['cash'])
 
     def test_capture_never_touches_softech_stock_and_saves_no_inventory(self):
-        import sys
-        sys.modules.pop('apps.finance.gl.softech_stock', None)
+        # Patch the module as loaded: dropping it from sys.modules would leave every later test's
+        # patch on a second copy that apps.finance.gl.close never calls.
         with mock.patch('apps.finance.gl.softech_stock.valuation', side_effect=AssertionError) as v:
             wc.capture(2026, 10)
         v.assert_not_called()
