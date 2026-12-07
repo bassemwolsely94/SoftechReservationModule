@@ -114,3 +114,33 @@ export function NoAccess({ text = 'ليس لديك صلاحية لهذه الش�
     </div>
   )
 }
+
+const MISSING_TIP = 'لا يوجد مصدر لهذا الرقم — لا يُقدَّر'
+const NM_TIP = 'المقام صفر أو سالب — النسبة غير ذات معنى'
+
+export function Missing({ tip = MISSING_TIP, children = '—' }) {
+  return <span title={tip} className="text-gray-400 cursor-help">{children}</span>
+}
+
+function ratioParts(cell) {
+  if (cell && typeof cell === 'object') return { value: cell.value, reason: cell.reason }
+  return { value: cell ?? null, reason: cell ? null : 'missing' }
+}
+
+/** A bank-ratio cell: the value, «—» when missing, «غير ذي معنى» for a zero/negative denominator; red when a covenant is breached. */
+export function RatioCell({ cell, breaches = [] }) {
+  const { value, reason } = ratioParts(cell)
+  const breached = breaches.length > 0
+  const tip = breaches.map(b => `${b.facility}: الحد ${money(b.limit)} — القيمة الدقيقة ${b.value}`).join('\n')
+  if (value === null || value === undefined) {
+    return reason === 'n/m'
+      ? <Missing tip={NM_TIP}>غير ذي معنى</Missing>
+      : <Missing />
+  }
+  return (
+    <span title={breached ? `تجاوز الحد:\n${tip}` : undefined}
+      className={breached ? 'text-red-700 bg-red-50 font-semibold rounded px-1 cursor-help' : ''}>
+      <span className="tabular-nums">{money(value)}</span>
+    </span>
+  )
+}

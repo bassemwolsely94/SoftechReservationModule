@@ -4,12 +4,10 @@
 import { useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { biApi } from '../../api/client'
-import { MONTHS_AR, YearSelect, ErrorLine, Badge, asRows, errText, money, saveBlob } from './shared'
+import { MONTHS_AR, YearSelect, ErrorLine, Badge, Missing, RatioCell, asRows, errText, money, saveBlob } from './shared'
 import FacilityPanel, { KINDS, STATUSES, labelOf } from './FacilityPanel'
 
 const SOURCE_AR = { entered: 'مدخل', official: 'رسمي', gl: 'دفتر الأستاذ', captured: 'لقطة شهرية' }
-const MISSING_TIP = 'لا يوجد مصدر لهذا الرقم — لا يُقدَّر'
-const NM_TIP = 'المقام صفر أو سالب — النسبة غير ذات معنى'
 
 const CASH_ROWS = [
   ['cash_open', 'النقدية أول الشهر', null],
@@ -29,10 +27,6 @@ const RATIO_ROWS = [
   ['cash_cycle', 'دورة النقدية (يوم)', null],
   ['current_ratio', 'نسبة التداول', null],
 ]
-
-function Missing({ tip = MISSING_TIP, children = '—' }) {
-  return <span title={tip} className="text-gray-400 cursor-help">{children}</span>
-}
 
 /** A balance cell: the amount, its source tag, italic «مبدئي» when captured; an inline field edits the entered figure. */
 function CashCell({ entry, field, year, month, onChanged }) {
@@ -76,28 +70,6 @@ function CashInput({ value, onSave }) {
       onChange={e => setDraft(e.target.value)} onBlur={commit}
       onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setDraft(null) }}
       className="mt-1 border border-gray-200 rounded px-1.5 py-0.5 text-xs w-full text-end disabled:bg-gray-50" />
-  )
-}
-
-function ratioParts(cell) {
-  if (cell && typeof cell === 'object') return { value: cell.value, reason: cell.reason }
-  return { value: cell ?? null, reason: cell ? null : 'missing' }
-}
-
-function RatioCell({ cell, breaches }) {
-  const { value, reason } = ratioParts(cell)
-  const breached = breaches.length > 0
-  const tip = breaches.map(b => `${b.facility}: الحد ${money(b.limit)} — القيمة الدقيقة ${b.value}`).join('\n')
-  if (value === null || value === undefined) {
-    return reason === 'n/m'
-      ? <Missing tip={NM_TIP}>غير ذي معنى</Missing>
-      : <Missing />
-  }
-  return (
-    <span title={breached ? `تجاوز الحد:\n${tip}` : undefined}
-      className={breached ? 'text-red-700 bg-red-50 font-semibold rounded px-1 cursor-help' : ''}>
-      <span className="tabular-nums">{money(value)}</span>
-    </span>
   )
 }
 

@@ -1,7 +1,7 @@
 /**
  * BiPage.jsx — ذكاء الأعمال (owner BI, /bi)
  *
- * Seven tabs kept in the URL (?tab=): الفعلي · الديون والنقدية · القوائم الرسمية · مصروفات خارج سوفتيك · المطابقة · الفروع ·
+ * Eight tabs kept in the URL (?tab=): الفعلي · الديون والنقدية · الخطط · القوائم الرسمية · مصروفات خارج سوفتيك · المطابقة · الفروع ·
  * الصلاحيات (only for those who manage grants). Access is two locks on the server (role + a named grant);
  * GET /api/bi/access/ answers 200 with {can_open, can_manage_grants} or refuses — the page shows the
  * no-access message then. No modals; edits are inline. The backend owns every figure and rule.
@@ -14,6 +14,7 @@ import { NoAccess } from '../components/bi/shared'
 
 const ActualsTab = lazy(() => import('../components/bi/ActualsTab'))
 const DebtCashTab = lazy(() => import('../components/bi/DebtCashTab'))
+const PlansTab = lazy(() => import('../components/bi/PlansTab'))
 const OfficialTab = lazy(() => import('../components/bi/OfficialTab'))
 const TopUpsTab = lazy(() => import('../components/bi/TopUpsTab'))
 const ReconTab = lazy(() => import('../components/bi/ReconTab'))
@@ -23,6 +24,7 @@ const AccessTab = lazy(() => import('../components/bi/AccessTab'))
 const TABS = [
   { key: 'actuals', label: 'الفعلي', Comp: ActualsTab },
   { key: 'debt', label: 'الديون والنقدية', Comp: DebtCashTab },
+  { key: 'plans', label: 'الخطط', Comp: PlansTab },
   { key: 'official', label: 'القوائم الرسمية', Comp: OfficialTab },
   { key: 'topups', label: 'مصروفات خارج سوفتيك', Comp: TopUpsTab },
   { key: 'recon', label: 'المطابقة', Comp: ReconTab },
