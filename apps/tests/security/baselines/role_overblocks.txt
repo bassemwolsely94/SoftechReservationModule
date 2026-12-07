@@ -823,6 +823,9 @@ viewer POST /api/transfers/987654321/approve/
 #   The sweep's accountant has no grant, so 403 is the intended answer.
 accountant DELETE /api/bi/cash/987654321/987654321/x/
 accountant DELETE /api/bi/facilities/987654321/rates/987654321/
+accountant DELETE /api/bi/plans/987654321/
+accountant DELETE /api/bi/plans/987654321/assumptions/987654321/
+accountant DELETE /api/bi/plans/987654321/events/987654321/
 accountant DELETE /api/bi/topups/987654321/
 accountant GET /api/bi/access/
 accountant GET /api/bi/actuals/
@@ -840,6 +843,10 @@ accountant GET /api/bi/loan-outflows/
 accountant GET /api/bi/official/
 accountant GET /api/bi/official/balance/
 accountant GET /api/bi/official/template/
+accountant GET /api/bi/plan-meta/
+accountant GET /api/bi/plans/
+accountant GET /api/bi/plans/987654321/
+accountant GET /api/bi/plans/987654321/results/
 accountant GET /api/bi/ratios/
 accountant GET /api/bi/recon/
 accountant GET /api/bi/reference-plans/
@@ -847,6 +854,8 @@ accountant GET /api/bi/topups/
 accountant PATCH /api/bi/branch-history/987654321/
 accountant PATCH /api/bi/facilities/987654321/
 accountant PATCH /api/bi/lines/987654321/
+accountant PATCH /api/bi/plans/987654321/
+accountant PATCH /api/bi/plans/987654321/events/987654321/
 accountant PATCH /api/bi/topups/987654321/
 accountant POST /api/bi/facilities/
 accountant POST /api/bi/facilities/987654321/rates/
@@ -856,10 +865,18 @@ accountant POST /api/bi/grants/987654321/revoke/
 accountant POST /api/bi/lines/
 accountant POST /api/bi/loan-outflows/987654321/convert/
 accountant POST /api/bi/official/upload/
+accountant POST /api/bi/plans/
+accountant POST /api/bi/plans/987654321/approve/
+accountant POST /api/bi/plans/987654321/events/
+accountant POST /api/bi/plans/987654321/lock/
+accountant POST /api/bi/plans/987654321/revise/
+accountant POST /api/bi/plans/987654321/run/
 accountant POST /api/bi/topups/
 accountant PUT /api/bi/cash/987654321/987654321/x/
 accountant PUT /api/bi/facilities/987654321/months/987654321/987654321/
 accountant PUT /api/bi/official/
+accountant PUT /api/bi/plans/987654321/assumptions/
+accountant PUT /api/bi/plans/987654321/opening/x/
 accountant PUT /api/bi/recon/987654321/x/note/
 
 # reason: ISR network plan phase 2 - needy-branch proposals are created by supply staff only (can_supply_write, checked in the
