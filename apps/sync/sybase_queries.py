@@ -324,8 +324,9 @@ QUERY_CUSTOMER_SALES_LINES_RECENT = """
     WHERE st.docdate >= DATEADD(day, -1, CONVERT(datetime, CONVERT(char(8), GETDATE(), 112)))
     AND st.doccode IN ('115', '30')
     AND st.personcode IS NOT NULL AND st.personcode != ''
-    ORDER BY st.docdate DESC
 """
+# No ORDER BY: sync_sales groups rows into invoices in Python (order-independent), so
+# a server-side sort of stktrans only burns CPU/tempdb on SOFTECH (load protection 2026-12-05).
 
 # ── SALES LINES — full backfill (last 90 days) ────────────────────────────────
 QUERY_CUSTOMER_SALES_LINES_FULL = """
@@ -347,8 +348,7 @@ QUERY_CUSTOMER_SALES_LINES_FULL = """
     WHERE st.docdate >= DATEADD(day, -90, GETDATE())
     AND st.doccode IN ('115', '30')
     AND st.personcode IS NOT NULL AND st.personcode != ''
-    ORDER BY st.docdate DESC
-"""
+"""  # no ORDER BY — grouped in Python; drops a 90-day stktrans worktable sort on SOFTECH
 
 # ── SALES LINES — bounded window backfill (doc 16, Phase 3.5) ─────────────────
 # Same shape as _FULL but with explicit [start, end) docdate bounds ('YYYYMMDD'),
@@ -372,8 +372,7 @@ QUERY_CUSTOMER_SALES_LINES_WINDOW = """
     WHERE st.docdate >= '{start}' AND st.docdate < '{end}'
     AND st.doccode IN ('115', '30')
     AND st.personcode IS NOT NULL AND st.personcode != ''
-    ORDER BY st.docdate DESC
-"""
+"""  # no ORDER BY — grouped in Python; drops a per-window stktrans worktable sort on SOFTECH
 
 # ── SOFTECH RESERVATIONS ──────────────────────────────────────────────────────
 QUERY_SOFTECH_RESERVATIONS = """

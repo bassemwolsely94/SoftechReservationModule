@@ -39,6 +39,13 @@ class _Cursor:
     def close(self):
         pass
 
+    def __enter__(self):          # mirror the real CursorWrapper context manager
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
 
 class _Conn:
     def __init__(self, rec):

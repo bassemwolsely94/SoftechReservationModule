@@ -613,12 +613,31 @@ SYBASE_QUERY_TIMEOUT      = config('SYBASE_QUERY_TIMEOUT', default=30, cast=int)
 # passed explicitly per-query. Bounded (not unlimited) so a link that dies
 # mid-fetch can't wedge the every-5-min sync job forever.
 SYBASE_SYNC_QUERY_TIMEOUT = config('SYBASE_SYNC_QUERY_TIMEOUT', default=300, cast=int)
+# ── SOFTECH load-protection (2026-12-05) — reversible, flip to False to restore old behaviour ──
+# Fix 1: on a query/fetch timeout or error, send a TDS attention (Statement.cancel())
+#   so Sybase ABORTS the still-running command and frees its locks at once, instead of
+#   leaving it hanging until the connection is finally closed (the consultant's report).
+SYBASE_CANCEL_ON_TIMEOUT = config('SYBASE_CANCEL_ON_TIMEOUT', default=True, cast=bool)
+# Fix 2: the heavy background SYNC connections read at isolation level 0 (dirty reads),
+#   so our item/customer/stock scans take NO shared locks and never block the employees
+#   editing those same tables in SOFTECH. Writers keep the default isolation.
+SYBASE_SYNC_ISOLATION_0 = config('SYBASE_SYNC_ISOLATION_0', default=True, cast=bool)
+# Fix 4: cap how many SOFTECH nodes the health probe logs into at once, so the every-few-minutes
+# sweep is a trickle, not a 6-login burst against the servers. Lower = gentler on SOFTECH.
+SYBASE_PROBE_CONCURRENCY = config('SYBASE_PROBE_CONCURRENCY', default=3, cast=int)
 # ── Tiered sync cadence ───────────────────────────────────────────────────────
 # The sync is split into two lanes so fast-changing data (stock, sales) refreshes
 # often while the expensive full snapshots (items ~40s, customers ~100s) refresh
 # rarely. See apps/sync/tasks.py run_fast_sync / run_slow_sync.
 SYNC_FAST_MINUTES = config('SYNC_FAST_MINUTES', default=5, cast=int)
 SYNC_SLOW_MINUTES = config('SYNC_SLOW_MINUTES', default=60, cast=int)
+# Fix 4 off-peak throttle (reversible, OFF by default): during business hours the heavy slow
+# lane (items/customers) runs at SYNC_SLOW_MINUTES_PEAK cadence instead of SYNC_SLOW_MINUTES,
+# so daytime load on SOFTECH is lighter while employees work. The fast lane (stock/sales) and
+# manual runs are never throttled. SYNC_PEAK_HOURS empty = no throttle (current behaviour);
+# format "H-H" in Cairo local time, e.g. "9-18" (09:00–18:00).
+SYNC_PEAK_HOURS = config('SYNC_PEAK_HOURS', default='')
+SYNC_SLOW_MINUTES_PEAK = config('SYNC_SLOW_MINUTES_PEAK', default=180, cast=int)
 # SOFTECH load telemetry (doc 30): count logins / queries / rows per job and caller,
 # saved hourly in SoftechLoadStat and shown on /sync. Off under tests (they turn it on).
 SOFTECH_LOAD_TELEMETRY = config('SOFTECH_LOAD_TELEMETRY', default=not _RUNNING_TESTS, cast=bool)
