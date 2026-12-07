@@ -300,3 +300,172 @@ class WorkingCapitalFigure(models.Model):
         ordering = ['year', 'month', 'field']
         constraints = [models.UniqueConstraint(fields=['year', 'month', 'field', 'source'],
                                                name='uniq_bi_working_capital')]
+
+
+# ── S3a: the planning engine's tables. Company-level like the rest of the module (R7 / B-1);
+# `branch` on an assumption or event is a dimension, not a scope.
+
+class Plan(models.Model):
+    """A budget, a long-range plan or a study. draft → approved → locked; only a draft can change.
+    Changing an approved plan means a revision (version + 1, parent = the approved one)."""
+    KIND_CHOICES = [('budget', 'موازنة'), ('long_range', 'خطة طويلة المدى'), ('study', 'دراسة')]
+    STATUS_CHOICES = [('draft', 'مسودة'), ('approved', 'معتمدة'), ('locked', 'مقفلة')]
+
+    name = models.CharField(max_length=200)
+    kind = models.CharField(max_length=12, choices=KIND_CHOICES)
+    base_year = models.PositiveIntegerField()
+    base_month = models.PositiveSmallIntegerField(validators=[MinValueValidator(1), MaxValueValidator(12)])
+    horizon_months = models.PositiveSmallIntegerField(validators=[MinValueValidator(1), MaxValueValidator(72)])
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='draft')
+    version = models.PositiveIntegerField(default=1)
+    parent = models.ForeignKey('self', on_delete=models.PROTECT, null=True, blank=True, related_name='revisions')
+    note = models.TextField(blank=True)
+    approved_by = models.ForeignKey('users.StaffProfile', on_delete=models.SET_NULL, null=True, blank=True,
+                                    related_name='+')
+    approved_at = models.DateTimeField(null=True, blank=True)
+    entered_by = models.ForeignKey('users.StaffProfile', on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name='+')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-id']
+        constraints = [models.UniqueConstraint(fields=['name', 'version'], name='uniq_bi_plan_name_version')]
+        verbose_name = 'خطة'
+        verbose_name_plural = 'الخطط'
+
+    def __str__(self):
+        return f'{self.name} v{self.version}'
+
+
+class PlanAssumption(models.Model):
+    """One driver value. `line` is a line code or '' (key takes none), `month` 0 = the whole year,
+    `branch` null = the company. NULL branches are distinct in a plain unique constraint, so
+    uniqueness is two partial constraints (same pattern as ActualMonth)."""
+    KEY_CHOICES = [
+        ('sales_growth_pct', 'نمو المبيعات %'),
+        ('gross_margin_pct', 'هامش الربح الإجمالي %'),
+        ('line', 'بند (نسبة من المبيعات أو مبلغ ثابت)'),
+        ('stock_days', 'أيام المخزون'),
+        ('receivable_days', 'أيام التحصيل'),
+        ('supplier_days', 'أيام السداد للموردين'),
+        ('tax_rate_pct', 'معدل الضريبة %'),
+        ('inflation_pct', 'التضخم %'),
+    ]
+    MODE_CHOICES = [('', ''), ('growth', 'نمو'), ('pct_sales', '% من المبيعات'), ('fixed_branch', 'ثابت لكل فرع')]
+
+    plan = models.ForeignKey(Plan, on_delete=models.CASCADE, related_name='assumptions')
+    key = models.CharField(max_length=30, choices=KEY_CHOICES)
+    line = models.CharField(max_length=40, blank=True, default='')
+    mode = models.CharField(max_length=14, choices=MODE_CHOICES, blank=True, default='')
+    year = models.PositiveIntegerField()
+    month = models.PositiveSmallIntegerField(default=0, validators=[MaxValueValidator(12)])
+    branch = models.ForeignKey('branches.Branch', on_delete=models.PROTECT, null=True, blank=True,
+                               related_name='bi_plan_assumptions')
+    value = models.DecimalField(max_digits=18, decimal_places=4)
+    note = models.CharField(max_length=255)
+    entered_by = models.ForeignKey('users.StaffProfile', on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name='+')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['plan', 'key', 'line', 'year', 'month', 'branch'],
+                                    condition=models.Q(branch__isnull=False), name='uniq_bi_plan_assump_branch'),
+            models.UniqueConstraint(fields=['plan', 'key', 'line', 'year', 'month'],
+                                    condition=models.Q(branch__isnull=True), name='uniq_bi_plan_assump_company'),
+        ]
+
+
+class PlanEvent(models.Model):
+    """A dated event inside a plan: a branch opening or closing, a capex purchase, a facility draw."""
+    KIND_CHOICES = [('branch_open', 'فتح فرع'), ('branch_close', 'إغلاق فرع'), ('capex', 'إنفاق رأسمالي'),
+                    ('facility_draw', 'سحب تسهيل')]
+
+    plan = models.ForeignKey(Plan, on_delete=models.CASCADE, related_name='events')
+    kind = models.CharField(max_length=14, choices=KIND_CHOICES)
+    year = models.PositiveIntegerField()
+    month = models.PositiveSmallIntegerField(validators=[MinValueValidator(1), MaxValueValidator(12)])
+    label = models.CharField(max_length=200)
+    branch = models.ForeignKey('branches.Branch', on_delete=models.PROTECT, null=True, blank=True,
+                               related_name='bi_plan_events')
+    amount = models.DecimalField(max_digits=18, decimal_places=2, default=0, validators=[MinValueValidator(0)])
+    life_months = models.PositiveSmallIntegerField(null=True, blank=True)
+    mature_sales = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
+    ramp_months = models.PositiveSmallIntegerField(null=True, blank=True)
+    monthly_cost = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
+    margin_pct = models.DecimalField(max_digits=7, decimal_places=4, null=True, blank=True)
+    fac_kind = models.CharField(max_length=20, blank=True, default='', choices=Facility.KIND_CHOICES)
+    rate_pct = models.DecimalField(max_digits=7, decimal_places=4, null=True, blank=True)
+    tenor_months = models.PositiveSmallIntegerField(null=True, blank=True)
+    grace_months = models.PositiveSmallIntegerField(default=0)
+    repayment = models.CharField(max_length=20, blank=True, default='', choices=Facility.REPAYMENT_CHOICES)
+    upfront_fee = models.DecimalField(max_digits=18, decimal_places=2, default=0, validators=[MinValueValidator(0)])
+    note = models.CharField(max_length=255)
+    entered_by = models.ForeignKey('users.StaffProfile', on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name='+')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['year', 'month', 'id']
+
+    def clean(self):
+        errors = {}
+        if self.kind == 'branch_open':
+            if self.mature_sales is None:
+                errors['mature_sales'] = 'المبيعات عند النضج مطلوبة'
+            if self.monthly_cost is None:
+                errors['monthly_cost'] = 'التكلفة الشهرية مطلوبة'
+        elif self.kind == 'branch_close':
+            if self.branch_id is None:
+                errors['branch'] = 'الفرع مطلوب'
+        elif self.kind == 'capex':
+            if not self.life_months or self.life_months < 1:
+                errors['life_months'] = 'العمر الإنتاجي بالأشهر مطلوب'
+        elif self.kind == 'facility_draw':
+            if not self.fac_kind:
+                errors['fac_kind'] = 'نوع التسهيل مطلوب'
+            if self.rate_pct is None:
+                errors['rate_pct'] = 'سعر الفائدة مطلوب'
+            if not self.repayment:
+                errors['repayment'] = 'طريقة السداد مطلوبة'
+            if self.fac_kind == 'term_loan' and not self.tenor_months:
+                errors['tenor_months'] = 'مدة القرض مطلوبة'
+        if errors:
+            raise ValidationError(errors)
+
+
+class PlanOpening(models.Model):
+    """An opening balance-sheet line for a plan: `official` = copied from the official figures,
+    `entered` = typed by the owner."""
+    SOURCE_CHOICES = [('official', 'official'), ('entered', 'entered')]
+
+    plan = models.ForeignKey(Plan, on_delete=models.CASCADE, related_name='openings')
+    line = models.ForeignKey(BiLine, on_delete=models.PROTECT, related_name='plan_openings',
+                             limit_choices_to={'kind': 'bs'})
+    amount = models.DecimalField(max_digits=18, decimal_places=2)
+    source = models.CharField(max_length=10, choices=SOURCE_CHOICES)
+    entered_by = models.ForeignKey('users.StaffProfile', on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name='+')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['plan', 'line'], name='uniq_bi_plan_opening')]
+
+
+class PlanRun(models.Model):
+    """A stored engine run, keyed by the hash of its inputs and the engine version."""
+    plan = models.ForeignKey(Plan, on_delete=models.CASCADE, related_name='runs')
+    inputs_hash = models.CharField(max_length=64)
+    inputs = models.JSONField()
+    results = models.JSONField()
+    engine_version = models.PositiveIntegerField()
+    ran_by = models.ForeignKey('users.StaffProfile', on_delete=models.SET_NULL, null=True, blank=True,
+                               related_name='+')
+    ran_at = models.DateTimeField(auto_now_add=True)
+    entered_by = models.ForeignKey('users.StaffProfile', on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name='+')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['plan', 'inputs_hash', 'engine_version'],
+                                               name='uniq_bi_plan_run')]
