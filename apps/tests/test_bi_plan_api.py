@@ -247,6 +247,13 @@ class RunTests(ApiBase):
         self.assertFalse(self.owner.get(f'{API}plans/{pid}/results/').data['is_current'])
         self.assertFalse(self.owner.get(f'{API}plans/{pid}/').data['is_current'])
 
+    def test_detail_returns_the_current_problems(self):
+        pid = self.make_plan()                         # no actuals at all
+        d = self.owner.get(f'{API}plans/{pid}/').data
+        self.assertTrue(any(p['level'] == 'blocks_all' and p['text'] for p in d['problems']))
+        self.seed_actuals()
+        self.assertFalse(any(p['level'] == 'blocks_all' for p in self.owner.get(f'{API}plans/{pid}/').data['problems']))
+
     def test_engine_error_is_a_problem_not_a_500(self):
         self.seed_actuals()
         pid = self.make_plan()

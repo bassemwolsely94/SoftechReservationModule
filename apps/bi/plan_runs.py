@@ -14,10 +14,15 @@ from .models import PlanRun
 from .official import _staff_audit
 
 
+def current(plan) -> tuple:
+    """(hash, problems) of the plan's inputs as they are now: one full build, no run."""
+    inputs, problems = plan_inputs.build(plan)
+    return plan_inputs.inputs_hash(inputs), problems
+
+
 def current_hash(plan) -> str:
     """The hash of the plan's inputs as they are now (a full build, no run)."""
-    inputs, _ = plan_inputs.build(plan)
-    return plan_inputs.inputs_hash(inputs)
+    return current(plan)[0]
 
 
 def latest(plan):

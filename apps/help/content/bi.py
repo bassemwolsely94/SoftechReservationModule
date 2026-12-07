@@ -1,6 +1,7 @@
 from . import T
 
 _DEBT_TAB = T('افتح تبويب «الديون والنقدية».', 'Open the "Debt & cash" tab.')
+_PLANS_TAB = T('افتح تبويب «الخطط» واختر خطة.', 'Open the "Plans" tab and pick a plan.')
 _OFFICIAL_TAB = T('افتح تبويب «القوائم الرسمية».', 'Open the "Official statements" tab.')
 _TOPUPS_TAB = T('افتح تبويب «مصروفات خارج سوفتيك».', 'Open the "Off-SOFTECH expenses" tab.')
 _RECON_TAB = T('افتح تبويب «المطابقة».', 'Open the "Reconciliation" tab.')
@@ -103,6 +104,23 @@ SCREENS = [
                        '"Bank ratios": DSCR = trailing-12-month EBITDA / (interest + principal paid) over 12 months; interest cover = (EBITDA - depreciation) / interest; debt / EBITDA = drawn balance / EBITDA; utilisation % = drawn / limit x 100; the current ratio comes from the official balance sheet. '
                        'A ratio with a missing input shows "-", and a zero or negative denominator shows "Not meaningful". Default covenants per facility: DSCR at least 1.25, debt / EBITDA at most 3.00, utilisation at most 85%, editable in the facility terms. '
                        'A red cell = a facility limit is breached (hover to see the facility, the limit and the exact value). "Export Excel" downloads the year.')},
+            {'key': 'plans', 'title': T('الخطط', 'Plans'),
+             'body': T('موازنات وخطط طويلة المدى ودراسات تُبنى على آخر 12 شهراً فعلية قبل «شهر الأساس». «+ خطة جديدة» تفتح صفاً: الاسم والنوع وشهر الأساس والمدة؛ ثم اضغط الخطة في الجدول لتفتح تحته (الرابط يحفظ مكانك). '
+                       'للخطة ثلاث حالات: «مسودة» تقبل التعديل، و«معتمدة» للقراءة فقط (يعتمدها المالك بعد تشغيل مطابق للمدخلات الحالية)، و«مقفلة» للقراءة فقط. لتغيير خطة معتمدة اضغط «نسخة معدلة» فتنشأ مسودة جديدة برقم نسخة أعلى تحمل نفس المدخلات؛ واعتماد النسخة الجديدة يقفل القديمة. '
+                       '«الرصيد الافتتاحي»: بنود الميزانية في شهر الأساس، تُنسخ من الأرقام الرسمية (شارة «رسمي») ويمكنك تعديلها (شارة «مدخل»)؛ يظهر سطر الأصول والخصوم والملكية والفرق بالأحمر حتى تتوازن. '
+                       '«الافتراضات»: جدول لكل مجموعة (المبيعات والهامش، المصروفات والإيرادات بند بند مع طريقة الاحتساب، أيام المخزون والتحصيل والسداد، الضريبة والتضخم) وعمود لكل سنة. اضغط خلية لتكتب القيمة و«لماذا؟» معاً (السبب مطلوب)؛ «+ تخصيص» يضيف قيمة لشهر معيّن أو لفرع معيّن. الخلية الرمادية = لا افتراض مكتوب فتُستخدم القيمة الافتراضية، وتظهر قائمة «افتراضات لم تُكتب» تحت النتائج. '
+                       '«الأحداث»: فتح فرع (مبيعات النضج والتكلفة الشهرية)، إغلاق فرع، إنفاق رأسمالي (يُهلك على عمره الإنتاجي)، وسحب تسهيل (النوع والسعر والسداد؛ والمدة لقرض لأجل). لكل حدث تاريخ وسبب. '
+                       '«تشغيل» يحسب الخطة على السيرفر؛ نفس المدخلات لا تُحسب مرتين. النتائج: المشاكل أولاً (الأحمر يوقف التشغيل)، ثم تبويب لكل سنة وأربعة جداول شهرية: قائمة الدخل (اختر الإجمالي أو الشركة أو فرعاً)، التدفق النقدي، الميزانية المختصرة، النسب البنكية؛ وسطر «نقطة التعادل» لكل سنة. لو تغيّرت المدخلات بعد التشغيل يظهر «تغيّرت المدخلات — شغّل الخطة لتحديث النتائج». '
+                       'قد يُقفل التدفق النقدي والميزانية والنسب مع بيان السبب: إما أن الرصيد الافتتاحي ناقص أو غير متوازن، أو أن أيام المخزون أو التحصيل أو السداد غير متاحة من الأساس؛ لا يُقدَّر رقم ناقص أبداً. '
+                       'المسحوبات الشخصية للمالك (P12) لا تدخل النموذج: النقدية والملكية لا يتأثران بها.',
+                       'Budgets, long-range plans and studies built on the last 12 actual months before the "base month". "+ New plan" opens a row: name, kind, base month and horizon; then click the plan in the table and it opens below (the link keeps your place). '
+                       'A plan has three statuses: "Draft" can be edited, "Approved" is read-only (the owner approves it after a run that matches the current inputs), and "Locked" is read-only. To change an approved plan press "Revised copy": a new draft with a higher version number and the same inputs is created; approving it locks the old one. '
+                       '"Opening balance": the balance-sheet lines at the base month, copied from the official figures ("Official" badge) and editable ("Entered" badge); the assets, liabilities, equity and difference line stays red until the sheet balances. '
+                       '"Assumptions": one table per group (sales and margin, expense and income lines with their mode, stock / receivable / supplier days, tax and inflation) with one column per year. Click a cell to type the value and the "Why?" note together (the reason is required); "+ Override" adds a value for one month or one branch. A grey cell = no assumption written, so the default is used, and the "defaults used" list shows under the results. '
+                       '"Events": open a branch (mature sales and monthly cost), close a branch, capital spend (depreciated over its life) and a facility draw (kind, rate and repayment; the tenor for a term loan). Each event has a date and a reason. '
+                       '"Run" calculates the plan on the server; the same inputs are never calculated twice. Results: problems first (red stops the run), then a tab per year and four monthly tables: income statement (pick the total, the company or a branch), cash flow, short balance sheet and bank ratios; plus a "Break-even" line per year. If the inputs change after a run the line "Inputs changed - run the plan to refresh the results" shows. '
+                       'The cash flow, balance sheet and ratios can be locked with the reason shown: either the opening balance is incomplete or unbalanced, or the stock, receivable or supplier days are not available from the base; a missing figure is never estimated. '
+                       'The owner\'s personal drawings (P12) are not modelled: cash and equity are not affected by them.')},
             {'key': 'official', 'title': T('القوائم الرسمية', 'Official statements'),
              'body': T('بنود × سنوات لقائمة الدخل والميزانية. اختر «السنة كاملة» أو «النصف الأول»، واكتب الرقم في الخانة فيُحفظ عند الخروج منها. '
                        'البنود الإجمالية (مجمل الربح، صافي الأرباح) أرقام رسمية أيضاً: تُكتب كما في القائمة المعتمدة وتظهر بخط عريض. في الميزانية تظهر شارة «متوازنة / غير متوازنة» لكل سنة. '
@@ -179,6 +197,22 @@ SCREENS = [
              'text': T('DSCR وتغطية الفوائد والدين / EBITDA والاستخدام ودورة النقدية ونسبة التداول. الأحمر = تجاوز لحدّ تعهّد. «—» = رقم ناقص.',
                        'DSCR, interest cover, debt / EBITDA, utilisation, cash cycle and current ratio. Red = a covenant limit is breached. "-" = a missing figure.'),
              'open_hint': _DEBT_TAB},
+            {'target': 'bi-plan-run', 'label': T('تشغيل', 'Run'),
+             'text': T('يحسب الخطة على السيرفر. نفس المدخلات لا تُحسب مرتين؛ الاعتماد يحتاج تشغيلاً مطابقاً للمدخلات الحالية.',
+                       'Calculates the plan on the server. The same inputs are never calculated twice; approval needs a run that matches the current inputs.'),
+             'open_hint': _PLANS_TAB},
+            {'target': 'bi-plan-opening', 'label': T('الرصيد الافتتاحي', 'Opening balance'),
+             'text': T('ميزانية شهر الأساس: رسمي أو مدخل. السطر الأحمر = لم تتوازن بعد.',
+                       'The base-month balance sheet: official or entered. A red line = not balanced yet.'),
+             'open_hint': _PLANS_TAB},
+            {'target': 'bi-plan-assumptions', 'label': T('جدول الافتراضات', 'Assumptions tables'),
+             'text': T('اضغط خلية لتكتب القيمة وسببها. الرمادي = قيمة افتراضية. «+ تخصيص» لشهر أو فرع.',
+                       'Click a cell to type the value and its reason. Grey = a default. "+ Override" for a month or branch.'),
+             'open_hint': _PLANS_TAB},
+            {'target': 'bi-plan-years', 'label': T('سنوات النتائج', 'Result years'),
+             'text': T('اختر السنة لترى جداولها الشهرية: الدخل والتدفق النقدي والميزانية والنسب.',
+                       'Pick a year to see its monthly tables: income, cash flow, balance sheet and ratios.'),
+             'open_hint': _PLANS_TAB},
             {'target': 'bi-official-files', 'label': T('⬇ تنزيل القالب · ⬆ رفع ملف', '⬇ Download template · ⬆ Upload file'),
              'text': T('قالب Excel لإدخال عدة سنوات دفعة واحدة. لو الملف فيه أخطاء لا يُحفظ شيء وتظهر السطور المرفوضة.',
                        'An Excel template to enter several years at once. If the file has errors nothing is saved and the rejected rows show.'),
@@ -211,8 +245,8 @@ SCREENS = [
                        'Give an employee a grant in their name to open the screen. "Revoke" in the table removes it.'),
              'open_hint': _ACCESS_TAB},
         ],
-        'updated': '2026-12-06',
-        'change_note': T('تبويب جديد «الديون والنقدية»: التسهيلات البنكية، النقدية ورأس المال العامل، والنسب البنكية',
-                         'New "Debt & cash" tab: bank facilities, cash and working capital, and the bank ratios'),
+        'updated': '2026-12-07',
+        'change_note': T('تبويب جديد «الخطط»: الموازنات والخطط طويلة المدى، الافتراضات والأحداث، والنتائج الشهرية',
+                         'New "Plans" tab: budgets and long-range plans, assumptions and events, and monthly results'),
     },
 ]

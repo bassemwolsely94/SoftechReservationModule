@@ -83,7 +83,7 @@ def _get_plan(pk):
 
 
 def detail_json(plan, profile) -> dict:
-    current = plan_runs.current_hash(plan)            # ONE full build per request
+    current, problems = plan_runs.current(plan)       # ONE full build per request
     last = plan_runs.latest(plan)
     out = plan_json(plan, last.ran_at if last else None)
     out['opening'] = _opening_rows(plan)
@@ -91,6 +91,7 @@ def detail_json(plan, profile) -> dict:
     out['assumptions'] = [assumption_json(a) for a in plan.assumptions.order_by('key', 'line', 'year', 'month',
                                                                                 'branch_id')]
     out['events'] = [event_json(e) for e in plan.events.all()]
+    out['problems'] = problems
     out['is_current'] = last is not None and last.inputs_hash == current
     out['can_approve'] = (plan.status == 'draft' and access.can_manage_grants(profile)
                           and PlanRun.objects.filter(plan=plan, inputs_hash=current).exists())
