@@ -217,8 +217,10 @@ def _lines(ctx, unit, sales, index):
     """{code: [plan values]} for the five planned lines, plus a new branch's running cost (rule 4)."""
     out = {}
     for code in LINE_CODES:
-        series = ctx.base(unit['key'], code)
+        series = ctx.base(unit['key'], code)      # what `prev` reads: never includes the running cost
+        stored = []
         for t, (y, m) in enumerate(ctx.months):
+            running = ZERO
             if unit['event'] is not None and (unit['open'] is None or t < unit['open']):
                 v = ZERO
             elif unit['close'] is not None and t >= unit['close']:
@@ -226,9 +228,10 @@ def _lines(ctx, unit, sales, index):
             else:
                 v = _line_value(ctx, unit, code, series, sales[12 + t], t, y, m, index)
                 if unit['event'] is not None and code == 'general_expenses':
-                    v += _d(unit['event']['monthly_cost']) * index[t]
+                    running = _d(unit['event']['monthly_cost']) * index[t]
             series.append(q2(v))
-        out[code] = series[12:]
+            stored.append(q2(v + running))
+        out[code] = stored
     return out
 
 

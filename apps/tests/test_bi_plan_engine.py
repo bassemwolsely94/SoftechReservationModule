@@ -193,7 +193,15 @@ class PlanEngineIncomeStatementTests(SimpleTestCase):
 
     def test_uncapped_depreciation_without_opening_adds_a_note(self):
         r = plan_engine.run(base_inputs())
-        self.assertTrue(r['notes'])
+        self.assertIn('الميزانية الافتتاحية غير متوفرة: إهلاك الأصول القائمة بلا سقف', r['notes'])
+
+    def test_new_branch_running_cost_does_not_compound(self):
+        ev = event('branch_open', 2027, 1, mature_sales='60000.00', ramp_months=1, monthly_cost='5000.00')
+        inputs = base_inputs(horizon=24, events=[ev], assumptions=[assumption('inflation_pct', 10, 2028)])
+        g = plan_engine.run(inputs)['pl']['branches']['new:0']['general_expenses']
+        self.assertEqual(g[11], '5000.00')
+        self.assertEqual(g[12], '5500.00')
+        self.assertEqual(g[23], '5500.00')
 
     def test_financing_from_facility_rows(self):
         fac = {'code': 'L1', 'planned': False, 'revolving': False, 'opening': '500000.00', 'draws': [],
