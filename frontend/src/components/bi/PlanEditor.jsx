@@ -88,7 +88,7 @@ export default function PlanEditor({ id, meta, onOpenPlan }) {
         onSave={(body) => mutate(() => biApi.saveAssumption(id, body))} onDelete={(aid) => mutate(() => biApi.deleteAssumption(id, aid))} />
       <PlanEvents plan={plan} meta={meta} years={years} editable={editable}
         onSave={(body) => mutate(() => biApi.saveEvent(id, body))} onDelete={(eid) => mutate(() => biApi.deleteEvent(id, eid))} />
-      <PlanResults id={id} meta={meta} problems={runProblems || plan.problems || []} />
+      <PlanResults id={id} meta={meta} problems={runProblems || plan.problems || []} hasRun={!!plan.last_run_at} />
     </div>
   )
 }

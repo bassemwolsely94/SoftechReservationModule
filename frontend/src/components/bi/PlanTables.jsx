@@ -9,8 +9,8 @@ const IS_ROWS = [['net_sales', 'المبيعات الصافية'], ['cost_of_sal
   ['operating_expenses', 'مصروفات تشغيل'], ['financing_expenses', 'مصروفات تمويل'], ['unclassified', 'غير مصنف'],
   ['income_tax', 'ضريبة الدخل'], ['net_profit', 'صافي الربح', 1]]
 const CF_ROWS = [['cash_open', 'النقدية أول الشهر'], ['net_profit', 'صافي الربح'], ['depreciation', 'الإهلاك'],
-  ['change_inventory', 'التغير في المخزون'], ['change_receivables', 'التغير في العملاء'], ['change_payables', 'التغير في الموردين'],
-  ['capex', 'الإنفاق الرأسمالي'], ['draws', 'سحوبات التسهيلات'], ['repayments', 'السداد'],
+  ['change_inventory', '(−) التغير في المخزون'], ['change_receivables', '(−) التغير في العملاء'], ['change_payables', '(+) التغير في الموردين'],
+  ['capex', '(−) الإنفاق الرأسمالي'], ['draws', '(+) سحوبات التسهيلات'], ['repayments', '(−) السداد'],
   ['net_cash_flow', 'صافي التدفق النقدي', 1], ['cash_close', 'النقدية آخر الشهر', 1]]
 const BS_ROWS = [['cash', 'النقدية'], ['inventory', 'المخزون'], ['receivables', 'العملاء'], ['other_current_assets', 'أصول متداولة أخرى'],
   ['fixed_assets_net', 'الأصول الثابتة (صافي)'], ['other_assets', 'أصول أخرى'], ['payables', 'الموردون'],
@@ -31,11 +31,12 @@ function Head({ title, idx, months, extra }) {
 
 const rowCls = (bold) => `border-t border-gray-100 ${bold ? 'font-semibold bg-gray-50' : ''}`
 
-function Wrap({ title, children }) {
+function Wrap({ title, children, hint }) {
   return (
     <section className="space-y-1">
       <h4 className="text-sm font-semibold text-gray-700">{title}</h4>
       <div className="overflow-x-auto bg-white rounded-xl border border-gray-200"><table className="min-w-full text-sm">{children}</table></div>
+      {hint && <div className="text-xs text-gray-400">{hint}</div>}
     </section>
   )
 }
@@ -57,9 +58,9 @@ export function IncomeTable({ block, months, idx, yearTotals }) {
   )
 }
 
-export function SeriesTable({ title, rows, block, months, idx }) {
+export function SeriesTable({ title, rows, block, months, idx, hint }) {
   return (
-    <Wrap title={title}>
+    <Wrap title={title} hint={hint}>
       <Head title="البند" idx={idx} months={months} />
       <tbody>
         {rows.map(([k, label, bold]) => (

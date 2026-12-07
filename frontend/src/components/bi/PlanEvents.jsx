@@ -23,6 +23,10 @@ const fieldsFor = (meta, kind) => {
   return [...new Set([...first, ...req, ...EXTRA[kind]])]
 }
 
+/** The Arabic label of a stored facility kind / repayment (the option lists come from plan-meta). */
+const optionLabel = (meta, type, v) => (type === 'fac_kind' ? meta.facility_kinds : type === 'repayment' ? meta.repayments : [])
+  .find(o => o.value === v)?.label || v
+
 function EventForm({ kind, meta, years, onSave, onClose }) {
   const [f, setF] = useState({ year: String(years[0]), month: '1', label: '', note: '', fac_kind: 'term_loan', repayment: 'equal_principal' })
   const [err, setErr] = useState('')
@@ -94,7 +98,7 @@ export default function PlanEvents({ plan, meta, years, editable, onSave, onDele
               {e.branch && <span>{meta.branches.find(b => b.id === e.branch)?.name || `#${e.branch}`}</span>}
               {fieldsFor(meta, e.kind).filter(k => k !== 'branch' && e[k] !== null && e[k] !== undefined && e[k] !== '').map(k => (
                 <span key={k} className="text-gray-600">{FIELD[k][0]}: <span className="tabular-nums">{
-                  FIELD[k][1] === 'number' ? money(e[k]) : e[k]}</span></span>
+                  FIELD[k][1] === 'number' ? money(e[k]) : optionLabel(meta, FIELD[k][1], e[k])}</span></span>
               ))}
               <span className="text-gray-500">— {e.note}</span>
               {editable && <button onClick={() => del(e)} className="ms-auto text-xs text-red-600 hover:underline">حذف</button>}

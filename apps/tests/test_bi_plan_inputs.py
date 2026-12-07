@@ -155,6 +155,15 @@ class OpeningDaysHashTests(Base):
         p = problem(problems, 'opening_incomplete')
         self.assertEqual(p['level'], 'blocks_balance')
 
+    def test_problem_texts_use_arabic_labels_not_codes(self):
+        inputs, problems = self.build()
+        text = problem(problems, 'opening_incomplete')['text']
+        self.assertNotIn('inventory', text)
+        self.assertIn(inputs['labels']['inventory'], text)
+        days = ' '.join(p['text'] for p in problems if p['code'] == 'days_missing')
+        self.assertNotIn('stock_days', days)
+        self.assertIn('أيام المخزون', days)
+
     def test_opening_when_balanced(self):
         from apps.bi import plan_assumptions as pa
         for line in BiLine.objects.filter(kind='bs'):

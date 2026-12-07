@@ -15,7 +15,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from django.db.models import Sum
 
 from . import debt, grid, plan_assumptions, plans, ratios, working_capital
-from .models import ActualMonth, Facility, FacilityMonth, PlanAssumption, PlanEvent, PlanOpening
+from .models import ActualMonth, BiLine, Facility, FacilityMonth, PlanAssumption, PlanEvent, PlanOpening
 
 ENGINE_VERSION = 1
 CENT = Decimal('0.01')
@@ -217,12 +217,17 @@ def _facilities(plan, plan_ms, draw_events, problems):
 
 # ── opening balance sheet, days, history ─────────────────────────────────────────────────────────
 
-def _opening(plan, problems):
+def _labels():
+    """{line code: Arabic name} for every BiLine, so user-facing texts never show a raw code."""
+    return dict(BiLine.objects.values_list('code', 'label_ar'))
+
+
+def _opening(plan, problems, labels):
     st = plan_assumptions.opening_status(plan)
     if st['balanced']:
         return {o.line.code: _s(o.amount) for o in PlanOpening.objects.filter(plan=plan).select_related('line')}
     if st['missing']:
-        text = 'الميزانية الافتتاحية غير مكتملة — بنود ناقصة: ' + '، '.join(st['missing'])
+        text = 'الميزانية الافتتاحية غير مكتملة — بنود ناقصة: ' + '، '.join(labels.get(c, c) for c in st['missing'])
     else:
         text = f'الميزانية الافتتاحية غير متوازنة — الفرق {q2(st["difference"])}'
     problems.append(_problem('blocks_balance', 'opening_incomplete', text))
@@ -230,6 +235,7 @@ def _opening(plan, problems):
 
 
 def _days(plan, plan_ms, assumptions, grids, problems):
+    key_labels = dict(PlanAssumption.KEY_CHOICES)
     row = working_capital.year_rows(plan.base_year, grids=grids)['months'][plan.base_month - 1]
     out = {}
     for key in DAYS_KEYS:
@@ -237,7 +243,7 @@ def _days(plan, plan_ms, assumptions, grids, problems):
         out[key] = None if v is None else str(v)
         if v is None and plan_assumptions.resolve(assumptions, key, plan_ms[0][0], plan_ms[0][1]) is None:
             problems.append(_problem('blocks_balance', 'days_missing',
-                                     f'أيام الأساس غير متوفرة ولا يوجد افتراض بديل: {key}'))
+                                     f'أيام الأساس غير متوفرة ولا يوجد افتراض بديل: {key_labels.get(key, key)}'))
     return out
 
 
@@ -271,6 +277,7 @@ def build(plan):
                     key=lambda r: (r['year'], r['month'], r['kind'], r['label'],
                                    -1 if r['branch'] is None else r['branch']))
     facilities, register_debt = _facilities(plan, plan_ms, draws, problems)
+    labels = _labels()
     inputs = {
         'engine': ENGINE_VERSION,
         'base': [plan.base_year, plan.base_month],
@@ -280,10 +287,11 @@ def build(plan):
         'assumptions': assumptions,
         'events': events,
         'facilities': facilities,
-        'opening': _opening(plan, problems),
+        'opening': _opening(plan, problems, labels),
         'days': _days(plan, plan_ms, assumptions, grids, problems),
         'history': _history(window, grids),
         'register_debt': register_debt,
+        'labels': labels,
     }
     return inputs, problems
 

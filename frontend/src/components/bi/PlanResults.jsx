@@ -8,11 +8,6 @@ import { biApi } from '../../api/client'
 import { ErrorLine, errText, money } from './shared'
 import { IncomeTable, SeriesTable, RatiosTable, CASH_FLOW_ROWS, BALANCE_ROWS } from './PlanTables'
 
-const LOCK_TEXT = {
-  opening_incomplete: 'الرصيد الافتتاحي غير مكتمل أو غير متوازن — أكمله ليظهر التدفق النقدي والميزانية.',
-  days_missing: 'أيام المخزون أو التحصيل أو السداد غير متاحة من الأساس — اكتبها في الافتراضات.',
-}
-
 function Problems({ problems }) {
   if (!problems.length) return null
   return (
@@ -25,22 +20,20 @@ function Problems({ problems }) {
   )
 }
 
-function LockedBox({ title, locked, problems }) {
-  const reasons = locked.map(c => LOCK_TEXT[c]).filter(Boolean)
-  const extra = problems.filter(p => p.level === 'blocks_balance').map(p => p.text)
+function LockedBox({ title }) {
   return (
     <div className="bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm text-gray-600">
       <div className="font-semibold text-gray-700">{title}</div>
-      {[...reasons, ...extra].map(t => <div key={t}>{t}</div>)}
+      <div>مقفل حتى تكتمل الميزانية الافتتاحية والأيام — راجع الملاحظات أعلى النتائج</div>
     </div>
   )
 }
 
-export default function PlanResults({ id, meta, problems }) {
+export default function PlanResults({ id, meta, problems, hasRun }) {
   const [year, setYear] = useState(null)
   const [unit, setUnit] = useState('total')
   const q = useQuery({
-    queryKey: ['bi', 'plan-results', id], retry: false,
+    queryKey: ['bi', 'plan-results', id], retry: false, enabled: hasRun,   // no run yet = no request, so no 404
     queryFn: () => biApi.planResults(id).then(r => r.data).catch(e => { if (e?.response?.status === 404) return null; throw e }),
   })
   const run = q.data
@@ -59,7 +52,7 @@ export default function PlanResults({ id, meta, problems }) {
       <Problems problems={problems} />
       {q.isLoading && <div className="text-sm text-gray-500">جارٍ التحميل…</div>}
       {q.isError && <ErrorLine>{errText(q.error, 'تعذّر تحميل النتائج')}</ErrorLine>}
-      {q.isSuccess && !run && <div className="text-sm text-gray-500">لم تُشغَّل هذه الخطة بعد — اضغط «تشغيل».</div>}
+      {!hasRun && <div className="text-sm text-gray-500">لم تُشغَّل هذه الخطة بعد — اضغط «تشغيل».</div>}
       {run && !run.is_current && <div className="text-sm text-amber-800 bg-amber-50 rounded-lg px-3 py-2">تغيّرت المدخلات — شغّل الخطة لتحديث النتائج</div>}
       {res && (
         <>
@@ -75,12 +68,13 @@ export default function PlanResults({ id, meta, problems }) {
             <select value={unit} onChange={e => setUnit(e.target.value)} className="border border-gray-300 rounded-lg px-2 py-1.5 text-sm bg-white">
               {units.map(k => <option key={k} value={k}>{unitName(k)}</option>)}</select></label>
           <IncomeTable block={block} months={res.months} idx={idx} yearTotals={unit === 'total' ? res.years[y] : null} />
-          {res.cash_flow ? <SeriesTable title="التدفق النقدي" rows={CASH_FLOW_ROWS} block={res.cash_flow} months={res.months} idx={idx} />
-            : <LockedBox title="التدفق النقدي" locked={res.locked} problems={problems} />}
+          {res.cash_flow ? <SeriesTable title="التدفق النقدي" rows={CASH_FLOW_ROWS} block={res.cash_flow} months={res.months} idx={idx}
+            hint="(−) يُطرح من النقدية · (+) يُضاف إليها" />
+            : <LockedBox title="التدفق النقدي" />}
           {res.balance ? <SeriesTable title="الميزانية المختصرة" rows={BALANCE_ROWS} block={res.balance} months={res.months} idx={idx} />
-            : <LockedBox title="الميزانية المختصرة" locked={res.locked} problems={problems} />}
+            : <LockedBox title="الميزانية المختصرة" />}
           {res.ratios ? <RatiosTable ratios={res.ratios} months={res.months} idx={idx} />
-            : <LockedBox title="النسب البنكية" locked={res.locked} problems={problems} />}
+            : <LockedBox title="النسب البنكية" />}
           <div className="bg-white rounded-xl border border-gray-200 px-3 py-2 text-sm space-y-1">
             {Object.entries(res.break_even).map(([k, v]) => (
               <div key={k}>نقطة التعادل {k}: {v === null ? <span className="text-gray-400">غير متاحة (لا مبيعات أو لا مجمل ربح)</span>
@@ -90,7 +84,7 @@ export default function PlanResults({ id, meta, problems }) {
           {res.defaults_used.length > 0 && (
             <div className="text-sm text-gray-600">
               <div className="font-semibold text-gray-700">افتراضات لم تُكتب فاستُخدمت القيمة الافتراضية</div>
-              <ul className="list-disc ps-5">{res.defaults_used.map(d => <li key={`${d.key}-${d.line}`}>{d.text}{d.line ? ` (${d.line})` : ''}</li>)}</ul>
+              <ul className="list-disc ps-5">{res.defaults_used.map(d => <li key={`${d.key}-${d.line}`}>{d.text}{d.line ? ` (${d.line_label || d.line})` : ''}</li>)}</ul>
             </div>
           )}
           {res.notes.length > 0 && (

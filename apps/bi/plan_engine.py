@@ -64,6 +64,10 @@ class _Ctx:
         self.base_pl = inputs['base_pl']
         self.defaults = {}
         self.notes = []
+        self.labels = inputs.get('labels') or {}
+
+    def label(self, code):
+        return self.labels.get(code) or code
 
     def default(self, key, line=''):
         self.defaults.setdefault((key, line), TEXT[key if key != 'line' or line != 'capital_gains' else 'line_zero'])
@@ -307,7 +311,7 @@ def _left_out(ctx):
     for code, name in (('operating_expenses', 'operating_expenses'), ('unclassified', 'unclassified')):
         total = sum((sum(ctx.base(u, code), ZERO) for u in ctx.base_pl), ZERO)
         if total != 0:
-            ctx.notes.append(f'البند {name} لا يُسقَط في الخطة: مبلغ {q2(total)} في فترة الأساس غير مُدرَج')
+            ctx.notes.append(f'البند {ctx.label(name)} لا يُسقَط في الخطة: مبلغ {q2(total)} في فترة الأساس غير مُدرَج')
 
 
 # ── P10 and totals ───────────────────────────────────────────────────────────────────────────────
@@ -654,7 +658,7 @@ def run(inputs: dict) -> dict:
                'branches': {u['key']: _strings(full[u['key']]) for u in units if u['key'] != 'company'}},
         'years': years,
         'partial_years': partial,
-        'defaults_used': [{'key': k, 'line': ln, 'text': t} for (k, ln), t in sorted(ctx.defaults.items())],
+        'defaults_used': [{'key': k, 'line': ln, 'line_label': ctx.label(ln) if ln else '', 'text': t} for (k, ln), t in sorted(ctx.defaults.items())],
         'notes': sorted(set(ctx.notes)),
         'locked': locked, 'balance': balance, 'cash_flow': cash_flow, 'ratios': ratios,
         'break_even': _break_even(ctx, total),
