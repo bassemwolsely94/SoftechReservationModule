@@ -34,13 +34,28 @@ def _locked(plan):
     return Plan.objects.select_for_update().get(pk=plan.pk)
 
 
+FIELD_TEXT = {
+    'name': 'اسم الخطة مطلوب (حتى 200 حرف)',
+    'kind': 'نوع الخطة غير صالح',
+    'base_year': 'سنة الأساس غير صالحة',
+    'base_month': 'شهر الأساس يجب أن يكون من 1 إلى 12',
+    'horizon_months': 'مدة الخطة يجب أن تكون من 1 إلى 72 شهرًا',
+    'note': 'الملاحظة غير صالحة',
+    '__all__': 'توجد خطة بنفس الاسم والنسخة',
+}
+
+
 def _validate(plan):
+    """Model validation with Arabic refusals (default Django messages are English)."""
+    if isinstance(plan.name, str):
+        plan.name = plan.name.strip()
     try:
         plan.full_clean(exclude=['parent', 'approved_by', 'entered_by'])
     except ValidationError as e:
-        if 'horizon_months' in e.message_dict:
-            raise PlanError('مدة الخطة يجب أن تكون من 1 إلى 72 شهرًا')
-        raise PlanError('؛ '.join(m for msgs in e.message_dict.values() for m in msgs))
+        errs = e.message_dict
+        order = ['name', 'kind', 'base_year', 'base_month', 'horizon_months', 'note', '__all__']
+        keys = [k for k in order if k in errs] + [k for k in errs if k not in order]
+        raise PlanError('؛ '.join(FIELD_TEXT.get(k, f'قيمة غير صالحة في الحقل: {k}') for k in keys))
 
 
 def _seed_opening(plan, by) -> int:

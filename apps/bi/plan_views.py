@@ -1,0 +1,331 @@
+"""
+Owner BI S3a — the plans API (/api/bi/plans/, /api/bi/plan-meta/). Same two locks as the rest of BI
+(`BI` from views.py: role + named grant), company-level data (R7 / B-1), nothing here reads SOFTECH.
+
+  GET|POST  plans/                      list (no build, flat queries) / create a draft
+  GET|PATCH|DELETE  plans/<id>/         the plan with opening, assumptions, events, is_current, can_approve
+  PUT       plans/<id>/assumptions/     upsert one assumption (body = the row)   DELETE .../assumptions/<aid>/
+  POST      plans/<id>/events/          PATCH|DELETE plans/<id>/events/<eid>/
+  PUT       plans/<id>/opening/<code>/  {amount} set, or null / blank to clear
+  POST      plans/<id>/run/             run (or reuse) — 200 {problems, results|null}
+  GET       plans/<id>/results/         the latest stored run (404 when none) with is_current
+  POST      plans/<id>/revise|approve|lock/
+  GET       plan-meta/                  keys, lines, modes, kinds, defaults, live branches — Arabic labels
+Errors: body shape → 400 {detail}; PlanError / FigureError / ValidationError → 400 {errors: [...]}.
+Amounts go out as strings. Every service call returns the FRESH plan row: serialise that one.
+"""
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db.models import Max
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.response import Response
+
+from . import access, actuals, plan_assumptions, plan_runs, plans
+from .models import (BiLine, Facility, Plan, PlanAssumption, PlanEvent, PlanOpening, PlanRun)
+from .official import FigureError
+from .serializers import jsonable
+from .views import BI, _bad, _bad_body, _not_found, _object_body
+
+EVENT_REQUIRED = {
+    'branch_open': ['mature_sales', 'monthly_cost'],
+    'branch_close': ['branch'],
+    'capex': ['life_months'],
+    'facility_draw': ['fac_kind', 'rate_pct', 'repayment', 'tenor_months (term_loan only)'],
+}
+
+
+def _refused(exc) -> Response:
+    msgs = [str(exc)] if isinstance(exc, FigureError) else [str(m) for m in exc.messages]
+    return Response({'errors': msgs}, status=status.HTTP_400_BAD_REQUEST)
+
+
+def _name(staff):
+    return staff.full_name if staff is not None else ''
+
+
+# ── JSON ─────────────────────────────────────────────────────────────────────────────────────────
+
+def plan_json(p, last_run_at=None) -> dict:
+    return {'id': p.id, 'name': p.name, 'kind': p.kind, 'kind_label': p.get_kind_display(),
+            'base_year': p.base_year, 'base_month': p.base_month, 'horizon_months': p.horizon_months,
+            'status': p.status, 'status_label': p.get_status_display(), 'version': p.version,
+            'parent': p.parent_id, 'note': p.note,
+            'approved_by': _name(p.approved_by) if p.approved_by_id else '', 'approved_at': p.approved_at,
+            'last_run_at': last_run_at}
+
+
+def assumption_json(a) -> dict:
+    return {'id': a.id, 'key': a.key, 'line': a.line, 'mode': a.mode, 'year': a.year, 'month': a.month,
+            'branch': a.branch_id, 'value': str(a.value), 'note': a.note}
+
+
+def event_json(e) -> dict:
+    row = {'id': e.id, 'branch': e.branch_id}
+    for f in plan_assumptions.EVENT_FIELDS:
+        if f != 'branch_id':
+            row[f] = jsonable(getattr(e, f))
+    return row
+
+
+def _opening_rows(plan) -> list:
+    have = {o.line_id: o for o in PlanOpening.objects.filter(plan=plan)}
+    out = []
+    for ln in BiLine.objects.filter(kind='bs').order_by('order'):
+        o = have.get(ln.id)
+        out.append({'code': ln.code, 'label_ar': ln.label_ar, 'label_en': ln.label_en, 'side': ln.bs_side,
+                    'amount': None if o is None else str(o.amount), 'source': None if o is None else o.source})
+    return out
+
+
+def _get_plan(pk):
+    return Plan.objects.select_related('approved_by').filter(pk=pk).first()
+
+
+def detail_json(plan, profile) -> dict:
+    current = plan_runs.current_hash(plan)            # ONE full build per request
+    last = plan_runs.latest(plan)
+    out = plan_json(plan, last.ran_at if last else None)
+    out['opening'] = _opening_rows(plan)
+    out['opening_status'] = jsonable(plan_assumptions.opening_status(plan))
+    out['assumptions'] = [assumption_json(a) for a in plan.assumptions.order_by('key', 'line', 'year', 'month',
+                                                                                'branch_id')]
+    out['events'] = [event_json(e) for e in plan.events.all()]
+    out['is_current'] = last is not None and last.inputs_hash == current
+    out['can_approve'] = (plan.status == 'draft' and access.can_manage_grants(profile)
+                          and PlanRun.objects.filter(plan=plan, inputs_hash=current).exists())
+    return out
+
+
+# ── plans ────────────────────────────────────────────────────────────────────────────────────────
+
+@api_view(['GET', 'POST'])
+@permission_classes(BI)
+def plan_list(request):
+    if request.method == 'GET':
+        rows = (Plan.objects.select_related('approved_by').annotate(last_run=Max('runs__ran_at'))
+                .order_by('-id'))
+        return Response({'rows': [plan_json(p, p.last_run) for p in rows]})
+    data = _object_body(request)
+    if data is None:
+        return _bad_body()
+    try:
+        plan = plans.create({k: data[k] for k in plans.PLAN_FIELDS if k in data}, by=request.user.staff_profile)
+    except (FigureError, DjangoValidationError) as exc:
+        return _refused(exc)
+    return Response(plan_json(plan), status=status.HTTP_201_CREATED)
+
+
+@api_view(['GET', 'PATCH', 'DELETE'])
+@permission_classes(BI)
+def plan_detail(request, pk):
+    plan = _get_plan(pk)
+    if plan is None:
+        return _not_found()
+    profile = request.user.staff_profile
+    if request.method == 'GET':
+        return Response(detail_json(plan, profile))
+    try:
+        if request.method == 'DELETE':
+            plans.delete(plan, by=profile)
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        data = _object_body(request)
+        if data is None:
+            return _bad_body()
+        fresh = plans.update(plan, {k: data[k] for k in plans.PLAN_FIELDS if k in data}, by=profile)
+    except (FigureError, DjangoValidationError) as exc:
+        return _refused(exc)
+    return Response(plan_json(fresh))
+
+
+@api_view(['PUT'])
+@permission_classes(BI)
+def plan_assumption(request, pk):
+    plan = _get_plan(pk)
+    if plan is None:
+        return _not_found()
+    data = _object_body(request)
+    if data is None:
+        return _bad_body()
+    try:
+        row = plan_assumptions.set_assumption(plan, data, by=request.user.staff_profile)
+    except (FigureError, DjangoValidationError) as exc:
+        return _refused(exc)
+    return Response(assumption_json(row))
+
+
+@api_view(['DELETE'])
+@permission_classes(BI)
+def plan_assumption_delete(request, pk, aid):
+    row = PlanAssumption.objects.select_related('plan').filter(pk=aid, plan_id=pk).first()
+    if row is None:
+        return _not_found()
+    try:
+        plan_assumptions.delete_assumption(row, by=request.user.staff_profile)
+    except (FigureError, DjangoValidationError) as exc:
+        return _refused(exc)
+    return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@api_view(['POST'])
+@permission_classes(BI)
+def plan_events(request, pk):
+    plan = _get_plan(pk)
+    if plan is None:
+        return _not_found()
+    data = _object_body(request)
+    if data is None:
+        return _bad_body()
+    try:
+        ev = plan_assumptions.save_event(plan, data, by=request.user.staff_profile)
+    except (FigureError, DjangoValidationError) as exc:
+        return _refused(exc)
+    return Response(event_json(ev), status=status.HTTP_201_CREATED)
+
+
+@api_view(['PATCH', 'DELETE'])
+@permission_classes(BI)
+def plan_event(request, pk, eid):
+    ev = PlanEvent.objects.select_related('plan').filter(pk=eid, plan_id=pk).first()
+    if ev is None:
+        return _not_found()
+    profile = request.user.staff_profile
+    try:
+        if request.method == 'DELETE':
+            plan_assumptions.delete_event(ev, by=profile)
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        data = _object_body(request)
+        if data is None:
+            return _bad_body()
+        ev = plan_assumptions.save_event(ev.plan, data, by=profile, pk=ev.pk)
+    except (FigureError, DjangoValidationError) as exc:
+        return _refused(exc)
+    return Response(event_json(ev))
+
+
+@api_view(['PUT'])
+@permission_classes(BI)
+def plan_opening(request, pk, line_code):
+    plan = _get_plan(pk)
+    if plan is None:
+        return _not_found()
+    data = _object_body(request)
+    if data is None:
+        return _bad_body()
+    if 'amount' not in data:
+        return _bad('المبلغ مطلوب (أو null لمسح البند) — amount is required (null clears the line)')
+    try:
+        row = plan_assumptions.set_opening(plan, line_code, data['amount'], by=request.user.staff_profile)
+    except (FigureError, DjangoValidationError) as exc:
+        return _refused(exc)
+    return Response({'code': line_code, 'amount': None if row is None else str(row.amount),
+                     'source': None if row is None else row.source})
+
+
+# ── runs and lifecycle ───────────────────────────────────────────────────────────────────────────
+
+@api_view(['POST'])
+@permission_classes(BI)
+def plan_run(request, pk):
+    plan = _get_plan(pk)
+    if plan is None:
+        return _not_found()
+    return Response(plan_runs.run_plan(plan, by=request.user.staff_profile))
+
+
+@api_view(['GET'])
+@permission_classes(BI)
+def plan_results(request, pk):
+    plan = _get_plan(pk)
+    if plan is None:
+        return _not_found()
+    run = plan_runs.latest(plan)
+    if run is None:
+        return Response({'detail': 'لا يوجد تشغيل لهذه الخطة — No run yet'}, status=status.HTTP_404_NOT_FOUND)
+    return Response({'run_id': run.id, 'inputs_hash': run.inputs_hash, 'engine_version': run.engine_version,
+                     'ran_at': run.ran_at, 'ran_by': _name(run.ran_by) if run.ran_by_id else '',
+                     'is_current': run.inputs_hash == plan_runs.current_hash(plan), 'results': run.results})
+
+
+@api_view(['POST'])
+@permission_classes(BI)
+def plan_revise(request, pk):
+    plan = _get_plan(pk)
+    if plan is None:
+        return _not_found()
+    try:
+        new = plans.revise(plan, by=request.user.staff_profile)
+    except (FigureError, DjangoValidationError) as exc:
+        return _refused(exc)
+    return Response(plan_json(new), status=status.HTTP_201_CREATED)
+
+
+@api_view(['POST'])
+@permission_classes(BI)
+def plan_approve(request, pk):
+    plan = _get_plan(pk)
+    if plan is None:
+        return _not_found()
+    profile = request.user.staff_profile
+    if not access.can_manage_grants(profile):
+        return _deny_owner('اعتماد الخطة للمالك فقط')
+    try:
+        fresh = plans.approve(plan, by=profile, inputs_hash=plan_runs.current_hash(plan))
+    except (FigureError, DjangoValidationError) as exc:
+        return _refused(exc)
+    return Response(plan_json(fresh))
+
+
+@api_view(['POST'])
+@permission_classes(BI)
+def plan_lock(request, pk):
+    plan = _get_plan(pk)
+    if plan is None:
+        return _not_found()
+    profile = request.user.staff_profile
+    if not access.can_manage_grants(profile):
+        return _deny_owner('قفل الخطة للمالك فقط')
+    try:
+        fresh = plans.lock(plan, by=profile)
+    except (FigureError, DjangoValidationError) as exc:
+        return _refused(exc)
+    return Response(plan_json(fresh))
+
+
+def _deny_owner(text):
+    return Response({'detail': text}, status=status.HTTP_403_FORBIDDEN)
+
+
+# ── meta ─────────────────────────────────────────────────────────────────────────────────────────
+
+def _choices(pairs, skip_blank=True):
+    return [{'value': v, 'label': label} for v, label in pairs if not (skip_blank and v == '')]
+
+
+@api_view(['GET'])
+@permission_classes(BI)
+def plan_meta(request):
+    """Everything the plan screen needs to draw its forms, so the screen holds no rule of its own."""
+    today = timezone.localdate()
+    pa = plan_assumptions
+    labels = dict(PlanAssumption.KEY_CHOICES)
+    lines = {ln.code: ln for ln in BiLine.objects.filter(code__in=pa.LINE_CODES)}
+    return Response({
+        'keys': [{'key': k, 'label': labels[k], 'branch': k in pa.BRANCH_KEYS,
+                  'unit': 'pct' if k in pa.PCT_KEYS else 'days' if k in pa.DAYS_KEYS else 'line',
+                  'default': None if k not in pa.DEFAULTS else str(pa.DEFAULTS[k])} for k in pa.KEYS],
+        'line_codes': [{'code': c, 'label_ar': lines[c].label_ar, 'label_en': lines[c].label_en}
+                       for c in pa.LINE_CODES if c in lines],
+        'modes': [{'value': m, 'label': dict(PlanAssumption.MODE_CHOICES)[m]} for m in pa.LINE_MODES],
+        'event_kinds': _choices(PlanEvent.KIND_CHOICES),
+        'event_required': EVENT_REQUIRED,
+        'facility_kinds': _choices(Facility.KIND_CHOICES),
+        'repayments': _choices(Facility.REPAYMENT_CHOICES),
+        'plan_kinds': _choices(Plan.KIND_CHOICES),
+        'statuses': _choices(Plan.STATUS_CHOICES),
+        'opening_lines': [{'code': ln.code, 'label_ar': ln.label_ar, 'label_en': ln.label_en,
+                           'side': ln.bs_side} for ln in BiLine.objects.filter(kind='bs').order_by('order')],
+        'defaults': {k: str(v) for k, v in pa.DEFAULTS.items()},
+        'max_horizon': 72,
+        'branches': [{'id': b.pk, 'name': b.name} for b in actuals.live_branches(today.year, today.month)],
+    })

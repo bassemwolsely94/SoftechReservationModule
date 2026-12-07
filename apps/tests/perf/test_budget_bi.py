@@ -4,12 +4,14 @@ the same number of queries with few or many rows (no per-row / per-month queries
 """
 from datetime import date
 from decimal import Decimal as D
+from unittest import mock
 
 from django.test import TestCase
 
-from apps.bi import access
+from apps.bi import access, plan_runs, plans
 from apps.bi.models import (ActualMonth, BackfillMonth, BiLine, BranchHistory, Facility, FacilityMonth,
-                            FacilityRate, OfficialFigure, ReconNote, ReferencePlan, TopUp, WorkingCapitalFigure)
+                            FacilityRate, OfficialFigure, Plan, PlanAssumption, PlanEvent, ReconNote,
+                            ReferencePlan, TopUp, WorkingCapitalFigure)
 
 from ..factories import make_branch, make_user
 from .budget import assert_budget
@@ -190,3 +192,61 @@ class BiDebtCashBudgets(TestCase):
         # December's drawn total is 900,000 per facility: it reaches the response only if the facilities did
         assert_budget(self, 'bi/ratios', self.client, f'/api/bi/ratios/?year={YEAR}', grow=grow, min_rows=11,
                       rows_of=lambda r: int(D(r.data['months'][11]['drawn']) / D('900000')))
+
+
+class BiPlanBudgets(TestCase):
+    """S3a: the plans list (never builds), the plan detail and the stored results (one build for is_current)."""
+
+    def setUp(self):
+        patcher = mock.patch('apps.bi.actuals._gl_closed', return_value=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.branch = make_branch('فرع أداء', 'PB7')
+        _, self.profile, self.client = make_user('perf_bi_plan', role='accountant', branch=self.branch)
+        access.grant(self.profile, self.profile)
+        self.n = 0
+
+    def _plans(self, n=10):
+        for _ in range(n):
+            self.n += 1
+            Plan.objects.create(name=f'خطة {self.n}', kind='budget', base_year=2026, base_month=12,
+                                horizon_months=12, entered_by=self.profile)
+
+    def test_plans(self):
+        self._plans(2)
+        assert_budget(self, 'bi/plans', self.client, '/api/bi/plans/', grow=self._plans, min_rows=12, rows_of=_rows)
+
+    def _actuals(self):
+        for m in range(1, 13):
+            for code in ('net_sales', 'cost_of_sales', 'depreciation'):
+                ActualMonth.objects.create(year=2026, month=m, branch=None if code == 'depreciation' else self.branch,
+                                           line=BiLine.objects.get(code=code), amount=D('1000'), source='softech')
+
+    def test_plan_detail(self):
+        self._actuals()
+        plan = plans.create({'name': 'خطة تفصيل', 'kind': 'budget', 'base_year': 2026, 'base_month': 12,
+                             'horizon_months': 12}, by=self.profile)
+
+        def grow(n=15):
+            for i in range(n):
+                self.n += 1
+                PlanAssumption.objects.create(plan=plan, key='line', line=f'general_expenses{self.n}', mode='growth',
+                                              year=2027, month=(i % 12) + 1, value=D('1') + self.n, note='سبب')
+                PlanEvent.objects.create(plan=plan, kind='capex', year=2027, month=(i % 12) + 1, label=f'م{self.n}',
+                                         amount=D('100'), life_months=12, note='سبب')
+        grow(2)
+        assert_budget(self, 'bi/plan-detail', self.client, f'/api/bi/plans/{plan.id}/', grow=grow, min_rows=30,
+                      rows_of=lambda r: len(r.data['assumptions']) + len(r.data['events']))
+
+    def test_plan_results(self):
+        self._actuals()
+        plan = plans.create({'name': 'خطة نتائج', 'kind': 'budget', 'base_year': 2026, 'base_month': 12,
+                             'horizon_months': 12}, by=self.profile)
+        plan_runs.run_plan(plan, by=self.profile)
+
+        def grow():           # a longer horizon: a bigger stored row, the same number of queries
+            longer = plans.update(plan, {'horizon_months': 48}, by=self.profile)
+            out = plan_runs.run_plan(longer, by=self.profile)
+            self.assertIsNotNone(out['results'], out['problems'])
+        assert_budget(self, 'bi/plan-results', self.client, f'/api/bi/plans/{plan.id}/results/', grow=grow,
+                      min_rows=48, rows_of=lambda r: len(r.data['results']['months']))

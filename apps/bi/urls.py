@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import plan_views, views
 
 urlpatterns = [
     path('access/', views.access_info),
@@ -35,4 +35,17 @@ urlpatterns = [
     path('cash/<int:year>/<int:month>/<slug:field>/', views.cash_entry),
     path('ratios/', views.bank_ratios),
     path('debt-cash/export/', views.debt_cash_export),
+    path('plans/', plan_views.plan_list),
+    path('plans/<int:pk>/', plan_views.plan_detail),
+    path('plans/<int:pk>/assumptions/', plan_views.plan_assumption),
+    path('plans/<int:pk>/assumptions/<int:aid>/', plan_views.plan_assumption_delete),
+    path('plans/<int:pk>/events/', plan_views.plan_events),
+    path('plans/<int:pk>/events/<int:eid>/', plan_views.plan_event),
+    path('plans/<int:pk>/opening/<slug:line_code>/', plan_views.plan_opening),
+    path('plans/<int:pk>/run/', plan_views.plan_run),
+    path('plans/<int:pk>/results/', plan_views.plan_results),
+    path('plans/<int:pk>/revise/', plan_views.plan_revise),
+    path('plans/<int:pk>/approve/', plan_views.plan_approve),
+    path('plans/<int:pk>/lock/', plan_views.plan_lock),
+    path('plan-meta/', plan_views.plan_meta),
 ]

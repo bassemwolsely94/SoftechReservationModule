@@ -81,6 +81,9 @@ BUDGETS: dict[str, Budget] = {
                                  'figure reads + official half/year figures); GL-closed months add the GL statement reads'),
     'bi/ratios': Budget('report', 47, 'BI S2 T6, 2026-12-05: measured 44, flat in facilities and months (grids shared with the '
                                   'cash history, one facility + one facility-month query)'),
+    'bi/plans': Budget('list', 8, 'BI S3a T6, 2026-12-07: measured 6, flat in plans (auth + grant + one plans query annotated with the last run time; never builds the inputs)'),
+    'bi/plan-detail': Budget('report', 60, 'BI S3a T6, 2026-12-07: measured 57, flat in assumptions and events (auth + grant + plan + one full inputs build for is_current + opening/assumption/event lists)'),
+    'bi/plan-results': Budget('report', 52, 'BI S3a T6, 2026-12-07: measured 49, flat in the horizon (12→48 months; auth + grant + plan + the one stored run row + one inputs build for is_current)'),
     'bi/backfill': Budget('list', 9, 'BI S1 T7, 2026-12-03: measured 7 (auth + grant + counts + one month query)'),
     'transfers/{id}/prepare': Budget('list', 22, 'Branch transfer S1, 2026-11-29: measured 19 (engine config pre-seeded); '
                                                  'transfer + lines (lots prefetched) + one stock-expiry lot query + '
