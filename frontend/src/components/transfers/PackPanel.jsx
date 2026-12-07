@@ -5,6 +5,8 @@
  * the server's). Every line is listed; a quantity may only go DOWN from the approved figure — the
  * input is capped for calm UX, the server (POST /pack/) is the authority and its Arabic refusal
  * is shown inline. Keys: useGridKeyboard (↑↓ rows; Enter resets the row to the approved figure).
+ * A refused direct write comes back to «معتمد» (R15): its reason (tr.write_error, plain Arabic from the server)
+ * shows at the top, unless the page is already showing the same text as this pack click's result.
  */
 import { useMemo, useState } from 'react'
 import { transfersApi } from '../../api/client'
@@ -12,10 +14,11 @@ import SortTh from '../SortTh'
 import useSortableRows from '../../hooks/useSortableRows'
 import useGridKeyboard from '../../hooks/useGridKeyboard'
 import { errText, qtyOk } from './transferUi'
+import Preview125 from './Preview125'
 
 const getValue = (r, k) => r[k]
 
-export default function PackPanel({ tr, onChanged }) {
+export default function PackPanel({ tr, onChanged, packWrite }) {
   const [qtys, setQtys] = useState({})   // line id -> packed quantity (string)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -34,6 +37,8 @@ export default function PackPanel({ tr, onChanged }) {
     onConfirm: r => setQtys(p => ({ ...p, [r.id]: String(r.approved) })),
   })
 
+  const writeError = tr.vehicle === 'direct' ? (tr.write_error || '').trim() : ''
+  const showWriteError = !!writeError && writeError !== packWrite?.detail
   const qtyOf = r => qtys[r.id] ?? String(r.approved)
   const th = 'text-right pb-2 px-2 text-xs font-semibold text-gray-400'
 
@@ -45,10 +50,11 @@ export default function PackPanel({ tr, onChanged }) {
     if (blocked) return
     setBusy(true); setError('')
     try {
-      await transfersApi.pack(tr.id, {
+      const res = await transfersApi.pack(tr.id, {
         lines: rows.map(r => ({ item_id: r.item, packed_quantity: Number(qtyOf(r)) })),
       })
-      onChanged?.()
+      // the direct writer's outcome (null for the manual vehicle); the page shows it after this panel unmounts
+      onChanged?.(res?.data?.write || null)
     } catch (e) {
       setError(errText(e))
     } finally { setBusy(false) }
@@ -61,6 +67,12 @@ export default function PackPanel({ tr, onChanged }) {
         <span className="text-xs text-gray-400">الكمية تنزل فقط — لا تزيد عن المعتمد</span>
         {tr.prepared_by_name && <span className="text-xs text-gray-400">أعدّه: {tr.prepared_by_name}</span>}
       </div>
+      {showWriteError && (
+        <div role="status" data-tour="transfers-pack-write-error"
+          className="text-xs bg-red-50 border border-red-200 text-red-700 rounded-lg px-3 py-2 mb-3">
+          رُفض الإدخال المباشر: {writeError}
+        </div>
+      )}
       <div className="overflow-x-auto" data-tour="transfers-pack-grid" {...kb.containerProps}>
         <table className="w-full text-sm" dir="rtl">
           <thead>
@@ -93,6 +105,7 @@ export default function PackPanel({ tr, onChanged }) {
         </table>
       </div>
       <div className="text-[11px] text-gray-400 mt-1">⌨ ↑↓ تنقل · Enter يعيد الكمية للمعتمد</div>
+      {tr.vehicle === 'direct' && <Preview125 tr={tr} />}
       {error && <div role="alert" className="mt-3 text-xs bg-red-50 border border-red-200 text-red-700 rounded-lg px-3 py-2">{error}</div>}
       <div className="mt-4">
         <button type="button" data-tour="transfers-pack-done" onClick={done} disabled={blocked}

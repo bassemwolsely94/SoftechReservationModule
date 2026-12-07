@@ -868,3 +868,16 @@ call_center POST /api/shortage/lists/987654321/needy-proposals/
 pharmacist POST /api/shortage/lists/987654321/needy-proposals/
 salesperson POST /api/shortage/lists/987654321/needy-proposals/
 supervisor POST /api/shortage/lists/987654321/needy-proposals/
+
+# reason: S2 task 5 — resolve-write (switch a stuck direct 125 write to manual, or cancel the transfer) is the approver's
+#   way out: approval.approver_refusal (approver roles / group-11 manager of the SENDING branch) refuses everyone else
+#   (403). Its matrix gate is `view` (R18, 2026-12-06 — like approve/ and cancel-packed/), so the quality manager
+#   (an approver with view only) gets through; the non-approver roles below are refused by the view — stricter than
+#   the matrix on purpose (same approver rule, owner decision M5). The middleware map (core/middleware/module_access.py)
+#   carries the same `view` gate, so every view-only role passes the matrix and the view refuses it (call_center,
+#   viewer) — as for approve/ (ruling F5).
+call_center POST /api/transfers/987654321/resolve-write/
+pharmacist POST /api/transfers/987654321/resolve-write/
+salesperson POST /api/transfers/987654321/resolve-write/
+supervisor POST /api/transfers/987654321/resolve-write/
+viewer POST /api/transfers/987654321/resolve-write/

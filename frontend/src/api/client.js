@@ -766,6 +766,10 @@ export const transfersApi = {
   prepare:    (id)         => api.get(`/transfers/${id}/prepare/`),
   saveLots:   (id, data)   => api.put(`/transfers/${id}/lots/`, data),
   pack:       (id, data)   => api.post(`/transfers/${id}/pack/`, data),
+  // S2 direct SOFTECH writer: the 125 preview, the retry, and the person's way out of «تعذّر الإدخال»
+  preview125:   (id)       => api.get(`/transfers/${id}/preview-125/`),
+  retryWrite:   (id)       => api.post(`/transfers/${id}/retry-write/`),
+  resolveWrite: (id, data) => api.post(`/transfers/${id}/resolve-write/`, data),
   routes:     ()           => api.get('/transfers/routes/'),
   saveRoutes: (data)       => api.put('/transfers/routes/', data),
 
