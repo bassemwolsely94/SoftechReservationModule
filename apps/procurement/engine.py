@@ -98,16 +98,22 @@ def sync_purchase_lines(run: ProcurementEngineRun, lookback_days: int = DEFAULT_
     item_map = {i.softech_id: i for i in Item.objects.only('id', 'softech_id', 'pack_price', 'cost_price')}
     branch_map = {b.softech_branch_id: b for b in Branch.objects.only('id', 'softech_branch_id')}
 
+    conn = None
     try:
-        conn = get_sybase_connection()
+        conn = get_sybase_connection(isolation0=True)   # dirty reads: no shared locks on SOFTECH
         cur  = conn.cursor()
         cur.execute(purchases_query(lookback_days))
         rows = cur.fetchall()
         cur.close()
-        conn.close()
     except Exception as e:
         logger.error(f'[ProcurementEngine] Sybase fetch failed: {e}')
         raise
+    finally:
+        if conn is not None:
+            try:
+                conn.close()   # Fix 1: never leak a connection with a running query
+            except Exception:
+                pass
 
     logger.info(f'[ProcurementEngine] Fetched {len(rows)} rows from Sybase')
 
@@ -239,16 +245,22 @@ def sync_supplier_profiles(run: ProcurementEngineRun) -> int:
     Sync supplier master data from SOFTECH personsdata → SupplierProfile.
     """
     logger.info('[ProcurementEngine] Stage 2: syncing supplier master')
+    conn = None
     try:
-        conn = get_sybase_connection()
+        conn = get_sybase_connection(isolation0=True)   # dirty reads: no shared locks on SOFTECH
         cur  = conn.cursor()
         cur.execute(QUERY_SUPPLIERS)
         rows = cur.fetchall()
         cur.close()
-        conn.close()
     except Exception as e:
         logger.warning(f'[ProcurementEngine] Supplier sync failed: {e}')
         return 0
+    finally:
+        if conn is not None:
+            try:
+                conn.close()   # Fix 1: never leak a connection with a running query
+            except Exception:
+                pass
 
     buffer = []
     for row in rows:
@@ -866,16 +878,22 @@ def classify_supplier_segments(run: ProcurementEngineRun) -> int:
 
     # Fetch ALL persons from Sybase (no ptcode filter)
     raw_rows = []
+    conn = None
     try:
-        conn = get_sybase_connection()
+        conn = get_sybase_connection(isolation0=True)   # dirty reads: no shared locks on SOFTECH
         cur  = conn.cursor()
         cur.execute(QUERY_SUPPLIERS_SEGMENTED)
         raw_rows = cur.fetchall()
         cur.close()
-        conn.close()
     except Exception as e:
         logger.warning(f'[ProcurementEngine] Stage 2.5: QUERY_SUPPLIERS_SEGMENTED failed ({e})')
         return 0
+    finally:
+        if conn is not None:
+            try:
+                conn.close()   # Fix 1: never leak a connection with a running query
+            except Exception:
+                pass
 
     # Also include any supplier_codes that appear in PurchaseLine but not in personsdata
     known_codes = {str(r[0]).strip() for r in raw_rows if r[0]}

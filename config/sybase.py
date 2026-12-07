@@ -168,6 +168,35 @@ def is_timeout_error(exc) -> bool:
     return 'jz0t3' in msg or 'timed out' in msg or 'timeout' in msg
 
 
+# ── SOFTECH load-protection flags (2026-12-05) ───────────────────────────────
+# Both reversible via .env (see settings). Read live each call so a flip takes
+# effect on the next connection/query without a code change.
+def _cancel_on_timeout_enabled() -> bool:
+    return bool(getattr(settings, 'SYBASE_CANCEL_ON_TIMEOUT', True))
+
+
+def _sync_isolation0_enabled() -> bool:
+    return bool(getattr(settings, 'SYBASE_SYNC_ISOLATION_0', True))
+
+
+def _maybe_set_isolation0(conn, requested):
+    """Fix 2: put a SYNC/read connection into isolation level 0 (dirty reads) so its
+    scans take no shared locks and never block employees editing the same SOFTECH
+    tables. Opt-in (sync callers pass isolation0=True) and flag-gated. A read-only
+    statement (passes the SOFTECH gate). Never fatal — on failure the connection
+    simply keeps the default isolation."""
+    if not requested or not _sync_isolation0_enabled():
+        return
+    try:
+        cur = conn.cursor()
+        try:
+            cur.execute('SET TRANSACTION ISOLATION LEVEL 0')
+        finally:
+            cur.close()
+    except Exception as exc:
+        logger.warning('[sybase] could not set isolation level 0 (%s) — using default isolation', exc)
+
+
 def _apply_fetch_timeout(stmt, timeout=None):
     secs = SYBASE_QUERY_TIMEOUT_SECONDS if timeout is None else int(timeout)
     _apply_query_timeout(stmt, max(secs, SYBASE_FETCH_TIMEOUT_SECONDS))
@@ -612,9 +641,11 @@ def _connect_with_retry(driver, jdbc_url, props, label='', interactive=False, no
     raise last_exc
 
 
-def get_sybase_connection(charset=None, interactive=False):
+def get_sybase_connection(charset=None, interactive=False, isolation0=False):
     """HQ connection. interactive=True: a person is waiting — one short attempt, skip if HQ failed a
-    moment ago (see _connect_with_retry). Writers and syncs keep the default."""
+    moment ago (see _connect_with_retry). Writers and syncs keep the default.
+    isolation0=True (background SYNC reads): read at isolation level 0 so scans take no shared
+    locks and never block employees editing SOFTECH — flag-gated (SYBASE_SYNC_ISOLATION_0)."""
     host = settings.SYBASE_HOST
     port = getattr(settings, 'SYBASE_PORT', '5000')
     user = settings.SYBASE_USER
@@ -643,11 +674,13 @@ def get_sybase_connection(charset=None, interactive=False):
             pass
     jdbc_url = 'jdbc:sybase:Tds:' + host + ':' + str(port) + '/SOFTECHDB9'
     driver = SybDriver()
-    return ConnectionWrapper(_connect_with_retry(driver, jdbc_url, props, label='HQ', interactive=interactive,
+    conn = ConnectionWrapper(_connect_with_retry(driver, jdbc_url, props, label='HQ', interactive=interactive,
                                                  node_key=f'HQ {host}:{port}'), node='HQ')
+    _maybe_set_isolation0(conn, isolation0)
+    return conn
 
 
-def get_branch_connection(db_host, db_port=5000, db_name='SOFTECHDB9', charset=None, interactive=False):
+def get_branch_connection(db_host, db_port=5000, db_name='SOFTECHDB9', charset=None, interactive=False, isolation0=False):
     """
     Open a jConnect connection to a branch-specific Sybase server.
 
@@ -692,8 +725,10 @@ def get_branch_connection(db_host, db_port=5000, db_name='SOFTECHDB9', charset=N
     jdbc_url = f'jdbc:sybase:Tds:{db_host}:{db_port}/{db_name}'
     driver   = SybDriver()
     label = f'branch {db_host}'
-    return ConnectionWrapper(_connect_with_retry(driver, jdbc_url, props, label=label, interactive=interactive,
+    conn = ConnectionWrapper(_connect_with_retry(driver, jdbc_url, props, label=label, interactive=interactive,
                                                  node_key=f'branch {db_host}:{db_port}'), node=label)
+    _maybe_set_isolation0(conn, isolation0)
+    return conn
 
 
 def probe_connection(host, port=5000, db_name='SOFTECHDB9', login_timeout=None):
@@ -872,12 +907,21 @@ class CursorWrapper:
         self._node      = node
         self._rs        = None
         self._stmt      = None
+        # True once the result set is read to the end — then close() need not cancel.
+        self._exhausted = False
         # Cached column-type list — populated lazily after execute(); persists
         # across fetchmany() calls so the metadata is read only once per query.
         self._col_types = None
         # DB-API rowcount: rows changed by the last non-SELECT statement (JDBC getUpdateCount),
         # -1 for a SELECT / unknown. Writers rely on it for their exactly-one-row guards.
         self.rowcount   = -1
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+        return False
 
     # ── Query execution ───────────────────────────────────────────────────────
 
@@ -899,14 +943,32 @@ class CursorWrapper:
         """
         self._col_types = None   # reset cached metadata for the new result set
         self._rs        = None   # default: no result set until confirmed
+        self._exhausted = False
         self.rowcount   = -1
         t0 = time.monotonic()
         try:
             self._execute(sql, params, timeout)
         except Exception:
+            # Fix 1: a timeout here left the command running on the server. Send a TDS
+            # attention so Sybase aborts it and frees its locks now, not at disconnect.
+            self._cancel_stmt()
             _load().record_query(self._node, (time.monotonic() - t0) * 1000, False)
             raise
         _load().record_query(self._node, (time.monotonic() - t0) * 1000, True)
+
+    def _cancel_stmt(self):
+        """Send a TDS attention (Statement.cancel()) so Sybase aborts the command this
+        cursor is running and releases its locks immediately. Used on timeout/error and
+        on close. Flag-gated and never raises (cancel on a finished statement is a no-op)."""
+        if not _cancel_on_timeout_enabled():
+            return
+        stmt = self._stmt
+        if stmt is None:
+            return
+        try:
+            stmt.cancel()
+        except Exception:
+            pass
 
     def _execute(self, sql, params, timeout):
         if params:
@@ -1027,10 +1089,15 @@ class CursorWrapper:
         t0 = time.monotonic()
         col_types = self._ensure_col_types()
         rows = []
-        for _ in range(size):
-            if not self._rs.next():
-                break
-            rows.append(self._convert_row(col_types))
+        try:
+            for _ in range(size):
+                if not self._rs.next():
+                    self._exhausted = True
+                    break
+                rows.append(self._convert_row(col_types))
+        except Exception:
+            self._cancel_stmt()   # Fix 1: abort a timed-out fetch server-side
+            raise
         _load().record_fetch(self._node, len(rows), (time.monotonic() - t0) * 1000)
         return rows
 
@@ -1041,8 +1108,13 @@ class CursorWrapper:
         t0 = time.monotonic()
         col_types = self._ensure_col_types()
         rows = []
-        while self._rs.next():
-            rows.append(self._convert_row(col_types))
+        try:
+            while self._rs.next():
+                rows.append(self._convert_row(col_types))
+            self._exhausted = True   # read to the end — close() need not cancel
+        except Exception:
+            self._cancel_stmt()   # Fix 1: abort a timed-out fetch server-side
+            raise
         _load().record_fetch(self._node, len(rows), (time.monotonic() - t0) * 1000)
         return rows
 
@@ -1052,17 +1124,35 @@ class CursorWrapper:
             return None
         t0 = time.monotonic()
         col_types = self._ensure_col_types()
-        row = self._convert_row(col_types) if self._rs.next() else None
+        try:
+            has = self._rs.next()
+            row = self._convert_row(col_types) if has else None
+            if not has:
+                self._exhausted = True
+        except Exception:
+            self._cancel_stmt()   # Fix 1: abort a timed-out fetch server-side
+            raise
         _load().record_fetch(self._node, 1 if row is not None else 0, (time.monotonic() - t0) * 1000)
         return row
 
     # ── Cleanup ───────────────────────────────────────────────────────────────
 
     def close(self):
+        # If the result was not read to the end, the command may still be running
+        # server-side (abandoned mid-fetch) — cancel so it aborts now, not at
+        # disconnect. A fully-read cursor skips this, so the hot path pays nothing.
+        if self._stmt is not None and not self._exhausted:
+            self._cancel_stmt()
         if self._rs:
-            self._rs.close()
+            try:
+                self._rs.close()
+            except Exception:
+                pass
         if self._stmt:
-            self._stmt.close()
+            try:
+                self._stmt.close()
+            except Exception:
+                pass
 
 
 class ConnectionWrapper:
@@ -1208,15 +1298,15 @@ class SoftechConnector:
 
     def execute_query(self, sql: str, params: list | None = None) -> list:
         """Execute a SELECT and return all rows as a list of lists."""
-        cur = self._cursor()
-        cur.execute(sql, params)
-        return cur.fetchall()
+        with self._cursor() as cur:          # Fix 3: always close the statement/result
+            cur.execute(sql, params)
+            return cur.fetchall()
 
     def execute_one(self, sql: str, params: list | None = None):
         """Execute a SELECT and return the first row, or None."""
-        cur = self._cursor()
-        cur.execute(sql, params)
-        return cur.fetchone()
+        with self._cursor() as cur:          # Fix 3: always close the statement/result
+            cur.execute(sql, params)
+            return cur.fetchone()
 
     def execute_stored_procedure(self, name: str, params: list | None = None) -> list:
         """
@@ -1230,9 +1320,9 @@ class SoftechConnector:
         """
         placeholders = ', '.join(['?' for _ in (params or [])])
         sql = f'EXEC {name} {placeholders}' if placeholders else f'EXEC {name}'
-        cur = self._cursor()
-        cur.execute(sql, params or [])
-        return cur.fetchall()
+        with self._cursor() as cur:          # Fix 3: always close the statement/result
+            cur.execute(sql, params or [])
+            return cur.fetchall()
 
     # ── Transaction helpers — REAL, on the Sybase connection ───────────────────
     # These used to be no-ops ("SOFTECH is read-only"), but DML does run through this
