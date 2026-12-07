@@ -44,7 +44,19 @@ def _validate(plan):
 
 
 def _seed_opening(plan, by) -> int:
-    return 0  # Task 2 fills this (opening balance sheet copied from the official figures)
+    from . import plan_assumptions  # lazy: plan_assumptions imports this module at load time
+    return plan_assumptions.seed_opening(plan, by=by)
+
+
+def plan_months(plan) -> list:
+    """The plan's months, oldest first: the `horizon_months` months AFTER the base month."""
+    out, y, m = [], plan.base_year, plan.base_month
+    for _ in range(plan.horizon_months):
+        m += 1
+        if m > 12:
+            y, m = y + 1, 1
+        out.append((y, m))
+    return out
 
 
 def create(data: dict, *, by) -> Plan:
