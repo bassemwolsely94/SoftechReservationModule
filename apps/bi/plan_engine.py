@@ -64,6 +64,8 @@ class _Ctx:
         self.pos = {k: i for i, k in enumerate(self.months)}
         self.rows = inputs['assumptions']
         self.base_pl = inputs['base_pl']
+        self.estimates = inputs.get('base_estimates') or {}      # engine 2: an opened branch's filled months
+        self.closed = {str(b) for b in inputs.get('closed_branches') or []}
         self.defaults = {}
         self.notes = []
         self.labels = inputs.get('labels') or {}
@@ -76,7 +78,9 @@ class _Ctx:
         self.defaults.setdefault((key, line), TEXT[key if key != 'line' or line != 'capital_gains' else 'line_zero'])
 
     def base(self, unit, line):
-        return [_d(v) for v in self.base_pl.get(unit, {}).get(line, [ZERO] * 12)]
+        est = self.estimates.get(unit, {}).get(line)
+        base = [_d(v) for v in self.base_pl.get(unit, {}).get(line, [ZERO] * 12)]
+        return base if est is None else [b + _d(e) for b, e in zip(base, est)]
 
 
 # ── units ────────────────────────────────────────────────────────────────────────────────────────
@@ -88,6 +92,9 @@ def _units(ctx):
     for e in ev:
         if e['kind'] == 'branch_close' and e['branch'] is not None:
             closes[str(e['branch'])] = ctx.pos.get((e['year'], e['month']))
+    for key in ctx.closed:                 # closed inside the base year: zero from the first plan month
+        if key in ctx.base_pl:
+            closes[key] = 0
     out = [{'key': 'company', 'bid': None, 'open': None, 'close': None, 'event': None}]
     for key in sorted((k for k in ctx.base_pl if k != 'company'), key=int):
         out.append({'key': key, 'bid': int(key), 'open': None, 'close': closes.get(key), 'event': None})
@@ -704,8 +711,16 @@ def _projection(ctx, total, days):
     return _strings_block(balance), _strings_block(cf), _ratios(ctx, total, days, balance, cf, debt)
 
 
+def _note_part_year(ctx):
+    for key in sorted(ctx.estimates, key=int):
+        ctx.notes.append(f'الفرع {key} بدأ البيع داخل فترة الأساس: أشهر أساسه الفارغة مُقدَّرة من متوسط أشهر عمله — أرقام تقديرية')
+    for key in sorted(ctx.closed & set(ctx.base_pl), key=int):
+        ctx.notes.append(f'الفرع {key} أُغلق داخل فترة الأساس: كل بنوده صفر في الخطة كلها')
+
+
 def run(inputs: dict) -> dict:
     ctx = _Ctx(inputs)
+    _note_part_year(ctx)
     units, full, total = _income_statement(ctx)
     years, partial = _years(ctx, total)
     locked, days = _locks(ctx)

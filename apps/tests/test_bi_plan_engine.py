@@ -552,3 +552,46 @@ class PlanEngineOwnerDrawingsTests(SimpleTestCase):
     def test_engine_version_is_two(self):
         self.assertEqual(plan_engine.ENGINE_VERSION, 2)
         self.assertEqual(plan_engine.run(drawings_inputs())['engine'], 2)
+
+
+def part_year_inputs(**over):
+    """Branch 7 opened inside the base year: nothing in months 1-8, then 100, 200, 300, 400."""
+    inputs = base_inputs()
+    inputs['base_pl']['7']['net_sales'] = ['0.00'] * 8 + ['100.00', '200.00', '300.00', '400.00']
+    inputs['assumptions'] = [assumption('sales_growth_pct', 10)]
+    inputs.update(over)
+    return inputs
+
+
+class PlanEnginePartYearTests(SimpleTestCase):
+    def test_estimate_is_the_basis_of_the_first_plan_year(self):
+        est = {'7': {'net_sales': ['250.00'] * 8 + ['0.00'] * 4}}
+        r = plan_engine.run(part_year_inputs(base_estimates=est))
+        self.assertEqual(r['pl']['branches']['7']['net_sales'],
+                         ['275.00'] * 8 + ['110.00', '220.00', '330.00', '440.00'])
+        self.assertTrue(any('الفرع 7' in n and 'أرقام تقديرية' in n for n in r['notes']))
+
+    def test_without_an_estimate_the_zero_months_repeat(self):
+        r = plan_engine.run(part_year_inputs())
+        self.assertEqual(r['pl']['branches']['7']['net_sales'][:8], ['0.00'] * 8)
+        self.assertFalse(any('أرقام تقديرية' in n for n in r['notes']))
+
+    def test_closed_branch_is_zero_for_the_whole_plan(self):
+        base = plan_engine.run(base_inputs())
+        r = plan_engine.run(base_inputs(closed_branches=['7']))
+        b = r['pl']['branches']['7']
+        for line in IS_COMPONENTS:
+            self.assertEqual(b[line], ['0.00'] * 12, line)
+        for line in ('net_sales', 'cost_of_sales', 'general_expenses'):
+            self.assertEqual(r['pl']['total'][line], ['0.00'] * 12)
+            self.assertNotEqual(base['pl']['total'][line], r['pl']['total'][line])
+        self.assertEqual(r['pl']['company']['depreciation'], ['1000.00'] * 12)
+        self.assertTrue(any('الفرع 7' in n and 'أُغلق' in n for n in r['notes']))
+
+    def test_inputs_without_the_new_keys_still_run(self):
+        inputs = base_inputs()
+        inputs['engine'] = 1
+        self.assertNotIn('base_estimates', inputs)
+        self.assertNotIn('closed_branches', inputs)
+        r = plan_engine.run(inputs)
+        self.assertEqual(r['pl']['branches']['7']['net_sales'], ['100000.00'] * 12)
