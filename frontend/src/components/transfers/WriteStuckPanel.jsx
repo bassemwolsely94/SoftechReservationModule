@@ -2,6 +2,8 @@
  * WriteStuckPanel — a direct write that did not finish («جارٍ الإدخال» / «تعذّر الإدخال»), or one that cannot go on:
  * a packed direct transfer the writer may not write (switch off / gate refuses), or a refused write back at
  * «معتمد» (R15: «manual» only — the server refuses cancel there). tr.can_resolve_write is the server's flag.
+ * Also a packed direct transfer the writer may write but never started on (the pack-time attempt answered
+ * busy): tr.can_retry_write alone — «تحقق وأعد المحاولة» runs the same guarded write.
  *
  * Shows the server's write_error, «تحقق وأعد المحاولة» (tr.can_retry_write) and the approver's way out
  * (tr.can_resolve_write): «حوّل إلى إدخال يدوي» / «إلغاء» with an inline reason (no modal). Every
@@ -41,6 +43,7 @@ export default function WriteStuckPanel({ tr, onChanged, packWrite }) {
   const title = tr.status === 'writing' ? '⏳ الإدخال في سوفتك جارٍ'
     : tr.status === 'write_failed' ? '⚠️ تعذّر الإدخال في سوفتك'
     : isApproved ? 'رُفض الإدخال المباشر — يمكن تحويله إلى الإدخال اليدوي'
+    : !tr.can_resolve_write ? 'لم يُدخل إذن الصرف في سوفتك بعد — تحقق وأعد المحاولة'
     : 'الإدخال المباشر غير متاح الآن — يمكن تحويله إلى الإدخال اليدوي'
   // a refused write at «معتمد»: the pack panel already shows the reason and the preview to whoever packs
   const packShows = isApproved && tr.can_pack
