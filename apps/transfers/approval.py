@@ -108,3 +108,9 @@ def approver_refusal(user, tr):
     if code != str(getattr(supplying, 'softech_branch_id', '') or '').strip():
         return REASON_OWN_BRANCH_ONLY
     return None
+
+
+def may_pack(profile, tr) -> bool:
+    """Who may pack (and retry a direct write): the HQ pack roles or staff of the SENDING branch."""
+    return bool(profile and (profile.role in roles.TRANSFER_PACK_HQ_ROLES
+                             or (profile.branch_id and profile.branch_id == tr.supplying_branch_id)))

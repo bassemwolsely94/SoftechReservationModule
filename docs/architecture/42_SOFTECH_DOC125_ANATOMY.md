@@ -131,8 +131,7 @@ Direct branch → branch 125s are common already. Last 30 days (transits mirror)
    before vs after the insert. Does the trigger decrement the right lot, from `itemexpirydate`?
 4. Does the trigger validate `newqty` (as the invoice writer notes) and refuse a wrong one?
 5. Does `lastdocnumberout` move by the trigger, or only by our update?
-6. A free-text column for the write attempt key (`comments` on the header, or `vf1` / `vf2`), invisible
-   to the native screen's logic.
+6. A free-text column for the write attempt key: decided = header `vf2` (§10); `comments` is left to users.
 7. After ROLLBACK: 0 rows, stock and counters unchanged.
 
 ## 9. Probe result (2026-11-29, owner-approved, branch 150)
@@ -189,7 +188,27 @@ What the hidden triggers did inside run C's transaction (before → after the in
 3. Stock and lot effects: the trigger, by the line's `itemexpirydate`.
 4. `newqty` as computed was accepted.
 5. The counter moves by the trigger.
-6. Reference column: still open for S2.
+6. Reference column: **header `vf2`** (decided 2026-12-05, see §10). The builder stamps it with the attempt key
+   `TR<n>`; the batch guards on it (`probe_transfer_125_write --stamp TR<n>` proves the stamp survives the triggers).
 7. Rollback is clean.
 
 Report: `media/reports/softech_125/probe_150_20261129_030038.json` (kept outside the repo).
+
+## 10. Read-only check, 2026-12-05: the reference column and the stores
+
+Read-only query over the last 90 days of native 125s (about 3,700 documents):
+- **`vf2` is set on 0 of them** (header). Native screens never use it, so it is safe as the write attempt
+  key. The builder stamps the header's `vf2` with `TR<n>`; lines keep `vf2` NULL.
+- **Receiving store = the receiving branch code**, HQ included (`cust_branch_store` = `cust_branch_code`).
+- **Branches issue from `storecode = branchcode`.** Only HQ uses several stores.
+
+The batch (`writer_125.batch_sql`) now starts with `set lock wait 30`, and right after the counter
+`holdlock` runs the in-batch guard: count and max docnumber of 125s with the same `vf2` at the branch. When one
+exists the inserts are skipped and nothing commits (`existing`, `existing_count` in the status row).
+
+The batch commits only when `@exn = 0 and @hdr = 1 and @lines = <n> and @err = 0` and the transaction is still
+open (`@@trancount > 0`) — the `@err = 0` part added 2026-12-06 (R17): an insert that raised an error never commits,
+even when the counts look right. Two batches with the same key at once are kept apart by that guard plus the
+counter update (holdlock read here, and the hidden trigger's `lastdocnumberout` write on the header insert): they
+deadlock on `lastdocnumbers` and SOFTECH rolls one back as the deadlock victim (unclear → its retry looks the stamp
+up first).
