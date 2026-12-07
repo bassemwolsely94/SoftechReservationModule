@@ -545,15 +545,41 @@ class WriteTransferTests(wf.WorkflowBase):
         t.updated_at = timezone.now() - datetime.timedelta(seconds=W.STALE_SECONDS + 5)
         self.assertEqual(W.resolve_case(t), W.RESOLVE_STUCK)
 
+    # ── retry_case: when «تحقق وأعد المحاولة» applies (serializer can_retry_write) ──
+    def test_retry_case(self):
+        t = self.tr                                                    # packed + direct
+        self.assertFalse(W.retry_case(t))                              # switch off: the way out, not a retry
+        with SWITCH_ON:
+            self.assertTrue(W.retry_case(t))                           # gate open, never claimed (pack-time busy)
+            self.assertEqual(W.resolve_case(t), '')                    # never both
+            self.b170.db_host = ''
+            self.assertFalse(W.retry_case(t))                          # gate refuses → resolve_case's
+            self.b170.db_host = '10.0.0.170'
+            t.vehicle = 'manual'
+            self.assertFalse(W.retry_case(t))
+            t.vehicle, t.status = 'direct', 'approved'
+            self.assertFalse(W.retry_case(t))
+        t.status = 'write_failed'
+        self.assertTrue(W.retry_case(t))
+        t.status, t.updated_at = 'writing', timezone.now()
+        self.assertFalse(W.retry_case(t))                              # a live attempt: wait
+        t.updated_at = timezone.now() - datetime.timedelta(seconds=W.STALE_SECONDS + 5)
+        self.assertTrue(W.retry_case(t))
+
     # ── D2: a failed preview read is logged ──
     def test_preview_read_failure_logged(self):
         with mock.patch('apps.transfers.writer.connect_sender', return_value=self.conn), \
-                mock.patch('apps.transfers.writer.build_plan', side_effect=RuntimeError('timeout')), \
+                mock.patch('apps.transfers.writer.build_plan',
+                           side_effect=RuntimeError('JZ006 host 10.0.0.170 select * from stkbal')), \
                 self.assertLogs('apps.transfers.writer', level='ERROR') as logs:
             with self.assertRaises(W.SenderUnreachable):
                 W.preview(self.tr, self.mgr.user)
+        out = '\n'.join(logs.output)
         self.assertIn(f'TR{self.tr.pk}', logs.output[0])
-        self.assertNotIn('10.0.0.170', '\n'.join(logs.output))
+        self.assertIn('RuntimeError', out)                             # the type …
+        self.assertIn('writer.py', out)                                # … and where (frames only)
+        self.assertNotIn('10.0.0.170', out)                            # never the exception text
+        self.assertNotIn('stkbal', out)
 
     # ── flags and choices ──
     def test_guards_built_flag(self):

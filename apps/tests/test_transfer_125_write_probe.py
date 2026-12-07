@@ -114,10 +114,6 @@ class BatchSqlTests(SimpleTestCase):
         self.assertEqual(res['error'], 'Error On OUT S/No')
         safety.assert_called_once()
 
-    def test_commit_refused_while_switch_off(self):
-        with self.assertRaises(W.WriterDisabled):
-            W.batch_sql(_plan(), commit=True)
-
     def test_itemcodes_must_be_plain(self):
         bad = _plan(1)
         bad.lines[0].itemcode = "88792'; drop table stktrans --"

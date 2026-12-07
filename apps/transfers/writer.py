@@ -13,6 +13,7 @@ the batch's own vf2 guard), and a failure is never reported as a success: anythi
 """
 import logging
 import re
+import traceback
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -486,6 +487,18 @@ def resolve_case(t) -> str:
         return RESOLVE_PACKED
 
 
+def retry_case(t) -> bool:
+    """True when «تحقق وأعد المحاولة» applies (the serializer's can_retry_write): a write that failed or went
+    stale, or a packed direct transfer the writer MAY write but never claimed — the pack-time attempt answered
+    busy / blocked, so nothing was sent. The retry is write_transfer itself: same lock, claim and lookup-first.
+    A packed direct transfer the gate refuses is resolve_case's (way out), never both."""
+    if t.status == 'write_failed':
+        return True
+    if t.status == 'writing':
+        return t.updated_at <= timezone.now() - timedelta(seconds=STALE_SECONDS)
+    return t.status == 'packed' and t.vehicle == 'direct' and not resolve_case(t)
+
+
 def adopt_or_none(tr, profile, request=None) -> WriteOutcome | None:
     """Task 5's resolve: adopt the stamped 125 if it exists. None when the lookup finds nothing.
     Raises SenderUnreachable when the sender cannot be read. Two or more stamped documents → a `failed`
@@ -550,8 +563,10 @@ def preview(tr, user) -> dict:
         except ValueError as exc:                      # a plan SOFTECH would refuse: say why, no rows
             return {'header': {}, 'lines': [], 'refusal': str(exc), 'docnumber_note': PREVIEW_DOCNUMBER_NOTE}
         except Exception as exc:                       # read timeout, reviewed_by None …: like adopt_or_none
-            # D2: logged (exception type + traceback; the transfer key only — no host, phone or credential)
-            logger.exception('[transfer-preview] %s: preview read failed (%s)', write_key(tr), type(exc).__name__)
+            # D2: logged — the transfer key, the exception TYPE and where it was raised (frames only). Never
+            # the exception text: a driver error can carry a host or an SQL fragment (as _short_error).
+            logger.error('[transfer-preview] %s: preview read failed (%s) at:\n%s', write_key(tr),
+                         type(exc).__name__, ''.join(traceback.format_tb(exc.__traceback__)))
             raise SenderUnreachable(MSG_UNREACHABLE) from exc
     finally:
         _close(conn)

@@ -440,7 +440,31 @@ class PreviewRetryResolveTests(ApprovePackTests):
         with mock.patch(ON, return_value=True):
             self.assertFalse(self.mgr_c.get(_url(tr.id)).json()['can_resolve_write'])   # the writer goes on
 
-    # ── R15: a refused direct write comes back to «معتمد» with the reason; the way out is «manual» ──
+    # ── a packed direct transfer whose write never started (pack-time busy/blocked): retry shows ──
+    def test_detail_can_retry_packed_direct_never_started(self):
+        tr = self.packed_direct()
+        with mock.patch(ON, return_value=True):
+            d = self.pk_c.get(_url(tr.id)).json()
+            self.assertTrue(d['can_retry_write'])
+            self.assertFalse(d['can_resolve_write'])                                     # never both
+            self.assertFalse(self.req_c.get(_url(tr.id)).json()['can_retry_write'])      # may not pack
+        with mock.patch(ON, return_value=False):                                         # gate shut: way out only
+            self.assertFalse(self.pk_c.get(_url(tr.id)).json()['can_retry_write'])
+
+    def test_detail_no_retry_for_packed_manual(self):
+        tr = self.packed_direct()
+        TransferRequest.objects.filter(pk=tr.pk).update(vehicle='manual')
+        with mock.patch(ON, return_value=True):
+            self.assertFalse(self.pk_c.get(_url(tr.id)).json()['can_retry_write'])
+
+    def test_retry_packed_direct_runs_the_guarded_write(self):
+        tr = self.packed_direct()
+        with mock.patch(WT, return_value=WriteOutcome('written', 91, 'تم', tr)) as m:
+            r = self.pk_c.post(_url(tr.id, 'retry-write'))
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(m.call_count, 1)                    # write_transfer owns lock, claim and lookup-first
+        self.assertEqual(r.json()['write']['kind'], 'written')
+
     def refused(self, reason='الرصيد تغيّر: «صنف» — أعد التجهيز'):
         tr = self.approved_direct()
         TransferRequest.objects.filter(pk=tr.pk).update(write_error=reason)
@@ -504,8 +528,12 @@ from apps.tests.factories import make_user                              # noqa: 
 
 class ResolveWriteSeededMatrixTests(wf.WorkflowBase):
     # borrowed helpers only — inheriting the S2 classes would re-run all their tests
-    approve, pack_body, approved_direct = ApprovePackTests.approve, ApprovePackTests.pack_body,         ApprovePackTests.approved_direct
-    packed_direct, stuck, resolve = PreviewRetryResolveTests.packed_direct, PreviewRetryResolveTests.stuck,         PreviewRetryResolveTests.resolve
+    approve = ApprovePackTests.approve
+    pack_body = ApprovePackTests.pack_body
+    approved_direct = ApprovePackTests.approved_direct
+    packed_direct = PreviewRetryResolveTests.packed_direct
+    stuck = PreviewRetryResolveTests.stuck
+    resolve = PreviewRetryResolveTests.resolve
 
     def setUp(self):
         call_command('seed_permissions', verbosity=0)                     # the real matrix (unseeded fails open)
