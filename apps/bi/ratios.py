@@ -98,6 +98,28 @@ def _current_ratio(month, official_other, end) -> Ratio:
     return _div(assets, liabilities)
 
 
+def monthly_service(months, facilities=None) -> dict:
+    """{(year, month): {'interest', 'principal', 'drawn', 'limit'}} for each month asked: the facilities in
+    force that month (debt.in_force) summed from their FacilityMonth rows. No facility in force = a true zero
+    (limit None); an in-force facility without its FacilityMonth row = None (missing, never estimated).
+    `facilities` = the non-proposed facilities, when the caller already loaded them."""
+    if facilities is None:
+        facilities = list(Facility.objects.exclude(status='proposed').order_by('code'))
+    fm = {(r.facility_id, r.year, r.month): r
+          for r in FacilityMonth.objects.filter(year__in={y for y, _ in months}, facility__in=facilities)}
+    out = {}
+    for y, m in months:
+        inforce = [f for f in facilities if debt.in_force(f, y, m)]
+        rows = [fm.get((f.id, y, m)) for f in inforce]
+        complete = all(r is not None for r in rows)
+        out[(y, m)] = {
+            'interest': sum((r.interest for r in rows), ZERO) if complete else None,
+            'principal': sum((r.principal_paid for r in rows), ZERO) if complete else None,
+            'drawn': sum((r.drawn_balance for r in rows), ZERO) if complete else None,
+            'limit': sum((f.limit for f in inforce), ZERO) if inforce else None}
+    return out
+
+
 def year_rows(year: int) -> dict:
     year = int(year)
     grids = {y: grid.year_grid(y, view='official') for y in (year - 1, year)}
@@ -111,26 +133,19 @@ def year_rows(year: int) -> dict:
         ebitda[k] = None if any(p is None for p in parts) else sum(parts, ZERO)
 
     facilities = list(Facility.objects.exclude(status='proposed').order_by('code'))
-    fm = {(r.facility_id, r.year, r.month): r
-          for r in FacilityMonth.objects.filter(year__in=(year - 1, year), facility__in=facilities)}
+    window24 = [(year - 1, mm) for mm in range(1, 13)] + [(year, mm) for mm in range(1, 13)]
+    svc = monthly_service(window24, facilities=facilities)
     official_other = {}
     for f in OfficialFigure.objects.filter(year=year, period__in=('FY', 'H1'),
                                            line__code__in=ASSET_LINES + LIABILITY_LINES
                                            ).select_related('line'):
         official_other.setdefault(f.period, {})[f.line.code] = f.amount
 
-    # per month: facilities in force, plus interest / principal / drawn. No facility in force = a true zero;
-    # an in-force facility without its FacilityMonth row = None (missing, never estimated).
-    force, interest, principal, drawn, limit = {}, {}, {}, {}, {}
-    for y, m in [(year - 1, mm) for mm in range(1, 13)] + [(year, mm) for mm in range(1, 13)]:
-        inforce = [f for f in facilities if debt.in_force(f, y, m)]
-        rows = [fm.get((f.id, y, m)) for f in inforce]
-        complete = all(r is not None for r in rows)
-        force[(y, m)] = inforce
-        interest[(y, m)] = sum((r.interest for r in rows), ZERO) if complete else None
-        principal[(y, m)] = sum((r.principal_paid for r in rows), ZERO) if complete else None
-        drawn[(y, m)] = sum((r.drawn_balance for r in rows), ZERO) if complete else None
-        limit[(y, m)] = sum((f.limit for f in inforce), ZERO) if inforce else None
+    force = {k: [f for f in facilities if debt.in_force(f, *k)] for k in window24}
+    interest = {k: v['interest'] for k, v in svc.items()}
+    principal = {k: v['principal'] for k, v in svc.items()}
+    drawn = {k: v['drawn'] for k, v in svc.items()}
+    limit = {k: v['limit'] for k, v in svc.items()}
     service = {k: (None if interest[k] is None else interest[k] + principal[k]) for k in interest}
 
     cycles = working_capital.year_rows(year, grids=grids)['months']
