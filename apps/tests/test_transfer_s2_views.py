@@ -498,7 +498,8 @@ class PreviewRetryResolveTests(ApprovePackTests):
 
 # ── R18: resolve-write's matrix gate is `view`; approval.approver_refusal is the real gate ──────────────
 from django.core.management import call_command                        # noqa: E402  (keeps the S2 test blocks in order)
-from apps.tests.factories import make_user                              # noqa: E402
+from django.test import override_settings                               # noqa: E402  (same block)
+from apps.tests.factories import make_user                              # noqa: E402  (same block)
 
 
 class ResolveWriteSeededMatrixTests(wf.WorkflowBase):
@@ -523,3 +524,24 @@ class ResolveWriteSeededMatrixTests(wf.WorkflowBase):
         self.assertEqual(r.status_code, 200, r.content)
         tr.refresh_from_db()
         self.assertEqual((tr.vehicle, tr.status), ('manual', 'packed'))
+
+    def test_middleware_map_gives_resolve_write_the_view_gate(self):
+        # the middleware map and the view's matrix gate must agree (CI log-mode sweep, 2026-12-06)
+        from core.middleware.module_access import required
+        self.assertEqual(required('/api/transfers/5/resolve-write/', 'POST'), ('transfers', ('view',)))
+
+    @override_settings(RBAC_ENFORCEMENT='enforce')
+    def test_quality_manager_can_resolve_with_enforcement_on(self):
+        tr = self.stuck()
+        with mock.patch(ADOPT, return_value=None):
+            r = self.resolve(tr, client=self.qa_c)
+        self.assertEqual(r.status_code, 200, r.content)
+
+    @override_settings(RBAC_ENFORCEMENT='enforce')
+    def test_non_approver_still_refused_with_enforcement_on(self):
+        _, _, viewer_c = make_user('s2_viewer', role='viewer', branch=self.b150, access_all=True)
+        tr = self.stuck()
+        r = self.resolve(tr, client=viewer_c)
+        self.assertEqual(r.status_code, 403, r.content)
+        tr.refresh_from_db()
+        self.assertNotEqual(tr.vehicle, 'manual')
