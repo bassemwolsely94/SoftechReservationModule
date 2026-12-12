@@ -6,13 +6,15 @@ The cash flow, balance sheet, ratios and break-even (P11–P15) follow the incom
 line is quantized to 0.01 when computed and the cash flow is the difference of those stored values, so the stored
 lines balance exactly; nothing is ever adjusted to make them balance."""
 from calendar import monthrange
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from . import actuals
 from .plan_assumptions import DEFAULTS, KEY_LABELS, LINE_CODES, PLAN_BALANCE_TOLERANCE, resolve
 from .ratios import MISSING, _calc, _div
 
 ENGINE_VERSION = 2
+SHIFT_KEYS = ('sales_growth_pct', 'gross_margin_pct', 'inflation_pct', 'expenses_pct', 'stock_days',
+              'receivable_days', 'supplier_days', 'rate_pct')       # stress-test shifts (Q5)
 CENT = Decimal('0.01')
 ZERO = Decimal('0.00')
 HUNDRED = Decimal(100)
@@ -40,6 +42,8 @@ TEXT = {
     'line': 'لا يوجد افتراض للبند: كما في الشهر نفسه قبل سنة',
     'line_zero': 'لا يوجد افتراض للبند: صفر',
 }
+RATE_SHIFT_NOTE = 'صدمة سعر الفائدة تقريبية: الفائدة الإضافية على رصيد أول الشهر ولا تُعاد حسبة الأقساط'
+CLAMP_TEXT = 'الإزاحة {key} بلغت الحد الأدنى/الأقصى المسموح فتم تقييدها'
 
 
 class EngineError(Exception):
@@ -70,6 +74,31 @@ class _Ctx:
         self.notes = []
         self.labels = inputs.get('labels') or {}
         self.index_defaulted = []
+        self.shifts = self._parse_shifts(inputs.get('shifts') or {})
+        self.clamped = set()
+
+    @staticmethod
+    def _parse_shifts(raw):
+        out = {}
+        for key, value in raw.items():
+            if key not in SHIFT_KEYS:
+                raise EngineError(f'مفتاح إزاحة غير معروف: {key}')
+            try:
+                out[key] = Decimal(str(value))
+            except InvalidOperation:
+                raise EngineError(f'قيمة الإزاحة {key} غير صالحة') from None
+        return out
+
+    def shift(self, key):
+        return self.shifts.get(key, ZERO)
+
+    def clamp(self, key, value, low=None, high=None):
+        """A shifted value kept inside its range; the clamp is reported once per key."""
+        bounded = value if low is None else max(low, value)
+        bounded = bounded if high is None else min(high, bounded)
+        if bounded != value:
+            self.clamped.add(key)
+        return bounded
 
     def label(self, code):
         return self.labels.get(code) or code
@@ -108,8 +137,14 @@ def _units(ctx):
 # ── P3 / P5: the inflation index ─────────────────────────────────────────────────────────────────
 
 def _inflation(ctx, y, m):
+    """(entered value or None, row). Use `_inflation_pct` for the figure a rule applies."""
     row = resolve(ctx.rows, 'inflation_pct', y, m)
     return None if row is None else _d(row['value']), row
+
+
+def _inflation_pct(ctx, v):
+    """The inflation a rule applies: the entered value, else the default, plus the stress-test shift."""
+    return (DEFAULTS['inflation_pct'] if v is None else v) + ctx.shift('inflation_pct')
 
 
 def _inflation_index(ctx):
@@ -120,7 +155,7 @@ def _inflation_index(ctx):
         if m == 1 and y > first_year:
             v, _ = _inflation(ctx, y, 1)
             defaulted = defaulted or v is None
-            cur = cur * (1 + (DEFAULTS['inflation_pct'] if v is None else v) / HUNDRED)
+            cur = cur * (1 + _inflation_pct(ctx, v) / HUNDRED)
         idx.append(cur)
         ctx.index_defaulted.append(defaulted)
     return idx
@@ -138,6 +173,8 @@ def _grown(ctx, unit, series, t, y, m):
         g = DEFAULTS['sales_growth_pct']
     else:
         g = _d(row['value'])
+    if ctx.shift('sales_growth_pct') != 0:
+        g = ctx.clamp('sales_growth_pct', g + ctx.shift('sales_growth_pct'), low=-HUNDRED)
     return q2(prev * (1 + g / HUNDRED))
 
 
@@ -218,6 +255,10 @@ def _cost(ctx, unit, sales):
                     ctx.notes.append('لا توجد مبيعات في فترة الأساس ولا افتراض هامش: التكلفة = المبيعات')
             if s != 0:
                 ctx.default('gross_margin_pct')
+        if ctx.shift('gross_margin_pct') != 0:       # margin = 1 − factor: shift the margin, clamp, convert back
+            margin = ctx.clamp('gross_margin_pct', (1 - factor) * HUNDRED + ctx.shift('gross_margin_pct'),
+                               low=ZERO, high=HUNDRED)
+            factor = 1 - margin / HUNDRED
         out.append(q2(s * factor))
     return out
 
@@ -230,8 +271,7 @@ def _default_line(ctx, code, prev, y, m):
         if v is None:
             if prev != 0:
                 ctx.default('inflation_pct', code)
-            v = DEFAULTS['inflation_pct']
-        return prev * (1 + v / HUNDRED)
+        return prev * (1 + _inflation_pct(ctx, v) / HUNDRED)
     if code == 'capital_gains':
         if prev != 0:
             ctx.default('line', code)
@@ -271,6 +311,14 @@ def _line_value(ctx, unit, code, series, sales_t, t, y, m, index):
     raise EngineError(f'طريقة بند غير معروفة: {row["mode"]}')
 
 
+def _expense_shift(ctx, code, value):
+    """expenses_pct scales the final general / selling expense figure of a month; `prev` is never shifted."""
+    pct = ctx.shift('expenses_pct')
+    if code not in EXPENSE_LINES or pct == 0:
+        return value
+    return q2(value * (1 + pct / HUNDRED))
+
+
 def _lines(ctx, unit, sales, index):
     """{code: [plan values]} for the five planned lines, plus a new branch's running cost (rule 4)."""
     out = {}
@@ -289,7 +337,7 @@ def _lines(ctx, unit, sales, index):
                     running = _d(unit['event']['monthly_cost']) * index[t]
                     _used_index(ctx, t)
             series.append(q2(v))
-            stored.append(q2(v + running))
+            stored.append(_expense_shift(ctx, code, q2(v + running)))
         out[code] = stored
     return out
 
@@ -340,6 +388,9 @@ def _depreciation(ctx):
 def _financing(ctx):
     out = [ZERO] * ctx.n
     for f in ctx.inputs['facilities']:
+        if ctx.shift('rate_pct') != 0:          # the same shifted path the debt block reads
+            for t, step in enumerate(_facility_path(f, ctx.months, ctx.shift('rate_pct'))):
+                out[t] += step['extra']
         for y, m, _principal, interest, fees in f['rows']:
             t = ctx.pos.get((y, m))
             if t is None:
@@ -439,8 +490,11 @@ def _days_series(ctx, key):
         row = resolve(ctx.rows, f'{key}_days', y, m)
         v = row['value'] if row is not None else ctx.inputs['days'].get(key)
         if v is None:
-            return None
-        out.append(Decimal(str(v)))
+            return None                        # missing stays missing: a shift never unlocks the balance sheet
+        v = Decimal(str(v))
+        if ctx.shift(f'{key}_days') != 0:
+            v = ctx.clamp(f'{key}_days', v + ctx.shift(f'{key}_days'), low=ZERO)
+        out.append(v)
     return out
 
 
@@ -502,21 +556,28 @@ def _next_months(last, count):
     return out
 
 
-def _facility_path(f, keys):
-    """Month by month: balance after the draw and the (capped) principal paid. The balance never goes below 0."""
+def _facility_path(f, keys, rate_shift=ZERO):
+    """Month by month: balance after the draw and the (capped) principal paid. The balance never goes below 0.
+    A rate shock adds rate ÷ 100 ÷ 12 × the balance BEFORE the month's draw and repayment to the month's interest
+    (never taking it below 0); 'extra' is what it added. The principal path is unchanged (Q6, approximate)."""
     rows = {(r[0], r[1]): r for r in f['rows']}
     draws = {}
     for y, m, amount in f['draws']:
         draws[(y, m)] = draws.get((y, m), ZERO) + q2(_d(amount))
     bal, path = q2(_d(f['opening'])), []
     for k in keys:
+        before = bal
         drawn = draws.get(k, ZERO)
         bal += drawn
         due = q2(_d(rows[k][2])) if k in rows else ZERO
         paid = max(ZERO, min(due, bal))
         bal -= paid
-        path.append({'bal': bal, 'drawn': drawn, 'paid': paid,
-                     'interest': _d(rows[k][3]) if k in rows else ZERO})
+        interest = _d(rows[k][3]) if k in rows else ZERO
+        extra = ZERO
+        if rate_shift != 0:
+            extra = max(q2(rate_shift / HUNDRED / YEAR * before), -interest)
+            interest += extra
+        path.append({'bal': bal, 'drawn': drawn, 'paid': paid, 'interest': interest, 'extra': extra})
     return path
 
 
@@ -544,7 +605,7 @@ def _started(f, key):
 def _debt(ctx, op):
     other = _other_debt(ctx, op)
     keys = ctx.months + _next_months(ctx.months[-1], 12)
-    paths = [(f, _facility_path(f, keys)) for f in ctx.inputs['facilities']]
+    paths = [(f, _facility_path(f, keys, ctx.shift('rate_pct'))) for f in ctx.inputs['facilities']]
     out = {c: [ZERO] * ctx.n for c in ('short', 'long', 'draws', 'repay', 'interest', 'fac_balance', 'fac_limit')}
     out['started'] = [[] for _ in range(ctx.n)]
     for t in range(ctx.n):
@@ -758,6 +819,13 @@ def _note_part_year(ctx):
         ctx.notes.append(f'الفرع {key} أُغلق داخل فترة الأساس: كل بنوده صفر في الخطة كلها')
 
 
+def _shift_notes(ctx):
+    notes = {CLAMP_TEXT.format(key=k) for k in ctx.clamped}
+    if ctx.shift('rate_pct') != 0 and ctx.inputs['facilities']:
+        notes.add(RATE_SHIFT_NOTE)
+    return sorted(notes)
+
+
 def run(inputs: dict) -> dict:
     ctx = _Ctx(inputs)
     _note_part_year(ctx)
@@ -769,6 +837,7 @@ def run(inputs: dict) -> dict:
     balance, cash_flow, ratios = _projection(ctx, total, days) if not locked else (None, None, None)
     return {
         'engine': ENGINE_VERSION,
+        'shift_notes': _shift_notes(ctx),
         'months': [list(k) for k in ctx.months],
         'pl': {'total': _strings(total), 'company': _strings(full['company']),
                'branches': {u['key']: _strings(full[u['key']]) for u in units if u['key'] != 'company'}},
