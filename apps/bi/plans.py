@@ -63,6 +63,11 @@ def _seed_opening(plan, by) -> int:
     return plan_assumptions.seed_opening(plan, by=by)
 
 
+def _plan_shifts():
+    from . import plan_shifts  # lazy: plan_shifts imports this module at load time
+    return plan_shifts
+
+
 def plan_months(plan) -> list:
     """The plan's months, oldest first: the `horizon_months` months AFTER the base month."""
     out, y, m = [], plan.base_year, plan.base_month
@@ -83,6 +88,7 @@ def create(data: dict, *, by) -> Plan:
     with transaction.atomic():
         plan.save()
         _seed_opening(plan, by)
+        _plan_shifts().seed(plan, by)
         AuditLog.log('bi_plan_changed', user=_staff_audit(by), obj=plan, old_data=None,
                      new_data=_snap(plan), note=plan.name)
     return plan
@@ -162,6 +168,7 @@ def revise(plan, *, by) -> Plan:
                 r.pk = None
                 r.plan = new
             model.objects.bulk_create(rows)
+        _plan_shifts().copy(src, new)
         AuditLog.log('bi_plan_changed', user=staff, obj=new, old_data=_snap(src), new_data=_snap(new),
                      note=f'revise {src.name} v{src.version} -> v{new.version}')
     return new

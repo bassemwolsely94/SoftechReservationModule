@@ -380,6 +380,37 @@ class PlanAssumption(models.Model):
         ]
 
 
+class PlanShift(models.Model):
+    """One stress-test shift of a plan's low or high scenario (ruling Q7): a delta the engine adds to
+    what it resolved. No row = 0. Not a plan input (it never enters the inputs hash). Company-level."""
+    SCENARIO_CHOICES = [('low', 'منخفض'), ('high', 'مرتفع')]
+    KEY_CHOICES = [
+        ('sales_growth_pct', 'نمو المبيعات'),
+        ('gross_margin_pct', 'هامش الربح الإجمالي'),
+        ('inflation_pct', 'التضخم'),
+        ('expenses_pct', 'المصروفات العمومية والبيعية'),
+        ('stock_days', 'أيام المخزون'),
+        ('receivable_days', 'أيام التحصيل'),
+        ('supplier_days', 'أيام السداد للموردين'),
+        ('rate_pct', 'سعر الفائدة'),
+    ]
+    # points = percentage points, pct = a relative percentage, days = days (ruling Q5 / D)
+    UNITS = {'sales_growth_pct': 'points', 'gross_margin_pct': 'points', 'inflation_pct': 'points',
+             'expenses_pct': 'pct', 'stock_days': 'days', 'receivable_days': 'days', 'supplier_days': 'days',
+             'rate_pct': 'points'}
+
+    plan = models.ForeignKey(Plan, on_delete=models.CASCADE, related_name='shifts')
+    scenario = models.CharField(max_length=4, choices=SCENARIO_CHOICES)
+    key = models.CharField(max_length=30, choices=KEY_CHOICES)
+    value = models.DecimalField(max_digits=9, decimal_places=4)
+    entered_by = models.ForeignKey('users.StaffProfile', on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name='+')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['plan', 'scenario', 'key'], name='uniq_bi_plan_shift')]
+
+
 class PlanEvent(models.Model):
     """A dated event inside a plan: a branch opening or closing, a capex purchase, a facility draw."""
     KIND_CHOICES = [('branch_open', 'فتح فرع'), ('branch_close', 'إغلاق فرع'), ('capex', 'إنفاق رأسمالي'),
