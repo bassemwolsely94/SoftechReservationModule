@@ -12,6 +12,13 @@ backbone, so you can issue branches more concurrent-user seats and recover the s
 - **Servers (VPS):** `87.106.74.236` (main web + licence service) and `109.228.35.158` (api) — these
   host the `mylicense` web service and its licence/seat database.
 
+## Current state — verified by public DNS 2026-12-13 (evidence for the case)
+All three domains are live and still on IONOS, which supports the ownership claim:
+- All three resolve to the same web server (`87.106.74.236`).
+- Nameservers are IONOS (`ns*.ui-dns.com/.org/.biz/.de`); mail is IONOS UK (`mx00/mx01.ionos.co.uk`).
+- Registrar IONOS SE; domains created 2012, expiry Jan 2027, renewed Jan 2026 (no imminent lapse,
+  but confirm the payment method so the Jan 2027 renewal cannot fail).
+
 ## Evidence to gather before contacting IONOS
 Have these ready as PDFs/scans:
 1. **Company registration / commercial record** (proves the company exists and who its officers are).
@@ -61,6 +68,12 @@ Phone support is usually faster than email for this; keep a case/ticket number.
    and verify this once you have access.
 3. Recover the **signing key** from that server (likely stored there) — it unlocks owner-issued
    licences long-term and the Prompt-3 License Manager.
+4. **Retrieve the `mylicense` service itself** (its `.asmx` + `bin\` DLLs, `web.config`, the licence
+   SQL database, and the signing key/cert) so it can be run and, if ever needed, rebuilt. The
+   retrieval checklist and the (fallback) .NET decompile steps are in the out-of-repo pilot folder:
+   `MYLICENSE-SERVICE-RECOVERY.md`. Note: the service runs on the IONOS server, so there is nothing
+   to decompile until these files are retrieved — recovery is the prerequisite, and running the
+   recovered service is preferred over rebuilding it.
 
 ## Parallel: the developer's other master-access routes
 Recovering his **IONOS mailbox** (step above) is the master key, because it's the password-reset
