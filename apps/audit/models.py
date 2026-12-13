@@ -52,6 +52,9 @@ class AuditLog(models.Model):
         ('transfer_125_write_failed',  'تحويل — تعذّر إدخال إذن الصرف'),
         ('transfer_125_write_unclear', 'تحويل — نتيجة الإدخال غير مؤكدة'),
         ('transfer_125_write_refused', 'تحويل — رُفض الإدخال (الرصيد تغيّر)'),
+        ('transfer_robot_queued',      'تحويل — أُضيف إلى طابور الروبوت'),
+        ('transfer_robot_requested',   'تحويل — طُلب تشغيل الروبوت'),
+        ('transfer_robot_accepted',    'تحويل — اعتماد إذن سوفتك كما هو'),
         ('transfer_write_to_manual',   'تحويل — تحويل إلى إدخال يدوي'),
 
         # Customer

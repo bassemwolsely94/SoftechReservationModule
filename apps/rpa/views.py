@@ -14,7 +14,7 @@ from django.utils import timezone
 from openpyxl.utils.exceptions import InvalidFileException
 from rest_framework import generics, status
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import SAFE_METHODS, BasePermission, IsAuthenticated
 from rest_framework.response import Response
@@ -30,7 +30,7 @@ from core.upload_safety import max_upload_bytes
 from config.writers import writer_allowed
 
 from . import dispatch, workflow
-from .auth import issue_device
+from .auth import issue_branch_device, issue_device
 from .dld import decode_dld, parse_dld, recipe_from_dld
 from .models import RpaDevice, RpaDocument, RpaJob, RpaRecipe, RpaScreen
 from .serializers import (DeviceSerializer, DocumentDetailSerializer, JobDetailSerializer, JobListSerializer,
@@ -290,8 +290,8 @@ def recipe_approve(request, pk):
 # ── Devices ──────────────────────────────────────────────────────────────────
 
 def _devices_for(profile):
-    qs = RpaDevice.objects.select_related('staff__user')
-    return qs if profile.is_admin else qs.filter(staff=profile)
+    qs = RpaDevice.objects.select_related('staff__user', 'branch')
+    return qs if profile.is_admin else qs.filter(staff=profile)    # branch devices are the admin's to see
 
 
 class DeviceListCreateView(generics.ListAPIView):
@@ -308,6 +308,18 @@ class DeviceListCreateView(generics.ListAPIView):
         label = _text(_body(request), 'label')
         if not label:
             raise ValidationError({'label': 'اكتب اسم الجهاز.'})
+        body = _body(request)
+        if body.get('branch') not in (None, ''):
+            # a shared branch PC is company-level setup: the admin's, never a personal action
+            if not profile.is_admin:
+                raise PermissionDenied('هذا الإجراء للمدير فقط.')
+            try:
+                branch = Branch.objects.get(pk=int(body['branch']), is_active=True)
+            except (TypeError, ValueError, Branch.DoesNotExist):
+                raise ValidationError({'branch': 'اختر فرعاً صالحاً.'})
+            device, token = issue_branch_device(branch=branch, label=label[:120], created_by=profile)
+            return Response({'device': DeviceSerializer(device).data, 'token': token},
+                            status=status.HTTP_201_CREATED)
         device, token = issue_device(staff=profile, label=label[:120], created_by=profile)
         # The token is returned here and nowhere else; only its hash is stored.
         return Response({'device': DeviceSerializer(device).data, 'token': token}, status=status.HTTP_201_CREATED)
@@ -322,7 +334,8 @@ def device_revoke(request, pk):
         device.revoked_at = timezone.now()
         device.save(update_fields=['revoked_at'])
         AuditLog.log('rpa_device_revoked', user=profile, obj=device,
-                     new_data={'label': device.label, 'owner_id': device.staff_id}, note=f'إيقاف جهاز {device.label}')
+                     new_data={'label': device.label, 'owner_id': device.staff_id,
+                                'branch_id': device.branch_id}, note=f'إيقاف جهاز {device.label}')
     return Response(DeviceSerializer(device).data)
 
 

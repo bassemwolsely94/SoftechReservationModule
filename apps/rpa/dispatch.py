@@ -104,7 +104,16 @@ def sweep_expired_leases():
     return len(expired)
 
 
+def actor(doc, device):
+    """The person an audit row of this device's work names: the device's owner for a personal device,
+    the operator who asked for the run for a branch device (None until one has)."""
+    return doc.operator if device.is_branch_device else device.staff
+
+
 def _candidates(device):
+    if device.is_branch_device:
+        # a shared PC is never handed a person's queue; run requests (S3) are claimed separately
+        return RpaDocument.objects.none()
     return (RpaDocument.objects
             .select_for_update(skip_locked=True, of=('self',))
             .select_related('job__screen', 'job__recipe', 'job__branch', 'job__target_branch',
@@ -204,7 +213,7 @@ def _claim_loop(device):
             doc.needs_person_reason = ''
             doc.save(update_fields=['status', 'claimed_by', 'claimed_at', 'lease_until', 'needs_person_reason'])
             run = RpaRun.objects.create(document=doc, device=device, recipe=recipe, mode=mode, started_at=now)
-            AuditLog.log('rpa_document_claimed', user=device.staff, obj=doc,
+            AuditLog.log('rpa_document_claimed', user=actor(doc, device), obj=doc,
                          old_data={'status': 'approved'},
                          new_data={'status': doc.status, 'device_id': device.pk, 'run_id': run.pk,
                                    'mode': mode, 'lease_until': doc.lease_until.isoformat()},
@@ -277,7 +286,7 @@ def report_run(document, device, payload) -> RpaRun:
         run.save(update_fields=['outcome', 'steps', 'finished_at'])
 
         old = doc.status
-        user = device.staff
+        user = actor(doc, device)
         softech_check = None
         if doc.status == 'in_progress' and doc.claimed_by_id == device.pk:
             if outcome == 'dry_run_ok' and run.mode == 'dry_run':

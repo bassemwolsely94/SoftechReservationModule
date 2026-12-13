@@ -159,15 +159,23 @@ class RecipeSerializer(serializers.ModelSerializer):
 
 class DeviceSerializer(serializers.ModelSerializer):
     staff_name = serializers.SerializerMethodField()
+    branch_name = serializers.SerializerMethodField()
+    kind = serializers.SerializerMethodField()
     online = serializers.SerializerMethodField()
 
     class Meta:
         model = RpaDevice
-        fields = ['id', 'label', 'staff', 'staff_name', 'created_at', 'last_seen_at', 'revoked_at', 'online',
+        fields = ['id', 'label', 'kind', 'staff', 'staff_name', 'branch', 'branch_name', 'created_at', 'last_seen_at', 'revoked_at', 'online',
                   'last_claim_error', 'last_claim_error_at']
 
     def get_staff_name(self, device):
         return _staff_name(device.staff)
+
+    def get_branch_name(self, device):
+        return _branch_name(device.branch)
+
+    def get_kind(self, device):
+        return 'branch' if device.is_branch_device else 'personal'
 
     def get_online(self, device):
         return is_online(device)

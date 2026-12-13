@@ -9,13 +9,19 @@ from rest_framework import status
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 
+from rest_framework.permissions import IsAuthenticated
+
 from apps.rpa.agent_views import AgentView, save_screenshot
+from apps.rpa.auth import PersonalDeviceOnly
+from core.permissions import matrix_permission
 from apps.rpa.models import PortalJob, PortalRun
 
 from . import queue
 
 
 class PortalAgentView(AgentView):
+    # the buyer's own PC only: a shared branch device is refused here (S3 planner ruling P1)
+    permission_classes = [IsAuthenticated, PersonalDeviceOnly, matrix_permission('rpa', post=('create',))]
 
     def handle_exception(self, exc):
         if isinstance(exc, queue.RunConflict):

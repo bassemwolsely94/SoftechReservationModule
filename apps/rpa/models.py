@@ -88,7 +88,12 @@ class RpaRecipe(models.Model):
 
 
 class RpaDevice(models.Model):
-    staff = models.ForeignKey('users.StaffProfile', on_delete=models.PROTECT, related_name='rpa_devices')
+    # exactly one owner: a person's own PC (staff) or a shared branch PC (branch; the operator is named
+    # on each run request and is never the device's owner)
+    staff = models.ForeignKey('users.StaffProfile', on_delete=models.PROTECT, null=True, blank=True,
+                              related_name='rpa_devices')
+    branch = models.ForeignKey('branches.Branch', on_delete=models.PROTECT, null=True, blank=True,
+                               related_name='rpa_devices')
     created_by = models.ForeignKey('users.StaffProfile', on_delete=models.PROTECT,
                                    related_name='rpa_devices_created')
     label = models.CharField(max_length=120)
@@ -99,6 +104,16 @@ class RpaDevice(models.Model):
     # why the last claim handed nothing out although work may wait (e.g. SOFTECH unreachable); '' = fine
     last_claim_error = models.CharField(max_length=255, blank=True, default='', db_default='')
     last_claim_error_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(staff__isnull=False) ^ Q(branch__isnull=False),
+                                   name='rpa_device_staff_xor_branch'),
+        ]
+
+    @property
+    def is_branch_device(self) -> bool:
+        return self.branch_id is not None
 
     def __str__(self):
         return self.label
@@ -125,9 +140,16 @@ class RpaJob(models.Model):
     dry_run = models.BooleanField(default=True)
     approved_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    # the branch transfer this job types into SOFTECH (S3); at most one live job per transfer
+    transfer = models.ForeignKey('transfers.TransferRequest', on_delete=models.PROTECT, null=True, blank=True,
+                                 related_name='rpa_jobs')
 
     class Meta:
         ordering = ['-created_at']
+        constraints = [
+            models.UniqueConstraint(fields=['transfer'], condition=Q(transfer__isnull=False) & ~Q(status='cancelled'),
+                                    name='rpa_job_one_live_per_transfer'),
+        ]
 
 
 class RpaDocument(models.Model):
@@ -146,6 +168,12 @@ class RpaDocument(models.Model):
     softech_docnumber = models.IntegerField(null=True, blank=True)
     verify_result = models.JSONField(default=dict, blank=True)
     needs_person_reason = models.CharField(max_length=255, blank=True, default='')
+    # branch-device runs (S3): who asked for the run, on which PC, and when (the 10-minute request window)
+    operator = models.ForeignKey('users.StaffProfile', on_delete=models.PROTECT, null=True, blank=True,
+                                 related_name='rpa_operated_documents')
+    run_device = models.ForeignKey(RpaDevice, on_delete=models.PROTECT, null=True, blank=True,
+                                   related_name='requested_documents')
+    run_requested_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ['job_id', 'seq']
@@ -188,6 +216,9 @@ class RpaRun(models.Model):
     finished_at = models.DateTimeField(null=True, blank=True)
     outcome = models.CharField(max_length=20, choices=OUTCOMES, blank=True, default='')
     steps = models.JSONField(default=list, blank=True)
+    # who sat at the shared branch PC for this run (None for a personal device: its owner is the operator)
+    operator = models.ForeignKey('users.StaffProfile', on_delete=models.PROTECT, null=True, blank=True,
+                                 related_name='rpa_runs_operated')
 
 
 class RpaScreenshot(models.Model):

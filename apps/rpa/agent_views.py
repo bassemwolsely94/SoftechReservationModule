@@ -1,7 +1,7 @@
 """/api/rpa/agent/ — the attended Windows agent's endpoints.
 
-Signed in by device secret (RpaDeviceAuthentication) and run as the device's operator, so the rpa
-module matrix (create) applies to that person. A device only ever sees documents it claimed, and
+Signed in by device secret (RpaDeviceAuthentication). A personal device runs as its operator, so the
+rpa module matrix (create) applies to that person; a branch device has no person (RpaAgentAccess). A device only ever sees documents it claimed, and
 it only claims its operator's own jobs (dispatch.claim_next).
 """
 from django.core.exceptions import PermissionDenied as DjangoPermissionDenied
@@ -11,17 +11,15 @@ from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.exceptions import APIException, ValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
-from rest_framework.permissions import IsAuthenticated
 from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from core.errors import public_error
-from core.permissions import matrix_permission
 from core.upload_safety import detect
 
 from . import dispatch
-from .auth import HasRpaDevice, RpaDeviceAuthentication
+from .auth import RpaAgentAccess, RpaDeviceAuthentication
 from .models import RpaDocument, RpaRun, RpaScreenshot
 
 MAX_SHOT_BYTES = 2 * 1024 * 1024
@@ -31,7 +29,7 @@ _SHOT_FORMATS = ('png', 'jpg')
 
 class AgentView(APIView):
     authentication_classes = [RpaDeviceAuthentication]
-    permission_classes = [IsAuthenticated, HasRpaDevice, matrix_permission('rpa', post=('create',))]
+    permission_classes = [RpaAgentAccess]
     parser_classes = [JSONParser]
     renderer_classes = [JSONRenderer]
 
