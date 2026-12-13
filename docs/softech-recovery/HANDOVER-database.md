@@ -2,6 +2,9 @@
 
 Date: 2026-12-13 · Status: findings from a read-only scan of the live DB · No source code involved
 
+> Consolidated entry point (Prompt 1 handover, incl. the code-side library/screen map):
+> [HANDOVER.md](HANDOVER.md).
+
 > This is the half of the handover that does **not** need the PowerBuilder source. It comes from
 > the live database catalogue, the config files on this PC, and the `.Lic` file — all read-only.
 > The code-level handover (Prompts 1–4) waits on the source recovery; see
