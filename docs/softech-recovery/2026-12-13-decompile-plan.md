@@ -16,6 +16,17 @@ Date: 2026-12-13 · Status: PLAN, nothing run yet · Owner decision needed (sect
 So: the program runs, but there is no editable code on this PC. Getting it back needs a
 PowerBuilder decompiler, and then the PowerBuilder 2022 R3 IDE to rebuild it.
 
+## This source track needs NO credentials and NO IONOS access
+Recovering the source is done entirely from the `.pbd` files already in `C:\SSB9` — it does not need
+the developer's logins, the IONOS account, or the signing key. It is independent of the licensing
+recovery. What it gives you: the editable application code, so you can maintain and change SOFTECH,
+and (as the owner) take over its **licensing implementation** — re-key it to keys you control and
+issue your own licences with the concurrent-user counts you need. That is the sustainable, legitimate
+way to raise the per-branch concurrent-user cap once you own the code end-to-end — not patching the
+check out of a compiled binary (a circumvention step this plan does not cover).
+Decompiler output is approximate and must be recompiled in the PB 2022 R3 IDE, so a licence for that
+IDE (from Appeon) is still required.
+
 ## 2. The hard truth about tools (researched 2026-12-13)
 
 - **No tool we found publicly confirms support for PowerBuilder 2022 PBDs.**
@@ -57,6 +68,12 @@ A PowerBuilder 2022 R3 licence registered to him also tells us which machine he 
 **If the `.pbl` files turn up, stop this plan.**
 
 ### Phase 1 — Pilot (1–2 weeks)
+> **Pilot package prepared 2026-12-13** (outside the repo, with the proprietary binaries):
+> `…\Claude Development\Softech-Decompile-Pilot\` containing `pilot-pbd\` (sap100.pbd, hr_dw.pbd,
+> sap220.pbd), a full `sha256-manifest.txt` (516 PBDs + exe), `VENDOR-BRIEF.md` (what the vendor
+> must prove, with acceptance criteria) and `VM-SPEC.md`. Next human step: NDA + send the 3 files to
+> a decompiler vendor. The `.pbd` files are deliberately kept out of git.
+
 1. Freeze a reference set: copy all 518 PBDs + the exe, and record a SHA-256 hash per file.
 2. Pick 3 pilot libraries:
    - one small (e.g. `sam100.pbd`);

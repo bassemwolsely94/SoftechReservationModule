@@ -15,24 +15,31 @@ matter of **getting back into your own accounts**, not decompiling or bypassing 
 | Licence web service (from the app binaries) | `…/mylicense_webservice/n_mylicense_webservice.asmx` + `…/mylicense_doctorws/…` on the above server |
 | ssb-tenants.com | does not resolve (unregistered or lapsed) |
 
-**One provider holds nearly everything: IONOS.** The domains, DNS, company mailboxes, and the VPS
-hosting the licence service are all there. Recover that account and you recover the licensing
-mechanism.
+**Registrar confirmed: IONOS SE** (IANA ID 83) for both `softechsmartbusiness.com` and
+`softech-group.com` — the *same* company as the DNS/mail/VPS hosting. So one provider (IONOS) holds
+nearly everything: domain registration, DNS, company mailboxes, and the VPS hosting the licence
+service. Recover that account and you recover the licensing mechanism. (If the team "doesn't recall
+using IONOS", it was likely set up via an IONOS reseller or a brand login — the registry still shows
+IONOS SE as registrar.)
 
-## ⚠️ Urgent risk — act first
-Your branches phone home to `softechsmartbusiness.com` to validate licences. If the IONOS account's
-**billing lapses** (e.g. it was on the developer's personal card) the domains/servers could expire
-and **every branch's activation could fail at once** — a chain-wide outage. Before anything else:
-1. Confirm the **IONOS account is paid and current**; make sure a renewal card that is *not* the
-   developer's is on file.
-2. Check the **domain expiry dates** for the three domains.
-This is the single highest-risk item in the whole recovery.
+Registry facts (RDAP, 2026-12-13): both domains created **2012**, **expiry 2027-01-01 / 2027-01-04**,
+last renewed **2026-01** (so auto-renew is probably on), status `clientTransferProhibited` (normal
+registrar lock). Registrant contact is not public.
+
+## Risk — not a fire, but confirm
+Because the domains are paid to **Jan 2027** and were renewed in Jan 2026, there is **no imminent
+expiry**. The remaining risk is only if the **renewal payment method was the developer's personal
+card** — then a future charge could fail. Confirm the IONOS billing/payment method is a company one.
+Not urgent this week, but do it before Dec 2026.
 
 ## Recovery steps (legitimate — official provider recovery only; no break-ins)
-1. **Recover the IONOS account.** Contact IONOS with proof the company owns it (company
-   registration, the ownership/IP contract, past invoices/payment records, domain-ownership proof).
-   This restores control of the domains, DNS, mailboxes, and the VPS console. IONOS has a formal
-   process for a company reclaiming an account set up by a (now deceased) employee.
+1. **Recover the IONOS account — you do NOT need the developer's login.** Contact IONOS customer
+   support and open an account-ownership recovery / deceased-account-holder case. Prove the *company*
+   owns it with: company registration/commercial record, the ownership/IP contract, past
+   invoices/bank or card statements showing the IONOS payments, the domain names, and the mailbox
+   addresses. IONOS (as both registrar and host) can verify ownership and restore access or transfer
+   the account to a new company administrator. This is the credential-free route — recovery is proof
+   of *ownership*, not knowledge of his password. Ask also which payment method is on file.
 2. **Recover the developer's company mailbox** (on IONOS). Email is the password-reset path for most
    other services (source-code host, registrar, cloud, 2FA), so this unlocks the rest.
 3. **Reach the licence servers** (87.106.74.236, 109.228.35.158) via the IONOS VPS console → reset
