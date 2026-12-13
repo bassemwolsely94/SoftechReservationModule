@@ -21,10 +21,24 @@ def _profile(request):
     return getattr(request.user, 'staff_profile', None)
 
 
-def _can_create(request):
+# Before the role review only these roles created / closed call lists. While `followups` has no matrix
+# rows (a database where seed_permissions never ran) they still decide, so an unseeded matrix never
+# opens call lists to every role (role-review follow-up, 2026-12-13).
+UNSEEDED_CALL_LIST_CREATORS = frozenset({'admin', 'supervisor', 'call_center'})
+
+
+def can_create_call_list(profile) -> bool:
+    if not (profile and profile.is_active):
+        return False
+    from core.middleware import module_access
+    if 'followups' not in module_access.seeded_modules():
+        return profile.role in UNSEEDED_CALL_LIST_CREATORS
     from core.permissions import matrix_allows   # owner decision 6 (role review 2026-11-20): the matrix
-    p = _profile(request)
-    return bool(p and p.is_active and matrix_allows(p, 'followups', 'create'))
+    return matrix_allows(profile, 'followups', 'create')
+
+
+def _can_create(request):
+    return can_create_call_list(_profile(request))
 
 
 def _clean_criteria(data) -> dict:

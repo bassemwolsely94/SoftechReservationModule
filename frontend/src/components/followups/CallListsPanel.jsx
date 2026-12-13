@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { followupsApi } from '../../api/client'
 import { usePermission } from '../../hooks/usePermission'
+import useAuthStore from '../../store/authStore'
+import { serverFlag } from '../../utils/pbxAccess'
 import BranchMultiSelect from '../BranchMultiSelect'
 import { ConfirmButton } from '../InlineConfirm'
 
@@ -181,7 +183,9 @@ function NewListForm({ branches, onDone }) {
 
 export default function CallListsPanel({ branches = [], activeListId, onSelectList }) {
   const qc = useQueryClient()
-  const canCreate = usePermission('followups', 'create')
+  const user = useAuthStore(st => st.user)
+  // the server's rule on /auth/me (matrix, or the pre-review roles while followups is unseeded)
+  const canCreate = serverFlag(user, 'can_create_call_list', usePermission('followups', 'create'))
   const [showForm, setShowForm] = useState(false)
   const [status, setStatus] = useState('active')
   const { data: lists = [], isLoading } = useQuery({
