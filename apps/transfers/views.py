@@ -411,9 +411,11 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
         serializer = ApproveSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         vehicle = serializer.validated_data['vehicle']
-        if vehicle not in ('manual', 'direct'):
-            return Response({'detail': 'غير متاح بعد — يأتي في المرحلة التالية'},
-                            status=status.HTTP_400_BAD_REQUEST)
+        if vehicle == 'robot':
+            from . import robot
+            why = robot.robot_refusal(tr)                 # the approver needs no SOFTECH code of their own
+            if why:
+                return Response({'detail': why}, status=status.HTTP_400_BAD_REQUEST)
         if vehicle == 'direct':
             from apps.branches.models import HQNotConfigured
             from . import writer
@@ -460,7 +462,9 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
                 after = {'status': tr.status, 'vehicle': tr.vehicle,
                          'approved': {str(ln.item_id): str(ln.approved_quantity) for ln in lines}}
                 AuditLog.log('transfer_approved', user=profile, obj=tr, old_data=before, new_data=after,
-                             note='اعتماد تحويل بين الفروع (مباشر)' if vehicle == 'direct' else 'اعتماد تحويل بين الفروع (يدوي)', request=request)
+                             note={'direct': 'اعتماد تحويل بين الفروع (مباشر)',
+                                   'robot': 'اعتماد تحويل بين الفروع (روبوت)'}.get(vehicle, 'اعتماد تحويل بين الفروع (يدوي)'),
+                             request=request)
         except workflow.WorkflowError as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -531,6 +535,10 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
                     update.append('notes')
                 else:
                     tr.status = 'packed'
+                    if tr.vehicle == 'robot':
+                        from . import robot
+                        robot.queue_job(tr, profile, request)      # inserts the job; sets write_error when refused
+                        update.append('write_error')
                 tr.save(update_fields=update)
                 AuditLog.log('transfer_packed', user=profile, obj=tr,
                              old_data={'status': old_status, 'lines': before},

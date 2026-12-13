@@ -117,13 +117,13 @@ class WorkflowTests(WorkflowBase):
         tr.refresh_from_db()
         self.assertEqual(tr.status, 'pending')
 
-    def test_vehicle_robot_not_yet(self):
+    def test_vehicle_robot_refused_while_robot_off(self):   # S3: the robot gate decides (switch off by default)
         tr = self.pending()
         for v in ('robot',):
             with mock.patch(LIVE, return_value=_live()):
                 r = self.mgr_c.post(_url(tr.id, 'approve'), {'vehicle': v}, format='json')
             self.assertEqual(r.status_code, 400)
-            self.assertEqual(r.json()['detail'], 'غير متاح بعد — يأتي في المرحلة التالية')
+            self.assertEqual(r.json()['detail'], 'إدخال الروبوت غير مفعّل')
         tr.refresh_from_db()
         self.assertEqual(tr.status, 'pending')
 

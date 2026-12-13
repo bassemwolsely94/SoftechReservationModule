@@ -76,11 +76,12 @@ class ApprovePackTests(wf.WorkflowBase):
         self.assertEqual(r.status_code, 400)
         self.assertEqual(r.json()['detail'], W.REFUSE_HQ)
 
-    def test_approve_robot_still_refused(self):
+    def test_approve_robot_refused_while_switch_off(self):
+        # S3: the robot vehicle is judged by apps.transfers.robot.robot_refusal (its own switch, off by default)
         tr = self.pending()
         r = self.approve(tr, vehicle='robot')
         self.assertEqual(r.status_code, 400)
-        self.assertEqual(r.json()['detail'], 'غير متاح بعد — يأتي في المرحلة التالية')
+        self.assertEqual(r.json()['detail'], 'إدخال الروبوت غير مفعّل')
 
     # ── pack ──
     def test_pack_direct_writes(self):

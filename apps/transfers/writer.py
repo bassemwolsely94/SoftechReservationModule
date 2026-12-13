@@ -414,6 +414,8 @@ def write_transfer(tr, profile, request=None) -> WriteOutcome:
     reports an unproven write as success. Call it OUTSIDE any transaction.atomic: the claim (→ writing) must
     be committed before the batch is sent, and the settle right after it."""
     from apps.transfers.transitions import TransitionRefused, transition
+    if tr.vehicle != 'direct':       # the robot route and the manual route never go through the SQL writer
+        return WriteOutcome('blocked', None, MSG_NOT_WRITABLE, _reread(tr))
     if not writer_allowed(WRITER_FLAG):
         return WriteOutcome('blocked', None, REFUSE_SWITCH_OFF, _reread(tr))
     # defence in depth: the static direct conditions again (HQ sender, 110, no own host, no SOFTECH user),

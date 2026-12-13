@@ -253,6 +253,8 @@ class TransferRequestDetailSerializer(PhoneAlertStatusMixin, serializers.ModelSe
     packed_by_name       = serializers.SerializerMethodField()
     direct_available     = serializers.SerializerMethodField()
     direct_refusal       = serializers.SerializerMethodField()
+    robot_available      = serializers.SerializerMethodField()
+    robot_refusal        = serializers.SerializerMethodField()
     can_retry_write      = serializers.SerializerMethodField()
     can_resolve_write    = serializers.SerializerMethodField()
 
@@ -330,6 +332,21 @@ class TransferRequestDetailSerializer(PhoneAlertStatusMixin, serializers.ModelSe
 
     def get_direct_refusal(self, obj):
         return self._direct_reason(obj) or ''
+
+    def _robot_reason(self, obj):
+        """'' when the robot route is open for this transfer; only meaningful before packing is done."""
+        if not hasattr(self, '_robot_cache'):
+            self._robot_cache = {}
+        if obj.pk not in self._robot_cache:
+            from . import robot
+            self._robot_cache[obj.pk] = robot.robot_refusal(obj) if obj.status in ('pending', 'approved') else ''
+        return self._robot_cache[obj.pk]
+
+    def get_robot_available(self, obj):
+        return self._robot_reason(obj) == ''
+
+    def get_robot_refusal(self, obj):
+        return self._robot_reason(obj)
 
     def get_can_retry_write(self, obj):
         """The state rule is writer.retry_case (one rule) + who may pack."""
@@ -461,7 +478,7 @@ class TransferRequestDetailSerializer(PhoneAlertStatusMixin, serializers.ModelSe
             'prepared_by', 'prepared_at', 'packed_by', 'packed_at',
             'vehicle', 'source_kind', 'source_ref', 'can_pack', 'can_prepare', 'approve_refusal',
             'prepared_by_name', 'packed_by_name',
-            'direct_available', 'direct_refusal', 'write_error', 'can_retry_write', 'can_resolve_write',
+            'direct_available', 'direct_refusal', 'robot_available', 'robot_refusal', 'write_error', 'can_retry_write', 'can_resolve_write',
         ]
         read_only_fields = [
             'prepared_by', 'prepared_at', 'packed_by', 'packed_at',
