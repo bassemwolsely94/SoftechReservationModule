@@ -41,6 +41,8 @@ reset path to everything else) and the likely location of the source and signing
 - `IONOS-RECOVERY-PACK.md` — evidence checklist, drafted support request, what to ask, current DNS
   snapshot, post-recovery steps.
 - `licensing-infrastructure-recovery.md` — the licensing backbone and the recovery reasoning.
+- `OWN-STACK-REKEY-ROADMAP.md` — own our system + licence service + hosting: the two client checks,
+  the re-key migration after source recovery, and gradual replacement via the extension.
 - `2026-12-13-decompile-plan.md` — phased plan to recover the client source from the `.pbd` files.
 - `phase0-source-hunt.md` — field checklist to find the original source + signing key.
 - `test-environment-setup.md` — restore a DB copy locally; the no-install in-app licence test.
