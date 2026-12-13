@@ -1,6 +1,6 @@
 # Owner's Business Intelligence — the base (ذكاء الأعمال للملاك)
 
-Date: 2026-11-29 · Status: S1 BUILT (2026-12-03) — Stage 1 Actuals; S2 BUILT (2026-12-06) — Debt & Cash; S3a BUILT (2026-12-07): plan engine + «الخطط» tab; S3b stress tests and S3c budget-vs-actual to follow · Branch `claude/bi-base-design`
+Date: 2026-11-29 · Status: S1 BUILT (2026-12-03) — Stage 1 Actuals; S2 BUILT (2026-12-06) — Debt & Cash; S3a BUILT (2026-12-07): plan engine + «الخطط» tab; S3b BUILT on branch `claude/bi-s3b` (2026-12-13), PR pending, not merged: owner drawings, part-year branches, covenant checks, low/high shifts and «اختبارات الضغط»; S3c budget-vs-actual to follow · Branch `claude/bi-base-design`
 
 ## 1. Why
 

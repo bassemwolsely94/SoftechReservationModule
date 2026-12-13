@@ -431,6 +431,22 @@ def ramp_inputs(ramp, horizon=36, growth_2029=10, **ev):
 
 
 class PlanEngineNewBranchRampTests(SimpleTestCase):
+    def test_ramp_default_row_has_one_label_per_branch(self):
+        evs = [event('branch_open', 2027, 1, mature_sales='600000.00', label='فرع الشروق'),
+               event('branch_open', 2027, 2, mature_sales='600000.00', label='فرع الشروق')]
+        r = plan_engine.run(base_inputs(events=evs))
+        rows = [x for x in r['defaults_used'] if x['key'] == 'ramp_months']
+        self.assertEqual(len(rows), 2)
+        for x in rows:
+            self.assertEqual(x['text'].count('فرع الشروق'), 1)
+
+    def test_fixed_branch_zero_month_with_own_base_amount_is_noted(self):
+        inputs = base_inputs(assumptions=[assumption('line', line='general_expenses', mode='fixed_branch', value=8000)])
+        inputs['base_pl']['7']['net_sales'][5] = '0.00'
+        r = plan_engine.run(inputs)
+        self.assertEqual(r['pl']['branches']['7']['general_expenses'][5], '0.00')
+        self.assertTrue(any('ثابت لكل فرع' in n and 'بلا مبيعات' in n for n in r['notes']), r['notes'])
+
     def sales(self, inputs):
         return plan_engine.run(inputs)['pl']['branches']['new:0']['net_sales']
 

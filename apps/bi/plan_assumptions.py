@@ -152,6 +152,30 @@ def _event_error(e: ValidationError) -> PlanError:
     return PlanError('؛ '.join(msgs))
 
 
+_EVENT_INTS = ('life_months', 'ramp_months', 'tenor_months', 'grace_months')
+_EVENT_DECIMALS = ('amount', 'mature_sales', 'monthly_cost', 'margin_pct', 'rate_pct', 'upfront_fee')
+
+
+def _event_number(field, value):
+    """A numeric event field as the number it is, or an Arabic PlanError (text must never reach the model)."""
+    if value is None or value == '':
+        return None
+    if isinstance(value, bool):
+        raise PlanError(f'قيمة غير رقمية في الحقل: {field}')
+    try:
+        if field in _EVENT_INTS:
+            number = Decimal(str(value))
+            if number != number.to_integral_value():
+                raise InvalidOperation
+            return int(number)
+        number = Decimal(str(value))
+        if not number.is_finite():
+            raise InvalidOperation
+        return number
+    except InvalidOperation:
+        raise PlanError(f'قيمة غير رقمية في الحقل: {field}') from None
+
+
 def save_event(plan, data, *, by, pk=None) -> PlanEvent:
     with transaction.atomic():
         plan = _locked(plan)
@@ -170,7 +194,10 @@ def save_event(plan, data, *, by, pk=None) -> PlanEvent:
         for f in EVENT_FIELDS:
             k = 'branch' if f == 'branch_id' else f
             if k in data:
-                setattr(ev, f, _branch_id(data[k]) if f == 'branch_id' else data[k])
+                v = data[k]
+                if f in _EVENT_INTS or f in _EVENT_DECIMALS:
+                    v = _event_number(f, v)
+                setattr(ev, f, _branch_id(v) if f == 'branch_id' else v)
         if not (ev.note or '').strip():
             raise PlanError('سبب الحدث (الملاحظة) مطلوب')
         try:

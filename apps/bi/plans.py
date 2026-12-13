@@ -175,11 +175,15 @@ def revise(plan, *, by) -> Plan:
 
 
 def approve(plan, *, by, inputs_hash) -> Plan:
+    """`inputs_hash` is a digest, or a callable `f(locked_plan) -> digest`: the view passes the callable so the hash
+    is built AFTER the plan row is locked (an edit cannot slip in between the hash and the approval)."""
     if not access.can_manage_grants(by):
         raise PlanError('اعتماد الخطة للمالك فقط')
     with transaction.atomic():
         plan = _locked(plan)
         require_draft(plan)
+        if callable(inputs_hash):
+            inputs_hash = inputs_hash(plan)
         from .plan_engine import ENGINE_VERSION   # lazy: plan_engine imports plan_assumptions, which imports this
         run = None if not inputs_hash else PlanRun.objects.filter(
             plan=plan, inputs_hash=inputs_hash, engine_version=ENGINE_VERSION).first()

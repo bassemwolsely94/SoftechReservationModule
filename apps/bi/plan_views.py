@@ -18,7 +18,7 @@ Errors: body shape → 400 {detail}; PlanError / FigureError / ValidationError �
 Amounts go out as strings. Every service call returns the FRESH plan row: serialise that one.
 """
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db.models import Max
+from django.db.models import Max, OuterRef, Subquery
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
@@ -113,9 +113,12 @@ def detail_json(plan, profile) -> dict:
 @permission_classes(BI)
 def plan_list(request):
     if request.method == 'GET':
-        rows = (Plan.objects.select_related('approved_by').annotate(last_run=Max('runs__ran_at'))
-                .order_by('-id'))
-        return Response({'rows': [plan_json(p, p.last_run) for p in rows]})
+        pinned = PlanRun.objects.filter(pk=OuterRef('approved_run_id')).values('ran_at')[:1]
+        rows = (Plan.objects.select_related('approved_by')
+                .annotate(last_run=Max('runs__ran_at'), pinned_run_at=Subquery(pinned)).order_by('-id'))
+        # a non-draft plan never changes: its last run is the one it was approved with
+        return Response({'rows': [plan_json(p, p.last_run if p.status == 'draft' else p.pinned_run_at)
+                                  for p in rows]})
     data = _object_body(request)
     if data is None:
         return _bad_body()
@@ -348,7 +351,7 @@ def plan_approve(request, pk):
     if not access.can_manage_grants(profile):
         return _deny_owner('اعتماد الخطة للمالك فقط')
     try:
-        fresh = plans.approve(plan, by=profile, inputs_hash=plan_runs.current_hash(plan))
+        fresh = plans.approve(plan, by=profile, inputs_hash=plan_runs.current_hash)
     except (FigureError, DjangoValidationError) as exc:
         return _refused(exc)
     return Response(plan_json(fresh))

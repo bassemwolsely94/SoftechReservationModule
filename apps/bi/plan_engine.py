@@ -169,7 +169,7 @@ def _ramp(ctx, unit):
     if e['ramp_months']:
         return e['ramp_months']
     label = e['label'] or unit['key']
-    ctx.defaults.setdefault(('ramp_months', label),
+    ctx.defaults.setdefault(('ramp_months', unit['key']),
                             f'مدة النمو غير محددة للفرع الجديد «{label}»: الافتراضي {DEFAULT_RAMP} شهرًا')
     return DEFAULT_RAMP
 
@@ -290,6 +290,10 @@ def _line_value(ctx, unit, code, series, sales_t, t, y, m, index):
                                  f'مبلغ {q2(left)} سنويًا من أساس الشركة غير مُدرَج في الخطة')
             return ZERO
         if sales_t <= 0:                       # per LIVE branch (P5): a closed branch or one without sales gets 0
+            closed = unit['close'] is not None and t >= unit['close']
+            if prev != 0 and not closed:
+                ctx.notes.append(f'البند {ctx.label(code)}: «ثابت لكل فرع» أُسقط في شهر بلا مبيعات '
+                                 f'({y}-{m:02d}) للفرع {unit["key"]} رغم أن له مبلغًا في الأساس')
             return ZERO
         _used_index(ctx, t)
         return value * index[t]
@@ -669,7 +673,7 @@ def run(inputs: dict) -> dict:
         'years': years,
         'unit_labels': {u['key']: u['event']['label'] for u in units if u['event'] is not None},
         'partial_years': partial,
-        'defaults_used': [{'key': k, 'line': ln, 'line_label': ctx.label(ln) if ln else '', 'text': t} for (k, ln), t in sorted(ctx.defaults.items())],
+        'defaults_used': [{'key': k, 'line': ln, 'line_label': '' if k == 'ramp_months' else (ctx.label(ln) if ln else ''), 'text': t} for (k, ln), t in sorted(ctx.defaults.items())],
         'notes': sorted(set(ctx.notes)),
         'locked': locked, 'balance': balance, 'cash_flow': cash_flow, 'ratios': ratios,
         'covenants_checked': _covenants_checked(ctx),

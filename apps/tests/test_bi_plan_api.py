@@ -158,6 +158,14 @@ class CrudTests(ApiBase):
         self.assertEqual(self.owner.delete(f'{API}plans/{pid}/events/{eid}/').status_code, 204)
         self.assertEqual(PlanEvent.objects.count(), 0)
 
+    def test_event_with_a_text_amount_is_a_400(self):
+        pid = self.make_plan()
+        for field in ('amount', 'life_months', 'year', 'month', 'upfront_fee', 'mature_sales'):
+            r = self.owner.post(f'{API}plans/{pid}/events/', {**CAPEX, field: 'abc'}, format='json')
+            self.assertEqual(r.status_code, 400, (field, r.content))
+            self.assertIn('errors', r.data)
+        self.assertEqual(PlanEvent.objects.count(), 0)
+
     def test_opening_put_and_clear(self):
         pid = self.make_plan()
         r = self.owner.put(f'{API}plans/{pid}/opening/cash/', {'amount': '1500.5'}, format='json')
@@ -273,6 +281,18 @@ class RunTests(ApiBase):
         out = plan_runs.run_plan(Plan.objects.get(pk=pid), by=self.owner_p)
         self.assertEqual(plan_runs.latest(Plan.objects.get(pk=pid)).id, out['run_id'])
         self.assertIsNotNone(self.owner.get(API + 'plans/').data['rows'][0]['last_run_at'])
+
+    def test_list_last_run_is_the_pinned_run_for_an_approved_plan(self):
+        self.seed_actuals()
+        pid = self.make_plan()
+        self.do_run(pid)
+        self.owner.post(f'{API}plans/{pid}/approve/', {}, format='json')
+        plan = Plan.objects.get(pk=pid)
+        pinned = plan.approved_run
+        PlanRun.objects.create(plan=plan, inputs_hash='x' * 64, inputs={}, results={}, engine_version=1)
+        self.assertGreater(PlanRun.objects.exclude(pk=pinned.pk).get().ran_at, pinned.ran_at)
+        row = self.owner.get(API + 'plans/').data['rows'][0]
+        self.assertEqual(row['last_run_at'], pinned.ran_at)
 
     def test_run_with_a_real_term_loan_balances(self):
         self.seed_actuals()
