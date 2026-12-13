@@ -443,9 +443,12 @@ class PlanEngineNewBranchRampTests(SimpleTestCase):
     def test_fixed_branch_zero_month_with_own_base_amount_is_noted(self):
         inputs = base_inputs(assumptions=[assumption('line', line='general_expenses', mode='fixed_branch', value=8000)])
         inputs['base_pl']['7']['net_sales'][5] = '0.00'
+        inputs['base_pl']['7']['net_sales'][6] = '0.00'
         r = plan_engine.run(inputs)
         self.assertEqual(r['pl']['branches']['7']['general_expenses'][5], '0.00')
-        self.assertTrue(any('ثابت لكل فرع' in n and 'بلا مبيعات' in n for n in r['notes']), r['notes'])
+        hits = [n for n in r['notes'] if 'ثابت لكل فرع' in n and 'بلا مبيعات' in n]
+        self.assertEqual(len(hits), 1, r['notes'])
+        self.assertIn('الفرع 7', hits[0])
 
     def sales(self, inputs):
         return plan_engine.run(inputs)['pl']['branches']['new:0']['net_sales']

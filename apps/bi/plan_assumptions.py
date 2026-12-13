@@ -156,24 +156,28 @@ _EVENT_INTS = ('life_months', 'ramp_months', 'tenor_months', 'grace_months')
 _EVENT_DECIMALS = ('amount', 'mature_sales', 'monthly_cost', 'margin_pct', 'rate_pct', 'upfront_fee')
 
 
+_EVENT_MAX = Decimal(10) ** 12
+
+
 def _event_number(field, value):
-    """A numeric event field as the number it is, or an Arabic PlanError (text must never reach the model)."""
+    """A numeric event field as the number it is, or an Arabic PlanError (text, NaN, Infinity, huge values and
+    booleans never reach the model)."""
     if value is None or value == '':
         return None
+    bad = PlanError(f'قيمة غير رقمية في الحقل: {field}')
     if isinstance(value, bool):
-        raise PlanError(f'قيمة غير رقمية في الحقل: {field}')
+        raise bad
     try:
-        if field in _EVENT_INTS:
-            number = Decimal(str(value))
-            if number != number.to_integral_value():
-                raise InvalidOperation
-            return int(number)
         number = Decimal(str(value))
-        if not number.is_finite():
-            raise InvalidOperation
-        return number
-    except InvalidOperation:
-        raise PlanError(f'قيمة غير رقمية في الحقل: {field}') from None
+        if not number.is_finite() or abs(number) > _EVENT_MAX:
+            raise bad
+        if field in _EVENT_INTS:
+            if number != number.to_integral_value():
+                raise bad
+            return int(number)
+    except (ArithmeticError, ValueError):   # InvalidOperation and decimal.Overflow are ArithmeticErrors
+        raise bad from None
+    return number
 
 
 def save_event(plan, data, *, by, pk=None) -> PlanEvent:

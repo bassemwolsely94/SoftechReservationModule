@@ -57,6 +57,7 @@ class _Ctx:
         self.closed = {str(b) for b in inputs.get('closed_branches') or []}
         self.defaults = {}
         self.notes = []
+        self.fixed_zero = {}            # (line, unit key) -> plan months a «fixed per branch» line was zeroed
         self.labels = inputs.get('labels') or {}
         self.index_defaulted = []
         self.shifts = self._parse_shifts(inputs.get('shifts') or {})
@@ -292,8 +293,7 @@ def _line_value(ctx, unit, code, series, sales_t, t, y, m, index):
         if sales_t <= 0:                       # per LIVE branch (P5): a closed branch or one without sales gets 0
             closed = unit['close'] is not None and t >= unit['close']
             if prev != 0 and not closed:
-                ctx.notes.append(f'البند {ctx.label(code)}: «ثابت لكل فرع» أُسقط في شهر بلا مبيعات '
-                                 f'({y}-{m:02d}) للفرع {unit["key"]} رغم أن له مبلغًا في الأساس')
+                ctx.fixed_zero.setdefault((code, unit['key']), []).append((y, m))
             return ZERO
         _used_index(ctx, t)
         return value * index[t]
@@ -648,6 +648,17 @@ def _note_part_year(ctx):
         ctx.notes.append(f'الفرع {key} أُغلق داخل فترة الأساس: كل بنوده صفر في الخطة كلها')
 
 
+def _note_fixed_zero(ctx, units):
+    """One note per unit and line: «fixed per branch» zeroed months in which the unit has a base amount of its own."""
+    names = {u['key']: (u['event']['label'] or u['key']) if u['event'] is not None else f'الفرع {u["key"]}'
+             for u in units}
+    for (code, key), months in sorted(ctx.fixed_zero.items()):
+        first = f'{months[0][0]}-{months[0][1]:02d}'
+        extra = f' (و{len(months) - 1} شهرًا أخرى)' if len(months) > 1 else ''
+        ctx.notes.append(f'البند {ctx.label(code)}: «ثابت لكل فرع» أُسقط في {first}{extra} لأن {names.get(key, key)} '
+                         f'بلا مبيعات في الشهر رغم أن له مبلغًا في الأساس')
+
+
 def _shift_notes(ctx):
     notes = {CLAMP_TEXT.format(key=k) for k in ctx.clamped}
     if ctx.shift('rate_pct') != 0 and ctx.inputs['facilities']:
@@ -659,6 +670,7 @@ def run(inputs: dict) -> dict:
     ctx = _Ctx(inputs)
     _note_part_year(ctx)
     units, full, total = _income_statement(ctx)
+    _note_fixed_zero(ctx, units)
     years, partial = _years(ctx, total)
     locked, days = _locks(ctx)
     if not locked:

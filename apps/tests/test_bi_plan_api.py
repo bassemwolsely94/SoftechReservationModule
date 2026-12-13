@@ -164,6 +164,11 @@ class CrudTests(ApiBase):
             r = self.owner.post(f'{API}plans/{pid}/events/', {**CAPEX, field: 'abc'}, format='json')
             self.assertEqual(r.status_code, 400, (field, r.content))
             self.assertIn('errors', r.data)
+        for bad in ('Infinity', '-Infinity', 'NaN', '1e999999999', 10 ** 13, True):
+            for field in ('amount', 'life_months', 'rate_pct'):
+                r = self.owner.post(f'{API}plans/{pid}/events/', {**CAPEX, field: bad}, format='json')
+                self.assertEqual(r.status_code, 400, (field, bad, r.content))
+                self.assertTrue(any('؀' <= c <= 'ۿ' for c in str(r.data['errors'])), (field, bad))
         self.assertEqual(PlanEvent.objects.count(), 0)
 
     def test_opening_put_and_clear(self):
