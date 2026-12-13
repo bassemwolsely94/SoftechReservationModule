@@ -4,6 +4,41 @@ Date: 2026-12-13. Goal: regain control of the company's IONOS account that hosts
 backbone, so you can issue branches more concurrent-user seats and recover the signing key. You do
 **not** need the late developer's password — this is ownership-based recovery.
 
+## File it here — the exact IONOS channel (verified 2026-12-13, IONOS UK Help Centre)
+
+IONOS runs a dedicated **account-holder bereavement / ownership-transfer** process. This is the
+official, credential-free route. Source:
+`https://www.ionos.co.uk/help/my-account/access-passwords/ionos-account-holder-bereavement-process/`
+
+- **Open the case by email: `bereavement@ionos.co.uk`.** IONOS reviews and responds **within ~48
+  hours** (Mon–Fri, excl. bank holidays). Good-quality **digital copies** of documents are enough —
+  no paper originals needed.
+- **Business/company accounts are explicitly handled:** *"If the account is registered to a business
+  or company, the business owner or an active Company Director should contact us."* So an active
+  director of the company can file. If the account is in the developer's **personal** name instead,
+  the personal representative / next of kin files (proof of that status may be required).
+- **Documents IONOS may ask for (their list):** details of the account holder; **proof of death**
+  (death certificate — they verify it against the General Register Office); **your details and, in
+  some circumstances, proof of your ID**; and **your instructions for the account or its assets**.
+  For a business, also bring company registration + proof you are an active director (see evidence
+  checklist below).
+- **⚠️ Instruct TRANSFER (ownership change), NOT closure.** The two outcomes are *transfer ownership*
+  or *close the account*. **Closure deletes the hosting / email / server data** — that would destroy
+  the licence servers and mailboxes. State clearly: **transfer the account to the company's new
+  administrator and keep every product running** (domains, DNS, email, both VPS). Then **update the
+  payment method to a company card** so renewals cannot lapse.
+- **Faster parallel route — phone (24/7):** IONOS UK **0808 303 0000** (international
+  **+44 1452 945625**). Call to open/escalate the case and get a ticket number; follow up in writing
+  to `bereavement@ionos.co.uk`. Online support portal: `https://contact.ionos.co.uk/contact`.
+- **Confirm which IONOS entity holds the account.** The registrar is **IONOS SE** and mail is
+  **IONOS UK**; the account is most likely IONOS UK (use the channel above). If IONOS says the
+  account sits with another IONOS entity (e.g. DE/SE), ask them to route the bereavement/ownership
+  case to the right team — the ownership-proof approach is the same.
+
+**First decide:** is the IONOS account registered to the **company** or to the **developer
+personally**? That determines who files (active director vs personal representative) and which
+proof is needed. Check any old IONOS invoice/receipt or the bank/card statement that pays it.
+
 ## What the account holds (reclaim all of it)
 - **Domains / registrar:** `softechsmartbusiness.com`, `softech-group.com`, `compuscope.net`
   (registrar IONOS SE; expiry Jan 2027).
@@ -30,28 +65,40 @@ Have these ready as PDFs/scans:
    this for a deceased-holder case) and your authority to act for the company.
 6. **A new company admin** — name, company email, and phone to become the account contact.
 
-## Draft support request (adapt the [bracketed] parts, then send from a company address)
-> Subject: Business account recovery — deceased sole administrator (domains + hosting we own)
+## Draft support request — send to `bereavement@ionos.co.uk` from a company address
+
+Adapt the [bracketed] parts. If the account is in the **company's** name, an active Company Director
+sends it; if in the developer's **personal** name, the personal representative / next of kin sends it.
+
+> **To:** bereavement@ionos.co.uk
+> **Subject:** Ownership transfer — deceased sole administrator of a business account (domains + hosting we own)
 >
-> Hello IONOS Support,
+> Hello IONOS Bereavement Team,
 >
 > Our company, [COMPANY LEGAL NAME], owns the IONOS account that holds the domains
-> softechsmartbusiness.com, softech-group.com and compuscope.net, their DNS and email, and the
-> servers at 87.106.74.236 and 109.228.35.158. The account was set up and solely administered by our
-> head of development, [NAME], who has passed away; we do not have his login credentials.
+> softechsmartbusiness.com, softech-group.com and compuscope.net, their DNS and company email, and
+> the servers at 87.106.74.236 and 109.228.35.158. The account was set up and solely administered by
+> our head of development, [DECEASED NAME], who has passed away; we do not have his login credentials.
 >
-> We are the rightful owner and need to recover administrative control and update the account
-> contact to [NEW ADMIN NAME, EMAIL, PHONE]. We can provide: company registration, our ownership
-> contract, proof of payment for the IONOS services, domain-ownership proof, and [NAME]'s death
-> certificate.
+> We request a **transfer of ownership / administrative control to the company's new administrator,
+> [NEW ADMIN NAME, EMAIL, PHONE]** — please **keep the account and every product active** (domains,
+> DNS, email mailboxes, and both servers). **Please do not close the account or delete any data**, as
+> the servers host live business systems. I am [YOUR NAME & ROLE], an active Company Director /
+> authorised representative of [COMPANY LEGAL NAME].
 >
-> Please tell us your process and required documents for a deceased-account-holder business
-> recovery, and confirm the current billing/payment method on file so we can ensure renewals do not
-> lapse. Thank you.
+> We can provide: company registration / commercial record, our ownership contract for the software
+> and domains, proof of payment for the IONOS services, domain-ownership proof, [DECEASED NAME]'s
+> death certificate, and my proof of ID / director authority. Please confirm the exact documents you
+> need and the next steps.
 >
-> [COMPANY], [YOUR NAME & ROLE], [CONTACT]
+> Please also confirm the **billing/payment method on file** and update it to a company card so
+> renewals (domains are paid to Jan 2027) cannot lapse. Thank you.
+>
+> [COMPANY LEGAL NAME], [YOUR NAME & ROLE], [CONTACT EMAIL + PHONE]
 
-Phone support is usually faster than email for this; keep a case/ticket number.
+**Also call (24/7) 0808 303 0000 / +44 1452 945625** to open/escalate and get a ticket number; the
+email above is the written record. Keep every case/ticket number. Attach digital copies of the
+documents you already have; IONOS will tell you if anything else is needed.
 
 ## Ask IONOS specifically for
 - The **deceased-holder / change-of-ownership** process and document list.
