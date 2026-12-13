@@ -25,9 +25,19 @@ from core.permissions import matrix_permission                     # noqa: E402
 # dialling were open to any logged-in user). A user's own extension (my-extension) stays open:
 # the POS screen-pop reads it. Diagnostics / extension map / spy keep admin / supervisor.
 PBX = matrix_permission('callcenter', post=('create', 'edit', 'approve'))
-# PBX settings (extension map, diagnostics, spy, ...): the matrix, writes need callcenter edit
-# (role review decision 5; was a named admin / supervisor list)
-PBX_CONFIG = matrix_permission('callcenter', get=('view',), post=('edit',), edit=('edit',), delete=('edit',))
+class PbxConfigPermission(BasePermission):
+    """PBX settings (extension map, diagnostics, ...): reads need callcenter view, writes callcenter
+    edit (role review decision 5; was a named admin / supervisor list). Unseeded matrix → the PBX
+    managers, as before the review (apps/pbx/access.py can_configure_pbx)."""
+    message = 'ليس لديك صلاحية إعدادات السنترال'
+
+    def has_permission(self, request, view):
+        from apps.pbx.access import can_configure_pbx
+        action = 'view' if request.method in ('GET', 'HEAD', 'OPTIONS') else 'edit'
+        return can_configure_pbx(getattr(request.user, 'staff_profile', None), action)
+
+
+PBX_CONFIG = PbxConfigPermission
 
 
 class IsAdminOrSupervisor(BasePermission):

@@ -63,6 +63,8 @@ class _MeSerializer(drf_serializers.ModelSerializer):
     can_supply_write = drf_serializers.SerializerMethodField()
     can_run_engine   = drf_serializers.SerializerMethodField()
     can_set_webrtc = drf_serializers.SerializerMethodField()        # the PBX manager rule (apps/pbx/access.py)
+    can_configure_pbx = drf_serializers.SerializerMethodField()     # PBX settings (apps/pbx/access.py)
+    can_create_call_list = drf_serializers.SerializerMethodField()  # call lists (apps/followups/call_list_views.py)
     can_pick_any_branch = drf_serializers.SerializerMethodField()   # role review: the server's own branch rule
     can_stock_audit  = drf_serializers.SerializerMethodField()   # doc 32: management or a named branch manager
     can_pic_analytics = drf_serializers.SerializerMethodField()  # doc 33: management or a named branch manager
@@ -98,6 +100,14 @@ class _MeSerializer(drf_serializers.ModelSerializer):
         from apps.pbx.access import is_pbx_manager
         return is_pbx_manager(obj)
 
+    def get_can_configure_pbx(self, obj):
+        from apps.pbx.access import can_configure_pbx      # the PBX settings rule, unseeded fallback included
+        return can_configure_pbx(obj, 'edit')
+
+    def get_can_create_call_list(self, obj):
+        from apps.followups.call_list_views import can_create_call_list
+        return can_create_call_list(obj)
+
     def get_can_pick_any_branch(self, obj):
         # same test as core.branch_scope.allows(profile, None): all-branch role or access flag
         from core import branch_scope
@@ -132,7 +142,7 @@ class _MeSerializer(drf_serializers.ModelSerializer):
             'access_all_branches', 'softech_username',
             'phone', 'is_active',
             'can_see_all_customers', 'can_see_customer_phone',
-            'mfa_enabled', 'can_supply_write', 'can_run_engine', 'can_pick_any_branch', 'can_set_webrtc', 'can_stock_audit', 'can_pic_analytics', 'can_usage_print', 'can_hr_attendance', 'can_marketplace',
+            'mfa_enabled', 'can_supply_write', 'can_run_engine', 'can_pick_any_branch', 'can_set_webrtc', 'can_configure_pbx', 'can_create_call_list', 'can_stock_audit', 'can_pic_analytics', 'can_usage_print', 'can_hr_attendance', 'can_marketplace',
             'features', 'sees_all_branches',
         ]
 
