@@ -24,7 +24,8 @@ export default function PlanGrid({ id, keys, metrics }) {
     queryFn: () => biApi.planStressGrid(id, asked.x, asked.y, asked.metric).then(r => r.data) })
   const label = Object.fromEntries(keys.map(k => [k.key, k.label]))
   const m = metrics.includes(metric) ? metric : metrics[0]
-  const data = q.data
+  const same = asked && asked.x === x && asked.y === y && asked.metric === m
+  const data = same ? q.data : undefined   // never show another selection's result
   const nums = data ? data.cells.flat().filter(v => v !== null).map(Number) : []
   const lo = Math.min(...nums), hi = Math.max(...nums)
   const sel = 'border border-gray-300 rounded-lg px-2 py-1.5 text-sm bg-white'
@@ -41,10 +42,10 @@ export default function PlanGrid({ id, keys, metrics }) {
         <label className="text-xs text-gray-500">المقياس
           <select value={m} onChange={e => setMetric(e.target.value)} className={`${sel} block`}>{metrics.map(k => <option key={k} value={k}>{METRIC_LABELS[k]}</option>)}</select></label>
         <button disabled={q.isFetching || x === y} onClick={go} className="px-3 py-1.5 text-sm rounded-lg border border-gray-300 disabled:opacity-40 self-end">احسب</button>
-        {q.isFetching && <span className="text-sm text-gray-500 self-end">جارٍ الحساب…</span>}
+        {q.isFetching && same && <span className="text-sm text-gray-500 self-end">جارٍ الحساب…</span>}
       </div>
       {x === y && <div className="text-xs text-gray-500">اختر افتراضين مختلفين.</div>}
-      {q.isError && <ErrorLine>{errText(q.error, 'تعذّر الحساب')}</ErrorLine>}
+      {q.isError && same && <ErrorLine>{errText(q.error, 'تعذّر الحساب')}</ErrorLine>}
       {data && (
         <div className="overflow-x-auto bg-white rounded-xl border border-gray-200">
           <div className="px-3 pt-2 text-xs text-gray-500">{METRIC_LABELS[data.metric]} — الأعمدة: {label[data.x.key]} · الصفوف: {label[data.y.key]}</div>

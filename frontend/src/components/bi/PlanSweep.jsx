@@ -13,9 +13,10 @@ export default function PlanSweep({ id, keys, metrics }) {
   const q = useQuery({ queryKey: ['bi', 'plan-stress', id, 'sweep', asked], enabled: asked !== null, retry: false,
     queryFn: () => biApi.planStressSweep(id, asked).then(r => r.data) })
   const label = Object.fromEntries(keys.map(k => [k.key, k.label]))
-  const data = q.data
+  const m0 = metrics.includes(metric) ? metric : metrics[0]
+  const data = asked === m0 ? q.data : undefined   // never show another metric's result under this select
   const biggest = data ? Math.max(...data.rows.map(r => Number(r.swing)), 0) : 0
-  const m = metrics.includes(metric) ? metric : metrics[0]
+  const m = m0
   return (
     <div className="space-y-2">
       <h4 className="text-sm font-semibold text-gray-700">ما الذي يحرّك النتيجة أكثر</h4>
@@ -24,9 +25,9 @@ export default function PlanSweep({ id, keys, metrics }) {
           {metrics.map(k => <option key={k} value={k}>{METRIC_LABELS[k]}</option>)}</select>
         <button disabled={q.isFetching} onClick={() => (asked === m ? q.refetch() : setAsked(m))}
           className="px-3 py-1.5 text-sm rounded-lg border border-gray-300 disabled:opacity-40">احسب</button>
-        {q.isFetching && <span className="text-sm text-gray-500">جارٍ الحساب…</span>}
+        {q.isFetching && asked === m0 && <span className="text-sm text-gray-500">جارٍ الحساب…</span>}
       </div>
-      {q.isError && <ErrorLine>{errText(q.error, 'تعذّر الحساب')}</ErrorLine>}
+      {q.isError && asked === m0 && <ErrorLine>{errText(q.error, 'تعذّر الحساب')}</ErrorLine>}
       {data && (
         <div className="overflow-x-auto bg-white rounded-xl border border-gray-200">
           <div className="px-3 pt-2 text-xs text-gray-500">{METRIC_LABELS[data.metric]} في الأساس: {cell(data.base)}</div>

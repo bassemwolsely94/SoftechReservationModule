@@ -10,6 +10,7 @@ import PlanGrid from './PlanGrid'
 
 const SCENARIO_LABELS = { low: 'منخفض', base: 'أساسي', high: 'مرتفع' }
 const RATIO_LABELS = { dscr: 'DSCR', debt_ebitda: 'دين / EBITDA', utilisation: 'نسبة الاستخدام' }
+const UNIT_LABELS = { days: 'يوم', pct: '%', points: 'نقطة' }
 const NOT_CHECKED = 'التعهدات غير مفحوصة — شغّل الخطة من جديد'
 
 function valueMonth(m, digits) {
@@ -65,7 +66,7 @@ function ShiftRow({ id, scenario, values, keys, editable, onSaved }) {
       <div className="flex flex-wrap items-end gap-2">
         <span className="text-sm font-medium text-gray-700 w-16">{SCENARIO_LABELS[scenario]}</span>
         {keys.map(k => (
-          <label key={k.key} className="text-xs text-gray-500">{k.label} ({k.unit === 'days' ? 'يوم' : 'نقطة'})
+          <label key={k.key} className="text-xs text-gray-500">{k.label} ({UNIT_LABELS[k.unit] || ''})
             <input type="number" step="any" value={shown(k.key)} disabled={!editable || busy} onChange={e => setDraft(d => ({ ...d, [k.key]: e.target.value }))}
               className="block w-20 border border-gray-300 rounded px-2 py-1 text-sm bg-white disabled:bg-gray-50 tabular-nums" /></label>
         ))}
@@ -81,7 +82,8 @@ export default function PlanStress({ id }) {
   const sc = useQuery({ queryKey: ['bi', 'plan-stress', id, 'scenarios'], retry: false, queryFn: () => biApi.planStressScenarios(id).then(r => r.data) })
   const sh = useQuery({ queryKey: ['bi', 'plan-stress', id, 'shifts'], retry: false, queryFn: () => biApi.planShifts(id).then(r => r.data) })
   const keys = sh.data?.keys || []
-  const refresh = () => qc.invalidateQueries({ queryKey: ['bi', 'plan-stress', id] })
+  // a shift save changes only the scenarios (sweep and grid use no shifts); a plan run refreshes all, in PlanEditor
+  const refresh = () => qc.invalidateQueries({ queryKey: ['bi', 'plan-stress', id, 'scenarios'] })
   const data = sc.data
   const years = data ? Object.keys(data.rows[0]?.years || {}) : []
   const notes = data ? [...new Set(data.rows.flatMap(r => r.notes))] : []
