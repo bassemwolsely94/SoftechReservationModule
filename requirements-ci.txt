@@ -4,7 +4,7 @@
 # never touched by the test suite: easyocr/torch, google-genai, pytesseract,
 # imagehash, beautifulsoup4, and pyodbc (Sybase — needs system unixODBC libs).
 # Keep this in sync with the runtime imports in requirements.txt.
-Django==5.2.18
+Django==5.2.20
 djangorestframework==3.18.3
 djangorestframework-simplejwt==5.5.1
 django-cors-headers==4.9.0
