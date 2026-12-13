@@ -269,7 +269,7 @@ class RecipeContentTests(_Base):
         draft = self._recipe(2, 'draft')
         with self.assertRaises(PermissionDenied):
             workflow.edit_recipe(draft, _staff('t5_ph2', 'pharmacist'), {'header_checklist': ['x']})
-        for changes in ({'save_keys': []}, {'line_cells': []}, {}, {'cancel_keys': []},
+        for changes in ({'save_keys': 'x'}, {'line_cells': []}, {}, {'cancel_keys': []},
                         {'popups': [{'answer_keys': r'\{ENTER}'}]}):
             with self.assertRaises(ValidationError, msg=changes):
                 workflow.edit_recipe(draft, self.approver, changes)

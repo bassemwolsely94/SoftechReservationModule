@@ -10,13 +10,14 @@ from core import branch_scope
 from core.permissions import matrix_allows
 from core.upload_safety import sha256_of
 
-from .models import RpaDocument, RpaJob, RpaRecipe, RpaScreen
+from .keyplan import parse_modifier_key
+from .models import RpaDocument, RpaJob, RpaRecipe, RpaRun, RpaScreen
 from .sheet import build_lines, parse_issue_sheet
 from .verifier import branch_lookup_problem
 
 CLOSED_BRANCH_CODE = '110'
 LINE_FIELDS = ('itemcode', 'qty', 'expiry')         # what a recipe line may type (keyplan.format_field)
-EDITABLE_RECIPE_FIELDS = ('cancel_keys', 'popups', 'header_checklist', 'ref_cells')
+EDITABLE_RECIPE_FIELDS = ('cancel_keys', 'popups', 'header_checklist', 'ref_cells', 'save_keys')
 _DATALOAD_KEY = re.compile(r'\\\{[^{}]*\}')
 _POPUP_KEYS = {'title_contains', 'text_contains', 'answer_keys'}
 
@@ -136,6 +137,11 @@ def _keys_problem(text, where):
         return f'{where}: المفاتيح فارغة'
     if '{' in _DATALOAD_KEY.sub('', text) or '}' in _DATALOAD_KEY.sub('', text):
         return f'{where}: المفتاح الخاص يُكتب بصيغة DataLoad مثل \\{{ESC}}'
+    for name in re.findall(r'\\\{([^{}]*)\}', text):
+        try:
+            parse_modifier_key(name)
+        except ValueError:
+            return f'{where}: مفتاح غير صالح \\{{{name}}} — الصيغة \\{{CTRL+S}} بمفاتيح CTRL وALT وSHIFT فقط'
     return ''
 
 
@@ -248,8 +254,8 @@ def edit_recipe(recipe, profile, changes: dict) -> RpaRecipe:
 
 
 def set_screen_enabled(screen, profile, enabled: bool) -> RpaScreen:
-    """Admin switch: whether the robot takes this screen's documents. `live` is not settable here
-    (Stage 1 is dry run only)."""
+    """Admin switch: whether the robot takes this screen's documents. Turning a screen off also
+    turns `live` off (P7); turning `live` on is `set_screen_live`."""
     if not profile.is_admin:
         raise PermissionDenied('تفعيل الشاشات للمدير فقط.')
     with transaction.atomic():
@@ -257,10 +263,57 @@ def set_screen_enabled(screen, profile, enabled: bool) -> RpaScreen:
         old = screen.enabled
         if old != enabled:
             screen.enabled = enabled
-            screen.save(update_fields=['enabled'])
+            fields, old_data, new_data = ['enabled'], {'enabled': old}, {'enabled': enabled}
+            if not enabled and screen.live:
+                screen.live = False
+                fields.append('live')
+                old_data['live'], new_data['live'] = True, False
+            screen.save(update_fields=fields)
             AuditLog.log('rpa_screen_changed', user=profile, obj=screen,
-                         old_data={'enabled': old}, new_data={'enabled': enabled},
+                         old_data=old_data, new_data=new_data,
                          note=f'{"تفعيل" if enabled else "إيقاف"} شاشة {screen.title_ar}')
+    return screen
+
+
+def live_refusal(screen, profile) -> str:
+    """Why this screen cannot go live now ('' = it can). Read under the screen row lock."""
+    if not screen.enabled:
+        return 'الشاشة غير مفعّلة؛ فعّلها أولاً.'
+    recipe = (RpaRecipe.objects.filter(screen_id=screen.pk, status='approved')
+              .order_by('-version').first())
+    if recipe is None:
+        return 'لا توجد وصفة معتمدة لهذه الشاشة.'
+    if not recipe.save_keys:
+        return 'الوصفة المعتمدة بلا مفاتيح حفظ.'
+    if not recipe.ref_cells:
+        return 'الوصفة المعتمدة بلا خلايا مرجع.'
+    if not RpaRun.objects.filter(recipe=recipe, mode='dry_run', outcome='dry_run_ok',
+                                 document__status='dry_run_ok').exists():
+        return 'لا توجد تجربة بدون حفظ ناجحة على هذا الإصدار من الوصفة.'
+    if profile.id == recipe.approved_by_id:
+        return 'لا يمكنك تفعيل الإدخال الفعلي لوصفة اعتمدتها أنت.'
+    return ''
+
+
+def set_screen_live(screen, profile, live: bool) -> RpaScreen:
+    """Admin switch for real saving on one screen. Turning it off is always allowed; turning it on
+    needs live_refusal() empty. Real saving still needs the master flag and the agent's allow_live."""
+    if not profile.is_admin:
+        raise PermissionDenied('تفعيل الإدخال الفعلي للمدير فقط.')
+    with transaction.atomic():
+        RpaScreen.objects.select_for_update().get(pk=screen.pk)   # same lock approve_recipe takes
+        screen = RpaScreen.objects.get(pk=screen.pk)
+        old = screen.live
+        if live:
+            reason = live_refusal(screen, profile)
+            if reason:
+                raise ValidationError({'detail': reason})
+        if old != live:
+            screen.live = live
+            screen.save(update_fields=['live'])
+            AuditLog.log('rpa_screen_changed', user=profile, obj=screen,
+                         old_data={'live': old}, new_data={'live': live},
+                         note=f'{"تفعيل" if live else "إيقاف"} الإدخال الفعلي لشاشة {screen.title_ar}')
     return screen
 
 
@@ -300,8 +353,15 @@ def approve_recipe(recipe, profile) -> RpaRecipe:
         recipe.approved_by = profile
         recipe.approved_at = timezone.now()
         recipe.save()
+        note = f'اعتماد وصفة {recipe.screen.title_ar} v{recipe.version}'
+        screen = RpaScreen.objects.get(pk=recipe.screen_id)     # locked above
+        was_live = screen.live
+        if was_live:    # a new version has had no dry run: real saving waits for a fresh switch (P7)
+            screen.live = False
+            screen.save(update_fields=['live'])
+            note += ' — أُوقف الإدخال الفعلي للشاشة'
         AuditLog.log('rpa_recipe_approved', user=profile, obj=recipe,
-                     old_data={'previous_recipe_id': previous.id if previous else None},
-                     new_data={'recipe_id': recipe.id, 'version': recipe.version},
-                     note=f'اعتماد وصفة {recipe.screen.title_ar} v{recipe.version}')
+                     old_data={'previous_recipe_id': previous.id if previous else None, 'screen_live': was_live},
+                     new_data={'recipe_id': recipe.id, 'version': recipe.version, 'screen_live': False},
+                     note=note)
     return recipe

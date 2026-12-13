@@ -345,17 +345,21 @@ def device_revoke(request, pk):
 @permission_classes([IsAuthenticated, RPA_EDIT, RpaAdminOnly])
 def screen_enable(request, key):
     """Admin switch: whether the robot takes this screen's documents. Company-level (screens are
-    shared by every branch). `live` cannot be set in Stage 1."""
+    shared by every branch). `live` (real saving) goes through workflow.set_screen_live."""
     body = _body(request)
-    if 'live' in body:
-        raise ValidationError({'live': 'الإدخال الفعلي غير متاح في المرحلة الأولى (تجربة بدون حفظ فقط).'})
     if key not in STAGE1_SCREENS:
         raise ValidationError({'screen': 'هذه الشاشة غير متاحة في المرحلة الأولى.'})
-    enabled = body.get('enabled')
-    if not isinstance(enabled, bool):
+    enabled, live = body.get('enabled'), body.get('live')
+    if enabled is None and live is None:
         raise ValidationError({'enabled': 'القيمة يجب أن تكون true أو false.'})
+    for name, value in (('enabled', enabled), ('live', live)):
+        if value is not None and not isinstance(value, bool):
+            raise ValidationError({name: 'القيمة يجب أن تكون true أو false.'})
     screen = generics.get_object_or_404(RpaScreen, key=key)
-    screen = workflow.set_screen_enabled(screen, _profile(request), enabled)
+    if enabled is not None:
+        screen = workflow.set_screen_enabled(screen, _profile(request), enabled)
+    if live is not None:
+        screen = workflow.set_screen_live(screen, _profile(request), live)
     return Response(ScreenSerializer(screen).data)
 
 

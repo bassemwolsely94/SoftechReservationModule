@@ -407,11 +407,14 @@ class FixRoundTests(_Base):
 
 
 class ScreenTests(_Base):
-    def test_admin_enables_screen_and_live_is_refused(self):
+    def test_admin_enables_screen_and_live_needs_preconditions(self):
         url = '/api/rpa/screens/issue_125/'
         self.assertEqual(self.adm_c.post(url, {'enabled': 'yes'}, format='json').status_code, 400)
-        self.assertEqual(self.adm_c.post(url, {'enabled': True, 'live': True}, format='json').status_code, 400)
-        self.assertEqual(self.adm_c.post(url, {'live': False}, format='json').status_code, 400)
+        self.assertEqual(self.adm_c.post(url, {}, format='json').status_code, 400)
+        r = self.adm_c.post(url, {'enabled': True, 'live': True}, format='json')   # no recipe, no dry run
+        self.assertEqual(r.status_code, 400, r.content)
+        self.assertFalse(RpaScreen.objects.get(key='issue_125').live)
+        self.assertEqual(self.adm_c.post(url, {'live': False}, format='json').status_code, 200)
         self.assertEqual(self.adm_c.post('/api/rpa/screens/stockcount/', {'enabled': True},
                                          format='json').status_code, 400)
         r = self.adm_c.post(url, {'enabled': True}, format='json')

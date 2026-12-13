@@ -20,12 +20,40 @@ def _escape(text: str) -> str:
     return ''.join(_WHITESPACE.get(ch) or ('{%s}' % ch if ch in _SPECIALS else ch) for ch in text)
 
 
+_MODIFIERS = {'CTRL': '^', 'ALT': '%', 'SHIFT': '+'}
+
+
+def parse_modifier_key(name: str):
+    r"""`CTRL+S` -> ('^', 's'). None when `name` has no `+` form (a plain named key such as `ESC`).
+    Raises ValueError for a `+` form that is not MOD[+MOD...]+KEY with MOD in CTRL/ALT/SHIFT."""
+    if '+' not in name or name == '+':
+        return None
+    *mods, key = name.split('+')
+    if not mods or not key.strip() or any(m.strip().upper() not in _MODIFIERS for m in mods):
+        raise ValueError(f'bad modifier key: {name!r}')
+    key = key.strip()
+    if len(key) == 1:
+        key = '{%s}' % key if key in _SPECIALS else key.lower()
+    else:
+        key = '{%s}' % key.upper()
+    return ''.join(_MODIFIERS[m.strip().upper()] for m in mods), key
+
+
+def _dataload_to_keys(name: str) -> str:
+    try:
+        parsed = parse_modifier_key(name)
+    except ValueError:
+        parsed = None            # recipe_problems refuses it at edit/approval; stay literal here
+    return ''.join(parsed) if parsed else '{%s}' % name
+
+
 def to_send_keys(cell: str) -> str:
-    r"""DataLoad `\{NAME}` becomes pywinauto `{NAME}`; any other text is literal (specials braced)."""
+    r"""DataLoad `\{NAME}` becomes pywinauto `{NAME}`; `\{CTRL+S}` becomes `^s` (modifiers CTRL, ALT,
+    SHIFT); any other text is literal (specials braced)."""
     out, pos = [], 0
     for m in _DATALOAD.finditer(cell):
         out.append(_escape(cell[pos:m.start()]))
-        out.append('{%s}' % m.group(1))
+        out.append(_dataload_to_keys(m.group(1)))
         pos = m.end()
     out.append(_escape(cell[pos:]))
     return ''.join(out)
@@ -63,7 +91,8 @@ def _tokens(send: str) -> list:
     """Canonical send_keys tokens, so equivalent spellings compare equal.
 
     Brace names are upper-cased with any repeat count and VK_ prefix dropped; single-character
-    braces and letters collapse to the bare lower-case character; `^(ab)` flattens to `^a ^b`.
+    braces and letters collapse to the bare lower-case character; `^(ab)` flattens to `^a ^b`;
+    a run of modifiers and the key after it is one token with the modifiers sorted (`^+x` == `+^x`).
     """
     raw = _TOKEN.findall(send)
     out, i = [], 0
@@ -72,15 +101,17 @@ def _tokens(send: str) -> list:
             j = i
             while j < len(raw) and raw[j] in ('+', '^', '%'):
                 j += 1
-            mods = raw[i:j]
+            mods = ''.join(sorted(set(raw[i:j])))      # a modifier run plus its key is ONE token
             if j < len(raw) and raw[j] == '(' and ')' in raw[j:]:
                 end = raw.index(')', j)
-                for ch in raw[j + 1:end]:
-                    out.extend(mods + [_norm_token(ch)])
+                out.extend(mods + _norm_token(ch) for ch in raw[j + 1:end])
                 i = end + 1
-                continue
-            out.extend(mods)
-            i = j
+            elif j < len(raw):
+                out.append(mods + _norm_token(raw[j]))
+                i = j + 1
+            else:
+                out.append(mods)
+                i = j
             continue
         out.append(_norm_token(raw[i]))
         i += 1
