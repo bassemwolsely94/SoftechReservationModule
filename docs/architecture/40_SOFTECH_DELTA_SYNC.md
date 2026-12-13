@@ -1,7 +1,9 @@
 # 40 — SOFTECH Delta Sync (PERF-6): read only the rows that changed
 
 **Status:** ✅ DESIGN APPROVED by the owner (2026-11-19). **Stock:** SHADOW built and live on the office
-since 2026-11-20 (PR 286); ON built 2026-11-26 (switch stays `shadow` until the owner signs off after 7 clean
+since 2026-11-20 (PR 286); ON built 2026-11-26. **Owner decision 2026-12-13:** the 7-day SHADOW sign-off runs on
+the VPS (the office laptop never ran a full day: 9–165 fast runs/day of ~288), so stock stays `shadow` until a clean
+VPS week (S2) — and the switch stays `shadow` until the owner signs off after 7 clean
 days, S2). Other tables: not built. Evidence gates (§10): G1 passed (morning and afternoon runs), G3 price
 passed, G4 passed; G2 and G3 cost still open. The §10.1 stock fix is merged (PR 279).
 **Builds on:** doc 30 *SOFTECH Load Reduction*, Phase 2 (steps 2.0–2.3). This document is the
