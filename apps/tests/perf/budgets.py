@@ -84,6 +84,10 @@ BUDGETS: dict[str, Budget] = {
     'bi/plans': Budget('list', 8, 'BI S3a T6, 2026-12-07: measured 6, flat in plans (auth + grant + one plans query annotated with the last run time; never builds the inputs)'),
     'bi/plan-detail': Budget('report', 60, 'BI S3a T6, 2026-12-07: measured 57, flat in assumptions and events (auth + grant + plan + one full inputs build for is_current + opening/assumption/event lists)'),
     'bi/plan-results': Budget('report', 52, 'BI S3a T6, 2026-12-07: measured 49, flat in the horizon (12→48 months; auth + grant + plan + the one stored run row + one inputs build for is_current)'),
+    'bi/plan-shifts': Budget('report', 12, 'BI S3b T7, 2026-12-13: measured 10, flat in assumptions, events and horizon (12→24 months; auth + grant + plan + two shift reads); the engine re-runs in memory'),
+    'bi/plan-stress-scenarios': Budget('report', 55, 'BI S3b T7, 2026-12-13: measured 52, flat in assumptions, events and horizon (12→24 months; auth + grant + plan + one inputs build for the draft digest and is_current + the run rows); the engine re-runs in memory'),
+    'bi/plan-stress-sweep': Budget('report', 53, 'BI S3b T7, 2026-12-13: measured 50, flat in assumptions, events and horizon (12→24 months; auth + grant + plan + one inputs build + the run rows); the engine re-runs in memory'),
+    'bi/plan-stress-grid': Budget('report', 53, 'BI S3b T7, 2026-12-13: measured 50, flat in assumptions, events and horizon (12→24 months; auth + grant + plan + one inputs build + the run rows); the engine re-runs in memory'),
     'bi/backfill': Budget('list', 9, 'BI S1 T7, 2026-12-03: measured 7 (auth + grant + counts + one month query)'),
     'transfers/{id}/prepare': Budget('list', 22, 'Branch transfer S1, 2026-11-29: measured 19 (engine config pre-seeded); '
                                                  'transfer + lines (lots prefetched) + one stock-expiry lot query + '

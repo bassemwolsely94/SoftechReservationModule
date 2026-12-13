@@ -3642,4 +3642,10 @@ export const biApi = {
   revisePlan:    (id)            => api.post(`/bi/plans/${id}/revise/`, {}),
   approvePlan:   (id)            => api.post(`/bi/plans/${id}/approve/`, {}),
   lockPlan:      (id)            => api.post(`/bi/plans/${id}/lock/`, {}),
+  // S3b — shifts and stress tests
+  planShifts:    (id)            => api.get(`/bi/plans/${id}/shifts/`),
+  savePlanShifts: (id, body)     => api.put(`/bi/plans/${id}/shifts/`, body),
+  planStressScenarios: (id)      => api.get(`/bi/plans/${id}/stress/scenarios/`),
+  planStressSweep: (id, metric)  => api.get(`/bi/plans/${id}/stress/sweep/`, { params: { metric } }),
+  planStressGrid: (id, x, y, metric) => api.get(`/bi/plans/${id}/stress/grid/`, { params: { x, y, metric } }),
 }

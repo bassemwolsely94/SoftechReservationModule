@@ -12,7 +12,7 @@ from unittest import mock
 from django.test import TestCase
 
 from apps.audit.models import AuditLog
-from apps.bi import access, plan_assumptions as pa, plan_engine, plan_runs, plans
+from apps.bi import access, plan_assumptions as pa, plan_engine, plan_inputs, plan_runs, plans
 from apps.bi.models import (ActualMonth, BiLine, Facility, Plan, PlanAssumption, PlanEvent, PlanOpening,
                             PlanRun, WorkingCapitalFigure)
 from apps.tests.factories import make_branch, make_user
@@ -516,3 +516,138 @@ class GuardsApiTests(ApiBase):
         self.assertIn('opening_incomplete', res['locked'])
         self.assertEqual((res['cash_flow'], res['balance'], res['ratios']), (None, None, None))
         self.assertIsNotNone(res['pl'])
+
+
+class ShiftsAndStressApiTests(ApiBase):
+    """S3b Task 7: the shifts and stress endpoints."""
+
+    def run_plan(self):
+        self.seed_actuals()
+        pid = self.make_plan()
+        self.assertEqual(self.do_run(pid).status_code, 200)
+        return pid
+
+    def stress(self, pid, tail, client=None):
+        return (client or self.owner).get(f'{API}plans/{pid}/stress/{tail}')
+
+    def test_five_calls_need_both_locks(self):
+        pid = self.make_plan()
+        routes = [('get', f'plans/{pid}/shifts/', None),
+                  ('put', f'plans/{pid}/shifts/', {'scenario': 'low', 'values': {'stock_days': '5'}}),
+                  ('get', f'plans/{pid}/stress/scenarios/', None),
+                  ('get', f'plans/{pid}/stress/sweep/?metric=net_profit', None),
+                  ('get', f'plans/{pid}/stress/grid/?x=stock_days&y=rate_pct&metric=net_profit', None)]
+        for method, path, body in routes:
+            for who in (self.nogrant, self.ph):
+                kw = {} if body is None else {'data': body, 'format': 'json'}
+                self.assertEqual(getattr(who, method)(API + path, **kw).status_code, 403, (who, method, path))
+
+    def test_shifts_round_trip_and_keys(self):
+        pid = self.make_plan()
+        r = self.owner.get(f'{API}plans/{pid}/shifts/')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertTrue(r.data['editable'])
+        self.assertEqual(r.data['low']['sales_growth_pct'], '-5.0000')
+        self.assertEqual({k['key'] for k in r.data['keys']}, set(r.data['low']))
+        self.assertEqual(set(r.data['keys'][0]), {'key', 'label', 'unit', 'step'})
+        put_ = self.owner.put(f'{API}plans/{pid}/shifts/', {'scenario': 'high', 'values': {'stock_days': '7'}},
+                              format='json')
+        self.assertEqual(put_.status_code, 200, put_.content)
+        again = self.owner.get(f'{API}plans/{pid}/shifts/').data
+        self.assertEqual(again['high']['stock_days'], '7.0000')
+        self.assertEqual(put_.data, again)
+        self.assertEqual(self.owner.get(f'{API}plans/999999/shifts/').status_code, 404)
+
+    def test_shifts_put_errors_are_arabic_400s(self):
+        pid = self.make_plan()
+        for body in ({'scenario': 'mid', 'values': {}}, {'scenario': 'low', 'values': {'zz': '1'}},
+                     {'scenario': 'low', 'values': {'stock_days': 'abc'}}):
+            r = self.owner.put(f'{API}plans/{pid}/shifts/', body, format='json')
+            self.assertEqual(r.status_code, 400, body)
+            self.assertFalse(any(c.isascii() and c.isalpha() for c in r.data['detail']), r.data)
+        self.assertEqual(self.owner.put(f'{API}plans/{pid}/shifts/', [1], format='json').status_code, 400)
+
+    def test_shifts_refused_on_an_approved_plan(self):
+        self.seed_actuals()
+        pid = self.make_plan()
+        self.do_run(pid)
+        self.assertEqual(self.owner.post(f'{API}plans/{pid}/approve/', {}, format='json').status_code, 200)
+        self.assertFalse(self.owner.get(f'{API}plans/{pid}/shifts/').data['editable'])
+        r = self.owner.put(f'{API}plans/{pid}/shifts/', {'scenario': 'low', 'values': {'stock_days': '5'}},
+                           format='json')
+        self.assertEqual(r.status_code, 400, r.content)
+        self.assertIn('detail', r.data)
+
+    def test_scenarios_three_rows_in_order(self):
+        pid = self.run_plan()
+        r = self.stress(pid, 'scenarios/')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual([x['scenario'] for x in r.data['rows']], ['low', 'base', 'high'])
+        self.assertTrue(r.data['is_current'])
+        self.assertIn('net_profit', r.data['metrics_available'])
+        self.assertEqual(r.data['run_id'], Plan.objects.get(pk=pid).runs.get().id)
+
+    def test_no_run_is_409(self):
+        pid = self.make_plan()
+        for tail in ('scenarios/', 'sweep/?metric=net_profit', 'grid/?x=stock_days&y=rate_pct&metric=net_profit'):
+            r = self.stress(pid, tail)
+            self.assertEqual(r.status_code, 409, tail)
+            self.assertEqual(r.data['detail'], 'شغّل الخطة أولًا')
+        self.assertEqual(self.stress(999999, 'scenarios/').status_code, 404)
+
+    def test_sweep_and_grid_validation(self):
+        pid = self.run_plan()
+        ok = self.stress(pid, 'sweep/')                      # metric defaults to net_profit
+        self.assertEqual((ok.status_code, ok.data['metric']), (200, 'net_profit'), ok.content)
+        self.assertEqual(ok.data['run_id'], Plan.objects.get(pk=pid).runs.get().id)
+        self.assertTrue(ok.data['is_current'])
+        bad = self.stress(pid, 'sweep/?metric=nope')
+        self.assertEqual(bad.status_code, 400)
+        self.assertIn('detail', bad.data)
+        same = self.stress(pid, 'grid/?x=stock_days&y=stock_days&metric=net_profit')
+        self.assertEqual(same.status_code, 400)
+        self.assertEqual(self.stress(pid, 'grid/?x=zz&y=stock_days').status_code, 400)
+
+    def test_grid_centre_equals_the_base_metric(self):
+        pid = self.run_plan()
+        sc = self.stress(pid, 'scenarios/').data['rows'][1]
+        g = self.stress(pid, 'grid/?x=sales_growth_pct&y=gross_margin_pct&metric=net_profit')
+        self.assertEqual(g.status_code, 200, g.content)
+        self.assertEqual(g.data['cells'][2][2], sc['metrics']['net_profit'])
+        self.assertEqual(g.data['run_id'], Plan.objects.get(pk=pid).runs.get().id)
+
+    def test_approved_plan_answers_from_its_pinned_run(self):
+        pid = self.run_plan()
+        self.assertEqual(self.owner.post(f'{API}plans/{pid}/approve/', {}, format='json').status_code, 200)
+        before = self.stress(pid, 'scenarios/').data
+        Facility.objects.create(code='late', lender='Bank', kind='term_loan', limit=D('900000'),
+                                principal=D('900000'), rate_type='fixed', fixed_rate=D('25'),
+                                start=date(2026, 6, 1), tenor_months=24, grace_months=0,
+                                repayment='equal_principal', payment_day=5)
+        ActualMonth.objects.filter(year=2026, month=1, line__code='net_sales').update(amount=D('999999'))
+        after = self.stress(pid, 'scenarios/').data
+        self.assertEqual(after, before)
+        self.assertTrue(after['is_current'])
+
+    def test_stored_engine_one_run_works_without_covenants(self):
+        self.seed_actuals()
+        Facility.objects.create(code='old', lender='Bank', kind='term_loan', limit=D('600000'),
+                                principal=D('600000'), rate_type='fixed', fixed_rate=D('20'),
+                                start=date(2026, 1, 1), tenor_months=24, grace_months=0,
+                                repayment='equal_principal', payment_day=5)   # no facility = vacuously checked
+        pid = self.make_plan()
+        plan = Plan.objects.get(pk=pid)
+        inputs, _ = plan_inputs.build(plan)
+        old = {k: v for k, v in inputs.items() if k not in ('shifts', 'base_estimates', 'closed_branches')}
+        old['facilities'] = [{k: v for k, v in f.items() if k not in ('covenants', 'limit')}
+                             for f in old.get('facilities', [])]
+        run = PlanRun.objects.create(plan=plan, inputs_hash=plan_inputs.inputs_hash(inputs), inputs=old,
+                                     results={}, engine_version=1)
+        plan.status = 'approved'
+        plan.approved_run = run
+        plan.save()
+        r = self.stress(pid, 'scenarios/')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(len(r.data['rows']), 3)
+        for row in r.data['rows']:
+            self.assertFalse(row['breaks']['covenants_checked'])

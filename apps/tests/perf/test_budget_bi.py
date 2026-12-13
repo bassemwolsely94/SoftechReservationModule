@@ -250,3 +250,52 @@ class BiPlanBudgets(TestCase):
             self.assertIsNotNone(out['results'], out['problems'])
         assert_budget(self, 'bi/plan-results', self.client, f'/api/bi/plans/{plan.id}/results/', grow=grow,
                       min_rows=48, rows_of=lambda r: len(r.data['results']['months']))
+
+
+class BiPlanStressBudgets(TestCase):
+    """S3b: shifts and the three stress endpoints re-run the engine on the stored inputs of the shown run, so the
+    query count stays flat as assumptions, events and the horizon grow."""
+
+    def setUp(self):
+        patcher = mock.patch('apps.bi.actuals._gl_closed', return_value=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.branch = make_branch('فرع أداء', 'PB8')
+        _, self.profile, self.client = make_user('perf_bi_stress', role='accountant', branch=self.branch)
+        access.grant(self.profile, self.profile)
+        self.n = 0
+
+    def _budget(self, name, url_tail):
+        for m in range(1, 13):
+            for code in ('net_sales', 'cost_of_sales', 'depreciation'):
+                ActualMonth.objects.create(year=2026, month=m, branch=None if code == 'depreciation' else self.branch,
+                                           line=BiLine.objects.get(code=code), amount=D('1000'), source='softech')
+        plan = plans.create({'name': 'خطة ضغط', 'kind': 'budget', 'base_year': 2026, 'base_month': 12,
+                             'horizon_months': 12}, by=self.profile)
+        plan_runs.run_plan(plan, by=self.profile)
+
+        def grow():
+            longer = plans.update(plan, {'horizon_months': 24}, by=self.profile)     # before any row: a basis lock
+            for i in range(12):
+                self.n += 1
+                PlanAssumption.objects.create(plan=plan, key='line', line=f'general_expenses{self.n}', mode='growth',
+                                              year=2027, month=(i % 12) + 1, value=D('1') + self.n, note='سبب')
+                PlanEvent.objects.create(plan=plan, kind='capex', year=2027, month=(i % 12) + 1, label=f'م{self.n}',
+                                         amount=D('100'), life_months=12, note='سبب')
+            out = plan_runs.run_plan(longer, by=self.profile)
+            self.assertIsNotNone(out['results'], out['problems'])
+        assert_budget(self, name, self.client, f'/api/bi/plans/{plan.id}/{url_tail}', grow=grow, min_rows=24,
+                      rows_of=lambda r: PlanAssumption.objects.filter(plan=plan).count()
+                      + PlanEvent.objects.filter(plan=plan).count())
+
+    def test_plan_shifts(self):
+        self._budget('bi/plan-shifts', 'shifts/')
+
+    def test_plan_stress_scenarios(self):
+        self._budget('bi/plan-stress-scenarios', 'stress/scenarios/')
+
+    def test_plan_stress_sweep(self):
+        self._budget('bi/plan-stress-sweep', 'stress/sweep/?metric=net_profit')
+
+    def test_plan_stress_grid(self):
+        self._budget('bi/plan-stress-grid', 'stress/grid/?x=stock_days&y=rate_pct&metric=net_profit')
