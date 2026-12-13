@@ -173,8 +173,13 @@ QUERY_STOCK = """
 QUERY_STOCK_DELTA = """
     SELECT sb.itemcode, sb.branchcode, sb.storecode, sb.nowqty,
            sb.monthlyqty, sb.onorderqty, sb.modif_lastupdate
-    FROM SOFTECHDB9.dbo.stkbal sb WHERE sb.modif_lastupdate >= convert(datetime, ?)
+    FROM SOFTECHDB9.dbo.stkbal sb
+    WHERE sb.modif_lastupdate >= convert(datetime, ?)
+       OR sb.trans_time_mq >= convert(datetime, ?)
 """
+# trans_time_mq: our sales-rate writer (apps/purchasing/rate_writer.py) updates monthlyqty and stamps only this
+# column, not modif_lastupdate (the shadow week's three miss bursts, 2026-11-26 / 12-06 / 12-12). Both stamps are
+# read from the same point; pass the bound value twice (delta.delta_params).
 
 # ── PERSON TYPES — lookup table ───────────────────────────────────────────────
 # ptcode is the person-class code (e.g. '01'=عميل, '02'=مورد, '03'=مصنع …).
