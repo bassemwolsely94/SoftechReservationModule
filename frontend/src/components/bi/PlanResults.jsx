@@ -87,7 +87,7 @@ export default function PlanResults({ id, meta, problems, hasRun }) {
               <ul className="list-disc ps-5">{res.defaults_used.map(d => <li key={`${d.key}-${d.line}`}>{d.text}{d.line ? ` (${d.line_label || d.line})` : ''}</li>)}</ul>
             </div>
           )}
-          {res.notes.length > 0 && (
+          {(res.notes || []).length > 0 && (
             <div className="text-sm text-gray-600">
               <div className="font-semibold text-gray-700">ملاحظات</div>
               <ul className="list-disc ps-5">{res.notes.map(n => <li key={n}>{n}</li>)}</ul>

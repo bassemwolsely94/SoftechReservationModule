@@ -86,7 +86,7 @@ export default function PlanStress({ id }) {
   const refresh = () => qc.invalidateQueries({ queryKey: ['bi', 'plan-stress', id, 'scenarios'] })
   const data = sc.data
   const years = data ? Object.keys(data.rows[0]?.years || {}) : []
-  const notes = data ? [...new Set(data.rows.flatMap(r => r.notes))] : []
+  const notes = data ? [...new Set(data.rows.flatMap(r => r.notes || []))] : []
 
   return (
     <section className="space-y-3" data-tour="bi-plan-stress">
