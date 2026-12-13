@@ -79,6 +79,8 @@ sends it; if in the developer's **personal** name, the personal representative /
 > softechsmartbusiness.com, softech-group.com and compuscope.net, their DNS and company email, and
 > the servers at 87.106.74.236 and 109.228.35.158. The account was set up and solely administered by
 > our head of development, [DECEASED NAME], who has passed away; we do not have his login credentials.
+> We are not certain whether the account is registered to the company or to [DECEASED NAME]
+> personally — please **locate the account by the domains above** and confirm the registered holder.
 >
 > We request a **transfer of ownership / administrative control to the company's new administrator,
 > [NEW ADMIN NAME, EMAIL, PHONE]** — please **keep the account and every product active** (domains,
