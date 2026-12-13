@@ -123,6 +123,15 @@ describe('WriteStuckPanel — the way out (I1 / R15)', () => {
     expect(screen.getByText('إلغاء')).toBeTruthy()
   })
 
+  it('packed + direct whose write never started: retry only, no way-out buttons', () => {
+    wrap(<WriteStuckPanel tr={{ id: 7, status: 'packed', vehicle: 'direct', can_retry_write: true,
+      can_resolve_write: false }} onChanged={() => {}} />)
+    expect(screen.getByText(/لم يُدخل إذن الصرف في سوفتك بعد/)).toBeTruthy()
+    expect(screen.getByText('تحقق وأعد المحاولة')).toBeTruthy()
+    expect(screen.queryByText('حوّل إلى إدخال يدوي')).toBeNull()
+    expect(screen.queryByText('إلغاء')).toBeNull()
+  })
+
   it('a refused write at «معتمد»: manual only', () => {
     wrap(<WriteStuckPanel tr={{ id: 7, status: 'approved', vehicle: 'direct', can_resolve_write: true,
       write_error: 'الرصيد تغيّر' }} onChanged={() => {}} />)

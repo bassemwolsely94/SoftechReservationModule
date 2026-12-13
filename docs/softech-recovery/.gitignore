@@ -1,0 +1,3 @@
+# Keep the real hosts, logins and licence identifiers out of git.
+# This file holds them locally only; it is never committed.
+*.private.md

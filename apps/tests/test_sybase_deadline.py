@@ -356,3 +356,182 @@ class WriteTimeoutOutcomeTests(SimpleTestCase):
             except Exception:
                 continue                                   # stopped further on (stand-in object)
             self.assertNotEqual(res.get('mode'), 'timeout_unknown')
+
+
+# ── 2026-12-05 SOFTECH load protection: cancel on timeout, dirty-read sync, cursor close ──
+# Consultant report: a read whose connection is cut keeps running on the server, holding locks.
+# Fix 1 cancels the command server-side on timeout/abandon; Fix 2 makes sync reads take no
+# shared locks; Fix 3 always closes the statement/result. All three are flag-reversible.
+
+
+class CancelOnTimeoutTests(SimpleTestCase):
+    def _cursor(self, next_side):
+        stmt = mock.Mock(execute=mock.Mock(return_value=True))
+        rs = mock.Mock(next=mock.Mock(side_effect=next_side),
+                       getMetaData=mock.Mock(return_value=mock.Mock(
+                           getColumnCount=mock.Mock(return_value=1),
+                           getColumnType=mock.Mock(return_value=4))))
+        stmt.getResultSet = mock.Mock(return_value=rs)
+        conn = mock.Mock(createStatement=mock.Mock(return_value=stmt))
+        cur = sy.CursorWrapper(conn)
+        cur.execute('SELECT 1')
+        return cur, stmt
+
+    @_override(SYBASE_CANCEL_ON_TIMEOUT=True)
+    def test_fetch_timeout_cancels_the_command(self):
+        cur, stmt = self._cursor(RuntimeError('JZ0T3: Read operation timed out'))
+        with self.assertRaises(Exception):
+            cur.fetchall()
+        stmt.cancel.assert_called()                 # TDS attention → server aborts + frees locks
+
+    @_override(SYBASE_CANCEL_ON_TIMEOUT=False)
+    def test_flag_off_never_cancels(self):
+        cur, stmt = self._cursor(RuntimeError('JZ0T3: Read operation timed out'))
+        with self.assertRaises(Exception):
+            cur.fetchall()
+        stmt.cancel.assert_not_called()
+
+    @_override(SYBASE_CANCEL_ON_TIMEOUT=True)
+    def test_close_cancels_an_abandoned_cursor_but_not_a_finished_one(self):
+        # read to the end → close() must NOT pay a cancel round-trip
+        cur, stmt = self._cursor([False])
+        cur.fetchall()
+        cur.close()
+        stmt.cancel.assert_not_called()
+        # opened, never fetched (abandoned) → close() cancels
+        cur2, stmt2 = self._cursor([True])
+        cur2.close()
+        stmt2.cancel.assert_called()
+
+
+class SyncIsolationTests(SimpleTestCase):
+    @_override(SYBASE_HOST='softech.test', SYBASE_USER='u', SYBASE_PASSWORD='test-only',
+              SOFTECH_BRANCH_HOST_OVERRIDE='')
+    def _opened_sql(self, flag, **kw):
+        mods, _dm = _fake_java()
+        executed = []
+        stmt = mock.Mock(execute=mock.Mock(side_effect=lambda s=None: executed.append(s) or False))
+        jconn = mock.Mock(createStatement=mock.Mock(return_value=stmt))
+        with mock.patch.dict(_sys.modules, mods), mock.patch.object(sy, '_ensure_jvm'), \
+                mock.patch.object(sy, 'jpype'), \
+                mock.patch.object(sy, '_connect_with_retry', return_value=jconn), \
+                _override(SYBASE_SYNC_ISOLATION_0=flag):
+            sy.get_sybase_connection(**kw)
+        return executed
+
+    def test_sync_connection_reads_dirty(self):
+        self.assertIn('SET TRANSACTION ISOLATION LEVEL 0', self._opened_sql(True, isolation0=True))
+
+    def test_default_connection_keeps_locking_reads(self):
+        self.assertEqual(self._opened_sql(True), [])          # no isolation0 requested → untouched
+
+    def test_flag_off_restores_old_behaviour(self):
+        self.assertEqual(self._opened_sql(False, isolation0=True), [])
+
+    def test_lane_connection_requests_dirty_reads(self):
+        import ast
+        src = (_REPO / 'apps' / 'sync' / 'tasks.py').read_text(encoding='utf-8')
+        tree = ast.parse(src)
+        lane = next(n for n in ast.walk(tree)
+                    if isinstance(n, ast.ClassDef) and n.name == '_LaneConnection')
+        self.assertIn('isolation0=True', ast.unparse(lane))
+
+
+class SpidDiagTests(SimpleTestCase):
+    """The read-only sp_who-style diagnostic (apps/sync/spid_diag.py)."""
+
+    def _sess(self, **kw):
+        base = dict(spid=1, login='SofTech9', status='running', cmd='SELECT', blocked_by=0,
+                    time_blocked=0, db='SOFTECHDB9', host='h', program='p', cpu=0, io=0,
+                    login_time=None)
+        base.update(kw)
+        return base
+
+    def test_classify_flags(self):
+        from apps.sync.spid_diag import classify
+        import datetime as dt
+        self.assertEqual(classify(self._sess(blocked_by=42)), 'blocked')
+        self.assertEqual(classify(self._sess(status='recv sleep', cmd='AWAITING COMMAND')), 'idle')
+        self.assertEqual(classify(self._sess(login_time=dt.datetime.now() - dt.timedelta(minutes=10)),
+                                  long_running_seconds=120), 'long-run')
+        self.assertEqual(classify(self._sess(login_time=dt.datetime.now())), 'active')
+
+    def test_collect_maps_rows_and_closes_cursor(self):
+        from apps.sync.spid_diag import collect_spids
+        rows = [[7, 'SofTech9', 'running', 'SELECT', 0, 0, 'SOFTECHDB9', 'h', 'prog', 5, 9, None]]
+        cur = mock.Mock(fetchall=mock.Mock(return_value=rows))
+        conn = mock.Mock(cursor=mock.Mock(return_value=cur))
+        out = collect_spids(conn, 'SofTech9')
+        self.assertEqual((out[0]['spid'], out[0]['login'], out[0]['cmd']), (7, 'SofTech9', 'SELECT'))
+        cur.close.assert_called_once()
+
+    def test_query_is_a_plain_read(self):
+        from apps.sync.spid_diag import SPID_SQL
+        self.assertTrue(sy.is_read_only_sql(SPID_SQL))     # passes the SOFTECH gate; EXEC sp_who would not
+
+
+class SalesQueriesHaveNoServerSortTests(SimpleTestCase):
+    def test_sales_scans_dropped_order_by(self):
+        from apps.sync import sybase_queries as q
+        for name in ('QUERY_CUSTOMER_SALES_LINES_RECENT', 'QUERY_CUSTOMER_SALES_LINES_FULL',
+                     'QUERY_CUSTOMER_SALES_LINES_WINDOW'):
+            self.assertNotIn('ORDER BY', getattr(q, name).upper(),
+                             f'{name} must not sort stktrans on the server (grouped in Python)')
+
+
+class BranchReaderLoadTests(SimpleTestCase):
+    """Fix 4 batch: branch/HQ read syncs take dirty reads + always close; the probe is capped."""
+
+    def _src(self, rel):
+        return (_REPO / rel).read_text(encoding='utf-8')
+
+    def test_crm_sync_reads_dirty_on_hq_and_branch(self):
+        src = self._src('apps/delivery/management/commands/sync_crm_orders.py')
+        self.assertIn('get_sybase_connection(isolation0=True)', src)
+        self.assertIn('isolation0=True', src.split('get_branch_connection(')[1][:120])
+
+    def test_crm_sync_closes_connections_in_finally(self):
+        import ast
+        tree = ast.parse(self._src('apps/delivery/management/commands/sync_crm_orders.py'))
+        finals = ' '.join(ast.unparse(t) for n in ast.walk(tree)
+                          if isinstance(n, ast.Try) for t in n.finalbody)
+        self.assertIn('hq_conn.close()', finals)
+        self.assertIn('br_conn.close()', finals)
+
+    def test_procurement_reads_dirty(self):
+        src = self._src('apps/procurement/engine.py')
+        self.assertNotIn('conn = get_sybase_connection()\n', src)   # no bare (locking) reader left
+        self.assertIn('get_sybase_connection(isolation0=True)', src)
+
+    def test_procurement_closes_connection_in_finally(self):
+        import ast
+        tree = ast.parse(self._src('apps/procurement/engine.py'))
+        finals = ' '.join(ast.unparse(t) for n in ast.walk(tree)
+                          if isinstance(n, ast.Try) for t in n.finalbody)
+        self.assertIn('conn.close()', finals)
+        # all three SOFTECH reads close in finally, not just on the success path
+        self.assertGreaterEqual(finals.count('conn.close()'), 3)
+
+    def test_probe_concurrency_is_capped_by_setting(self):
+        src = self._src('apps/sync/network_health.py')
+        self.assertIn('SYBASE_PROBE_CONCURRENCY', src)
+        self.assertNotIn('max_workers=min(8', src)                  # the old 6-at-once burst is gone
+
+
+class CursorContextManagerTests(SimpleTestCase):
+    def test_cursor_closes_on_context_exit(self):
+        cur = sy.CursorWrapper(mock.Mock())
+        with mock.patch.object(cur, 'close') as closed:
+            with cur as c:
+                self.assertIs(c, cur)
+        closed.assert_called_once()
+
+    def test_sync_lanes_close_the_connection_in_finally(self):
+        import ast
+        tree = ast.parse((_REPO / 'apps' / 'sync' / 'tasks.py').read_text(encoding='utf-8'))
+        for name in ('run_full_sync', 'run_fast_sync', 'run_slow_sync'):
+            fn = next(n for n in ast.walk(tree)
+                      if isinstance(n, ast.FunctionDef) and n.name == name)
+            finals = [t for n in ast.walk(fn) if isinstance(n, ast.Try) for t in [n.finalbody] if t]
+            self.assertTrue(any('lc.close()' in ast.unparse(ast.Module(body=f, type_ignores=[]))
+                                for f in finals), f'{name} must close the lane connection in finally')

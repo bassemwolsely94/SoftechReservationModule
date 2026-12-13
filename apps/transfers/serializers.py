@@ -331,17 +331,10 @@ class TransferRequestDetailSerializer(PhoneAlertStatusMixin, serializers.ModelSe
     def get_direct_refusal(self, obj):
         return self._direct_reason(obj) or ''
 
-    @staticmethod
-    def _stale_writing(obj):
-        from datetime import timedelta
-        from django.utils import timezone
-        from . import writer
-        return obj.status == 'writing' and obj.updated_at <= timezone.now() - timedelta(seconds=writer.STALE_SECONDS)
-
     def get_can_retry_write(self, obj):
-        from . import approval
-        return bool(approval.may_pack(self._profile(), obj)
-                    and (obj.status == 'write_failed' or self._stale_writing(obj)))
+        """The state rule is writer.retry_case (one rule) + who may pack."""
+        from . import approval, writer
+        return bool(approval.may_pack(self._profile(), obj) and writer.retry_case(obj))
 
     def get_can_resolve_write(self, obj):
         """The same state rule as the resolve-write view (writer.resolve_case) + the approver rule."""

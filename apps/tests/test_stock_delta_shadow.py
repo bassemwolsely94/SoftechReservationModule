@@ -142,6 +142,21 @@ class ShadowTests(TestCase):
         self.assertEqual(timezone.localtime(wm.value_ts).replace(tzinfo=None), t1)
         self.assertEqual(wm.misses_last_shadow, 0)
 
+    def test_the_delta_read_also_catches_monthly_rate_pushes(self):
+        # 26 Nov, 6 Dec, 12 Dec on the office: our sales-rate writer (apps/purchasing/rate_writer.py) updates
+        # stkbal.monthlyqty and stamps trans_time_mq, not modif_lastupdate, so 7–11k rows per push were "missed".
+        # The delta read selects rows changed by either stamp, from the same point.
+        from apps.sync.sybase_queries import QUERY_STOCK_DELTA
+        sql = ' '.join(QUERY_STOCK_DELTA.split()).lower()
+        self.assertIn('sb.modif_lastupdate >= convert(datetime, ?)', sql)
+        self.assertIn('sb.trans_time_mq >= convert(datetime, ?)', sql)
+        self.seed()
+        conn = _Conn(self.base, delta_rows=[])
+        with override_settings(SYNC_DELTA_STOCK='shadow'):
+            run(conn)
+        since = (T0 - datetime.timedelta(minutes=10)).strftime('%Y%m%d %H:%M:%S')
+        self.assertEqual(conn.delta_calls, [[since, since]])
+
     def test_a_change_the_delta_did_not_return_is_a_miss(self):
         self.seed()
         t1 = T0 + datetime.timedelta(minutes=5)

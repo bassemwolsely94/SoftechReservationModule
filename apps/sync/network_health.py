@@ -90,8 +90,11 @@ def probe_all_nodes(record=True) -> dict:
         r['branch_id'] = branch_id
         return host, r
 
-    # Parallel so one slow/down node doesn't serialise the whole sweep.
-    with ContextThreadPoolExecutor(max_workers=min(8, len(nodes) or 1)) as pool:
+    # Parallel so one slow/down node doesn't serialise the whole sweep — but capped
+    # (SYBASE_PROBE_CONCURRENCY, default 3) so the sweep is a trickle of logins on
+    # SOFTECH, not a 6-at-once burst (load protection, Fix 4 2026-12-05).
+    cap = max(1, int(getattr(settings, 'SYBASE_PROBE_CONCURRENCY', 3)))
+    with ContextThreadPoolExecutor(max_workers=min(cap, len(nodes) or 1)) as pool:
         futures = [pool.submit(_probe, n) for n in nodes]
         for fut in as_completed(futures):
             try:
