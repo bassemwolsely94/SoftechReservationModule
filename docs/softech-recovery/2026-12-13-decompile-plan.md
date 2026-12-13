@@ -73,6 +73,14 @@ A PowerBuilder 2022 R3 licence registered to him also tells us which machine he 
 > sap220.pbd), a full `sha256-manifest.txt` (516 PBDs + exe), `VENDOR-BRIEF.md` (what the vendor
 > must prove, with acceptance criteria) and `VM-SPEC.md`. Next human step: NDA + send the 3 files to
 > a decompiler vendor. The `.pbd` files are deliberately kept out of git.
+>
+> **Direct extraction already done (2026-12-13, no commercial tool)** — see
+> `EXTRACTION-FINDINGS.md` in that folder. A read-only parse of all 516 PBDs recovered **8,477
+> object names** (`pbd-object-names.txt`), **8,423 embedded SQL statements** (`pbd-sql-inventory.txt`)
+> and 1,871 DataWindow data-source fragments. This confirms the PBDs are compiled p-code: names/SQL/
+> data-sources survive as strings, but script logic and full DataWindow layout need the commercial
+> decompiler + PB IDE to become compilable `.srw/.sru/.srd`. The inventories are a usable map + SQL
+> reference now; they are kept out of git (may contain embedded literals).
 
 1. Freeze a reference set: copy all 518 PBDs + the exe, and record a SHA-256 hash per file.
 2. Pick 3 pilot libraries:
