@@ -196,3 +196,6 @@ apps/vouchers/coupon_views.py::<module>::admin,purchasing,quality_manager,superv
 config/settings.py::<module>::admin,call_center,supervisor x1
 config/settings_e2e.py::<module>::accountant,admin,call_center,delivery,pharmacist,purchasing,quality_manager,salesperson,supervisor,viewer x1
 core/permissions.py::IsNotViewer.has_permission::viewer x1
+# reason: role-review follow-up (2026-12-13) — the call-list creators before the role review, used ONLY while
+# followups has no matrix rows (seed_permissions never ran); seeded databases follow the matrix (decision 6).
+apps/followups/call_list_views.py::<module>::admin,call_center,supervisor x1
