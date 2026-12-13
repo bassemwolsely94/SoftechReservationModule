@@ -57,6 +57,12 @@ def _stamp(val):
         return None
 
 
+def delta_params(since):
+    """Bound values for QUERY_STOCK_DELTA: the same point for both stamps it reads (modif_lastupdate, and
+    trans_time_mq that the sales-rate writer sets)."""
+    return [since, since]
+
+
 def max_stamp(rows, index=6):
     stamps = [s for s in (_stamp(r[index]) for r in rows if len(r) > index) if s is not None]
     return max(stamps) if stamps else None
@@ -102,7 +108,7 @@ def shadow_stock(conn, *, changed_keys, new_keys, item_map, branch_map, full_max
     t0 = time.monotonic()
     try:
         cur = conn.cursor()
-        cur.execute(QUERY_STOCK_DELTA, [since])
+        cur.execute(QUERY_STOCK_DELTA, delta_params(since))
         rows = cur.fetchall()
     except Exception as exc:                        # the shadow read must never break the real sync
         shadow.delta_ms = int((time.monotonic() - t0) * 1000)
@@ -171,7 +177,7 @@ def delta_write_stock(conn, sync_run):
     stored = _naive(wm.value_ts)
     try:
         cur = conn.cursor()
-        cur.execute(QUERY_STOCK_DELTA, [(stored - OVERLAP).strftime('%Y%m%d %H:%M:%S')])
+        cur.execute(QUERY_STOCK_DELTA, delta_params((stored - OVERLAP).strftime('%Y%m%d %H:%M:%S')))
         rows = cur.fetchall()
     except Exception as exc:
         logger.warning('stock delta read failed, falling back to a full read: %s', exc)
