@@ -56,6 +56,15 @@ class PlanStressTests(SimpleTestCase):
         self.assertEqual(m['min_cash']['value'], r['cash_flow']['cash_close'][0])
         self.assertIsNone(m['min_dscr'])
 
+    def test_metrics_no_cover_month_is_the_first_month_with_ebitda_at_or_below_zero(self):
+        self.assertIsNone(plan_stress.metrics(plan_engine.run(flat()))['no_cover_month'])
+        losing = flat()
+        losing['base_pl']['7']['cost_of_sales'] = ['150000.00'] * 12
+        r = plan_engine.run(losing)
+        self.assertLessEqual(Decimal(r['ratios'][11]['ebitda_ttm']), 0)
+        self.assertEqual(plan_stress.metrics(r)['no_cover_month'], list(r['months'][11]))
+        self.assertIsNone(plan_stress.metrics(plan_engine.run(bs_inputs(days=False)))['no_cover_month'])
+
     def test_metrics_min_dscr_first_occurrence(self):
         r = plan_engine.run(breach_inputs())
         m = plan_stress.metrics(r)

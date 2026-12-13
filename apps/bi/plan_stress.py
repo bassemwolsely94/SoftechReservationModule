@@ -77,7 +77,7 @@ def _lowest(values, months):
 
 def metrics(results: dict) -> dict:
     total = sum((Decimal(v) for v in results['pl']['total']['net_profit']), ZERO)
-    out = {'net_profit': _q(total), 'closing_cash': None, 'min_cash': None, 'min_dscr': None}
+    out = {'net_profit': _q(total), 'closing_cash': None, 'min_cash': None, 'min_dscr': None, 'no_cover_month': None}
     if results['locked']:
         return out
     cash = [Decimal(v) for v in results['cash_flow']['cash_close']]
@@ -89,6 +89,11 @@ def metrics(results: dict) -> dict:
     low = _lowest(dscr, months)
     if low is not None:
         out['min_dscr'] = {'value': str(low[0]), 'month': list(low[1])}
+    # Ruling M: DSCR / debt-EBITDA stay "not meaningful" when TTM EBITDA <= 0 (as S2); the first such month is shown
+    for r, month in zip(results['ratios'], months):
+        if r.get('ebitda_ttm') is not None and Decimal(r['ebitda_ttm']) <= 0:
+            out['no_cover_month'] = list(month)
+            break
     return out
 
 

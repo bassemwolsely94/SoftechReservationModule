@@ -31,7 +31,7 @@ FOUR_DP = Decimal('0.0001')
 
 
 def _fmt(v: Decimal) -> str:
-    return '0' if v == 0 else str(v.quantize(FOUR_DP))
+    return '0' if v == 0 else format(v.quantize(FOUR_DP).normalize(), 'f')
 
 
 def _limit(key) -> Decimal:
@@ -55,6 +55,8 @@ def _clean(values) -> dict:
     for key, raw in values.items():
         if key not in SHIFT_KEYS:
             raise PlanError('نوع الانحراف غير معروف')
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
+            raw = 0                                    # a cleared field means no shift
         if isinstance(raw, bool):
             raise PlanError(f'{LABELS[key]}: ليس رقمًا')
         try:

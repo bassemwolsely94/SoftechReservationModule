@@ -36,7 +36,12 @@ TEXT = {
     'line_zero': 'لا يوجد افتراض للبند: صفر',
 }
 RATE_SHIFT_NOTE = 'صدمة سعر الفائدة تقريبية: الفائدة الإضافية على رصيد أول الشهر ولا تُعاد حسبة الأقساط'
-CLAMP_TEXT = 'الإزاحة {key} بلغت الحد الأدنى/الأقصى المسموح فتم تقييدها'
+# Arabic names for the clamp note (the engine cannot import the model; a test keeps this equal to PlanShift.KEY_CHOICES)
+SHIFT_LABELS = {
+    'sales_growth_pct': 'نمو المبيعات', 'gross_margin_pct': 'هامش الربح الإجمالي', 'inflation_pct': 'التضخم',
+    'expenses_pct': 'المصروفات العمومية والبيعية', 'stock_days': 'أيام المخزون', 'receivable_days': 'أيام التحصيل',
+    'supplier_days': 'أيام السداد للموردين', 'rate_pct': 'سعر الفائدة'}
+CLAMP_TEXT = 'الإزاحة «{key}» بلغت الحد الأدنى/الأقصى المسموح فتم تقييدها'
 
 
 class EngineError(Exception):
@@ -242,8 +247,10 @@ def _cost(ctx, unit, sales):
             if s != 0:
                 ctx.default('gross_margin_pct')
         if ctx.shift('gross_margin_pct') != 0:       # margin = 1 − factor: shift the margin, clamp, convert back
-            margin = ctx.clamp('gross_margin_pct', (1 - factor) * HUNDRED + ctx.shift('gross_margin_pct'),
-                               low=ZERO, high=HUNDRED)
+            resolved = (1 - factor) * HUNDRED
+            # clamp only what the shift caused: a margin already outside 0-100 is never pulled onto the bound
+            margin = ctx.clamp('gross_margin_pct', resolved + ctx.shift('gross_margin_pct'),
+                               low=None if resolved < ZERO else ZERO, high=None if resolved > HUNDRED else HUNDRED)
             factor = 1 - margin / HUNDRED
         out.append(q2(s * factor))
     return out
@@ -482,7 +489,7 @@ def _days_series(ctx, key):
             return None                        # missing stays missing: a shift never unlocks the balance sheet
         v = Decimal(str(v))
         if ctx.shift(f'{key}_days') != 0:
-            v = ctx.clamp(f'{key}_days', v + ctx.shift(f'{key}_days'), low=ZERO)
+            v = ctx.clamp(f'{key}_days', v + ctx.shift(f'{key}_days'), low=None if v < ZERO else ZERO)
         out.append(v)
     return out
 
@@ -660,7 +667,7 @@ def _note_fixed_zero(ctx, units):
 
 
 def _shift_notes(ctx):
-    notes = {CLAMP_TEXT.format(key=k) for k in ctx.clamped}
+    notes = {CLAMP_TEXT.format(key=SHIFT_LABELS.get(k, k)) for k in ctx.clamped}
     if ctx.shift('rate_pct') != 0 and ctx.inputs['facilities']:
         notes.add(RATE_SHIFT_NOTE)
     return sorted(notes)

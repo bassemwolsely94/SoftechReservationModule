@@ -566,6 +566,13 @@ class PlanEngineOwnerDrawingsTests(SimpleTestCase):
     def test_drawings_above_cash_goes_negative_and_still_balances(self):
         r = plan_engine.run(drawings_inputs(assumption('owner_drawings', 1000000)))
         self.assertLess(Decimal(r['cash_flow']['cash_close'][0]), 0)
+        for i in range(12):                                     # to the cent, every month: assets = liabilities + equity
+            b = r['balance']
+            assets = sum(Decimal(b[k][i]) for k in ('cash', 'receivables', 'inventory', 'other_current_assets',
+                                                    'fixed_assets_net', 'other_assets') if k in b)
+            claims = sum(Decimal(b[k][i]) for k in ('payables', 'short_term_debt', 'long_term_debt',
+                                                    'other_liabilities', 'equity') if k in b)
+            self.assertEqual(assets, claims, i)
 
     def test_drawings_leave_dscr_and_ebitda_alone(self):
         fac = term_facility(opening_balance='100000.00', rows=monthly_rows(2027, 1, 24, '1000.00', '500.00'))
@@ -785,16 +792,40 @@ class PlanEngineShiftTests(SimpleTestCase):
         r = self.run_shifted(self.flat(assumptions=[assumption('gross_margin_pct', 25)]), gross_margin_pct=90)
         self.assertEqual(r['pl']['total']['cost_of_sales'][0], '0.00')
         self.assertEqual(len(r['shift_notes']), 1)
-        self.assertIn('gross_margin_pct', r['shift_notes'][0])
+        self.assertIn('هامش الربح الإجمالي', r['shift_notes'][0])
+        self.assertNotIn('gross_margin_pct', r['shift_notes'][0])
         inputs = bs_inputs(assumptions=[assumption('sales_growth_pct', 10), assumption('receivable_days', 30)])
         r = self.run_shifted(inputs, receivable_days=-100)
         self.assertEqual(r['balance']['receivables'], ['0.00'] * 12)
         self.assertEqual(len(r['shift_notes']), 1)
-        self.assertIn('receivable_days', r['shift_notes'][0])
+        self.assertIn('أيام التحصيل', r['shift_notes'][0])
+        self.assertNotIn('receivable_days', r['shift_notes'][0])
         r = self.run_shifted(self.flat(), sales_growth_pct=-500)
         self.assertEqual(r['pl']['total']['net_sales'], ['0.00'] * 12)
         self.assertEqual(len(r['shift_notes']), 1)
-        self.assertIn('sales_growth_pct', r['shift_notes'][0])
+        self.assertIn('نمو المبيعات', r['shift_notes'][0])
+        self.assertNotIn('sales_growth_pct', r['shift_notes'][0])
+
+    def test_shift_cannot_pull_an_out_of_range_margin_onto_the_bound(self):
+        # a unit already at -3 % margin: a -1 shift gives -4 % (worse), never 0 %; no clamp note
+        r = self.run_shifted(self.flat(assumptions=[assumption('gross_margin_pct', -3)]), gross_margin_pct=-1)
+        self.assertEqual(r['pl']['total']['cost_of_sales'][0], '104000.00')
+        self.assertEqual(r['shift_notes'], [])
+        # above 100 %: +1 gives 106 %, never 100 %
+        r = self.run_shifted(self.flat(assumptions=[assumption('gross_margin_pct', 105)]), gross_margin_pct=1)
+        self.assertEqual(r['pl']['total']['cost_of_sales'][0], '-6000.00')
+        self.assertEqual(r['shift_notes'], [])
+        # a shift that brings it back inside and then crosses the far bound is still clamped, with a note
+        r = self.run_shifted(self.flat(assumptions=[assumption('gross_margin_pct', -3)]), gross_margin_pct=200)
+        self.assertEqual(r['pl']['total']['cost_of_sales'][0], '0.00')
+        self.assertEqual(len(r['shift_notes']), 1)
+
+    def test_shift_cannot_pull_negative_days_up_to_zero(self):
+        inputs = bs_inputs(assumptions=[assumption('sales_growth_pct', 10), assumption('receivable_days', -5)])
+        base = plan_engine.run(inputs)
+        r = self.run_shifted(inputs, receivable_days=-10)
+        self.assertEqual(r['shift_notes'], [])
+        self.assertLess(Decimal(r['balance']['receivables'][0]), Decimal(base['balance']['receivables'][0]))
 
     def test_empty_shifts_change_nothing(self):
         inputs = bs_inputs()

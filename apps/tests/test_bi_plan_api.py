@@ -572,16 +572,24 @@ class ShiftsAndStressApiTests(ApiBase):
         r = self.owner.get(f'{API}plans/{pid}/shifts/')
         self.assertEqual(r.status_code, 200, r.content)
         self.assertTrue(r.data['editable'])
-        self.assertEqual(r.data['low']['sales_growth_pct'], '-5.0000')
+        self.assertEqual(r.data['low']['sales_growth_pct'], '-5')
         self.assertEqual({k['key'] for k in r.data['keys']}, set(r.data['low']))
         self.assertEqual(set(r.data['keys'][0]), {'key', 'label', 'unit', 'step'})
         put_ = self.owner.put(f'{API}plans/{pid}/shifts/', {'scenario': 'high', 'values': {'stock_days': '7'}},
                               format='json')
         self.assertEqual(put_.status_code, 200, put_.content)
         again = self.owner.get(f'{API}plans/{pid}/shifts/').data
-        self.assertEqual(again['high']['stock_days'], '7.0000')
+        self.assertEqual(again['high']['stock_days'], '7')
         self.assertEqual(put_.data, again)
         self.assertEqual(self.owner.get(f'{API}plans/999999/shifts/').status_code, 404)
+
+    def test_shifts_put_cleared_field_is_zero(self):
+        pid = self.make_plan()
+        r = self.owner.put(f'{API}plans/{pid}/shifts/', {'scenario': 'low', 'values': {'stock_days': '', 'rate_pct': '1'}},
+                           format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.data['low']['stock_days'], '0')
+        self.assertEqual(r.data['low']['rate_pct'], '1')
 
     def test_shifts_put_errors_are_arabic_400s(self):
         pid = self.make_plan()

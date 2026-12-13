@@ -12,7 +12,7 @@ from collections import defaultdict
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
-from django.db.models import Sum
+from django.db.models import Q, Sum
 
 from . import debt, grid, plan_assumptions, plans, ratios, working_capital
 from .plan_engine import ENGINE_VERSION          # one constant (the engine owns it)
@@ -22,6 +22,7 @@ from .models import ActualMonth, BiLine, Facility, FacilityMonth, PlanAssumption
 
 CENT = Decimal('0.01')
 ZERO = Decimal('0.00')
+MIN_CLOSED_ZERO_MONTHS = 2            # trailing zero-sales months that count as a closure without a branch record
 MIN_TRADED_MONTHS = 3                 # an opened branch is annualised only after this many traded months
 DEFAULT_COVENANTS = {'dscr_min': '1.25', 'debt_ebitda_max': '3.00', 'utilisation_max_pct': '85.00'}   # S2 / §11a
 TOLERANCE = Decimal('1.00')           # a term loan's actual balance vs its schedule balance
@@ -111,8 +112,17 @@ def _part_year(base_pl, window, problems):
     MIN_TRADED_MONTHS traded months each empty month is filled, for every line, with the branch's average over the
     months it traded (the projection's "same month last year" only; `base_pl` stays actual). Closed = zero sales
     in every month from some month to the last: no estimate, the plan is zero. A zero month in the middle is
-    neither (its own notice). Each case is one `info` problem."""
+    neither (its own notice). Each case is one `info` problem.
+
+    Ruling L: a closure needs confirmation — the branch record says closed (BranchHistory.closed on or before the
+    base month, or the branch kind is closed) or there are at least MIN_CLOSED_ZERO_MONTHS trailing zero months. A
+    single trailing zero month (a late sync, a temporary closure) is a `warn` problem and the branch is projected
+    as it is."""
     estimates, closed, found = {}, [], []
+    ids = [int(k) for k in base_pl if k != 'company']
+    base_end = date(window[-1][0], window[-1][1], calendar.monthrange(*window[-1])[1])
+    confirmed = set(Branch.objects.filter(pk__in=ids).filter(
+        Q(kind=Branch.KIND_CLOSED) | Q(bi_history__closed__lte=base_end)).values_list('pk', flat=True))   # one query
     for key, lines in base_pl.items():
         if key == 'company':
             continue
@@ -122,9 +132,11 @@ def _part_year(base_pl, window, problems):
         lead = next(i for i, z in enumerate(zero) if not z)
         tail = next(i for i, z in enumerate(reversed(zero)) if not z)
         gaps = [i for i in range(lead, 12 - tail) if zero[i]]
-        if tail:
+        if tail and (tail >= MIN_CLOSED_ZERO_MONTHS or int(key) in confirmed):
             closed.append(int(key))
             found.append((int(key), 'closed', [window[i] for i in range(12 - tail, 12)]))
+        elif tail:
+            found.append((int(key), 'last_zero', [window[11]]))
         elif gaps:
             found.append((int(key), 'gap', [window[i] for i in gaps]))
         elif lead and 12 - lead >= MIN_TRADED_MONTHS:
@@ -150,6 +162,11 @@ def _part_year(base_pl, window, problems):
                     'info', 'branch_partial_year',
                     f'الفرع {name} بلا مبيعات في الأشهر {_fmt_months(months)} من فترة الأساس (فتح داخلها) وعمل أقل من '
                     f'{MIN_TRADED_MONTHS} أشهر: لا تقدير، وخطته تكرر هذه الأشهر الصفرية ما لم تضف افتراضًا'))
+            elif kind == 'last_zero':
+                problems.append(_problem(
+                    'warn', 'branch_last_month_zero',
+                    f'الفرع {name} بلا مبيعات في آخر شهر من فترة الأساس ({_fmt_months(months)}) ولم يُسجَّل كمغلق: '
+                    'يُحسب كفرع يعمل. إن كان قد أُغلق فعلًا سجّل إغلاقه في «الفروع»، وإن كان الشهر ناقصًا فأعد بناء الأرقام'))
             elif kind == 'closed':
                 problems.append(_problem(
                     'info', 'branch_closed_in_base',

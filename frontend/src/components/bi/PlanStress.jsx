@@ -41,6 +41,7 @@ function ScenarioTable({ rows, years }) {
           <tr><td className={td}>النقدية الختامية</td>{rows.map(r => <td key={r.scenario} className={`${td} tabular-nums`}>{money(r.metrics.closing_cash)}</td>)}</tr>
           <tr><td className={td}>أدنى نقدية</td>{rows.map(r => <td key={r.scenario} className={td}>{valueMonth(r.metrics.min_cash)}</td>)}</tr>
           <tr><td className={td}>أدنى DSCR</td>{rows.map(r => <td key={r.scenario} className={td}>{valueMonth(r.metrics.min_dscr, 2)}</td>)}</tr>
+          <tr><td className={td}>أول شهر بلا تغطية (EBITDA ≤ 0)</td>{rows.map(r => <td key={r.scenario} className={td}>{r.metrics.no_cover_month ? <span className="text-red-700">{monthLabel(r.metrics.no_cover_month)}</span> : '—'}</td>)}</tr>
           <tr><td className={td}>أول شهر نقدية سالبة</td>{rows.map(r => <td key={r.scenario} className={td}>{r.breaks.cash ? <span className="text-red-700">{monthLabel(r.breaks.cash)}</span> : '—'}</td>)}</tr>
           <tr><td className={td}>أول إخلال بتعهد</td>{rows.map(r => <td key={r.scenario} className={td}>{covenantCell(r.breaks)}</td>)}</tr>
         </tbody>

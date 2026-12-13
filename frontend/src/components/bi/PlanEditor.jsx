@@ -59,7 +59,7 @@ export default function PlanEditor({ id, meta, onOpenPlan }) {
     try { const res = await fn(); await after?.(res) } catch (e) { setErr(errText(e)) }
     finally { setBusy(false) }
   }
-  const run = () => action(() => biApi.runPlan(id), async (res) => { await refetch(); await qc.invalidateQueries({ queryKey: ['bi', 'plan-stress', id] }); setRunProblems(res.data.problems) })
+  const run = () => action(() => biApi.runPlan(id), async (res) => { await refetch(); qc.invalidateQueries({ queryKey: ['bi', 'plan-stress', id] }); setRunProblems(res.data.problems) })
   const approve = () => action(() => biApi.approvePlan(id), refetch)
   const lock = () => action(() => biApi.lockPlan(id), refetch)
   const revise = () => action(() => biApi.revisePlan(id), async (res) => { await qc.invalidateQueries({ queryKey: ['bi', 'plans'] }); onOpenPlan(res.data.id) })

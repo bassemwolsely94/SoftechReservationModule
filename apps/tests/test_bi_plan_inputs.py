@@ -11,7 +11,8 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
 from apps.bi import plan_inputs as pi, plans, working_capital
-from apps.bi.models import (ActualMonth, BiLine, Facility, FacilityMonth, OfficialFigure, PlanAssumption,
+from apps.branches.models import Branch
+from apps.bi.models import (ActualMonth, BiLine, BranchHistory, Facility, FacilityMonth, OfficialFigure, PlanAssumption,
                             PlanEvent, WorkingCapitalFigure)
 from apps.tests.factories import make_branch, make_user
 
@@ -341,9 +342,50 @@ class PartialYearTests(Base):
         self.assertNotIn(str(b2.pk), inputs['base_estimates'])
         self.assertIsNotNone(problem(problems, 'branch_closed_in_base'))
 
+    def test_single_trailing_zero_month_is_a_warning_not_a_closure(self):
+        b2 = make_branch('فرع متأخر', 'B02')
+        for m in range(1, 12):
+            put(m, 'net_sales', '40000', b2)
+        inputs, problems = self.build()
+        self.assertEqual(inputs['closed_branches'], [])
+        self.assertIsNone(problem(problems, 'branch_closed_in_base'))
+        p = problem(problems, 'branch_last_month_zero')
+        self.assertEqual(p['level'], 'warn')
+        self.assertIn('فرع متأخر', p['text'])
+        self.assertIn('2026-12', p['text'])
+        self.assertEqual(len([x for x in problems if x['code'] == 'branch_last_month_zero']), 1)
+
+    def test_single_trailing_zero_month_is_closed_when_the_branch_record_says_closed(self):
+        b2 = make_branch('فرع مغلق', 'B02')
+        for m in range(1, 12):
+            put(m, 'net_sales', '40000', b2)
+        BranchHistory.objects.create(branch=b2, opened=date(2024, 1, 1), closed=date(2026, 12, 1), source='manual')
+        inputs, problems = self.build()
+        self.assertEqual(inputs['closed_branches'], [str(b2.pk)])
+        self.assertIsNotNone(problem(problems, 'branch_closed_in_base'))
+        self.assertIsNone(problem(problems, 'branch_last_month_zero'))
+
+    def test_single_trailing_zero_month_is_closed_when_the_branch_kind_is_closed(self):
+        b2 = make_branch('فرع مغلق', 'B02')
+        for m in range(1, 12):
+            put(m, 'net_sales', '40000', b2)
+        Branch.objects.filter(pk=b2.pk).update(kind=Branch.KIND_CLOSED)
+        inputs, _ = self.build()
+        self.assertEqual(inputs['closed_branches'], [str(b2.pk)])
+
+    def test_a_history_closing_after_the_base_month_does_not_confirm(self):
+        b2 = make_branch('فرع لاحق', 'B02')
+        for m in range(1, 12):
+            put(m, 'net_sales', '40000', b2)
+        BranchHistory.objects.create(branch=b2, opened=date(2024, 1, 1), closed=date(2027, 3, 1), source='manual')
+        inputs, problems = self.build()
+        self.assertEqual(inputs['closed_branches'], [])
+        self.assertIsNotNone(problem(problems, 'branch_last_month_zero'))
+
     def test_full_year_branch_has_no_notice(self):
         inputs, problems = self.build()
-        for code in ('branch_partial_year', 'branch_annualised', 'branch_closed_in_base', 'branch_gap_month'):
+        for code in ('branch_partial_year', 'branch_annualised', 'branch_closed_in_base', 'branch_gap_month',
+                     'branch_last_month_zero'):
             self.assertIsNone(problem(problems, code))
         self.assertEqual(inputs['base_estimates'], {})
         self.assertEqual(inputs['closed_branches'], [])

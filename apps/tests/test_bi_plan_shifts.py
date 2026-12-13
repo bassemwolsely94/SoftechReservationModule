@@ -28,13 +28,13 @@ class ShiftTests(TestCase):
     def test_new_plan_is_seeded(self):
         got = plan_shifts.get(self.plan)
         self.assertEqual(got['low'], {
-            'sales_growth_pct': '-5.0000', 'gross_margin_pct': '-1.0000', 'inflation_pct': '5.0000',
-            'expenses_pct': '5.0000', 'stock_days': ZERO, 'receivable_days': '10.0000', 'supplier_days': ZERO,
-            'rate_pct': '2.0000'})
+            'sales_growth_pct': '-5', 'gross_margin_pct': '-1', 'inflation_pct': '5',
+            'expenses_pct': '5', 'stock_days': ZERO, 'receivable_days': '10', 'supplier_days': ZERO,
+            'rate_pct': '2'})
         self.assertEqual(got['high'], {
-            'sales_growth_pct': '5.0000', 'gross_margin_pct': '1.0000', 'inflation_pct': ZERO,
+            'sales_growth_pct': '5', 'gross_margin_pct': '1', 'inflation_pct': ZERO,
             'expenses_pct': ZERO, 'stock_days': ZERO, 'receivable_days': ZERO, 'supplier_days': ZERO,
-            'rate_pct': '-2.0000'})
+            'rate_pct': '-2'})
         self.assertEqual(PlanShift.objects.filter(plan=self.plan).count(), 9)
 
     def test_model_choices_match_the_engine_keys(self):
@@ -44,15 +44,32 @@ class ShiftTests(TestCase):
 
     def test_set_replaces_the_scenario_and_audits(self):
         out = plan_shifts.set(self.plan, 'low', {'sales_growth_pct': '-10', 'stock_days': 15}, by=self.owner)
-        self.assertEqual(out['sales_growth_pct'], '-10.0000')
-        self.assertEqual(out['stock_days'], '15.0000')
+        self.assertEqual(out['sales_growth_pct'], '-10')
+        self.assertEqual(out['stock_days'], '15')
         self.assertEqual(out['rate_pct'], ZERO)                      # missing key = 0, old seed gone
         self.assertEqual(plan_shifts.get(self.plan)['low'], out)
-        self.assertEqual(plan_shifts.get(self.plan)['high']['sales_growth_pct'], '5.0000')   # other scenario kept
+        self.assertEqual(plan_shifts.get(self.plan)['high']['sales_growth_pct'], '5')   # other scenario kept
         log = AuditLog.objects.filter(action='bi_plan_shift_changed').latest('pk')
-        self.assertEqual(log.old_data['rate_pct'], '2.0000')
-        self.assertEqual(log.new_data['stock_days'], '15.0000')
+        self.assertEqual(log.old_data['rate_pct'], '2')
+        self.assertEqual(log.new_data['stock_days'], '15')
         self.assertEqual(AuditLog.objects.filter(action='bi_plan_shift_changed').count(), 1)
+
+    def test_values_show_without_trailing_zeros(self):
+        out = plan_shifts.set(self.plan, 'low', {'sales_growth_pct': '-5', 'stock_days': '2.50',
+                                                 'rate_pct': '10', 'inflation_pct': '0.1250'}, by=self.owner)
+        self.assertEqual((out['sales_growth_pct'], out['stock_days'], out['rate_pct'], out['inflation_pct']),
+                         ('-5', '2.5', '10', '0.125'))
+        self.assertEqual(out['expenses_pct'], ZERO)
+
+    def test_a_cleared_field_is_zero_not_an_error(self):
+        out = plan_shifts.set(self.plan, 'low', {'sales_growth_pct': '', 'stock_days': None, 'rate_pct': '  '},
+                              by=self.owner)
+        self.assertEqual(set(out.values()), {ZERO})
+        self.assertEqual(PlanShift.objects.filter(plan=self.plan, scenario='low').count(), 0)
+
+    def test_engine_labels_match_the_model_labels(self):
+        self.assertEqual(plan_engine.SHIFT_LABELS, dict(PlanShift.KEY_CHOICES))
+        self.assertEqual({m['key']: m['label'] for m in plan_shifts.KEY_META}, plan_engine.SHIFT_LABELS)
 
     def test_zero_removes_the_row(self):
         plan_shifts.set(self.plan, 'low', {'sales_growth_pct': '0', 'stock_days': '0.0'}, by=self.owner)
@@ -89,7 +106,7 @@ class ShiftTests(TestCase):
         self.assertEqual(plan_shifts.get(r), plan_shifts.get(self.plan))
         self.assertEqual(r.shifts.count(), 4)     # 1 low + 3 high
         plan_shifts.set(r, 'low', {}, by=self.owner)                # the copy is independent
-        self.assertEqual(plan_shifts.get(self.plan)['low']['stock_days'], '7.0000')
+        self.assertEqual(plan_shifts.get(self.plan)['low']['stock_days'], '7')
 
     def test_shifts_do_not_change_the_inputs_hash(self):
         h1 = pi.inputs_hash(pi.build(self.plan)[0])
