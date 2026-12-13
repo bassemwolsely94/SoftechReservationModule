@@ -6,6 +6,11 @@ import { useState } from 'react'
 
 export const MONTHS_AR = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر']
 
+export const METRIC_LABELS = { net_profit: 'صافي الربح (الأفق كله)', closing_cash: 'النقدية الختامية', min_cash: 'أدنى نقدية', min_dscr: 'أدنى DSCR' }
+
+/** [2027, 3] -> "مارس 2027". */
+export const monthLabel = (m) => (m ? `${MONTHS_AR[m[1] - 1]} ${m[0]}` : '—')
+
 /** "1234567.5" -> "1,234,567.5"; whole numbers show no decimals, null/'' -> "—". */
 export function money(v) {
   if (v === null || v === undefined || v === '') return '—'
