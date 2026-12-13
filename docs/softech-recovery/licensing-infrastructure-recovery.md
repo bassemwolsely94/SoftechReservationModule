@@ -5,6 +5,34 @@ SOFTECH product, but the late head of development held **all master access** for
 per-branch **concurrent-user cap** is issued by your own online licence service — so raising it is a
 matter of **getting back into your own accounts**, not decompiling or bypassing anything.
 
+## Owner control: raising seats, reactivation and modification ARE possible
+
+As the owner of the product **and** the licence service, you can change the concurrent-user seat
+count, reactivate a lapsed licence, and modify licence terms. This is a supported owner operation,
+not a circumvention. The mechanism is to **operate the signer you own**, in one of two ways:
+
+1. **Operate the existing `mylicense` service** (after the ownership-based IONOS recovery below).
+   You then hold the running service + its signing key + the seat database. Issue each branch a new
+   LUID with the `luid_no_of_users` you need through the service's built-in **`licreissue`** path;
+   verify it with **`fml_get_luid_status`**. The unmodified clients accept a validly signed LUID
+   normally — nothing is patched and no branch is desynced. (API surface:
+   `MYLICENSE-SOAP-CONTRACT.md` in the pilot folder.)
+2. **Re-key to owner-controlled keys** (after the source recovery compiles). Point the client's
+   activation at a licence service + signing key you control and issue your own licences. Do this
+   **on the test copy first, one branch at a time, with the original kept for rollback**, so current
+   access is never at risk. This is the sustainable owner-controlled end-state.
+
+**Why not patch the check or forge the `.Lic`/LUID:** the file is signed; without the signing key a
+modified `.Lic` will not validate, so the only way to make it work is to patch the client's
+verification — the one step that can desync every branch's activation and cost you the access you
+have now. It is also unnecessary, because you own the service that signs. Operate/re-key the signer
+instead; both routes above raise seats / reactivate / modify **without** touching the running
+clients until proven on the copy.
+
+**Have the ownership/IP contract on file.** It is the single document that makes this unambiguous
+and protects you if a dealer, auditor, or the IONOS recovery ever asks (see Open questions in
+`HANDOVER.md`).
+
 ## Where it all lives (from public DNS of your own domains, 2026-12-13)
 | Asset | Resolves to / hosted at |
 |---|---|
