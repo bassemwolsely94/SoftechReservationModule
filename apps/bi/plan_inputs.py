@@ -12,7 +12,7 @@ from collections import defaultdict
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
-from django.db.models import Sum
+from django.db.models import Q, Sum
 
 from . import debt, grid, plan_assumptions, plans, ratios, working_capital
 from .plan_engine import ENGINE_VERSION          # one constant (the engine owns it)
@@ -22,6 +22,9 @@ from .models import ActualMonth, BiLine, Facility, FacilityMonth, PlanAssumption
 
 CENT = Decimal('0.01')
 ZERO = Decimal('0.00')
+MIN_CLOSED_ZERO_MONTHS = 2            # trailing zero-sales months that count as a closure without a branch record
+MIN_TRADED_MONTHS = 3                 # an opened branch is annualised only after this many traded months
+DEFAULT_COVENANTS = {'dscr_min': '1.25', 'debt_ebitda_max': '3.00', 'utilisation_max_pct': '85.00'}   # S2 / §11a
 TOLERANCE = Decimal('1.00')           # a term loan's actual balance vs its schedule balance
 EVENT_KINDS = ('branch_open', 'branch_close', 'capex')
 DAYS_KEYS = ('stock_days', 'receivable_days', 'supplier_days')     # assumption keys; inputs['days'] uses the short names
@@ -98,29 +101,82 @@ def _base_pl(plan, window, grids, problems):
     return out
 
 
-def _partial_year(base_pl, window, problems):
-    """One `info` problem per branch whose 12 base months start or end with months of zero sales while it
-    sold in the others (it opened or closed inside the window): its plan repeats those zero months."""
-    found = []
+def _fmt_months(months):
+    return '، '.join(f'{y}-{m:02d}' for y, m in months)
+
+
+def _part_year(base_pl, window, problems):
+    """(base_estimates, closed_branches) for the branches that opened or closed inside the 12 base months.
+
+    Opened = zero sales in the first month(s) of the window and sales in every month after: with at least
+    MIN_TRADED_MONTHS traded months each empty month is filled, for every line, with the branch's average over the
+    months it traded (the projection's "same month last year" only; `base_pl` stays actual). Closed = zero sales
+    in every month from some month to the last: no estimate, the plan is zero. A zero month in the middle is
+    neither (its own notice). Each case is one `info` problem.
+
+    Ruling L: a closure needs confirmation — the branch record says closed (BranchHistory.closed on or before the
+    base month, or the branch kind is closed) or there are at least MIN_CLOSED_ZERO_MONTHS trailing zero months. A
+    single trailing zero month (a late sync, a temporary closure) is a `warn` problem and the branch is projected
+    as it is."""
+    estimates, closed, found = {}, [], []
+    ids = [int(k) for k in base_pl if k != 'company']
+    base_end = date(window[-1][0], window[-1][1], calendar.monthrange(*window[-1])[1])
+    confirmed = set(Branch.objects.filter(pk__in=ids).filter(
+        Q(kind=Branch.KIND_CLOSED) | Q(bi_history__closed__lte=base_end)).values_list('pk', flat=True))   # one query
     for key, lines in base_pl.items():
         if key == 'company':
             continue
         zero = [Decimal(v) == 0 for v in lines['net_sales']]
         if all(zero) or not any(zero):
             continue
-        lead = next((i for i, z in enumerate(zero) if not z), 12)
-        tail = next((i for i, z in enumerate(reversed(zero)) if not z), 12)
-        months = [window[i] for i in list(range(lead)) + list(range(12 - tail, 12))]
-        if months:
-            found.append((int(key), months))
-    if not found:
-        return
-    names = dict(Branch.objects.filter(pk__in=[b for b, _ in found]).values_list('pk', 'name'))
-    for bid, months in sorted(found):
-        problems.append(_problem(
-            'info', 'branch_partial_year',
-            f'الفرع {names.get(bid, bid)} بلا مبيعات في الأشهر {"، ".join(f"{y}-{m:02d}" for y, m in months)} '
-            'من فترة الأساس (فتح أو أُغلق داخلها): خطته تكرر هذه الأشهر الصفرية ما لم تضف افتراضًا أو حدث إغلاق'))
+        lead = next(i for i, z in enumerate(zero) if not z)
+        tail = next(i for i, z in enumerate(reversed(zero)) if not z)
+        gaps = [i for i in range(lead, 12 - tail) if zero[i]]
+        if tail and (tail >= MIN_CLOSED_ZERO_MONTHS or int(key) in confirmed):
+            closed.append(int(key))
+            found.append((int(key), 'closed', [window[i] for i in range(12 - tail, 12)]))
+        elif tail:
+            found.append((int(key), 'last_zero', [window[11]]))
+        elif gaps:
+            found.append((int(key), 'gap', [window[i] for i in gaps]))
+        elif lead and 12 - lead >= MIN_TRADED_MONTHS:
+            traded = 12 - lead
+            estimates[key] = {
+                code: [_s(sum((Decimal(v) for v in vals[lead:]), ZERO) / traded) if i < lead else _s(ZERO)
+                       for i in range(12)]
+                for code, vals in lines.items()}
+            found.append((int(key), 'annualised', [window[i] for i in range(lead)], traded))
+        elif lead:
+            found.append((int(key), 'partial', [window[i] for i in range(lead)]))
+    if found:
+        names = dict(Branch.objects.filter(pk__in=[f[0] for f in found]).values_list('pk', 'name'))
+        for bid, kind, months, *rest in sorted(found, key=lambda f: f[0]):
+            name = names.get(bid, bid)
+            if kind == 'annualised':
+                problems.append(_problem(
+                    'info', 'branch_annualised',
+                    f'الفرع {name} بدأ البيع داخل فترة الأساس: لا مبيعات في الأشهر {_fmt_months(months)}، فحُسبت من '
+                    f'متوسط {rest[0]} أشهر عمل فيها (أرقام تقديرية؛ الأرقام الفعلية لم تتغير)'))
+            elif kind == 'partial':
+                problems.append(_problem(
+                    'info', 'branch_partial_year',
+                    f'الفرع {name} بلا مبيعات في الأشهر {_fmt_months(months)} من فترة الأساس (فتح داخلها) وعمل أقل من '
+                    f'{MIN_TRADED_MONTHS} أشهر: لا تقدير، وخطته تكرر هذه الأشهر الصفرية ما لم تضف افتراضًا'))
+            elif kind == 'last_zero':
+                problems.append(_problem(
+                    'warn', 'branch_last_month_zero',
+                    f'الفرع {name} بلا مبيعات في آخر شهر من فترة الأساس ({_fmt_months(months)}) ولم يُسجَّل كمغلق: '
+                    'يُحسب كفرع يعمل. إن كان قد أُغلق فعلًا سجّل إغلاقه في «الفروع»، وإن كان الشهر ناقصًا فأعد بناء الأرقام'))
+            elif kind == 'closed':
+                problems.append(_problem(
+                    'info', 'branch_closed_in_base',
+                    f'الفرع {name} بلا مبيعات في الأشهر {_fmt_months(months)} حتى نهاية فترة الأساس (أُغلق داخلها): '
+                    'خطته صفر في كل الأشهر'))
+            else:
+                problems.append(_problem(
+                    'info', 'branch_gap_month',
+                    f'الفرع {name} بلا مبيعات في الشهر {_fmt_months(months)} وسط فترة الأساس: يُسقَط كما هو بلا تقدير'))
+    return estimates, [str(b) for b in sorted(closed)]
 
 
 # ── assumptions and events ───────────────────────────────────────────────────────────────────────
@@ -233,7 +289,9 @@ def _facilities(plan, plan_ms, draw_events, problems):
         if rate_missing:
             problems.append(_rate_missing(f.code))
         out.append({'code': f.code, 'planned': False, 'revolving': revolving, 'opening': _s(opening),
-                    'draws': [], 'rows': b.rows()})
+                    'draws': [], 'rows': b.rows(), 'limit': _s(f.limit),
+                    'covenants': {'dscr_min': _s(f.dscr_min), 'debt_ebitda_max': _s(f.debt_ebitda_max),
+                                  'utilisation_max_pct': _s(f.utilisation_max_pct)}})
 
     for n, e in enumerate(draw_events, start=1):
         code = f'planned-{e.year}{e.month:02d}-{n}'
@@ -255,7 +313,8 @@ def _facilities(plan, plan_ms, draw_events, problems):
         if rate_missing:
             problems.append(_rate_missing(code))
         out.append({'code': code, 'planned': True, 'revolving': revolving, 'opening': _s(ZERO),
-                    'draws': [[e.year, e.month, _s(amount)]], 'rows': b.rows()})
+                    'draws': [[e.year, e.month, _s(amount)]], 'rows': b.rows(), 'limit': _s(amount),
+                    'covenants': dict(DEFAULT_COVENANTS)})
     return out, {'short': _s(register_short), 'long': _s(register_long)}
 
 
@@ -323,13 +382,15 @@ def build(plan):
     facilities, register_debt = _facilities(plan, plan_ms, draws, problems)
     labels = _labels()
     base_pl = _base_pl(plan, window, grids, problems)
-    _partial_year(base_pl, window, problems)
+    base_estimates, closed_branches = _part_year(base_pl, window, problems)
     inputs = {
         'engine': ENGINE_VERSION,
         'base': [plan.base_year, plan.base_month],
         'months': [list(k) for k in plan_ms],
         'window': [list(k) for k in window],
         'base_pl': base_pl,
+        'base_estimates': base_estimates,
+        'closed_branches': closed_branches,
         'assumptions': assumptions,
         'events': events,
         'facilities': facilities,

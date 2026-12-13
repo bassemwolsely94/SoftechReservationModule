@@ -167,6 +167,7 @@ class AuditLog(models.Model):
         ('bi_plan_assumption_changed',    'ذكاء الأعمال — تعديل افتراض خطة'),
         ('bi_plan_event_changed',         'ذكاء الأعمال — تعديل حدث في خطة'),
         ('bi_plan_opening_changed',       'ذكاء الأعمال — تعديل رصيد افتتاحي لخطة'),
+        ('bi_plan_shift_changed',         'ذكاء الأعمال — تعديل انحرافات سيناريو في خطة'),
         ('bi_plan_run',                   'ذكاء الأعمال — تشغيل خطة'),
         ('bi_plan_status_changed',        'ذكاء الأعمال — اعتماد أو قفل خطة'),
         ('pic_phone_labelled',            'تحليلات العملاء — تصنيف رقم هاتف'),

@@ -50,7 +50,7 @@ def base_inputs(horizon=12, **over):
         return out
 
     inputs = {
-        'engine': 1, 'base': [2026, 12], 'months': months_from(2026, 12, horizon),
+        'engine': 2, 'base': [2026, 12], 'months': months_from(2026, 12, horizon),
         'window': [[2026, m] for m in range(1, 13)],
         'base_pl': {'company': lines(depreciation='1000.00'),
                     '7': lines(net_sales='100000.00', cost_of_sales='75000.00', general_expenses='10000.00')},
@@ -85,7 +85,7 @@ class PlanEngineIncomeStatementTests(SimpleTestCase):
         self.assertTrue({'sales_growth_pct', 'gross_margin_pct', 'inflation_pct', 'tax_rate_pct'} <= keys)
         self.assertEqual(r['defaults_used'], sorted(r['defaults_used'], key=lambda d: (d['key'], d['line'])))
         self.assertEqual(len({(d['key'], d['line']) for d in r['defaults_used']}), len(r['defaults_used']))
-        self.assertEqual(r['engine'], 1)
+        self.assertEqual(r['engine'], 2)
         self.assertEqual(r['months'][0], [2027, 1])
         self.assertEqual((r['cash_flow'], r['balance'], r['ratios']), (None,) * 3)
         self.assertEqual(r['locked'], ['opening_incomplete', 'days_missing'])
@@ -265,9 +265,18 @@ def bs_inputs(*, opening_over=None, days=True, **over):
     return base_inputs(**kw)
 
 
-def term_facility(code='P1', opening_balance='0.00', draws=(), rows=(), revolving=False):
-    return {'code': code, 'planned': True, 'revolving': revolving, 'opening': opening_balance,
-            'draws': [list(d) for d in draws], 'rows': [list(r) for r in rows]}
+def term_facility(code='P1', opening_balance='0.00', draws=(), rows=(), revolving=False, covenants=None, limit=None):
+    f = {'code': code, 'planned': True, 'revolving': revolving, 'opening': opening_balance,
+         'draws': [list(d) for d in draws], 'rows': [list(r) for r in rows]}
+    if covenants is not None:
+        f['covenants'] = covenants
+    if limit is not None:
+        f['limit'] = limit
+    return f
+
+
+def covs(dscr='1.25', lev='3.00', util='85.00'):
+    return {'dscr_min': dscr, 'debt_ebitda_max': lev, 'utilisation_max_pct': util}
 
 
 def monthly_rows(start_year, start_month, n, principal, interest='0.00'):
@@ -422,6 +431,25 @@ def ramp_inputs(ramp, horizon=36, growth_2029=10, **ev):
 
 
 class PlanEngineNewBranchRampTests(SimpleTestCase):
+    def test_ramp_default_row_has_one_label_per_branch(self):
+        evs = [event('branch_open', 2027, 1, mature_sales='600000.00', label='فرع الشروق'),
+               event('branch_open', 2027, 2, mature_sales='600000.00', label='فرع الشروق')]
+        r = plan_engine.run(base_inputs(events=evs))
+        rows = [x for x in r['defaults_used'] if x['key'] == 'ramp_months']
+        self.assertEqual(len(rows), 2)
+        for x in rows:
+            self.assertEqual(x['text'].count('فرع الشروق'), 1)
+
+    def test_fixed_branch_zero_month_with_own_base_amount_is_noted(self):
+        inputs = base_inputs(assumptions=[assumption('line', line='general_expenses', mode='fixed_branch', value=8000)])
+        inputs['base_pl']['7']['net_sales'][5] = '0.00'
+        inputs['base_pl']['7']['net_sales'][6] = '0.00'
+        r = plan_engine.run(inputs)
+        self.assertEqual(r['pl']['branches']['7']['general_expenses'][5], '0.00')
+        hits = [n for n in r['notes'] if 'ثابت لكل فرع' in n and 'بلا مبيعات' in n]
+        self.assertEqual(len(hits), 1, r['notes'])
+        self.assertIn('الفرع 7', hits[0])
+
     def sales(self, inputs):
         return plan_engine.run(inputs)['pl']['branches']['new:0']['net_sales']
 
@@ -501,3 +529,310 @@ class PlanEngineBaseDaysTests(SimpleTestCase):
         self.assertEqual(r['locked'], [])
         keys = {d['key'] for d in r['defaults_used']}
         self.assertTrue({'stock_days', 'receivable_days', 'supplier_days'} <= keys)
+
+
+def drawings_inputs(*rows):
+    """The flat fixture (net profit 10,850 a month) with a balanced opening and the three days set."""
+    op = opening(cash='50000.00', equity='50000.00')
+    return base_inputs(opening=op, days={'stock': '60', 'receivable': '7', 'supplier': '45'},
+                       assumptions=list(rows))
+
+
+class PlanEngineOwnerDrawingsTests(SimpleTestCase):
+    def test_drawings_lower_cash_and_equity_not_profit(self):
+        base = plan_engine.run(drawings_inputs())
+        r = plan_engine.run(drawings_inputs(assumption('owner_drawings', 2000)))
+        self.assertEqual(r['cash_flow']['drawings'], ['2000.00'] * 12)
+        self.assertEqual(r['pl']['total']['net_profit'], base['pl']['total']['net_profit'])
+        self.assertEqual(Decimal(base['cash_flow']['cash_close'][0]) - Decimal(r['cash_flow']['cash_close'][0]),
+                         Decimal('2000.00'))
+        self.assertEqual(Decimal(base['balance']['equity'][11]) - Decimal(r['balance']['equity'][11]),
+                         Decimal('24000.00'))
+        self.assertEqual(Decimal(base['cash_flow']['net_cash_flow'][0]) - Decimal(r['cash_flow']['net_cash_flow'][0]),
+                         Decimal('2000.00'))
+
+    def test_drawings_month_row_beats_year_row(self):
+        r = plan_engine.run(drawings_inputs(assumption('owner_drawings', 2000),
+                                            assumption('owner_drawings', 5000, month=3)))
+        want = ['2000.00'] * 12
+        want[2] = '5000.00'
+        self.assertEqual(r['cash_flow']['drawings'], want)
+
+    def test_no_drawings_row_is_zero_and_not_a_default(self):
+        r = plan_engine.run(drawings_inputs())
+        self.assertEqual(r['cash_flow']['drawings'], ['0.00'] * 12)
+        self.assertNotIn('owner_drawings', {d['key'] for d in r['defaults_used']})
+
+    def test_drawings_above_cash_goes_negative_and_still_balances(self):
+        r = plan_engine.run(drawings_inputs(assumption('owner_drawings', 1000000)))
+        self.assertLess(Decimal(r['cash_flow']['cash_close'][0]), 0)
+        for i in range(12):                                     # to the cent, every month: assets = liabilities + equity
+            b = r['balance']
+            assets = sum(Decimal(b[k][i]) for k in ('cash', 'receivables', 'inventory', 'other_current_assets',
+                                                    'fixed_assets_net', 'other_assets') if k in b)
+            claims = sum(Decimal(b[k][i]) for k in ('payables', 'short_term_debt', 'long_term_debt',
+                                                    'other_liabilities', 'equity') if k in b)
+            self.assertEqual(assets, claims, i)
+
+    def test_drawings_leave_dscr_and_ebitda_alone(self):
+        fac = term_facility(opening_balance='100000.00', rows=monthly_rows(2027, 1, 24, '1000.00', '500.00'))
+        kw = {'facilities': [fac], 'register_debt': {'short': '0.00', 'long': '100000.00'}}
+        op = opening(cash='150000.00', long_term_debt='100000.00', equity='50000.00')
+        base = plan_engine.run(dict(drawings_inputs(), opening=op, **kw))
+        r = plan_engine.run(dict(drawings_inputs(assumption('owner_drawings', 2000)), opening=op, **kw))
+        for a, b in zip(base['ratios'], r['ratios']):
+            self.assertEqual(a['ebitda_ttm'], b['ebitda_ttm'])
+            self.assertEqual(a['dscr'], b['dscr'])
+
+    def test_engine_version_is_two(self):
+        self.assertEqual(plan_engine.ENGINE_VERSION, 2)
+        self.assertEqual(plan_engine.run(drawings_inputs())['engine'], 2)
+
+
+def part_year_inputs(**over):
+    """Branch 7 opened inside the base year: nothing in months 1-8, then 100, 200, 300, 400."""
+    inputs = base_inputs()
+    inputs['base_pl']['7']['net_sales'] = ['0.00'] * 8 + ['100.00', '200.00', '300.00', '400.00']
+    inputs['assumptions'] = [assumption('sales_growth_pct', 10)]
+    inputs.update(over)
+    return inputs
+
+
+class PlanEnginePartYearTests(SimpleTestCase):
+    def test_estimate_is_the_basis_of_the_first_plan_year(self):
+        est = {'7': {'net_sales': ['250.00'] * 8 + ['0.00'] * 4}}
+        r = plan_engine.run(part_year_inputs(base_estimates=est))
+        self.assertEqual(r['pl']['branches']['7']['net_sales'],
+                         ['275.00'] * 8 + ['110.00', '220.00', '330.00', '440.00'])
+        self.assertTrue(any('الفرع 7' in n and 'أرقام تقديرية' in n for n in r['notes']))
+
+    def test_without_an_estimate_the_zero_months_repeat(self):
+        r = plan_engine.run(part_year_inputs())
+        self.assertEqual(r['pl']['branches']['7']['net_sales'][:8], ['0.00'] * 8)
+        self.assertFalse(any('أرقام تقديرية' in n for n in r['notes']))
+
+    def test_closed_branch_is_zero_for_the_whole_plan(self):
+        base = plan_engine.run(base_inputs())
+        r = plan_engine.run(base_inputs(closed_branches=['7']))
+        b = r['pl']['branches']['7']
+        for line in IS_COMPONENTS:
+            self.assertEqual(b[line], ['0.00'] * 12, line)
+        for line in ('net_sales', 'cost_of_sales', 'general_expenses'):
+            self.assertEqual(r['pl']['total'][line], ['0.00'] * 12)
+            self.assertNotEqual(base['pl']['total'][line], r['pl']['total'][line])
+        self.assertEqual(r['pl']['company']['depreciation'], ['1000.00'] * 12)
+        self.assertTrue(any('الفرع 7' in n and 'أُغلق' in n for n in r['notes']))
+
+    def test_inputs_without_the_new_keys_still_run(self):
+        inputs = base_inputs()
+        inputs['engine'] = 1
+        self.assertNotIn('base_estimates', inputs)
+        self.assertNotIn('closed_branches', inputs)
+        r = plan_engine.run(inputs)
+        self.assertEqual(r['pl']['branches']['7']['net_sales'], ['100000.00'] * 12)
+
+
+class PlanEngineCovenantTests(SimpleTestCase):
+    def revolving(self, code, balance, limit, covenants, interest='0.00'):
+        f = term_facility(code, opening_balance=balance, revolving=True, limit=limit, covenants=covenants,
+                          rows=monthly_rows(2027, 1, 24, '0.00', interest))
+        f['planned'] = False                                       # a register facility: in force from the start
+        return f
+
+    def test_dscr_breach_names_the_facility(self):
+        probe = plan_engine.run(bs_inputs(facilities=[self.revolving('A', '0.00', '1000000.00', covs(dscr='1.50'))]))
+        ebitda = Decimal(probe['ratios'][11]['ebitda_ttm'])
+        interest = (ebitda / Decimal('1.40') / 12).quantize(Decimal('0.01'))
+        facilities = [self.revolving('A', '0.00', '1000000.00', covs(dscr='1.50'), interest=str(interest)),
+                      self.revolving('B', '0.00', '1000000.00', covs(dscr='1.25'))]
+        r = plan_engine.run(bs_inputs(facilities=facilities))
+        month12 = r['ratios'][11]
+        self.assertTrue(Decimal('1.25') < Decimal(month12['dscr']['value']) < Decimal('1.50'))
+        self.assertEqual(month12['breaches'], [{'facility': 'A', 'ratio': 'dscr', 'value': month12['dscr']['value'],
+                                                'limit': '1.50'}])
+        self.assertTrue(r['covenants_checked'])
+        self.assertEqual(r['ratios'][0]['breaches'], [])          # DSCR is missing before month 12: never a breach
+
+    def test_utilisation_uses_totals(self):
+        opening_over = {'short_term_debt': '160.00', 'cash': '50160.00'}
+        facilities = [self.revolving('A', '90.00', '100.00', covs(util='75.00')),
+                      self.revolving('B', '70.00', '100.00', covs(util='85.00'))]
+        r = plan_engine.run(bs_inputs(facilities=facilities, opening_over=opening_over,
+                                      register_debt={'short': '160.00', 'long': '0.00'}))
+        self.assertEqual(r['ratios'][0]['utilisation_pct'], {'value': '80.00', 'reason': None})
+        util = [b for b in r['ratios'][0]['breaches'] if b['ratio'] == 'utilisation']
+        self.assertEqual(util, [{'facility': 'A', 'ratio': 'utilisation', 'value': '80.00', 'limit': '75.00'}])
+
+    def test_facility_without_a_usable_limit_is_left_out_of_utilisation(self):
+        opening_over = {'short_term_debt': '160.00', 'cash': '50160.00'}
+        facilities = [self.revolving('A', '90.00', '100.00', covs(util='75.00')),
+                      self.revolving('B', '70.00', '0.00', covs(util='10.00'))]
+        r = plan_engine.run(bs_inputs(facilities=facilities, opening_over=opening_over,
+                                      register_debt={'short': '160.00', 'long': '0.00'}))
+        self.assertEqual(r['ratios'][0]['utilisation_pct']['value'], '90.00')
+        self.assertEqual([b['facility'] for b in r['ratios'][0]['breaches'] if b['ratio'] == 'utilisation'], ['A', 'B'])
+
+    def test_planned_draw_counts_its_limit_from_its_draw_month(self):
+        fac = term_facility('P', draws=[(2027, 3, '1000.00')], rows=monthly_rows(2027, 4, 22, '0.00'),
+                            limit='1000.00', covenants=covs(util='85.00'))
+        r = plan_engine.run(bs_inputs(facilities=[fac]))
+        self.assertEqual(r['ratios'][0]['utilisation_pct'], {'value': None, 'reason': 'missing'})
+        self.assertEqual(r['ratios'][1]['utilisation_pct'], {'value': None, 'reason': 'missing'})
+        self.assertEqual(r['ratios'][2]['utilisation_pct'], {'value': '100.00', 'reason': None})
+        self.assertEqual([b['ratio'] for b in r['ratios'][2]['breaches']], ['utilisation'])
+        self.assertEqual(r['ratios'][1]['breaches'], [])
+
+    def test_no_facility_no_breach_and_missing_ratio_no_breach(self):
+        r = plan_engine.run(bs_inputs())
+        self.assertTrue(r['covenants_checked'])
+        self.assertTrue(all(m['breaches'] == [] for m in r['ratios']))
+        fac = self.revolving('A', '0.00', '1000000.00', covs(dscr='9.00', lev='0.00', util='0.00'))
+        r = plan_engine.run(bs_inputs(facilities=[fac]))
+        self.assertEqual(r['ratios'][0]['dscr'], {'value': None, 'reason': 'missing'})
+        self.assertEqual(r['ratios'][0]['breaches'], [])
+
+    def test_facilities_without_covenants_are_not_checked(self):
+        fac = term_facility(opening_balance='100.00', revolving=True, rows=monthly_rows(2027, 1, 24, '0.00'))
+        r = plan_engine.run(bs_inputs(facilities=[fac], register_debt={'short': '100.00', 'long': '0.00'},
+                                      opening_over={'short_term_debt': '100.00', 'cash': '50100.00'}))
+        self.assertFalse(r['covenants_checked'])
+        self.assertTrue(all(m['breaches'] == [] for m in r['ratios']))
+
+
+class PlanEngineShiftTests(SimpleTestCase):
+    """Task 4 (stress tests): a shift moves what the engine resolved, by a delta, entered or defaulted."""
+
+    def flat(self, **over):
+        inputs = base_inputs(**over)
+        inputs['base_pl']['7']['selling_expenses'] = ['1000.00'] * 12
+        return inputs
+
+    def run_shifted(self, inputs, **shifts):
+        return plan_engine.run({**inputs, 'shifts': {k: str(v) for k, v in shifts.items()}})
+
+    def test_shift_keys_are_the_q5_keys(self):
+        self.assertEqual(plan_engine.SHIFT_KEYS, ('sales_growth_pct', 'gross_margin_pct', 'inflation_pct',
+                                                  'expenses_pct', 'stock_days', 'receivable_days', 'supplier_days',
+                                                  'rate_pct'))
+
+    def test_growth_shift_adds_points(self):
+        r = self.run_shifted(self.flat(assumptions=[assumption('sales_growth_pct', 10)]), sales_growth_pct=5)
+        self.assertEqual(r['pl']['total']['net_sales'][0], '115000.00')
+        r = self.run_shifted(self.flat(), sales_growth_pct=-5)
+        self.assertEqual(r['pl']['total']['net_sales'][0], '95000.00')
+        self.assertEqual(r['shift_notes'], [])
+
+    def test_margin_shift_on_the_default_margin(self):
+        r = self.run_shifted(self.flat(), gross_margin_pct=-1)
+        self.assertEqual(r['pl']['total']['cost_of_sales'][0], '76000.00')
+        r = self.run_shifted(self.flat(assumptions=[assumption('gross_margin_pct', 30)]), gross_margin_pct=-1)
+        self.assertEqual(r['pl']['total']['cost_of_sales'][0], '71000.00')
+
+    def test_margin_shift_leaves_a_new_branch_own_margin(self):
+        ev = event('branch_open', 2027, 1, mature_sales='60000.00', ramp_months=1, margin_pct='25')
+        base = plan_engine.run(self.flat(events=[ev]))
+        r = self.run_shifted(self.flat(events=[ev]), gross_margin_pct=-10)
+        self.assertEqual(r['pl']['branches']['new:0']['cost_of_sales'], base['pl']['branches']['new:0']['cost_of_sales'])
+        self.assertEqual(r['pl']['branches']['new:0']['cost_of_sales'][0], '45000.00')
+        self.assertEqual(r['pl']['branches']['7']['cost_of_sales'][0], '85000.00')
+
+    def test_expenses_shift_scales_both_expense_lines(self):
+        inputs = self.flat()
+        inputs['base_pl']['7']['other_revenue'] = ['500.00'] * 12
+        t = self.run_shifted(inputs, expenses_pct=5)['pl']['total']
+        self.assertEqual(t['general_expenses'][0], '10500.00')
+        self.assertEqual(t['selling_expenses'][0], '1050.00')
+        self.assertEqual(t['other_revenue'][0], '500.00')
+
+    def test_days_shift(self):
+        def inputs(days):
+            return bs_inputs(assumptions=[assumption('sales_growth_pct', 10), assumption('receivable_days', days)])
+        shifted = self.run_shifted(inputs(30), receivable_days=10)
+        entered = plan_engine.run(inputs(40))
+        self.assertEqual(shifted['balance']['receivables'], entered['balance']['receivables'])
+        self.assertEqual(shifted['ratios'][0]['receivable_days'], '40.0')
+
+    def test_days_shift_never_unlocks_a_locked_balance_sheet(self):
+        r = self.run_shifted(bs_inputs(days=False), stock_days=10, receivable_days=10, supplier_days=10)
+        self.assertEqual(r['locked'], ['days_missing'])
+        self.assertIsNone(r['balance'])
+
+    def test_rate_shift_adds_interest_on_the_opening_balance(self):
+        fac = term_facility(opening_balance='1200000.00', revolving=True, rows=monthly_rows(2027, 1, 12, '0.00', '500.00'),
+                            covenants=covs())
+        inputs = bs_inputs(facilities=[fac], register_debt={'short': '1200000.00', 'long': '0.00'},
+                           opening_over={'short_term_debt': '1200000.00', 'cash': '1250000.00'})
+        base = plan_engine.run(inputs)
+        r = self.run_shifted(inputs, rate_pct=2)
+        for was, now in zip(base['pl']['total']['financing_expenses'], r['pl']['total']['financing_expenses']):
+            self.assertEqual(Decimal(now) - Decimal(was), Decimal('2000.00'))
+        self.assertEqual(r['cash_flow']['repayments'], base['cash_flow']['repayments'])
+        self.assertEqual(r['balance']['short_term_debt'], base['balance']['short_term_debt'])
+        self.assertEqual(r['ratios'][11]['interest_ttm'], str(Decimal('12') * Decimal('2500.00')))
+        self.assertEqual(len(r['shift_notes']), 1)
+        self.assertEqual(base['shift_notes'], [])
+
+    def test_rate_shift_never_makes_interest_negative(self):
+        fac = term_facility(opening_balance='1200000.00', revolving=True, rows=monthly_rows(2027, 1, 12, '0.00', '500.00'),
+                            covenants=covs())
+        inputs = bs_inputs(facilities=[fac], register_debt={'short': '1200000.00', 'long': '0.00'},
+                           opening_over={'short_term_debt': '1200000.00', 'cash': '1250000.00'})
+        r = self.run_shifted(inputs, rate_pct=-2)
+        self.assertEqual(r['pl']['total']['financing_expenses'], ['0.00'] * 12)
+
+    def test_inflation_shift_moves_default_expenses_from_the_second_year(self):
+        # P4: a default expense line grows by the year's inflation assumption (default 0), from the same month a
+        # year earlier. +5 on the default: year one = 10,000 × 1.05, year two = the STORED year one × 1.05.
+        r = self.run_shifted(self.flat(horizon=24), inflation_pct=5)
+        general = r['pl']['total']['general_expenses']
+        self.assertEqual(general[:12], ['10500.00'] * 12)
+        self.assertEqual(general[12:], ['11025.00'] * 12)
+
+    def test_clamps(self):
+        r = self.run_shifted(self.flat(assumptions=[assumption('gross_margin_pct', 25)]), gross_margin_pct=90)
+        self.assertEqual(r['pl']['total']['cost_of_sales'][0], '0.00')
+        self.assertEqual(len(r['shift_notes']), 1)
+        self.assertIn('هامش الربح الإجمالي', r['shift_notes'][0])
+        self.assertNotIn('gross_margin_pct', r['shift_notes'][0])
+        inputs = bs_inputs(assumptions=[assumption('sales_growth_pct', 10), assumption('receivable_days', 30)])
+        r = self.run_shifted(inputs, receivable_days=-100)
+        self.assertEqual(r['balance']['receivables'], ['0.00'] * 12)
+        self.assertEqual(len(r['shift_notes']), 1)
+        self.assertIn('أيام التحصيل', r['shift_notes'][0])
+        self.assertNotIn('receivable_days', r['shift_notes'][0])
+        r = self.run_shifted(self.flat(), sales_growth_pct=-500)
+        self.assertEqual(r['pl']['total']['net_sales'], ['0.00'] * 12)
+        self.assertEqual(len(r['shift_notes']), 1)
+        self.assertIn('نمو المبيعات', r['shift_notes'][0])
+        self.assertNotIn('sales_growth_pct', r['shift_notes'][0])
+
+    def test_shift_cannot_pull_an_out_of_range_margin_onto_the_bound(self):
+        # a unit already at -3 % margin: a -1 shift gives -4 % (worse), never 0 %; no clamp note
+        r = self.run_shifted(self.flat(assumptions=[assumption('gross_margin_pct', -3)]), gross_margin_pct=-1)
+        self.assertEqual(r['pl']['total']['cost_of_sales'][0], '104000.00')
+        self.assertEqual(r['shift_notes'], [])
+        # above 100 %: +1 gives 106 %, never 100 %
+        r = self.run_shifted(self.flat(assumptions=[assumption('gross_margin_pct', 105)]), gross_margin_pct=1)
+        self.assertEqual(r['pl']['total']['cost_of_sales'][0], '-6000.00')
+        self.assertEqual(r['shift_notes'], [])
+        # a shift that brings it back inside and then crosses the far bound is still clamped, with a note
+        r = self.run_shifted(self.flat(assumptions=[assumption('gross_margin_pct', -3)]), gross_margin_pct=200)
+        self.assertEqual(r['pl']['total']['cost_of_sales'][0], '0.00')
+        self.assertEqual(len(r['shift_notes']), 1)
+
+    def test_shift_cannot_pull_negative_days_up_to_zero(self):
+        inputs = bs_inputs(assumptions=[assumption('sales_growth_pct', 10), assumption('receivable_days', -5)])
+        base = plan_engine.run(inputs)
+        r = self.run_shifted(inputs, receivable_days=-10)
+        self.assertEqual(r['shift_notes'], [])
+        self.assertLess(Decimal(r['balance']['receivables'][0]), Decimal(base['balance']['receivables'][0]))
+
+    def test_empty_shifts_change_nothing(self):
+        inputs = bs_inputs()
+        self.assertEqual(plan_engine.run(inputs), plan_engine.run({**inputs, 'shifts': {}}))
+        self.assertEqual(plan_engine.run(inputs)['shift_notes'], [])
+
+    def test_unknown_shift_key_raises_engine_error(self):
+        with self.assertRaises(plan_engine.EngineError) as ctx:
+            plan_engine.run({**base_inputs(), 'shifts': {'made_up_pct': '1'}})
+        self.assertIn('made_up_pct', str(ctx.exception))

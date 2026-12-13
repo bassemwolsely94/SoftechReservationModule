@@ -102,6 +102,8 @@ def _check(data):
             raise PlanError('النسبة يجب أن تكون بين -100 و 1000')
         if key == 'tax_rate_pct' and not Decimal('0') <= value <= Decimal('100'):
             raise PlanError('معدل الضريبة يجب أن يكون بين 0 و 100')
+    elif key == 'owner_drawings' and value < 0:
+        raise PlanError('المسحوبات يجب ألا تكون سالبة')
     elif key in DAYS_KEYS and not Decimal('0') <= value <= Decimal('720'):
         raise PlanError('عدد الأيام يجب أن يكون بين 0 و 720')
     month = _int(data.get('month', 0), 'الشهر')
@@ -150,6 +152,34 @@ def _event_error(e: ValidationError) -> PlanError:
     return PlanError('؛ '.join(msgs))
 
 
+_EVENT_INTS = ('life_months', 'ramp_months', 'tenor_months', 'grace_months')
+_EVENT_DECIMALS = ('amount', 'mature_sales', 'monthly_cost', 'margin_pct', 'rate_pct', 'upfront_fee')
+
+
+_EVENT_MAX = Decimal(10) ** 12
+
+
+def _event_number(field, value):
+    """A numeric event field as the number it is, or an Arabic PlanError (text, NaN, Infinity, huge values and
+    booleans never reach the model)."""
+    if value is None or value == '':
+        return None
+    bad = PlanError(f'قيمة غير رقمية في الحقل: {field}')
+    if isinstance(value, bool):
+        raise bad
+    try:
+        number = Decimal(str(value))
+        if not number.is_finite() or abs(number) > _EVENT_MAX:
+            raise bad
+        if field in _EVENT_INTS:
+            if number != number.to_integral_value():
+                raise bad
+            return int(number)
+    except (ArithmeticError, ValueError):   # InvalidOperation and decimal.Overflow are ArithmeticErrors
+        raise bad from None
+    return number
+
+
 def save_event(plan, data, *, by, pk=None) -> PlanEvent:
     with transaction.atomic():
         plan = _locked(plan)
@@ -168,7 +198,10 @@ def save_event(plan, data, *, by, pk=None) -> PlanEvent:
         for f in EVENT_FIELDS:
             k = 'branch' if f == 'branch_id' else f
             if k in data:
-                setattr(ev, f, _branch_id(data[k]) if f == 'branch_id' else data[k])
+                v = data[k]
+                if f in _EVENT_INTS or f in _EVENT_DECIMALS:
+                    v = _event_number(f, v)
+                setattr(ev, f, _branch_id(v) if f == 'branch_id' else v)
         if not (ev.note or '').strip():
             raise PlanError('سبب الحدث (الملاحظة) مطلوب')
         try:

@@ -3,6 +3,8 @@ from decimal import Decimal as D
 
 from django.test import TestCase
 
+from apps.bi.plan_engine import ENGINE_VERSION
+
 from apps.audit.models import AuditLog
 from apps.bi import official, plan_assumptions as pa, plans
 from apps.bi.models import BiLine, PlanAssumption, PlanEvent, PlanOpening, PlanRun
@@ -35,7 +37,7 @@ class ResolveTests(TestCase):
         self.assertIsNone(pa.resolve(rows, 'line', 2027, 1, line='selling_expenses'))
 
     def test_keys_come_from_the_model(self):
-        self.assertEqual(len(pa.KEYS), 8)
+        self.assertEqual(len(pa.KEYS), 9)
         self.assertIn('line', pa.KEYS)
 
 
@@ -49,7 +51,7 @@ class Base(TestCase):
         return AuditLog.objects.filter(action=action).count()
 
     def approve(self):
-        PlanRun.objects.create(plan=self.plan, inputs_hash='h' * 64, inputs={}, results={}, engine_version=1)
+        PlanRun.objects.create(plan=self.plan, inputs_hash='h' * 64, inputs={}, results={}, engine_version=ENGINE_VERSION)
         from apps.bi import access
         access.grant(self.owner, self.owner)
         return plans.approve(self.plan, by=self.owner, inputs_hash='h' * 64)
@@ -67,6 +69,16 @@ class PlanMonthsTests(Base):
 
 
 class AssumptionTests(Base):
+    def test_drawings_refuse_branch(self):
+        with self.assertRaises(plans.PlanError):
+            pa.set_assumption(self.plan, self.good(key='owner_drawings', branch=self.branch.pk), by=self.owner)
+
+    def test_drawings_refuse_negative(self):
+        with self.assertRaises(plans.PlanError):
+            pa.set_assumption(self.plan, self.good(key='owner_drawings', value='-1'), by=self.owner)
+        row = pa.set_assumption(self.plan, self.good(key='owner_drawings', value='2000'), by=self.owner)
+        self.assertEqual(row.value, D("2000"))
+
     def test_set_assumption_validation(self):
         bad = [
             self.good(key='tax_rate_pct', branch=self.branch.pk),

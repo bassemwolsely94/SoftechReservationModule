@@ -56,7 +56,7 @@ export default function PlanResults({ id, meta, problems, hasRun }) {
       {run && !run.is_current && <div className="text-sm text-amber-800 bg-amber-50 rounded-lg px-3 py-2">تغيّرت المدخلات — شغّل الخطة لتحديث النتائج</div>}
       {res && (
         <>
-          <div className="text-xs text-gray-500">آخر تشغيل: {new Date(run.ran_at).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })}{run.ran_by ? ` — ${run.ran_by}` : ''}</div>
+          <div className="text-xs text-gray-500">آخر تشغيل: {new Date(run.ran_at).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short', numberingSystem: 'latn' })}{run.ran_by ? ` — ${run.ran_by}` : ''}</div>
           <div data-tour="bi-plan-years" className="flex flex-wrap gap-1">
             {yearKeys.map(k => (
               <button key={k} onClick={() => setYear(k)}
@@ -84,10 +84,10 @@ export default function PlanResults({ id, meta, problems, hasRun }) {
           {res.defaults_used.length > 0 && (
             <div className="text-sm text-gray-600">
               <div className="font-semibold text-gray-700">افتراضات لم تُكتب فاستُخدمت القيمة الافتراضية</div>
-              <ul className="list-disc ps-5">{res.defaults_used.map(d => <li key={`${d.key}-${d.line}`}>{d.text}{d.line ? ` (${d.line_label || d.line})` : ''}</li>)}</ul>
+              <ul className="list-disc ps-5">{res.defaults_used.map(d => <li key={`${d.key}-${d.line}`}>{d.text}{d.line_label ? ` (${d.line_label})` : ''}</li>)}</ul>
             </div>
           )}
-          {res.notes.length > 0 && (
+          {(res.notes || []).length > 0 && (
             <div className="text-sm text-gray-600">
               <div className="font-semibold text-gray-700">ملاحظات</div>
               <ul className="list-disc ps-5">{res.notes.map(n => <li key={n}>{n}</li>)}</ul>

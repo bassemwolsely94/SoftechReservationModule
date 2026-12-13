@@ -10,19 +10,23 @@ Owner BI S3a — the plans API (/api/bi/plans/, /api/bi/plan-meta/). Same two lo
   POST      plans/<id>/run/             run (or reuse) — 200 {problems, results|null}
   GET       plans/<id>/results/         the shown run (draft: the run for the current inputs, else the newest;
                                         not a draft: the run it was approved with), 404 when none, with is_current
+  GET|PUT   plans/<id>/shifts/          the low / high stress shifts (PUT {scenario, values}, draft only)
+  GET       plans/<id>/stress/scenarios|sweep|grid/   calculated on request from the shown run's stored inputs
   POST      plans/<id>/revise|approve|lock/
   GET       plan-meta/                  keys, lines, modes, kinds, defaults, live branches — Arabic labels
 Errors: body shape → 400 {detail}; PlanError / FigureError / ValidationError → 400 {errors: [...]}.
 Amounts go out as strings. Every service call returns the FRESH plan row: serialise that one.
 """
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db.models import Max
+from django.db.models import Max, OuterRef, Subquery
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 
-from . import access, actuals, plan_assumptions, plan_engine, plan_runs, plans
+from core.permissions import matrix_allows
+
+from . import access, actuals, plan_assumptions, plan_engine, plan_runs, plan_shifts, plan_stress, plans
 from .models import (BiLine, Facility, Plan, PlanAssumption, PlanEvent, PlanOpening, PlanRun)
 from .official import FigureError
 from .serializers import jsonable
@@ -109,9 +113,12 @@ def detail_json(plan, profile) -> dict:
 @permission_classes(BI)
 def plan_list(request):
     if request.method == 'GET':
-        rows = (Plan.objects.select_related('approved_by').annotate(last_run=Max('runs__ran_at'))
-                .order_by('-id'))
-        return Response({'rows': [plan_json(p, p.last_run) for p in rows]})
+        pinned = PlanRun.objects.filter(pk=OuterRef('approved_run_id')).values('ran_at')[:1]
+        rows = (Plan.objects.select_related('approved_by')
+                .annotate(last_run=Max('runs__ran_at'), pinned_run_at=Subquery(pinned)).order_by('-id'))
+        # a non-draft plan never changes: its last run is the one it was approved with
+        return Response({'rows': [plan_json(p, p.last_run if p.status == 'draft' else p.pinned_run_at)
+                                  for p in rows]})
     data = _object_body(request)
     if data is None:
         return _bad_body()
@@ -254,6 +261,73 @@ def plan_results(request, pk):
                      'is_current': plan_runs.is_current(plan, run, digest), 'results': run.results})
 
 
+def _shifts_json(plan, profile) -> dict:
+    return {**plan_shifts.get(plan), 'keys': plan_shifts.KEY_META,
+            'editable': plan.status == 'draft' and matrix_allows(profile, 'bi', 'edit')}
+
+
+@api_view(['GET', 'PUT'])
+@permission_classes(BI)
+def plan_shift_sets(request, pk):
+    plan = _get_plan(pk)
+    if plan is None:
+        return _not_found()
+    profile = request.user.staff_profile
+    if request.method == 'PUT':
+        data = _object_body(request)
+        if data is None:
+            return _bad_body()
+        try:
+            plan_shifts.set(plan, data.get('scenario'), data.get('values'), by=profile)
+        except (FigureError, DjangoValidationError) as exc:
+            return _bad(str(exc) if isinstance(exc, FigureError) else exc.messages[0])
+        plan = _get_plan(pk)
+    return Response(_shifts_json(plan, profile))
+
+
+def _stress(request, pk, compute):
+    """Run `compute(plan, inputs)` on the stored inputs of the run on screen; nothing is stored."""
+    plan = _get_plan(pk)
+    if plan is None:
+        return _not_found()
+    digest = plan_runs.current_hash(plan) if plan.status == 'draft' else None
+    run = plan_runs.shown(plan, digest)
+    if run is None:
+        return Response({'detail': 'شغّل الخطة أولًا'}, status=status.HTTP_409_CONFLICT)
+    inputs = PlanRun.objects.values_list('inputs', flat=True).get(pk=run.pk)
+    try:
+        out = compute(plan, inputs)
+    except plan_stress.StressError as exc:
+        return _bad(str(exc))
+    return Response({'run_id': run.id, 'is_current': plan_runs.is_current(plan, run, digest), **out})
+
+
+@api_view(['GET'])
+@permission_classes(BI)
+def plan_stress_scenarios(request, pk):
+    def compute(plan, inputs):
+        rows = plan_stress.scenarios(inputs, plan_shifts.get(plan))
+        base = next(r for r in rows if r['scenario'] == 'base')
+        locked = base['metrics']['closing_cash'] is None          # cash flow locked: only net profit is offered
+        return {'metrics_available': ['net_profit'] if locked else list(plan_stress.METRICS), 'rows': rows}
+    return _stress(request, pk, compute)
+
+
+@api_view(['GET'])
+@permission_classes(BI)
+def plan_stress_sweep(request, pk):
+    metric = request.query_params.get('metric') or 'net_profit'
+    return _stress(request, pk, lambda plan, inputs: plan_stress.sweep(inputs, metric))
+
+
+@api_view(['GET'])
+@permission_classes(BI)
+def plan_stress_grid(request, pk):
+    q = request.query_params
+    return _stress(request, pk, lambda plan, inputs: plan_stress.grid(
+        inputs, q.get('x'), q.get('y'), q.get('metric') or 'net_profit'))
+
+
 @api_view(['POST'])
 @permission_classes(BI)
 def plan_revise(request, pk):
@@ -277,7 +351,7 @@ def plan_approve(request, pk):
     if not access.can_manage_grants(profile):
         return _deny_owner('اعتماد الخطة للمالك فقط')
     try:
-        fresh = plans.approve(plan, by=profile, inputs_hash=plan_runs.current_hash(plan))
+        fresh = plans.approve(plan, by=profile, inputs_hash=plan_runs.current_hash)
     except (FigureError, DjangoValidationError) as exc:
         return _refused(exc)
     return Response(plan_json(fresh))

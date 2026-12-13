@@ -847,6 +847,10 @@ accountant GET /api/bi/plan-meta/
 accountant GET /api/bi/plans/
 accountant GET /api/bi/plans/987654321/
 accountant GET /api/bi/plans/987654321/results/
+accountant GET /api/bi/plans/987654321/shifts/
+accountant GET /api/bi/plans/987654321/stress/grid/
+accountant GET /api/bi/plans/987654321/stress/scenarios/
+accountant GET /api/bi/plans/987654321/stress/sweep/
 accountant GET /api/bi/ratios/
 accountant GET /api/bi/recon/
 accountant GET /api/bi/reference-plans/
@@ -877,6 +881,7 @@ accountant PUT /api/bi/facilities/987654321/months/987654321/987654321/
 accountant PUT /api/bi/official/
 accountant PUT /api/bi/plans/987654321/assumptions/
 accountant PUT /api/bi/plans/987654321/opening/x/
+accountant PUT /api/bi/plans/987654321/shifts/
 accountant PUT /api/bi/recon/987654321/x/note/
 
 # reason: ISR network plan phase 2 - needy-branch proposals are created by supply staff only (can_supply_write, checked in the

@@ -113,7 +113,16 @@ SCREENS = [
                        '«تشغيل» يحسب الخطة على السيرفر؛ نفس المدخلات لا تُحسب مرتين. النتائج: المشاكل أولاً (الأحمر يوقف التشغيل)، ثم تبويب لكل سنة وأربعة جداول شهرية: قائمة الدخل (اختر الإجمالي أو الشركة أو فرعاً)، التدفق النقدي، الميزانية المختصرة، النسب البنكية؛ وسطر «نقطة التعادل» لكل سنة. لو تغيّرت المدخلات بعد التشغيل يظهر «تغيّرت المدخلات — شغّل الخطة لتحديث النتائج». '
                        'قد يُقفل التدفق النقدي والميزانية والنسب مع بيان السبب: إما أن الرصيد الافتتاحي ناقص أو غير متوازن، أو أن أيام المخزون أو التحصيل أو السداد غير متاحة من الأساس؛ لا يُقدَّر رقم ناقص أبداً. '
                        'نسبة الدين / EBITDA تحسب على كل الدين في ميزانية الخطة (قصير وطويل الأجل). فرع جديد بلا «مدة النمو» تُفترض مدته 12 شهراً (وتظهر في قائمة الافتراضات المستخدمة). الخطة المعتمدة تحتفظ بالتشغيل الذي اعتُمدت به فلا تتغير أرقامها ولا يظهر لها زر «تشغيل». المسودة تقبل «حذف» بنقرتين («تأكيد الحذف»)، ولا يمكن تغيير سنة الأساس أو شهره أو المدة بعد إدخال افتراضات أو أحداث أو أرصدة. '
-                       'المسحوبات الشخصية للمالك لا تدخل النموذج: النقدية والملكية لا يتأثران بها.',
+                       '«مسحوبات الملاك»: افتراض بمبلغ شهري بالجنيه على مستوى الشركة (الافتراضي صفر)؛ يخفض النقدية والملكية ولا يغيّر الربح ولا DSCR ولا EBITDA، وليس خدمة دين. '
+                       'فرع بدأ البيع داخل الاثني عشر شهراً الأساس وعمل 3 أشهر على الأقل تُملأ أشهره الفارغة بمتوسط أشهر عمله ويُذكر كتقدير؛ وفرع أُغلق داخلها تبقى بنوده صفراً في الخطة كلها. '
+                       'لا يُعدّ الفرع مغلقاً إلا إذا سُجّل إغلاقه في «الفروع» أو بلا مبيعات شهرين متتاليين على الأقل في آخر الأساس؛ شهر أخير واحد بلا مبيعات تحذير فقط ويبقى الفرع في الخطة. '
+                       'في جدول «منخفض / أساسي / مرتفع» صف «أول شهر بلا تغطية (EBITDA ≤ 0)»: أول شهر يكون فيه EBITDA لآخر 12 شهراً صفراً أو سالباً فتصير DSCR «غير ذات معنى» ولا تُحسب إخلالاً. '
+                       '«اختبارات الضغط» (تظهر تحت النتائج بعد التشغيل، وتُحسب من التشغيل الظاهر ولا يُحفظ منها شيء): '
+                       '١) «منخفض / أساسي / مرتفع»: جدول بصافي الربح لكل سنة والنقدية الختامية وأدنى نقدية وأدنى DSCR وشهر كل منهما، وأول شهر نقدية سالبة وأول إخلال بتعهد (التسهيل والنسبة والقيمة والحد) أو «—» إن لم يوجد. المنخفض والمرتفع إزاحاتك أنت (تحت الجدول) وتُحفظ بزر «حفظ» وتقبل التعديل في المسودة فقط، وتُنسخ مع «نسخة معدلة». '
+                       '٢) «ما الذي يحرّك النتيجة أكثر»: يحرّك كل افتراض وحده لأعلى ولأسفل بخطوة ثابتة ويرتّب الافتراضات بأكبر أثر على المقياس المختار. '
+                       '٣) «شبكة افتراضين»: افتراضان مختلفان من −2 إلى +2 خطوة (25 حساباً) والخلية الأساسية بإطار، والأحمر تحت الصفر في مقاييس النقدية. الترتيب والشبكة يُحسبان عند الضغط على «احسب» وقد يستغرقان ثوانٍ. '
+                       'أثر سعر الفائدة تقريبي: الفائدة الإضافية = الإزاحة ÷ 100 ÷ 12 × رصيد التسهيل أول الشهر، ولا يُعاد حساب جدول سداد القرض. '
+                       'لو شُغّلت الخطة بنسخة أقدم من المحرك يظهر «التعهدات غير مفحوصة — شغّل الخطة من جديد».',
                        'Budgets, long-range plans and studies built on the last 12 actual months before the "base month". "+ New plan" opens a row: name, kind, base month and horizon; then click the plan in the table and it opens below (the link keeps your place). '
                        'A plan has three statuses: "Draft" can be edited, "Approved" is read-only (the owner approves it after a run that matches the current inputs), and "Locked" is read-only. To change an approved plan press "Revised copy": a new draft with a higher version number and the same inputs is created; approving it locks the old one. '
                        '"Opening balance": the balance-sheet lines at the base month, copied from the official figures ("Official" badge) and editable ("Entered" badge); the assets, liabilities, equity and difference line stays red until the sheet balances. '
@@ -122,7 +131,16 @@ SCREENS = [
                        '"Run" calculates the plan on the server; the same inputs are never calculated twice. Results: problems first (red stops the run), then a tab per year and four monthly tables: income statement (pick the total, the company or a branch), cash flow, short balance sheet and bank ratios; plus a "Break-even" line per year. If the inputs change after a run the line "Inputs changed - run the plan to refresh the results" shows. '
                        'The cash flow, balance sheet and ratios can be locked with the reason shown: either the opening balance is incomplete or unbalanced, or the stock, receivable or supplier days are not available from the base; a missing figure is never estimated. '
                        'Debt / EBITDA uses all the debt on the plan\'s balance sheet (short and long term). A new branch without a ramp length is assumed to take 12 months (listed under the defaults used). An approved plan keeps the run it was approved with: its figures do not change and it has no "Run" button. A draft can be deleted with two clicks ("Confirm delete"), and the base year, base month or horizon cannot change once assumptions, events or opening balances exist. '
-                       'The owner\'s personal drawings are not modelled: cash and equity are not affected by them.')},
+                       'Owner drawings: an assumption of a monthly EGP amount at company level (default zero); it lowers cash and equity and changes neither profit nor DSCR nor EBITDA, and is not debt service. '
+                       'A branch that started selling inside the 12 base months and traded at least 3 months has its empty months filled with the average of its trading months and is listed as an estimate; a branch that closed inside them stays at zero for the whole plan. '
+                       'A branch counts as closed only if its closure is recorded under "Branches" or it has at least two trailing months without sales; a single last month without sales is only a warning and the branch stays in the plan. '
+                       'The "Low / Base / High" table has a row "First month without cover (EBITDA <= 0)": the first month in which trailing-12-month EBITDA is zero or negative, so DSCR is "not meaningful" and is not counted as a breach. '
+                       '"Stress tests" (under the results once the plan has run; calculated from the run on screen, nothing is stored): '
+                       '1) "Low / Base / High": a table of net profit per year, closing cash, lowest cash and lowest DSCR with their months, the first negative-cash month and the first covenant breach (facility, ratio, value and limit) or "-" when none. Low and high are your own shifts (under the table), saved with "Save", editable on a draft only, and copied with "Revised copy". '
+                       '2) "What moves the result most": moves each assumption alone up and down by a fixed step and ranks them by the largest effect on the chosen metric. '
+                       '3) "Two-assumption grid": two different assumptions from -2 to +2 steps (25 runs), the base cell outlined, red below zero for cash metrics. The ranking and the grid are calculated when you press "Calculate" and can take a few seconds. '
+                       'The rate shock is approximate: extra interest = shift / 100 / 12 x the facility balance at the start of the month, and the loan repayment schedule is not recalculated. '
+                       'A plan run on an older engine shows "Covenants not checked - run the plan again".')},
             {'key': 'official', 'title': T('القوائم الرسمية', 'Official statements'),
              'body': T('بنود × سنوات لقائمة الدخل والميزانية. اختر «السنة كاملة» أو «النصف الأول»، واكتب الرقم في الخانة فيُحفظ عند الخروج منها. '
                        'البنود الإجمالية (مجمل الربح، صافي الأرباح) أرقام رسمية أيضاً: تُكتب كما في القائمة المعتمدة وتظهر بخط عريض. في الميزانية تظهر شارة «متوازنة / غير متوازنة» لكل سنة. '
@@ -247,8 +265,8 @@ SCREENS = [
                        'Give an employee a grant in their name to open the screen. "Revoke" in the table removes it.'),
              'open_hint': _ACCESS_TAB},
         ],
-        'updated': '2026-12-07',
-        'change_note': T('تبويب جديد «الخطط»: الموازنات والخطط طويلة المدى، الافتراضات والأحداث، والنتائج الشهرية',
-                         'New "Plans" tab: budgets and long-range plans, assumptions and events, and monthly results'),
+        'updated': '2026-12-13',
+        'change_note': T('«اختبارات الضغط» في الخطط: منخفض/أساسي/مرتفع، ما يحرّك النتيجة، وشبكة افتراضين؛ ومسحوبات الملاك',
+                         'Plans: "Stress tests" (low/base/high, what moves the result, two-assumption grid) and owner drawings'),
     },
 ]

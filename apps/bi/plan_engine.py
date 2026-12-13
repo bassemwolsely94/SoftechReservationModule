@@ -6,30 +6,25 @@ The cash flow, balance sheet, ratios and break-even (P11–P15) follow the incom
 line is quantized to 0.01 when computed and the cash flow is the difference of those stored values, so the stored
 lines balance exactly; nothing is ever adjusted to make them balance."""
 from calendar import monthrange
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from . import actuals
 from .plan_assumptions import DEFAULTS, KEY_LABELS, LINE_CODES, PLAN_BALANCE_TOLERANCE, resolve
-from .ratios import MISSING, _div
+from .plan_engine_debt import (DAY_KEYS, HUNDRED, ONE_DP, YEAR, ZERO, _covenants_checked, _d, _debt, _facility_path,
+                               _ratios, _stored, q2)
 
-ENGINE_VERSION = 1
-CENT = Decimal('0.01')
-ZERO = Decimal('0.00')
-HUNDRED = Decimal(100)
+ENGINE_VERSION = 2
+SHIFT_KEYS = ('sales_growth_pct', 'gross_margin_pct', 'inflation_pct', 'expenses_pct', 'stock_days',
+              'receivable_days', 'supplier_days', 'rate_pct')       # stress-test shifts (Q5)
 DEFAULT_LIFE = 60                      # months, a new branch's set-up cost (P6)
 DEFAULT_RAMP = 12                      # months, a new branch's ramp to maturity (P9)
-YEAR = 12
 EXPENSE_LINES = ('general_expenses', 'selling_expenses')    # default: grow with inflation (P4)
 TOTAL_LINES = ('gross_profit', 'net_profit')
 IS_LINES = ('net_sales', 'cost_of_sales', 'gross_profit', 'other_revenue', 'interest_income', 'capital_gains',
             'general_expenses', 'selling_expenses', 'depreciation', 'operating_expenses', 'financing_expenses',
             'unclassified', 'income_tax', 'net_profit')
-DAY_KEYS = ('stock', 'receivable', 'supplier')
 TOLERANCE = PLAN_BALANCE_TOLERANCE      # one constant: the opening must balance to what the identity check allows
-ONE_DP = Decimal('0.1')
 FLAT_LINES = ('other_current_assets', 'other_assets', 'other_liabilities')
-CURRENT_ASSETS = ('cash', 'inventory', 'receivables', 'other_current_assets')
-CURRENT_LIABILITIES = ('payables', 'short_term_debt', 'other_liabilities')
 COMPONENTS = tuple(c for c in IS_LINES if c not in TOTAL_LINES)
 
 TEXT = {
@@ -40,18 +35,17 @@ TEXT = {
     'line': 'لا يوجد افتراض للبند: كما في الشهر نفسه قبل سنة',
     'line_zero': 'لا يوجد افتراض للبند: صفر',
 }
+RATE_SHIFT_NOTE = 'صدمة سعر الفائدة تقريبية: الفائدة الإضافية على رصيد أول الشهر ولا تُعاد حسبة الأقساط'
+# Arabic names for the clamp note (the engine cannot import the model; a test keeps this equal to PlanShift.KEY_CHOICES)
+SHIFT_LABELS = {
+    'sales_growth_pct': 'نمو المبيعات', 'gross_margin_pct': 'هامش الربح الإجمالي', 'inflation_pct': 'التضخم',
+    'expenses_pct': 'المصروفات العمومية والبيعية', 'stock_days': 'أيام المخزون', 'receivable_days': 'أيام التحصيل',
+    'supplier_days': 'أيام السداد للموردين', 'rate_pct': 'سعر الفائدة'}
+CLAMP_TEXT = 'الإزاحة «{key}» بلغت الحد الأدنى/الأقصى المسموح فتم تقييدها'
 
 
 class EngineError(Exception):
     pass
-
-
-def q2(x):
-    return Decimal(x).quantize(CENT, rounding=ROUND_HALF_UP)
-
-
-def _d(x):
-    return ZERO if x is None else Decimal(str(x))
 
 
 class _Ctx:
@@ -64,10 +58,38 @@ class _Ctx:
         self.pos = {k: i for i, k in enumerate(self.months)}
         self.rows = inputs['assumptions']
         self.base_pl = inputs['base_pl']
+        self.estimates = inputs.get('base_estimates') or {}      # engine 2: an opened branch's filled months
+        self.closed = {str(b) for b in inputs.get('closed_branches') or []}
         self.defaults = {}
         self.notes = []
+        self.fixed_zero = {}            # (line, unit key) -> plan months a «fixed per branch» line was zeroed
         self.labels = inputs.get('labels') or {}
         self.index_defaulted = []
+        self.shifts = self._parse_shifts(inputs.get('shifts') or {})
+        self.clamped = set()
+
+    @staticmethod
+    def _parse_shifts(raw):
+        out = {}
+        for key, value in raw.items():
+            if key not in SHIFT_KEYS:
+                raise EngineError(f'مفتاح إزاحة غير معروف: {key}')
+            try:
+                out[key] = Decimal(str(value))
+            except InvalidOperation:
+                raise EngineError(f'قيمة الإزاحة {key} غير صالحة') from None
+        return out
+
+    def shift(self, key):
+        return self.shifts.get(key, ZERO)
+
+    def clamp(self, key, value, low=None, high=None):
+        """A shifted value kept inside its range; the clamp is reported once per key."""
+        bounded = value if low is None else max(low, value)
+        bounded = bounded if high is None else min(high, bounded)
+        if bounded != value:
+            self.clamped.add(key)
+        return bounded
 
     def label(self, code):
         return self.labels.get(code) or code
@@ -76,7 +98,9 @@ class _Ctx:
         self.defaults.setdefault((key, line), TEXT[key if key != 'line' or line != 'capital_gains' else 'line_zero'])
 
     def base(self, unit, line):
-        return [_d(v) for v in self.base_pl.get(unit, {}).get(line, [ZERO] * 12)]
+        est = self.estimates.get(unit, {}).get(line)
+        base = [_d(v) for v in self.base_pl.get(unit, {}).get(line, [ZERO] * 12)]
+        return base if est is None else [b + _d(e) for b, e in zip(base, est)]
 
 
 # ── units ────────────────────────────────────────────────────────────────────────────────────────
@@ -88,6 +112,9 @@ def _units(ctx):
     for e in ev:
         if e['kind'] == 'branch_close' and e['branch'] is not None:
             closes[str(e['branch'])] = ctx.pos.get((e['year'], e['month']))
+    for key in ctx.closed:                 # closed inside the base year: zero from the first plan month
+        if key in ctx.base_pl:
+            closes[key] = 0
     out = [{'key': 'company', 'bid': None, 'open': None, 'close': None, 'event': None}]
     for key in sorted((k for k in ctx.base_pl if k != 'company'), key=int):
         out.append({'key': key, 'bid': int(key), 'open': None, 'close': closes.get(key), 'event': None})
@@ -101,8 +128,14 @@ def _units(ctx):
 # ── P3 / P5: the inflation index ─────────────────────────────────────────────────────────────────
 
 def _inflation(ctx, y, m):
+    """(entered value or None, row). Use `_inflation_pct` for the figure a rule applies."""
     row = resolve(ctx.rows, 'inflation_pct', y, m)
     return None if row is None else _d(row['value']), row
+
+
+def _inflation_pct(ctx, v):
+    """The inflation a rule applies: the entered value, else the default, plus the stress-test shift."""
+    return (DEFAULTS['inflation_pct'] if v is None else v) + ctx.shift('inflation_pct')
 
 
 def _inflation_index(ctx):
@@ -113,7 +146,7 @@ def _inflation_index(ctx):
         if m == 1 and y > first_year:
             v, _ = _inflation(ctx, y, 1)
             defaulted = defaulted or v is None
-            cur = cur * (1 + (DEFAULTS['inflation_pct'] if v is None else v) / HUNDRED)
+            cur = cur * (1 + _inflation_pct(ctx, v) / HUNDRED)
         idx.append(cur)
         ctx.index_defaulted.append(defaulted)
     return idx
@@ -131,6 +164,8 @@ def _grown(ctx, unit, series, t, y, m):
         g = DEFAULTS['sales_growth_pct']
     else:
         g = _d(row['value'])
+    if ctx.shift('sales_growth_pct') != 0:
+        g = ctx.clamp('sales_growth_pct', g + ctx.shift('sales_growth_pct'), low=-HUNDRED)
     return q2(prev * (1 + g / HUNDRED))
 
 
@@ -140,7 +175,7 @@ def _ramp(ctx, unit):
     if e['ramp_months']:
         return e['ramp_months']
     label = e['label'] or unit['key']
-    ctx.defaults.setdefault(('ramp_months', label),
+    ctx.defaults.setdefault(('ramp_months', unit['key']),
                             f'مدة النمو غير محددة للفرع الجديد «{label}»: الافتراضي {DEFAULT_RAMP} شهرًا')
     return DEFAULT_RAMP
 
@@ -211,6 +246,12 @@ def _cost(ctx, unit, sales):
                     ctx.notes.append('لا توجد مبيعات في فترة الأساس ولا افتراض هامش: التكلفة = المبيعات')
             if s != 0:
                 ctx.default('gross_margin_pct')
+        if ctx.shift('gross_margin_pct') != 0:       # margin = 1 − factor: shift the margin, clamp, convert back
+            resolved = (1 - factor) * HUNDRED
+            # clamp only what the shift caused: a margin already outside 0-100 is never pulled onto the bound
+            margin = ctx.clamp('gross_margin_pct', resolved + ctx.shift('gross_margin_pct'),
+                               low=None if resolved < ZERO else ZERO, high=None if resolved > HUNDRED else HUNDRED)
+            factor = 1 - margin / HUNDRED
         out.append(q2(s * factor))
     return out
 
@@ -223,8 +264,7 @@ def _default_line(ctx, code, prev, y, m):
         if v is None:
             if prev != 0:
                 ctx.default('inflation_pct', code)
-            v = DEFAULTS['inflation_pct']
-        return prev * (1 + v / HUNDRED)
+        return prev * (1 + _inflation_pct(ctx, v) / HUNDRED)
     if code == 'capital_gains':
         if prev != 0:
             ctx.default('line', code)
@@ -258,10 +298,21 @@ def _line_value(ctx, unit, code, series, sales_t, t, y, m, index):
                                  f'مبلغ {q2(left)} سنويًا من أساس الشركة غير مُدرَج في الخطة')
             return ZERO
         if sales_t <= 0:                       # per LIVE branch (P5): a closed branch or one without sales gets 0
+            closed = unit['close'] is not None and t >= unit['close']
+            if prev != 0 and not closed:
+                ctx.fixed_zero.setdefault((code, unit['key']), []).append((y, m))
             return ZERO
         _used_index(ctx, t)
         return value * index[t]
     raise EngineError(f'طريقة بند غير معروفة: {row["mode"]}')
+
+
+def _expense_shift(ctx, code, value):
+    """expenses_pct scales the final general / selling expense figure of a month; `prev` is never shifted."""
+    pct = ctx.shift('expenses_pct')
+    if code not in EXPENSE_LINES or pct == 0:
+        return value
+    return q2(value * (1 + pct / HUNDRED))
 
 
 def _lines(ctx, unit, sales, index):
@@ -282,7 +333,7 @@ def _lines(ctx, unit, sales, index):
                     running = _d(unit['event']['monthly_cost']) * index[t]
                     _used_index(ctx, t)
             series.append(q2(v))
-            stored.append(q2(v + running))
+            stored.append(_expense_shift(ctx, code, q2(v + running)))
         out[code] = stored
     return out
 
@@ -333,6 +384,9 @@ def _depreciation(ctx):
 def _financing(ctx):
     out = [ZERO] * ctx.n
     for f in ctx.inputs['facilities']:
+        if ctx.shift('rate_pct') != 0:          # the same shifted path the debt block reads
+            for t, step in enumerate(_facility_path(f, ctx.months, ctx.shift('rate_pct'))):
+                out[t] += step['extra']
         for y, m, _principal, interest, fees in f['rows']:
             t = ctx.pos.get((y, m))
             if t is None:
@@ -432,8 +486,11 @@ def _days_series(ctx, key):
         row = resolve(ctx.rows, f'{key}_days', y, m)
         v = row['value'] if row is not None else ctx.inputs['days'].get(key)
         if v is None:
-            return None
-        out.append(Decimal(str(v)))
+            return None                        # missing stays missing: a shift never unlocks the balance sheet
+        v = Decimal(str(v))
+        if ctx.shift(f'{key}_days') != 0:
+            v = ctx.clamp(f'{key}_days', v + ctx.shift(f'{key}_days'), low=None if v < ZERO else ZERO)
+        out.append(v)
     return out
 
 
@@ -460,10 +517,6 @@ def _locks(ctx):
 
 # ── P11: balances from days ──────────────────────────────────────────────────────────────────────
 
-def _stored(total, line):
-    return [q2(v) for v in total[line]]
-
-
 def _with_base(ctx, total, line):
     """The company series of a line: the 12 base months (all units) then the plan months."""
     base = [sum((ctx.base(u, line)[i] for u in ctx.base_pl), ZERO) for i in range(12)]
@@ -483,66 +536,6 @@ def _working_capital(ctx, total, days):
         return out
     return {'inventory': one(cost, 'stock'), 'receivables': one(sales, 'receivable'),
             'payables': one(cost, 'supplier')}
-
-
-# ── P11: debt ────────────────────────────────────────────────────────────────────────────────────
-
-def _next_months(last, count):
-    out, (y, m) = [], last
-    for _ in range(count):
-        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
-        out.append((y, m))
-    return out
-
-
-def _facility_path(f, keys):
-    """Month by month: balance after the draw and the (capped) principal paid. The balance never goes below 0."""
-    rows = {(r[0], r[1]): r for r in f['rows']}
-    draws = {}
-    for y, m, amount in f['draws']:
-        draws[(y, m)] = draws.get((y, m), ZERO) + q2(_d(amount))
-    bal, path = q2(_d(f['opening'])), []
-    for k in keys:
-        drawn = draws.get(k, ZERO)
-        bal += drawn
-        due = q2(_d(rows[k][2])) if k in rows else ZERO
-        paid = max(ZERO, min(due, bal))
-        bal -= paid
-        path.append({'bal': bal, 'drawn': drawn, 'paid': paid,
-                     'interest': _d(rows[k][3]) if k in rows else ZERO})
-    return path
-
-
-def _other_debt(ctx, op):
-    """Opening debt the register does not explain, held flat (P11)."""
-    reg = ctx.inputs['register_debt']
-    other = {'short': op['short_term_debt'] - q2(_d(reg['short'])), 'long': op['long_term_debt'] - q2(_d(reg['long']))}
-    for part, label in (('short', 'القصير'), ('long', 'الطويل')):
-        v = other[part]
-        if v > 0:
-            ctx.notes.append(f'دين {label} الأجل في الميزانية الافتتاحية لا يفسّره دفتر التسهيلات بمبلغ {v}: يبقى ثابتًا')
-        elif v < 0:
-            ctx.notes.append(f'دفتر التسهيلات يحمل دينًا {label} الأجل أكثر من الميزانية الافتتاحية بمبلغ {v}: يبقى الفرق ثابتًا')
-    return other
-
-
-def _debt(ctx, op):
-    other = _other_debt(ctx, op)
-    keys = ctx.months + _next_months(ctx.months[-1], 12)
-    paths = [(f, _facility_path(f, keys)) for f in ctx.inputs['facilities']]
-    out = {c: [ZERO] * ctx.n for c in ('short', 'long', 'draws', 'repay', 'interest')}
-    for t in range(ctx.n):
-        out['short'][t], out['long'][t] = other['short'], other['long']
-        for f, path in paths:
-            bal = path[t]['bal']
-            due = sum((x['paid'] for x in path[t + 1:t + 13]), ZERO)
-            short = bal if f['revolving'] else min(bal, due)       # never more than the balance itself
-            out['short'][t] += short
-            out['long'][t] += bal - short
-            out['draws'][t] += path[t]['drawn']
-            out['repay'][t] += path[t]['paid']
-            out['interest'][t] += path[t]['interest']
-    return out
 
 
 # ── fixed assets, equity, cash flow ──────────────────────────────────────────────────────────────
@@ -566,10 +559,19 @@ def _fixed_assets(opening, capex, depreciation):
     return out
 
 
-def _equity(opening, net_profit):
+def _drawings(ctx):
+    """Owner drawings per plan month (company level, EGP a month); no row = 0 and no default note."""
+    out = []
+    for y, m in ctx.months:
+        row = resolve(ctx.rows, 'owner_drawings', y, m)
+        out.append(ZERO if row is None else q2(_d(row['value'])))
+    return out
+
+
+def _equity(opening, net_profit, drawings):
     out, cur = [], opening
-    for p in net_profit:
-        cur = q2(cur + p)
+    for p, w in zip(net_profit, drawings):
+        cur = q2(cur + p - w)
         out.append(cur)
     return out
 
@@ -578,17 +580,17 @@ def _changes(series, first):
     return [v - prev for v, prev in zip(series, [first] + series[:-1])]
 
 
-def _cash_flow(ctx, op, st, wc, capex, debt):
+def _cash_flow(ctx, op, st, wc, capex, debt, drawings):
     d_inv = _changes(wc['inventory'], op['inventory'])
     d_rec = _changes(wc['receivables'], op['receivables'])
     d_pay = _changes(wc['payables'], op['payables'])
     cf = {'net_profit': st['net_profit'], 'depreciation': st['depreciation'], 'change_inventory': d_inv,
           'change_receivables': d_rec, 'change_payables': d_pay, 'capex': capex, 'draws': debt['draws'],
-          'repayments': debt['repay'], 'net_cash_flow': [], 'cash_open': [], 'cash_close': []}
+          'repayments': debt['repay'], 'drawings': drawings, 'net_cash_flow': [], 'cash_open': [], 'cash_close': []}
     cash = op['cash']
     for t in range(ctx.n):
         net = (st['net_profit'][t] + st['depreciation'][t] - d_inv[t] - d_rec[t] + d_pay[t] - capex[t]
-               + debt['draws'][t] - debt['repay'][t])
+               + debt['draws'][t] - debt['repay'][t] - drawings[t])
         cf['cash_open'].append(cash)
         cash = q2(cash + net)
         cf['net_cash_flow'].append(net)
@@ -611,64 +613,16 @@ def _balance_block(ctx, total, days):
     op = {k: q2(_d(v)) for k, v in ctx.inputs['opening'].items()}
     st = {c: _stored(total, c) for c in ('net_profit', 'depreciation')}
     wc, debt, capex = _working_capital(ctx, total, days), _debt(ctx, op), _capex(ctx)
-    cf = _cash_flow(ctx, op, st, wc, capex, debt)
+    drawings = _drawings(ctx)
+    cf = _cash_flow(ctx, op, st, wc, capex, debt, drawings)
     balance = {'cash': cf['cash_close'], 'inventory': wc['inventory'], 'receivables': wc['receivables'],
                'payables': wc['payables'], 'short_term_debt': debt['short'], 'long_term_debt': debt['long'],
                'fixed_assets_net': _fixed_assets(op['fixed_assets_net'], capex, st['depreciation']),
-               'equity': _equity(op['equity'], st['net_profit'])}
+               'equity': _equity(op['equity'], st['net_profit'], drawings)}
     for c in FLAT_LINES:
         balance[c] = [op[c]] * ctx.n
     _check_identity(ctx, balance)
     return balance, cf, debt
-
-
-# ── P15: ratios ──────────────────────────────────────────────────────────────────────────────────
-
-def _ttm(history, plan, i):
-    """Plan month i (0-based): the last 11 − i history entries then plan months; None if any is unknown."""
-    window = list(history[i + 1:]) + plan[max(0, i - 11):i + 1]
-    if any(v is None for v in window):
-        return None
-    return sum((_d(v) for v in window), ZERO)
-
-
-def _ratio_json(r):
-    return {'value': None if r.value is None else str(r.value), 'reason': r.reason}
-
-
-def _s(v):
-    return None if v is None else str(q2(v))
-
-
-def _ratios(ctx, total, days, balance, cf, debt):
-    hist = ctx.inputs['history']
-    fin, tax = _stored(total, 'financing_expenses'), _stored(total, 'income_tax')
-    ebitda = [cf['net_profit'][t] + fin[t] + tax[t] + cf['depreciation'][t] for t in range(ctx.n)]
-    has_facility = bool(ctx.inputs['facilities'])
-    out = []
-    for t in range(ctx.n):
-        eb = _ttm(hist['ebitda'], ebitda, t)
-        dep = _ttm(hist['depreciation'], cf['depreciation'], t)
-        interest = _ttm(hist['interest'], debt['interest'], t)
-        principal = _ttm(hist['principal'], debt['repay'], t)
-        service = None if interest is None or principal is None else interest + principal
-        total_debt = balance['short_term_debt'][t] + balance['long_term_debt'][t]
-        if has_facility:
-            dscr = _div(eb, service, earnings_num=True)
-            cover = _div(None if eb is None or dep is None else eb - dep, interest, earnings_num=True)
-            lev = _div(total_debt, eb)
-        else:
-            dscr = cover = lev = MISSING
-        assets = sum((balance[c][t] for c in CURRENT_ASSETS), ZERO)
-        liabilities = sum((balance[c][t] for c in CURRENT_LIABILITIES), ZERO)
-        used = {k: days[k][t].quantize(ONE_DP, rounding=ROUND_HALF_UP) for k in DAY_KEYS}
-        out.append({'ebitda_ttm': _s(eb), 'debt_service_ttm': _s(service), 'interest_ttm': _s(interest),
-                    'debt': str(total_debt), 'dscr': _ratio_json(dscr), 'interest_cover': _ratio_json(cover),
-                    'debt_ebitda': _ratio_json(lev), 'current_ratio': _ratio_json(_div(assets, liabilities)),
-                    'stock_days': str(used['stock']), 'receivable_days': str(used['receivable']),
-                    'supplier_days': str(used['supplier']),
-                    'cash_cycle': str(used['stock'] + used['receivable'] - used['supplier'])})
-    return out
 
 
 # ── break-even ───────────────────────────────────────────────────────────────────────────────────
@@ -694,9 +648,36 @@ def _projection(ctx, total, days):
     return _strings_block(balance), _strings_block(cf), _ratios(ctx, total, days, balance, cf, debt)
 
 
+def _note_part_year(ctx):
+    for key in sorted(ctx.estimates, key=int):
+        ctx.notes.append(f'الفرع {key} بدأ البيع داخل فترة الأساس: أشهر أساسه الفارغة مُقدَّرة من متوسط أشهر عمله — أرقام تقديرية')
+    for key in sorted(ctx.closed & set(ctx.base_pl), key=int):
+        ctx.notes.append(f'الفرع {key} أُغلق داخل فترة الأساس: كل بنوده صفر في الخطة كلها')
+
+
+def _note_fixed_zero(ctx, units):
+    """One note per unit and line: «fixed per branch» zeroed months in which the unit has a base amount of its own."""
+    names = {u['key']: (u['event']['label'] or u['key']) if u['event'] is not None else f'الفرع {u["key"]}'
+             for u in units}
+    for (code, key), months in sorted(ctx.fixed_zero.items()):
+        first = f'{months[0][0]}-{months[0][1]:02d}'
+        extra = f' (و{len(months) - 1} شهرًا أخرى)' if len(months) > 1 else ''
+        ctx.notes.append(f'البند {ctx.label(code)}: «ثابت لكل فرع» أُسقط في {first}{extra} لأن {names.get(key, key)} '
+                         f'بلا مبيعات في الشهر رغم أن له مبلغًا في الأساس')
+
+
+def _shift_notes(ctx):
+    notes = {CLAMP_TEXT.format(key=SHIFT_LABELS.get(k, k)) for k in ctx.clamped}
+    if ctx.shift('rate_pct') != 0 and ctx.inputs['facilities']:
+        notes.add(RATE_SHIFT_NOTE)
+    return sorted(notes)
+
+
 def run(inputs: dict) -> dict:
     ctx = _Ctx(inputs)
+    _note_part_year(ctx)
     units, full, total = _income_statement(ctx)
+    _note_fixed_zero(ctx, units)
     years, partial = _years(ctx, total)
     locked, days = _locks(ctx)
     if not locked:
@@ -704,14 +685,16 @@ def run(inputs: dict) -> dict:
     balance, cash_flow, ratios = _projection(ctx, total, days) if not locked else (None, None, None)
     return {
         'engine': ENGINE_VERSION,
+        'shift_notes': _shift_notes(ctx),
         'months': [list(k) for k in ctx.months],
         'pl': {'total': _strings(total), 'company': _strings(full['company']),
                'branches': {u['key']: _strings(full[u['key']]) for u in units if u['key'] != 'company'}},
         'years': years,
         'unit_labels': {u['key']: u['event']['label'] for u in units if u['event'] is not None},
         'partial_years': partial,
-        'defaults_used': [{'key': k, 'line': ln, 'line_label': ctx.label(ln) if ln else '', 'text': t} for (k, ln), t in sorted(ctx.defaults.items())],
+        'defaults_used': [{'key': k, 'line': ln, 'line_label': '' if k == 'ramp_months' else (ctx.label(ln) if ln else ''), 'text': t} for (k, ln), t in sorted(ctx.defaults.items())],
         'notes': sorted(set(ctx.notes)),
         'locked': locked, 'balance': balance, 'cash_flow': cash_flow, 'ratios': ratios,
+        'covenants_checked': _covenants_checked(ctx),
         'break_even': _break_even(ctx, total),
     }

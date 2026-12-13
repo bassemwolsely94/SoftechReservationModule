@@ -11,7 +11,8 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
 from apps.bi import plan_inputs as pi, plans, working_capital
-from apps.bi.models import (ActualMonth, BiLine, Facility, FacilityMonth, OfficialFigure, PlanAssumption,
+from apps.branches.models import Branch
+from apps.bi.models import (ActualMonth, BiLine, BranchHistory, Facility, FacilityMonth, OfficialFigure, PlanAssumption,
                             PlanEvent, WorkingCapitalFigure)
 from apps.tests.factories import make_branch, make_user
 
@@ -99,6 +100,19 @@ class FacilityTests(Base):
         self.assertEqual((f['rows'][0][:2], f['rows'][-1][:2]), ([2027, 1], [2028, 1]))   # 13 of 24 left
         self.assertEqual(inputs['register_debt'], {'short': '600000.00', 'long': '50000.00'})
         self.assertEqual([p for p in problems if p['level'] == 'blocks_all'], [])
+
+    def test_register_facility_carries_its_limit_and_covenants(self):
+        term_loan(dscr_min=D('1.50'), limit=D('900000'))
+        f = self.build()[0]['facilities'][0]
+        self.assertEqual(f['limit'], '900000.00')
+        self.assertEqual(f['covenants'], {'dscr_min': '1.50', 'debt_ebitda_max': '3.00', 'utilisation_max_pct': '85.00'})
+
+    def test_planned_draw_carries_the_default_covenants(self):
+        self.event(amount=D('600000'), fac_kind='term_loan', rate_pct=D('20'), tenor_months=24,
+                   repayment='equal_principal')
+        f = self.build()[0]['facilities'][0]
+        self.assertEqual(f['limit'], '600000.00')
+        self.assertEqual(f['covenants'], {'dscr_min': '1.25', 'debt_ebitda_max': '3.00', 'utilisation_max_pct': '85.00'})
 
     def test_revolving_facility_holds_its_balance(self):
         f = Facility.objects.create(code='od', lender='Bank', kind='overdraft', limit=D('2000000'),
@@ -250,31 +264,131 @@ class DaysAllMonthsTests(Base):
 
 
 class PartialYearTests(Base):
-    def test_branch_opened_inside_the_window(self):
+    def test_opened_branch_is_annualised(self):
         b2 = make_branch('فرع جديد', 'B02')
-        for m in range(9, 13):
-            put(m, 'net_sales', '40000', b2)
-        _, problems = self.build()
-        p = problem(problems, 'branch_partial_year')
+        for m, v in zip(range(9, 13), (100, 200, 300, 400)):
+            put(m, 'net_sales', str(v), b2)
+            put(m, 'cost_of_sales', str(v // 2), b2)
+        inputs, problems = self.build()
+        est = inputs['base_estimates'][str(b2.pk)]
+        self.assertEqual(est['net_sales'], ['250.00'] * 8 + ['0.00'] * 4)
+        self.assertEqual(est['cost_of_sales'], ['125.00'] * 8 + ['0.00'] * 4)     # its own average, the same way
+        self.assertEqual(est['general_expenses'], ['0.00'] * 12)                  # every line is present
+        self.assertEqual(inputs['base_pl'][str(b2.pk)]['net_sales'], ['0.00'] * 8 + ['100.00', '200.00', '300.00', '400.00'])
+        self.assertEqual(inputs['closed_branches'], [])
+        p = problem(problems, 'branch_annualised')
         self.assertEqual(p['level'], 'info')
         self.assertIn('فرع جديد', p['text'])
         self.assertIn('2026-01', p['text'])
         self.assertIn('2026-08', p['text'])
         self.assertNotIn('2026-09', p['text'])
+        self.assertIn('4', p['text'])
+        self.assertEqual(len([x for x in problems if x['code'] == 'branch_annualised']), 1)
+        self.assertIsNone(problem(problems, 'branch_partial_year'))
 
-    def test_branch_closed_inside_the_window(self):
-        b2 = make_branch('فرع مغلق', 'B02')
-        for m in range(1, 7):
+    def test_opened_branch_with_two_months_is_not_filled(self):
+        b2 = make_branch('فرع جديد', 'B02')
+        for m in (11, 12):
             put(m, 'net_sales', '40000', b2)
-        _, problems = self.build()
+        inputs, problems = self.build()
+        self.assertNotIn(str(b2.pk), inputs['base_estimates'])
         p = problem(problems, 'branch_partial_year')
-        self.assertIn('فرع مغلق', p['text'])
-        self.assertIn('2026-07', p['text'])
-        self.assertIn('2026-12', p['text'])
+        self.assertEqual(p['level'], 'info')
+        self.assertIn('فرع جديد', p['text'])
+        self.assertIsNone(problem(problems, 'branch_annualised'))
         self.assertEqual(len([x for x in problems if x['code'] == 'branch_partial_year']), 1)
 
-    def test_full_year_branch_has_no_problem(self):
-        self.assertIsNone(problem(self.build()[1], 'branch_partial_year'))
+    def test_branch_opened_in_the_base_month_is_not_filled(self):
+        b2 = make_branch('فرع جديد', 'B02')
+        put(12, 'net_sales', '40000', b2)
+        inputs, problems = self.build()
+        self.assertEqual(inputs['base_estimates'], {})
+        self.assertIsNotNone(problem(problems, 'branch_partial_year'))
+
+    def test_closed_branch_is_listed(self):
+        b2 = make_branch('فرع مغلق', 'B02')
+        for m in range(1, 6):
+            put(m, 'net_sales', '40000', b2)
+        inputs, problems = self.build()
+        self.assertEqual(inputs['closed_branches'], [str(b2.pk)])
+        self.assertNotIn(str(b2.pk), inputs['base_estimates'])
+        p = problem(problems, 'branch_closed_in_base')
+        self.assertEqual(p['level'], 'info')
+        self.assertIn('فرع مغلق', p['text'])
+        self.assertIn('2026-06', p['text'])
+        self.assertEqual(len([x for x in problems if x['code'] == 'branch_closed_in_base']), 1)
+        self.assertIsNone(problem(problems, 'branch_partial_year'))
+
+    def test_gap_month_gets_its_own_notice(self):
+        b2 = make_branch('فرع متقطع', 'B02')
+        for m in range(1, 13):
+            if m != 6:
+                put(m, 'net_sales', '40000', b2)
+        inputs, problems = self.build()
+        self.assertEqual(inputs['base_estimates'], {})
+        self.assertEqual(inputs['closed_branches'], [])
+        p = problem(problems, 'branch_gap_month')
+        self.assertEqual(p['level'], 'info')
+        self.assertIn('فرع متقطع', p['text'])
+        self.assertIn('2026-06', p['text'])
+        self.assertIsNone(problem(problems, 'branch_partial_year'))
+
+    def test_leading_and_trailing_zero_months_is_closed(self):
+        b2 = make_branch('فرع مغلق', 'B02')
+        for m in range(4, 9):
+            put(m, 'net_sales', '40000', b2)
+        inputs, problems = self.build()
+        self.assertEqual(inputs['closed_branches'], [str(b2.pk)])
+        self.assertNotIn(str(b2.pk), inputs['base_estimates'])
+        self.assertIsNotNone(problem(problems, 'branch_closed_in_base'))
+
+    def test_single_trailing_zero_month_is_a_warning_not_a_closure(self):
+        b2 = make_branch('فرع متأخر', 'B02')
+        for m in range(1, 12):
+            put(m, 'net_sales', '40000', b2)
+        inputs, problems = self.build()
+        self.assertEqual(inputs['closed_branches'], [])
+        self.assertIsNone(problem(problems, 'branch_closed_in_base'))
+        p = problem(problems, 'branch_last_month_zero')
+        self.assertEqual(p['level'], 'warn')
+        self.assertIn('فرع متأخر', p['text'])
+        self.assertIn('2026-12', p['text'])
+        self.assertEqual(len([x for x in problems if x['code'] == 'branch_last_month_zero']), 1)
+
+    def test_single_trailing_zero_month_is_closed_when_the_branch_record_says_closed(self):
+        b2 = make_branch('فرع مغلق', 'B02')
+        for m in range(1, 12):
+            put(m, 'net_sales', '40000', b2)
+        BranchHistory.objects.create(branch=b2, opened=date(2024, 1, 1), closed=date(2026, 12, 1), source='manual')
+        inputs, problems = self.build()
+        self.assertEqual(inputs['closed_branches'], [str(b2.pk)])
+        self.assertIsNotNone(problem(problems, 'branch_closed_in_base'))
+        self.assertIsNone(problem(problems, 'branch_last_month_zero'))
+
+    def test_single_trailing_zero_month_is_closed_when_the_branch_kind_is_closed(self):
+        b2 = make_branch('فرع مغلق', 'B02')
+        for m in range(1, 12):
+            put(m, 'net_sales', '40000', b2)
+        Branch.objects.filter(pk=b2.pk).update(kind=Branch.KIND_CLOSED)
+        inputs, _ = self.build()
+        self.assertEqual(inputs['closed_branches'], [str(b2.pk)])
+
+    def test_a_history_closing_after_the_base_month_does_not_confirm(self):
+        b2 = make_branch('فرع لاحق', 'B02')
+        for m in range(1, 12):
+            put(m, 'net_sales', '40000', b2)
+        BranchHistory.objects.create(branch=b2, opened=date(2024, 1, 1), closed=date(2027, 3, 1), source='manual')
+        inputs, problems = self.build()
+        self.assertEqual(inputs['closed_branches'], [])
+        self.assertIsNotNone(problem(problems, 'branch_last_month_zero'))
+
+    def test_full_year_branch_has_no_notice(self):
+        inputs, problems = self.build()
+        for code in ('branch_partial_year', 'branch_annualised', 'branch_closed_in_base', 'branch_gap_month',
+                     'branch_last_month_zero'):
+            self.assertIsNone(problem(problems, code))
+        self.assertEqual(inputs['base_estimates'], {})
+        self.assertEqual(inputs['closed_branches'], [])
 
 
 class FacilityGuessTests(Base):

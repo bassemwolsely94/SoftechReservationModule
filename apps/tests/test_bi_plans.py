@@ -5,6 +5,8 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 
+from apps.bi.plan_engine import ENGINE_VERSION
+
 from apps.audit.models import AuditLog
 from apps.bi import access, plans
 from apps.bi.models import BiLine, Plan, PlanAssumption, PlanEvent, PlanOpening, PlanRun
@@ -23,7 +25,7 @@ class PlanBase(TestCase):
 
     def approved(self, **kw):
         plan = plans.create({**DATA, **kw}, by=self.owner)
-        PlanRun.objects.create(plan=plan, inputs_hash='h' * 64, inputs={}, results={}, engine_version=1)
+        PlanRun.objects.create(plan=plan, inputs_hash='h' * 64, inputs={}, results={}, engine_version=ENGINE_VERSION)
         return plans.approve(plan, by=self.owner, inputs_hash='h' * 64)
 
     def audits(self, action):
@@ -62,7 +64,7 @@ class LifecycleTests(PlanBase):
 
     def test_approve_needs_owner(self):
         p = plans.create(DATA, by=self.owner)
-        PlanRun.objects.create(plan=p, inputs_hash='h' * 64, inputs={}, results={}, engine_version=1)
+        PlanRun.objects.create(plan=p, inputs_hash='h' * 64, inputs={}, results={}, engine_version=ENGINE_VERSION)
         with self.assertRaises(plans.PlanError):
             plans.approve(p, by=self.acc, inputs_hash='h' * 64)
         p.refresh_from_db()
@@ -71,7 +73,7 @@ class LifecycleTests(PlanBase):
 
     def test_approve_needs_matching_run(self):
         p = plans.create(DATA, by=self.owner)
-        PlanRun.objects.create(plan=p, inputs_hash='a' * 64, inputs={}, results={}, engine_version=1)
+        PlanRun.objects.create(plan=p, inputs_hash='a' * 64, inputs={}, results={}, engine_version=ENGINE_VERSION)
         for h in ('b' * 64, None):
             with self.assertRaises(plans.PlanError):
                 plans.approve(p, by=self.owner, inputs_hash=h)
@@ -84,7 +86,7 @@ class LifecycleTests(PlanBase):
                                  life_months=12, note='n')
         for line in BiLine.objects.filter(kind='bs')[:3]:
             PlanOpening.objects.create(plan=p, line=line, amount=D('10'), source='entered')
-        PlanRun.objects.create(plan=p, inputs_hash='h' * 64, inputs={}, results={}, engine_version=1)
+        PlanRun.objects.create(plan=p, inputs_hash='h' * 64, inputs={}, results={}, engine_version=ENGINE_VERSION)
         plans.approve(p, by=self.owner, inputs_hash='h' * 64)
         r = plans.revise(p, by=self.owner)
         self.assertEqual((r.version, r.parent_id, r.status), (2, p.pk, 'draft'))
@@ -100,7 +102,7 @@ class LifecycleTests(PlanBase):
     def test_approving_revision_locks_parent(self):
         p = self.approved()
         r = plans.revise(p, by=self.owner)
-        PlanRun.objects.create(plan=r, inputs_hash='r' * 64, inputs={}, results={}, engine_version=1)
+        PlanRun.objects.create(plan=r, inputs_hash='r' * 64, inputs={}, results={}, engine_version=ENGINE_VERSION)
         r = plans.approve(r, by=self.owner, inputs_hash='r' * 64)
         p.refresh_from_db()
         self.assertEqual(p.status, 'locked')
@@ -144,7 +146,7 @@ class ModelTests(PlanBase):
 class ApprovedRunAndBasisTests(PlanBase):
     def test_approve_pins_the_run_and_audits_the_hash(self):
         p = plans.create(DATA, by=self.owner)
-        run = PlanRun.objects.create(plan=p, inputs_hash='h' * 64, inputs={}, results={}, engine_version=1)
+        run = PlanRun.objects.create(plan=p, inputs_hash='h' * 64, inputs={}, results={}, engine_version=ENGINE_VERSION)
         p = plans.approve(p, by=self.owner, inputs_hash='h' * 64)
         self.assertEqual(p.approved_run_id, run.id)
         row = AuditLog.objects.filter(action='bi_plan_status_changed').order_by('-id').first()
