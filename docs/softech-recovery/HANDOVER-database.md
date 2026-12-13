@@ -101,6 +101,51 @@ screen today.
 - **The signing key is not on this PC and not in the database.** So a valid new licence cannot be generated from what we have. Even though you own the software, re-signing needs either the original signing key (look for it during the Phase-0 source search) or the recovered source that contains the verification logic. **Do not attempt a bypass** — it risks corrupting the licence check for every branch.
 - Path forward on licensing, in order: (1) find the signing key / source in the Phase-0 search; (2) if found, build an owner-controlled "License Manager" as in Prompt 3; (3) if not, the licence logic is one of the first things to re-key to a key *we* control once the source is rebuilt.
 
+### Licensing architecture — discovered from the binaries (2026-12-13)
+Readable strings in the compiled programs show the concurrent-user cap is enforced by the
+**application licence**, not by a database setting, and that activation is **online**:
+- `softechsmartbusiness9.exe` contains: `Exceeding No. of Licensed Users`, `License Concurrent
+  Users`, `SofTech Software Licenses are Per User License(s)`, `License S/No [ LUID ]`,
+  `License Rectivation ALERT`, and a full EULA. → the cap is **per-user concurrent licensing**,
+  checked by the app against the `.Lic` (LUID), i.e. **the limit you are hitting**.
+- `ssb9_service_bus.exe` calls licence **web services**:
+  `http://softechsmartbusiness.com/mylicense_webservice/n_mylicense_webservice.asmx`,
+  `.../mylicense_doctorws/...`, `https://api.softechsma…`, and has a "License Manager" with
+  "License Request → License Activation". → activation **phones home to `softechsmartbusiness.com`**
+  (a vendor domain), not to a private PC.
+- Other vendor domains referenced: `SofTech-Group.com`, `CompuScope.net`. `nepton_fusion.exe`
+  integrates with `neptontech.co.uk` web services and a `Yodawy-Signature`.
+
+**Implication:** SOFTECH Smart Business presents as a **commercial, per-user-licensed product with
+online activation to a vendor service** — which needs reconciling with the "developed fully
+in-house / we own it" understanding. Resolve with the **ownership/IP contract** before any
+licensing work. Raising the concurrent-user count legitimately = through the licence/activation
+authority (the vendor service, or the entity the owner controls if they own SofTech-Group), or by
+obtaining more per-user licences. Defeating the check by patching a decompiled binary is a
+licence-circumvention step and is **out of scope** here.
+
+### ASE per-branch concurrent-connection limits (separate, lower-level) — verified 2026-12-13
+`number of user connections` (sp_configure) per server, with current usage:
+HQ(100)=150 (4 used) · 130=25 (4) · 140=25 (2) · 150=25 (2) · 160=80 (7) · 170=50 (2) · 200=unreachable.
+These are the **Sybase** connection limits (raisable by a DBA via `sp_configure` + restart, subject
+to memory and the ASE licence) — a *different* ceiling from the app per-user licence above. None are
+near their limit right now, so the symptom is the **app licence** cap, not these.
+
+### Current capacity (verified read-only, 2026-12-13) and how to test the cap
+- **Branches:** 7 live (of 13 rows; 6 are `Cancelled-…`). **Users:** 89 enabled (of 424 rows).
+- The database holds **no user/branch cap**: `error_messages_sys` has no licence/limit/expiry
+  message, `cfarmasetup` has no max-users/branches setting, and the `.Lic` file's readable part
+  holds only the customer code/name — any limit or expiry is in its **encrypted body**, enforced by
+  the program, not visible from outside.
+- **So whether you can add users/branches right now is only answerable by trying it in the app.**
+  Fastest safe test (≈15 min), on a **restored test copy**: log in as admin, add one user and one
+  branch.
+  - If the app accepts them → you are **not** capped; add users/branches normally in production
+    (users: user screen; branches: `branches` + `branchstores` + `lastdocnumbers` + replication).
+  - If the app blocks with a "licence/activation limit" message → you **are** capped; raising the
+    limit needs the signing key (Phase 0) or the recovered source. **No bypass** — patching the
+    licence check risks breaking every branch's activation.
+
 ## 7. Risks (ranked)
 
 1. **Sybase ASE 12.5.2 (2004)** — long out of support; a hardware failure of the HQ server is an existential risk. Verify the backup/replication actually restores onto a spare box.

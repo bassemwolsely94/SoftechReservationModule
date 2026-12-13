@@ -58,7 +58,9 @@ a safe drive before doing anything else** — that is the source.
 
 ## Status
 
-- [x] Office client PC checked — no IDE, no source here (sweep of C: for `.pbl/.sr*/keys` running).
+- [x] Office client PC checked — no IDE; full C: sweep found **0** `.pbl/.pbt/.pbw/.sr*` source
+  files and **no** signing key/licence-generator (only standard CA bundles). Source + key are not
+  on this PC → they must come from the IONOS licence servers or the developer's own machine.
 - [ ] Developer's PC / laptop searched
 - [ ] External drives / USB searched
 - [ ] HQ server other drives searched
