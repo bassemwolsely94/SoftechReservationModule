@@ -133,11 +133,14 @@ class _FakeSoftech:
     """Minimal in-memory stand-in for the 3 tables the live path touches."""
 
     def __init__(self, docvalue='840', docvaluepay='0', cheqvalue='840', bcrate='1',
-                 existing=None, header_frozen=False):
+                 existing=None, header_frozen=False, zero_rowcount=False):
         self.docvalue, self.paid = Decimal(docvalue), Decimal(docvaluepay)
         self.cheqvalue, self.bcrate = Decimal(cheqvalue), Decimal(bcrate)
         self.rows = list(existing or [])   # dicts: cheqsno, now, paid, inv(bool)
         self.header_frozen = header_frozen  # simulate an UPDATE that doesn't land
+        self.zero_rowcount = zero_rowcount  # simulate an UPDATE whose WHERE matched no row
+        self.rowcount = -1
+        self.log = []                       # every statement, in order
         self._last = None
 
     # DB-API cursor/connection surface
@@ -152,6 +155,8 @@ class _FakeSoftech:
 
     def execute(self, sql):
         s = ' '.join(sql.split()).replace(' AT ISOLATION 0', '')
+        self.log.append(s)
+        self.rowcount = -1
         if s.startswith('SELECT COUNT(*) FROM') and 'chequestrans' in s:
             self._last = (sum(1 for r in self.rows if r['inv']),)
         elif s.startswith('SELECT SUM(docvaluepaynow)') and 'WHERE branchcode=' in s:
@@ -179,7 +184,19 @@ class _FakeSoftech:
             self.rows = [r for r in self.rows if not r['inv']]
             self._last = None
         elif s.startswith('UPDATE') and 'stktransm' in s:
-            if not self.header_frozen:
+            self.rowcount = 1
+            rel = re.search(r'docvaluepay=ISNULL\(docvaluepay,0\)\+(-?[\d.]+)', s)
+            if rel:
+                # D-06 relative update: lands only while the row still holds the paid value
+                # the HOLDLOCK read saw (compare-and-set)
+                expected = re.search(r'ABS\(ISNULL\(docvaluepay,0\)-(-?[\d.]+)\)', s)
+                if expected and abs(self.paid - Decimal(expected.group(1))) > Decimal('0.005'):
+                    self.rowcount = 0
+                elif self.zero_rowcount:
+                    self.rowcount = 0
+                elif not self.header_frozen:
+                    self.paid += Decimal(rel.group(1))
+            elif not self.header_frozen:
                 self.paid = Decimal(re.search(r'docvaluepay=([\d.]+)', s).group(1))
             self._last = None
         else:
@@ -296,8 +313,10 @@ class LivePathTests(TestCase):
         _, inv2, pay2, alloc2 = _setup_other()
         with self.assertRaises(recon_writer.ReconWriteError):
             self._push(_FakeSoftech(docvaluepay='100'), alloc2)
-        ev = ReconAuditEvent.objects.get(action='allocation_write_failed', allocation=alloc2)
+        # D-06: a balance that no longer covers the allocation is a recorded CONFLICT
+        ev = ReconAuditEvent.objects.get(action='allocation_write_conflict', allocation=alloc2)
         self.assertIn('over-pay', ev.after_state['error'])
+        self.assertEqual(ev.after_state['conflict']['live']['docvaluepay'], '100')
 
 
 def _setup_other():

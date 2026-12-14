@@ -1459,6 +1459,8 @@ SCREENS = [
             T('الشريط فوق بيقول آخر تشغيل للتسوية إمتى (بيشتغل كل يوم الصبح بعد سحب السداد من SOFTECH). لو أصفر يبقى المقترحات ممكن تكون قديمة.', 'The bar at the top says when reconciliation last ran (every morning after the payments are pulled from SOFTECH). Amber means the proposals may be out of date.'),
             T('«🖊 كتابة في SOFTECH» خطوة منفصلة بعد الاعتماد، للمدير فقط. وهي معطّلة بإعداد في السيرفر: تعرض «تشغيل تجريبي» ولا تكتب شيئاً.',
               '"🖊 Write to SOFTECH" is a separate step after approval, admins only. While a server setting keeps it off it shows a "dry run" and writes nothing.'),
+            T('وقت الكتابة النظام بيقرا الفاتورة من SOFTECH من جديد ويقفلها لحد ما يخلص. لو حد سدد جزء منها من وقت الاعتماد والمتبقي مبقاش يكفي المبلغ، أو الربط ده لقاه موجود أصلاً، مفيش حاجة بتتكتب: بيظهر «would over-pay invoice» أو «already in SOFTECH» ويتسجّل «تعارض» بالرصيد وقت الاعتماد والرصيد دلوقتي. راجع المطابقة قبل ما تحاول تاني.',
+              'At write time the system re-reads the invoice from SOFTECH and locks it until it is done. If someone paid part of it since the approval and the remaining balance no longer covers the amount, or the link is already there, nothing is written: it shows «would over-pay invoice» or «already in SOFTECH» and records a «conflict» with the balance at approval and the balance now. Review the match before trying again.'),
         ],
         'tour': [
             {'target': 'finance-reconciliation-freshness', 'label': T('آخر تشغيل للتسوية', 'Last reconciliation run'),
@@ -1648,8 +1650,8 @@ SCREENS = [
              'when': T('قبل مطالبة المورد بمرتجع أو مراجعة سند اتصحّح.', 'Before claiming a return from a supplier or reviewing a corrected voucher.'),
              'open_hint': T('تبويب «غير المسددة (للمالية)».', 'The "Unpaid (for finance)" tab.')},
         ],
-        'updated': '2026-11-20',
-        'change_note': T('الشاشة تتبع موديول «المطابقة المالية» في «الصلاحيات»: التقارير بالعرض والإكسل بالتصدير والاعتماد بالاعتماد؛ المشرف يفتحها الآن', 'The screen follows the "Financial reconciliation" module on Permissions: reports by view, Excel by export, approving by approve; the supervisor now opens it'),
+        'updated': '2026-12-14',
+        'change_note': T('الكتابة في SOFTECH بتقرا الفاتورة وتقفلها جوه نفس العملية، ولو الرصيد اتغيّر ومبقاش يكفي بتترجع من غير ما تكتب حاجة وتتسجّل «تعارض». وقبلها: الشاشة تتبع موديول «المطابقة المالية» في «الصلاحيات»: التقارير بالعرض والإكسل بالتصدير والاعتماد بالاعتماد؛ المشرف يفتحها الآن', 'Writing to SOFTECH now reads and locks the invoice inside the same transaction; if the balance changed and no longer covers it, the write is undone with nothing written and recorded as a «conflict». Before that: the screen follows the "Financial reconciliation" module on Permissions: reports by view, Excel by export, approving by approve; the supervisor now opens it'),
     },
     {
         'key': 'finance.gl_close',

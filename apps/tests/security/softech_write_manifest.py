@@ -89,14 +89,19 @@ WRITE_SITES = {
     # ── finance A/P writer (doc 26 سداد) ──────────────────────────────────────────
     'apps/finance/recon_writer.py::_chequestrans_insert_sql': WriteSite(
         tables=('chequestrans',), flag='AP_RECONCILE_WRITER_ENABLED', dry_run_default=True,
-        idempotency='see _live_write._write_steps', audit='ReconAuditEvent',
-        trigger='SQL builder — executed by _live_write._write_steps', kind='sql-builder'),
-    'apps/finance/recon_writer.py::_live_write._write_steps': WriteSite(
-        tables=('chequestrans', 'stktransm'), flag='AP_RECONCILE_WRITER_ENABLED', dry_run_default=True,
-        idempotency='existing chequestrans row guard (→ skip/top-up); allocation must be APPROVED; atomic',
-        audit='ReconAuditEvent (performed_by None from commands)',
+        idempotency='see _relative_header_update', audit='ReconAuditEvent',
+        trigger='SQL builder — executed by _write_in_tran._work', kind='sql-builder'),
+    'apps/finance/recon_writer.py::_relative_header_update': WriteSite(
+        tables=('stktransm',), flag='AP_RECONCILE_WRITER_ENABLED', dry_run_default=True,
+        idempotency='runs only inside _write_in_tran._work / _top_up._work (D-06): ONE SOFTECH tran — invoice '
+                    'read HOLDLOCK on the full key, chequestrans duplicate-link guard HOLDLOCK (→ conflict), '
+                    'remaining balance must cover it (→ rolled-back conflict, planned vs live audited), '
+                    'docvaluepay = docvaluepay + amount WHERE still = the locked value, row count must be 1; '
+                    'advisory locks per invoice + voucher (PR 150); allocation must be APPROVED',
+        audit='ReconAuditEvent allocation_written / _skipped / _failed / _conflict (performed_by = --actor)',
         trigger='POST allocations/<pk>/write-softech/ + bulk-write-softech/ (admin); '
-                'cmds push_ap_allocation / push_ap_allocations_bulk --commit'),
+                'cmds push_ap_allocation / push_ap_allocations_bulk --commit; '
+                'cmd ap_allocation_probe --run (always ROLLBACK)'),
     'apps/finance/recon_writer.py::_reverse_steps': WriteSite(
         tables=('chequestrans', 'stktransm'), flag='AP_RECONCILE_WRITER_ENABLED', dry_run_default=False,
         idempotency='origin WRITTEN + our audit event + row present & amount match; atomic',
@@ -104,7 +109,8 @@ WRITE_SITES = {
         trigger='POST allocations/<pk>/reverse-softech/ + selection-action reverse (admin)'),
     'apps/finance/recon_writer.py::_top_up._work': WriteSite(
         tables=('chequestrans', 'stktransm'), flag='AP_RECONCILE_WRITER_ENABLED', dry_run_default=True,
-        idempotency='only when existing row < allocation; our audit event required', audit='ReconAuditEvent',
+        idempotency='only when existing row < allocation; our audit event required; invoice + our row re-read '
+                    'HOLDLOCK inside the tran, header raised relatively (D-06)', audit='ReconAuditEvent',
         trigger='via push_allocation'),
     'apps/finance/recon_writer.py::build_plan': WriteSite(
         tables=(), flag=None, dry_run_default=True, idempotency=None, audit=None,
