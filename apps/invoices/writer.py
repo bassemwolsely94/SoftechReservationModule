@@ -52,8 +52,57 @@ def _default_usercode(invoice):
 
 
 def softech_token(invoice):
-    """Idempotency marker stashed in stktransm.vf2 (varchar(15)) — 'INV<pk>'."""
-    return f'INV{invoice.pk}'[:15]
+    """Idempotency marker written into the header's stktransm.vf2 (varchar(15), checked live
+    2026-12-14) — 'INV<pk>'. Native purchase/return saves never write vf2 (captured native DML,
+    docs/architecture/SOFTECH_PURCHASE_SAVE_DML.md; the same holds for 125s, doc 42 §10), so the
+    tag can only be ours. '' for an unsaved stand-in (no pk → no tag, no tag guard)."""
+    pk = getattr(invoice, 'pk', None)
+    if not isinstance(pk, int) or pk <= 0:
+        return ''
+    tok = f'INV{pk}'
+    return tok if len(tok) <= 15 else ''
+
+
+def lookup_tag(conn, invoice) -> list:
+    """READ-ONLY: docnumbers of the SOFTECH documents carrying this invoice's INV<pk> tag, scoped to
+    (branchcode, doccode) — docnumbers are per-(branch, doctype) sequences. [] when there is no tag.
+    Run on the writer's own connection (default isolation: committed rows only, never a dirty read)."""
+    tok = softech_token(invoice)
+    if not tok:
+        return []
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT docnumber FROM stktransm WHERE branchcode = ? AND doccode = ? AND vf2 = ?",
+                    [invoice.softech_branchcode, invoice.softech_doccode, tok])
+        rows = cur.fetchall()
+    finally:
+        cur.close()
+    if not isinstance(rows, (list, tuple)):
+        rows = []
+    out = []
+    for r in rows:
+        try:
+            out.append(int(r[0]))
+        except (TypeError, ValueError, IndexError):
+            continue
+    return sorted(set(out))
+
+
+def _attempt_tagged(invoice) -> bool:
+    """Whether this invoice's last write attempt carried the INV<pk> tag (stamped in erp_readback
+    just before the batch is sent). An attempt from before D-07 has no stamp: SOFTECH may hold its
+    document WITHOUT a tag, so only the old supplier-number check can find it."""
+    rb = getattr(invoice, 'erp_readback', None)
+    if not isinstance(rb, dict):
+        return False
+    att = rb.get('attempt')
+    return isinstance(att, dict) and bool(softech_token(invoice)) and att.get('tag') == softech_token(invoice)
+
+
+def _legacy_unknown(invoice) -> bool:
+    """A previous push ended with outcome unknown AND was sent before the tag existed."""
+    return (str(getattr(invoice, 'erp_error', '') or '').startswith(TIMEOUT_UNKNOWN)
+            and not _attempt_tagged(invoice))
 
 
 _UNREACHABLE_HINTS = ('connection timed out', 'connection refused', 'jz006', 'jz0',
@@ -204,6 +253,7 @@ def _score_candidate(cand, our_total, our_codes, our_count, our_date, our_dn2):
 
 def find_posted_document(invoice):
     """READ-ONLY: the SOFTECH docnumber this invoice was already posted as, or None.
+    First our INV<pk> tag (vf2, D-07); the checks below only for an attempt sent before the tag existed.
     Purchase: supplier + doccode 10 + printed number (the native dup guard). Return: a
     return of the same original by the same supplier dated on/after this invoice's last
     change. Raises when SOFTECH can't be reached (the caller must not guess)."""
@@ -214,6 +264,12 @@ def find_posted_document(invoice):
     conn = get_branch_connection(host, invoice.branch.db_port or 5000, invoice.branch.db_name or 'SOFTECHDB9',
                                  charset=_write_charset())
     try:
+        # D-07: our own INV<pk> tag first — exact, whatever the supplier number looks like.
+        tagged = lookup_tag(conn, invoice)
+        if tagged:
+            return tagged[-1]
+        if _attempt_tagged(invoice):
+            return None          # the last attempt was tagged and the tag is not there → nothing landed
         supp = invoice.vendor.softech_personcode
         if invoice.doc_kind == 'return':
             row = _q1(conn, "SELECT max(docnumber) FROM stktransm WHERE branchcode=? AND doccode='120' "
@@ -475,8 +531,8 @@ def build_plan(invoice: SupplierInvoice, *, usercode=None, header_extra=None, li
     doccode = invoice.softech_doccode
 
     supplier_name = invoice.vendor.name if invoice.vendor else ''
-    # Faithful to what _run_write_batch actually sends (32-col header): docwritedate set,
-    # NO trans_time/vf2/newcostprice; docvalue1/2/3=0; ptclassif resolved live at push.
+    # Faithful to what _run_write_batch actually sends (32-col header + our vf2 tag): docwritedate set,
+    # NO trans_time/newcostprice; docvalue1/2/3=0; ptclassif resolved live at push.
     hdr = {
         'branchcode': branch, 'doccode': doccode, 'docnumber': '<next>',
         'docdate': '<today>', 'storecode': store, 'supp_main_code': '00',
@@ -491,7 +547,7 @@ def build_plan(invoice: SupplierInvoice, *, usercode=None, header_extra=None, li
         'usercode': usercode or _default_usercode(invoice),
         'patientpayment': 0, 'docvalue1': 0, 'docvalue2': 0, 'docvalue3': 0,
         'bcurrency': 1, 'docvaluebc': header['doc_value'], 'docvaluepaybc': 0, 'bcrate': 1,
-        'origdoc': 0,
+        'origdoc': 0, **_tag_col(invoice),
     }
     hdr.update(header_extra or {})
     lines = []
@@ -679,6 +735,7 @@ def _header_row(invoice, header, docnumber, ptclassifcode, usercode):
             'docvaluebc': dv, 'docvaluepaybc': 0.0, 'bcrate': 1.0, 'supp_main_code': '00',
             'cust_branch_code': personcode, 'origdoc': 0,
             'docnumber2': _return_reason_code(),                              # ← return-reason code
+            **_tag_col(invoice),
         }
     return {
         'branchcode': branch, 'doccode': invoice.softech_doccode, 'docnumber': _docnum(docnumber),
@@ -692,7 +749,14 @@ def _header_row(invoice, header, docnumber, ptclassifcode, usercode):
         'bcurrency': 1, 'docvaluebc': dv, 'docvaluepaybc': 0.0, 'bcrate': 1.0,
         'supp_main_code': '00', 'cust_branch_code': personcode, 'origdoc': 0,
         'docnumber2': _docnumber2(invoice),
+        **_tag_col(invoice),
     }
+
+
+def _tag_col(invoice) -> dict:
+    """The header's vf2 idempotency tag (D-07) — {} for an unsaved stand-in (no pk)."""
+    tok = softech_token(invoice)
+    return {'vf2': tok} if tok else {}
 
 
 # The native «مشتريات من الموردين» screen sends custdiscp = 1.0 on purchase lines (862 of 871
@@ -1125,22 +1189,34 @@ def _run_write_batch(conn, invoice, computed, header, ptclassifcode, usercode, n
                        f"select * from stktrans where branchcode={bc} and doccode='{doccode}' and docnumber=@dn "
                        f"order by dblitemflag\n")
 
+    # D-07 in-batch tag guard: right after the counter holdlock (which serialises two pushes of one
+    # branch), look for a document already carrying this invoice's INV<pk> tag. Found → no insert,
+    # rollback, and the status row reports it (`existing`) so the caller adopts it instead of posting.
+    # No tag (unsaved stand-in) → tok_lit is '' and the guard's «tok_lit <> ''» keeps it from ever matching
+    # (a bare «vf2 = NULL» could match every untagged row under ASE's non-ANSI null comparison).
+    tok = hdr_row.get('vf2') or ''
+    tok_lit = _sql_literal(str(tok))
     batch = f"""
 set chained off
-declare @dn numeric(9,0), @lines int, @hdr int, @err int, @after int
+declare @dn numeric(9,0), @lines int, @hdr int, @err int, @after int, @exn int, @ex numeric(9,0)
 begin tran
 select @dn = {counter} + 1 from lastdocnumbers holdlock where branchcode = {bc}
+select @exn = count(*), @ex = max(docnumber) from stktransm where branchcode = {bc} and doccode = '{doccode}' and vf2 = {tok_lit} and {tok_lit} <> ''
+select @hdr = 0, @lines = 0, @after = 0, @err = 0
+if @exn = 0
+begin
 {inserts}
 select @err = @@error
-select @after = 0
 {after_sql}
 update lastdocnumbers set {counter} = @dn where branchcode = {bc}
 select @hdr = count(*) from stktransm where branchcode={bc} and doccode='{doccode}' and docnumber=@dn
 select @lines = count(*) from stktrans where branchcode={bc} and doccode='{doccode}' and docnumber=@dn
-{capture_sql}if @hdr = 1 and @lines = {n} and @after = {after_expected} {final}
+end
+{capture_sql}if @exn = 0 and @hdr = 1 and @lines = {n} and @after = {after_expected} {final}
 else rollback tran
 select @dn as docnumber, @hdr as hdr, @lines as lines, isnull(@err,0) as err,
-       case when @hdr=1 and @lines={n} and @after={after_expected} then 1 else 0 end as verified
+       case when @exn=0 and @hdr=1 and @lines={n} and @after={after_expected} then 1 else 0 end as verified,
+       isnull(@ex, 0) as existing, isnull(@exn, 0) as existing_count
 """
     from config.sybase import apply_write_batch_timeout
     jst = conn._conn.createStatement()
@@ -1174,14 +1250,20 @@ select @dn as docnumber, @hdr as hdr, @lines as lines, isnull(@err,0) as err,
     lines_found = _i(row[2]) if row else 0
     err = _i(row[3], -1) if row else -1
     verified = _i(row[4]) if row else 0
+    existing = _i(row[5]) if row and len(row) > 5 else 0
+    existing_count = _i(row[6]) if row and len(row) > 6 else 0
     ok = bool(verified == 1)
     res = {'ok': ok, 'docnumber': docnumber, 'counter_column': counter,
            'hdr_found': hdr_found, 'lines_found': lines_found, 'lines_expected': n,
-           'err': err, 'committed': bool(do_commit and ok), 'newqtys': newqtys}
+           'err': err, 'committed': bool(do_commit and ok), 'newqtys': newqtys,
+           'tag': tok, 'existing': existing, 'existing_count': existing_count}
     if capture:
         res['full_header'] = full_header
         res['full_lines'] = full_lines
         res['supplier_balance_in_tran'] = full_balance
+        # what we SENT, as SQL literals — the rollback probe diffs every column against the read-back
+        res['sent_header'] = {k: _sql_literal(v) for k, v in hdr_row.items()}
+        res['sent_lines'] = [{k: _sql_literal(v) for k, v in r.items()} for r in line_rows]
     return res
 
 
@@ -1201,6 +1283,23 @@ def _same_document(invoice, softech_docvalue) -> bool:
     if not ours or not theirs:
         return True
     return abs(theirs - ours) / ours <= 0.02
+
+
+def _adopt(invoice, docnumber: int, how: str) -> dict:
+    """Record an existing SOFTECH document as this invoice's posting (nothing is written to SOFTECH).
+    `how`: 'tag' / 'tag-in-batch' (our INV<pk> vf2 tag — exact) or 'legacy-supplier-number' (an attempt
+    from before the tag; supplier number + total within 2 %)."""
+    rb = invoice.erp_readback if isinstance(getattr(invoice, 'erp_readback', None), dict) else {}
+    invoice.softech_docnumber = int(docnumber)
+    invoice.status = 'finalized'
+    invoice.erp_error = ''
+    invoice.erp_readback = {**rb, 'adopted': {'docnumber': int(docnumber), 'by': how,
+                                              'at': timezone.now().isoformat()}}
+    invoice.save(update_fields=['softech_docnumber', 'status', 'erp_error', 'erp_readback', 'updated_at'])
+    logger.warning('[invoices] invoice=%s ADOPTED existing SOFTECH docnumber %s (%s) — not re-posted',
+                   invoice.pk, docnumber, how)
+    return {'mode': 'idempotent', 'wrote_to_softech': False, 'already_finalized': True,
+            'invoice_id': invoice.pk, 'docnumber': int(docnumber), 'adopted_by': how}
 
 
 def _release_claim(invoice, message: str) -> None:
@@ -1225,10 +1324,11 @@ def push_final(invoice: SupplierInvoice, *, dry_run=True, force=False, usercode=
     if invoice.softech_docnumber and invoice.status == 'finalized':
         return {'mode': 'idempotent', 'wrote_to_softech': False, 'already_finalized': True,
                 'invoice_id': invoice.pk, 'docnumber': int(invoice.softech_docnumber)}
-    # A purchase is safe to retry only when SOFTECH's supplier + invoice-number check below can find it,
-    # i.e. its supplier number has digits. Returns and number-less purchases wait for a manual check
-    # (full audit 2026-11-15, S-3).
-    if (str(getattr(invoice, 'erp_error', '') or '').startswith(TIMEOUT_UNKNOWN)
+    # After an unknown outcome, a TAGGED attempt (D-07) is always safe to retry: the INV<pk> lookup below
+    # finds the document whatever the supplier number looks like. An attempt sent before the tag existed
+    # can only be found by SOFTECH's supplier + invoice-number check, i.e. a purchase whose supplier number
+    # has digits; returns and number-less purchases from then wait for a manual check (audit S-3).
+    if (_legacy_unknown(invoice)
             and (invoice.doc_kind != 'purchase' or not _docnumber2(invoice)) and not force):
         return {'mode': 'timeout_unknown', 'wrote_to_softech': False, 'ok': False, 'blocked': True,
                 'invoice_id': invoice.pk,
@@ -1287,10 +1387,23 @@ def push_final(invoice: SupplierInvoice, *, dry_run=True, force=False, usercode=
     try:
         conn = get_branch_connection(host, invoice.branch.db_port or 5000,
                                      invoice.branch.db_name or 'SOFTECHDB9', charset=_write_charset())
-        # Idempotency = SofTech's own dup guard: same supplier + doccode + printed invoice no.
-        # Only meaningful for PURCHASES (docnumber2 = supplier invoice no). Returns write
-        # docnumber2 = reason code (not unique), so they rely on PG-status idempotency (the
-        # softech_docnumber/finalized check at the top) instead.
+        # ── D-07 idempotency: our INV<pk> tag (stktransm.vf2), scoped to branch + doccode ──
+        tagged = lookup_tag(conn, invoice)
+        if len(tagged) > 1:
+            _release_claim(invoice, f'{DUPLICATE_MISMATCH}the tag {softech_token(invoice)} is on SOFTECH documents '
+                                    f'{tagged} — check before posting')
+            return {'mode': 'duplicate_mismatch', 'wrote_to_softech': False, 'ok': False, 'blocked': True,
+                    'invoice_id': invoice.pk, 'docnumbers': tagged,
+                    'detail': 'علامة هذه الفاتورة موجودة على أكثر من مستند في SOFTECH — راجع قبل الترحيل.'}
+        if tagged:
+            return _adopt(invoice, tagged[0], 'tag')
+
+        # Legacy fallback — SofTech's own dup guard: same supplier + doccode + printed invoice no.
+        # Only meaningful for PURCHASES (docnumber2 = supplier invoice no; returns write the reason code).
+        # A SOFTECH document with our supplier number but WITHOUT our tag is adopted only when this
+        # invoice's earlier attempt went out before the tag existed (it would be untagged) and the totals
+        # agree within 2 %. Otherwise it is someone else's entry (a hand entry, or another number with the
+        # same digits): never adopted, never posted over — a person checks (audit S-3).
         dn2 = _docnumber2(invoice)
         if dn2 and invoice.doc_kind == 'purchase':
             dup = _q1(conn, "SELECT docnumber, docvalue FROM stktransm WHERE cust_branch_code=? AND doccode=? "
@@ -1298,26 +1411,34 @@ def push_final(invoice: SupplierInvoice, *, dry_run=True, force=False, usercode=
                       # Decimal, not int: supplier numbers above 2^31 (PharmaOverseas
                       # 8823747203) overflow a Java int bind — the push failed here.
                       [invoice.vendor.softech_personcode, invoice.softech_doccode, Decimal(dn2)])
-            if dup and not _same_document(invoice, dup[1] if len(dup) > 1 else None):
-                # Same digits, different document (e.g. «A-123» vs «123/2») — adopting it would mark this
-                # invoice finalized without posting it (full audit 2026-11-15, S-3). Stop for a person.
+            if dup and _legacy_unknown(invoice) and _same_document(invoice, dup[1] if len(dup) > 1 else None):
+                return _adopt(invoice, int(dup[0]), 'legacy-supplier-number')
+            if dup:
                 _release_claim(invoice, f'{DUPLICATE_MISMATCH}SOFTECH document {int(dup[0])} has the same supplier '
-                                        f'number but total {dup[1]} — check before posting')
+                                        f'number (total {dup[1] if len(dup) > 1 else "?"}) but not this '
+                                        f'invoice\'s tag — check before posting')
                 return {'mode': 'duplicate_mismatch', 'wrote_to_softech': False, 'ok': False, 'blocked': True,
                         'invoice_id': invoice.pk, 'docnumber': int(dup[0]),
-                        'detail': 'رقم فاتورة المورد مطابق لمستند آخر في SOFTECH بإجمالي مختلف — راجع قبل الترحيل.'}
-            if dup:
-                invoice.softech_docnumber = int(dup[0]); invoice.status = 'finalized'
-                invoice.save(update_fields=['softech_docnumber', 'status', 'updated_at'])
-                return {'mode': 'idempotent', 'wrote_to_softech': False, 'already_finalized': True,
-                        'invoice_id': invoice.pk, 'docnumber': int(dup[0])}
+                        'detail': 'رقم فاتورة المورد موجود على مستند آخر في SOFTECH لم يُرحَّل من هذه الفاتورة — '
+                                  'راجع قبل الترحيل.'}
 
         nowqty = read_stkbal(conn, branch, store, [c['_line'].item.softech_id for c in computed])
         ptclassifcode = read_supplier(conn, invoice.vendor.softech_personcode)['ptclassifcode']
         # UNCHAINED single-batch write: begin tran → inserts → verify → commit/rollback.
+        # Stamp the attempt BEFORE sending: if the reply is lost, the retry knows this attempt was tagged
+        # and the INV<pk> lookup alone decides (no supplier-number guess).
+        tok = softech_token(invoice)
+        if tok:
+            rb = invoice.erp_readback if isinstance(getattr(invoice, 'erp_readback', None), dict) else {}
+            invoice.erp_readback = {**rb, 'attempt': {'tag': tok, 'at': timezone.now().isoformat()}}
+            invoice.save(update_fields=['erp_readback', 'updated_at'])
         batch_sent = True        # from here on, an error may come after SOFTECH committed (S-4)
         w = _run_write_batch(conn, invoice, computed, header, ptclassifcode, usercode, nowqty, do_commit=True,
                              header_extra=header_extra, line_extra=line_extra)
+        if w.get('existing'):
+            # the in-batch guard found our tag (a concurrent / lost-reply attempt committed): nothing was
+            # inserted, the batch rolled back — adopt that document
+            return _adopt(invoice, int(w['existing']), 'tag-in-batch')
         if not (w['ok'] and w['committed']):
             invoice.status = 'push_failed'
             invoice.erp_error = f'verify/commit failed: {w}'
@@ -1336,9 +1457,8 @@ def push_final(invoice: SupplierInvoice, *, dry_run=True, force=False, usercode=
         invoice.erp_error = str(exc)
         if conn is not None and (batch_sent or is_timeout_error(exc)):
             # The batch may have committed before the link dropped — whatever the driver's error text
-            # (JZ006 connection reset, socket closed, …: full audit S-4). A purchase with a supplier number
-            # is safe to retry (SOFTECH's supplier + invoice-number check above finds it); a return or a
-            # number-less purchase is not, so push_final refuses it until someone checks SOFTECH.
+            # (JZ006 connection reset, socket closed, …: full audit S-4). The attempt was stamped with its
+            # INV<pk> tag before sending, so the retry's tag lookup finds the document if it landed (D-07).
             invoice.erp_error = f'{TIMEOUT_UNKNOWN}{exc}'
         invoice.save(update_fields=['status', 'erp_error', 'updated_at'])
         logger.error('[invoices] invoice=%s push EXCEPTION (rolled back): %s', invoice.pk, exc)

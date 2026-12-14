@@ -113,7 +113,10 @@ such import would be missed. Manifest inaccuracies: S-17.
   balance doubled. (b) Different printed numbers that reduce to the same digits (`A-123` / `123/…`) for one
   supplier make the second invoice "idempotently" adopt the first one's docnumber and flip to `finalized`
   without being posted — a silently missing purchase.
-- **Status:** VERIFIED.
+- **Status:** VERIFIED. **Fixed in code 2026-12-14 (D-07):** header `vf2='INV<pk>'` written in the same insert,
+  looked up (branch + doccode) before every post / retry and guarded inside the batch; supplier-number + 2 %
+  adoption kept only for attempts sent before the tag; tests `apps/tests/test_invoice_tag_d07.py`; rollback probe
+  `python manage.py invoice_tag_probe` (owner runs it, off-peak).
 - **Fix:** write `vf2='INV<pk>'` (or another free column) in the header and check it first; treat
   `docnumber2=0` purchases like returns after a timeout (`timeout-unknown` → force only); on a docnumber2 hit,
   compare totals/items (`_score_candidate` already exists) before adopting.
