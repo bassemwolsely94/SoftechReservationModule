@@ -24,8 +24,9 @@ Read-only string inspection of `C:\SSB9\SofTechLib*.dll` exposed the developer's
 (embedded PDB strings). These are the exact folders to target on **his machine** (this office PC has
 only `C:`; the source was on his `D:`/`E:` drives):
 - **`D:\SSB\`** — main SSB source tree (`SofTechLib`, `SofTechLib2` live here).
-- **`D:\SoftWare\PB125\SSB7\`** — PowerBuilder **12.5** source for **SSB7** (older version; the SSB9
-  PB 2022 source is likely a sibling, e.g. `D:\SoftWare\PB2022\SSB9` or under `D:\SSB`).
+- **`D:\SoftWare\PB125\SSB7\`** — PowerBuilder **12.5** source for **SSB7** (older version).
+- **`D:\SoftWare\PB2022\SofTech\SSB9\`** — **the exact SSB9 / PB 2022 source path** (confirmed from an
+  exe string: `…\SSB9\Mmedia\SSB9_Icon.ico`). **This is the primary target.**
 - **`E:\My_Work\LEARN\C#\Project_DLL_To_PowerBuilder\`** — the C# helper-DLL projects.
 Also: `pbcrypt.dll` = **Crypto++** (AES/Rijndael/CTR/OFB/CFB) and `SofTechLib4.dll` = e-invoice
 signing/QR/email — so the **sqlHandle key is in the PowerScript p-code**, not these DLLs. A hardcoded
