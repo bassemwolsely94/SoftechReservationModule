@@ -132,6 +132,18 @@ class DecideTests(TestCase):
                      ('/api/delivery/', 'GET'), ('/api/delivery/12/cancel/', 'POST')]:
             self.assertFalse(self.d('delivery', 'Z4', p, m, 'delivery').allowed, p)
 
+    def test_rider_leave_paths(self):
+        # «إجازاتي» on the rider screen (owner 2026-12-14): own leave only, nothing else in HR
+        for p, m in [('/api/hr/leave-types/', 'GET'), ('/api/hr/leave-balances/', 'GET'),
+                     ('/api/hr/leave-requests/', 'GET'), ('/api/hr/leave-requests/submit/', 'POST'),
+                     ('/api/hr/leave-requests/12/cancel/', 'POST')]:
+            self.assertTrue(self.d('delivery', 'Z4', p, m, 'hr').allowed, p)
+        for p, m in [('/api/hr/leave-requests/', 'POST'), ('/api/hr/leave-requests/12/', 'PATCH'),
+                     ('/api/hr/overtime/submit/', 'POST'), ('/api/hr/advances/', 'GET'),
+                     ('/api/hr/shift-assignments/', 'POST'), ('/api/hr/leave-types/', 'POST'),
+                     ('/api/hr/leave-requests/12/approve/', 'POST')]:
+            self.assertFalse(self.d('delivery', 'Z4', p, m, 'hr').allowed, p)
+
     def test_always_open_allowed_everywhere(self):
         for p in ['/api/auth/me/', '/api/auth/refresh/', '/api/users/my-permissions/',
                   '/api/notifications/', '/api/access/whoami/', '/api/audit/screen-view/']:
