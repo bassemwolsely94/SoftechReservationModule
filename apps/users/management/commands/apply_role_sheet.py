@@ -23,10 +23,14 @@ COL_ID, COL_USERNAME, COL_NEW_ROLE = 0, 1, 9
 def read_changes(path):
     """[(profile, old_role, new_role)] from the sheet; raises CommandError on any bad row."""
     from openpyxl import load_workbook
-    ws = load_workbook(path, read_only=True, data_only=True).worksheets[0]
+    wb = load_workbook(path, read_only=True, data_only=True)
+    try:                                   # read-only workbooks hold the file open until closed
+        rows = list(wb.worksheets[0].iter_rows(min_row=2, values_only=True))
+    finally:
+        wb.close()
     roles = {k for k, _ in ROLE_CHOICES}
     changes, problems = [], []
-    for n, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
+    for n, row in enumerate(rows, start=2):
         if not row or row[COL_ID] in (None, ''):
             continue
         new = str(row[COL_NEW_ROLE] or '').strip()
