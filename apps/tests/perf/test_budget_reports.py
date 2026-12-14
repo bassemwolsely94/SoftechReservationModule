@@ -235,3 +235,33 @@ class DeltaShadowReportBudget(TestCase):
         grow(2)
         assert_budget(self, 'sync/delta-shadow', client, '/api/sync/delta-shadow/', grow=grow,
                       min_rows=20, rows_of=lambda r: len(r.data['recent']))
+
+
+class KpiBoardBudget(TestCase):
+    """/kpi-board = kpi_board.board_snapshot: a fixed number of reads however many branches."""
+
+    def setUp(self):
+        _, self.admin, self.client_ = make_admin('perf_kpi_board')
+        self.n = 0
+        self._branches(2)
+
+    def _branches(self, n=8):
+        from apps.branches.models import Branch
+        from apps.forecasting import kpi_board
+        from apps.forecasting.models import KpiActualRollup as K
+        for _ in range(n):
+            self.n += 1
+            b = Branch.objects.create(softech_branch_id=f'9{self.n:02d}', code=f'9{self.n:02d}',
+                                      name=f'KB{self.n}')
+            for m in list(kpi_board.BOARD_METRICS) + list(kpi_board.SPLIT_METRICS):
+                K.objects.create(branch=b, year=2026, month=6, metric=m, value=Decimal('100'),
+                                 data_through=datetime.date(2026, 6, 30))
+                SalesTarget.objects.create(scope_type=SalesTarget.SCOPE_BRANCH, branch=b, metric=m,
+                                           period_start=datetime.date(2026, 6, 1),
+                                           period_end=datetime.date(2026, 6, 30),
+                                           target_value=Decimal('1000'))
+
+    def test_kpi_board(self):
+        assert_budget(self, 'forecasting/kpi-board', self.client_,
+                      '/api/forecasting/kpi-board/?year=2026&month=6', grow=self._branches,
+                      min_rows=8, rows_of=lambda r: len(r.data['branches']))

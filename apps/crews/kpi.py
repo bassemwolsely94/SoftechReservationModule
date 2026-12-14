@@ -20,7 +20,7 @@ returns differ from cc_softech only on a return whose r_docdate does not match t
 branch NULL). A figure that cannot be computed is left out and named in `notes`, never zero.
 """
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from functools import reduce
 from operator import or_
@@ -75,13 +75,16 @@ def _zeros() -> dict:
     return {m: Decimal('0') for m in SALES_METRICS}
 
 
-def compute_sales(year: int, month: int, spans, resolver: KpiResolver | None = None) -> dict:
+def compute_sales(year: int, month: int, spans, resolver: KpiResolver | None = None,
+                  through: date | None = None) -> dict:
     """The five metrics of compute_call_center_month, same expressions, base querysets narrowed
-    by sales_q(spans)."""
+    by sales_q(spans). through = the last day counted (the KPI cut-off); None = the whole month."""
     if not spans:
         return _zeros()
     r = resolver or KpiResolver()
     start, end = r.month_bounds(year, month)
+    if through is not None:
+        end = min(end, through)
     ph = r._ph_qs(None, start, end).filter(sales_q(spans))
     lines = r._line_qs(None, start, end).filter(sales_q(spans, 'purchase__'))
 
@@ -155,12 +158,14 @@ def _subtract_returns(kpis: dict, ret: dict):
     kpis[K.M_GROSS_PROFIT] = kpis[K.M_GROSS_PROFIT] - ret['profit']
 
 
-def _cdr_rows(year, month, notes):
+def _cdr_rows(year, month, notes, through=None):
     if not cdr_configured():
         notes.append(NOTE_CDR_UNAVAILABLE)
         return None
     start = date(year, month, 1)
     nxt = date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)
+    if through is not None:
+        nxt = min(nxt, through + timedelta(days=1))
     try:
         return fetch_cdr_rows(start, nxt)
     except Exception:       # PBX unreachable: mark it, never count it as zero calls
@@ -169,13 +174,15 @@ def _cdr_rows(year, month, notes):
 
 
 def compute_crew_month(crew, year: int, month: int, *, returns: bool = True, cdr_rows=None,
-                       per_member: bool = False) -> CrewMonth:
+                       per_member: bool = False, through: date | None = None) -> CrewMonth:
     """kpis = net figures (+ call_count); gross = the five sales metrics before returns;
     returns = the crew's returns_for_codes result, None when not run or unreachable.
     Returns are asked for the seller codes with any span in the month (per member: that member's
     codes); the original sale's date is not tied to the membership.
     No seller AND no extension identity in the month → kpis {} + 'no_members'; no seller only →
-    the five sales metrics are skipped ('no_sellers') and call_count is still computed."""
+    the five sales metrics are skipped ('no_sellers') and call_count is still computed.
+    through = the last day counted — sales, returns and calls alike (the KPI cut-off,
+    kpi_board.last_full_day); None = the whole month."""
     resolver = KpiResolver()
     start, end = resolver.month_bounds(year, month)
     ids = identities(crew, start, end)
@@ -186,8 +193,9 @@ def compute_crew_month(crew, year: int, month: int, *, returns: bool = True, cdr
     notes = []
     members = _by_member(ids) if per_member else {}
     if sellers:
-        kpis = compute_sales(year, month, sellers, resolver)
-        per = {key: compute_sales(year, month, _spans(mids, 'softech_user'), resolver)
+        kpis = compute_sales(year, month, sellers, resolver, through=through)
+        per = {key: compute_sales(year, month, _spans(mids, 'softech_user'), resolver,
+                                  through=through)
                for key, mids in members.items()}
     else:
         notes.append(NOTE_NO_SELLERS)
@@ -197,9 +205,11 @@ def compute_crew_month(crew, year: int, month: int, *, returns: bool = True, cdr
 
     if returns and sellers:
         try:    # fetch everything first, so a failure half-way subtracts nothing
-            total = softech_returns.returns_for_codes(year, month, _codes(sellers))
+            total = softech_returns.returns_for_codes(year, month, _codes(sellers),
+                                                      through=through)
             each = {key: softech_returns.returns_for_codes(
-                        year, month, _codes(_spans(members[key], 'softech_user'))) for key in per}
+                        year, month, _codes(_spans(members[key], 'softech_user')),
+                        through=through) for key in per}
         except Exception:   # SOFTECH unreachable: the figures stay gross and say so
             notes.append(NOTE_RETURNS_UNREACHABLE)
         else:
@@ -210,9 +220,12 @@ def compute_crew_month(crew, year: int, month: int, *, returns: bool = True, cdr
     elif sellers:       # --no-returns: the money figures are gross and the row must say so
         notes.append(NOTE_RETURNS_NOT_DEDUCTED)
 
-    rows = cdr_rows if cdr_rows is not None else _cdr_rows(year, month, notes)
+    rows = cdr_rows if cdr_rows is not None else _cdr_rows(year, month, notes, through)
     if rows is not None:
         rows = list(rows)
+        if through is not None:     # a supplied CSV may run past the cut-off
+            last = through.isoformat()
+            rows = [r for r in rows if str(r.get('calldate'))[:10] <= last]
         kept, exts = _span_rows(rows, extensions)
         cdr_matched = len(kept)
         kpis[K.M_CALL_COUNT] = Decimal(count_calls(kept, exts))

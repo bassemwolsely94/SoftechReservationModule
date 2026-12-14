@@ -1,29 +1,48 @@
 """
 apps/tests/test_kpi_export.py  (doc 16, Phase 7)
 
-Exercises the legacy-format KPI target workbook builder (apps/forecasting/kpi_export):
-  • one sheet per model (a/b/avg) with the faithful layout
-  • forecast targets injected on the target rows (>0 and Model A ≥ Model B for growth)
-  • achieved values injected from KpiActualRollup on the achieved rows
+Exercises the legacy-format KPI target workbook builder (apps/forecasting/kpi_export), which now
+renders kpi_board.board_snapshot — the payload the /kpi-board screen shows:
+  • one sheet («المعتمد <month>») with the faithful legacy layout
+  • the APPROVED SalesTargets on the target rows, exactly as approved (no forecast model, no
+    re-rounding)
+  • achieved values = the board's actuals on the achieved rows; H1 = the board's days_elapsed
+  • the header states «البيانات حتى <date>» and that targets are the approved ones
   • the chain-total + weighted-score + management formulas are present
 Synthetic rollups only — no live data / Sybase.
 """
+from datetime import date
 from decimal import Decimal
+from unittest import mock
 
 from django.test import TestCase
 
 from apps.branches.models import Branch
+from apps.forecasting import kpi_board
 from apps.forecasting.models import KpiActualRollup as K
-from apps.forecasting.kpi_export import build_target_workbook, forecast_targets
+from apps.forecasting.kpi_export import build_target_workbook
+from apps.incentives.models import SalesTarget
 
 # the legacy 5-slot geometry the export keeps with ≤5 branches (KpiLayout(5))
 TARGET_ROWS, ACH_ROWS = [8, 10, 12, 14, 16], [9, 11, 13, 15, 17]
 from apps.forecasting.engine import round_up_step, ForecastEngine
 
 
-def _roll(branch, y, m, metric, value, crew=None):
+def _roll(branch, y, m, metric, value, crew=None, through=None):
     K.objects.create(branch=branch, crew=crew, year=y, month=m, metric=metric,
-                     value=Decimal(str(value)))
+                     value=Decimal(str(value)), data_through=through)
+
+
+def _target(branch, metric, value, y=2026, m=10, crew=None, scope='branch'):
+    from calendar import monthrange
+    return SalesTarget.objects.create(
+        scope_type=scope, branch=branch, crew=crew, metric=metric,
+        period_start=date(y, m, 1), period_end=date(y, m, monthrange(y, m)[1]),
+        target_value=Decimal(str(value)))
+
+
+def _wb(y=2026, m=10):
+    return build_target_workbook(kpi_board.board_snapshot(y, m))
 
 
 class KpiExportTests(TestCase):
@@ -48,37 +67,38 @@ class KpiExportTests(TestCase):
         _roll(cls.b, 2026, 10, K.M_CUSTOMERS, 700)
         _roll(cls.b, 2026, 10, K.M_BEAUTY, 55_000)
 
-    def test_forecast_targets_models(self):
-        data = forecast_targets(2026, 10)
-        row = next(b for b in data['branches'] if str(b['code']) == '160')
-        cd = row['cash_delivery']
-        # all models positive; Model A (growth) > Model B (trend blend) here
-        self.assertGreater(float(cd['a']), 0)
-        self.assertGreater(float(cd['b']), 0)
-        self.assertGreater(float(cd['a']), float(cd['b']))
-        # avg sits between A and B
-        self.assertTrue(float(cd['b']) <= float(cd['avg']) <= float(cd['a']))
+    def _approve(self):
+        # the approved Oct targets (as committed from /forecast-scenarios) — deliberately NOT on
+        # any rounding step: the file must carry them exactly as approved
+        _target(self.b, K.M_CASH_DELIVERY, '1234567.89')
+        _target(self.b, K.M_CREDIT, 600_001)
+        _target(self.b, K.M_GROSS_PROFIT, 240_003)
+        _target(self.b, K.M_CUSTOMERS, 2_401)
+        _target(self.b, K.M_BEAUTY, 160_007)
 
-    def test_workbook_sheets_and_cells(self):
-        wb = build_target_workbook(2026, 10, models=('a', 'b', 'avg'), days_elapsed=8)
-        self.assertEqual(len(wb.sheetnames), 3)
-        ws = wb[wb.sheetnames[0]]            # Model A sheet (160 first per legacy order)
+    def test_workbook_sheet_and_cells(self):
+        self._approve()
+        wb = _wb()
+        self.assertEqual(wb.sheetnames, ['المعتمد أكتوبر'])
+        ws = wb[wb.sheetnames[0]]
         rt, ra = TARGET_ROWS[0], ACH_ROWS[0]
         self.assertEqual(str(ws[f'C{rt}'].value), '160')
-        # target injected (>0) and MEMORABLE (rounded up to the per-KPI step)
-        self.assertGreater(ws[f'I{rt}'].value, 0)                    # cash+del target
-        self.assertEqual(ws[f'I{rt}'].value % 5000, 0)               # cash+del → nearest 5,000
-        self.assertEqual(ws[f'L{rt}'].value % 5000, 0)               # credit   → 5,000
-        self.assertEqual(ws[f'R{rt}'].value % 5000, 0)               # profit   → 5,000
-        self.assertEqual(ws[f'U{rt}'].value % 50, 0)                 # customers→ 50
-        self.assertEqual(ws[f'Z{rt}'].value % 2500, 0)               # beauty   → 2,500
-        # achieved injected from rollup, as whole numbers
+        # approved targets, exactly
+        self.assertEqual(ws[f'I{rt}'].value, 1234567.89)
+        self.assertEqual(ws[f'L{rt}'].value, 600001)
+        self.assertEqual(ws[f'R{rt}'].value, 240003)
+        self.assertEqual(ws[f'U{rt}'].value, 2401)
+        self.assertEqual(ws[f'Z{rt}'].value, 160007)
+        # achieved = the board's actuals
         self.assertEqual(ws[f'E{ra}'].value, 300000)                 # cash achieved
+        self.assertEqual(ws[f'F{ra}'].value, 40000)
+        self.assertEqual(ws[f'G{ra}'].value, 10000)
         self.assertEqual(ws[f'K{ra}'].value, 180000)                 # credit achieved
         self.assertEqual(ws[f'Q{ra}'].value, 70000)                  # profit achieved
         # key formulas present (verbatim legacy behaviour)
         self.assertEqual(ws[f'H{ra}'].value, f'=E{ra}+F{ra}+G{ra}')
         self.assertEqual(ws[f'J{ra}'].value, f'=H{ra}/I{ra}')
+        self.assertEqual(ws[f'I{ra}'].value, f'=I{rt}/$E$1*$H$1')
         self.assertEqual(ws['AI7'].value, '=SUM(AC7:AH7)')
         self.assertEqual(ws['J19'].value, '=H19/I19')
         # management block wired
@@ -86,11 +106,29 @@ class KpiExportTests(TestCase):
         self.assertEqual(ws['AC25'].value, '=I19')
         self.assertTrue(ws.sheet_view.rightToLeft)
 
+    def test_header_states_data_through_and_approved(self):
+        with mock.patch.object(kpi_board, 'latest_complete_date', return_value=date(2026, 10, 13)):
+            ws = _wb().worksheets[0]
+        self.assertIn('البيانات حتى 2026-10-13', ws['C3'].value)
+        self.assertIn('Data through 2026-10-13', ws['C3'].value)
+        self.assertIn('المعتمدة', ws['C4'].value)
+        self.assertEqual(ws['H1'].value, 13)
+
+    def test_cash_split_always_adds_up_to_the_board_total(self):
+        # a channel outside the three sub-buckets: E+F+G must still equal the board's cash+delivery
+        K.objects.filter(branch=self.b, year=2026, month=10, metric=K.M_CASH_DELIVERY).update(
+            value=Decimal('351234.56'))
+        ws = _wb().worksheets[0]
+        ra = ACH_ROWS[0]
+        self.assertEqual(round(ws[f'E{ra}'].value + ws[f'F{ra}'].value + ws[f'G{ra}'].value, 2),
+                         351234.56)
+
     def test_every_built_formula_survives_neutralising(self):
         # R5: the exports save through neutralise_formulas(wb, keep_safe_formulas=True); every
         # formula the builder writes must pass the safe-formula check, or the sheet would go dead
         from core.export_safety import is_safe_formula
-        wb = build_target_workbook(2026, 10, models=('a', 'b', 'avg'), days_elapsed=8)
+        self._approve()
+        wb = _wb()
         formulas = [c.value for ws in wb.worksheets for row in ws.iter_rows() for c in row
                     if c.data_type == 'f']
         self.assertTrue(formulas)
@@ -109,19 +147,18 @@ class KpiExportTests(TestCase):
         self.assertEqual(bad, [])
 
     def test_days_knobs(self):
-        wb = build_target_workbook(2026, 10, models=('avg',), days_elapsed=8)
-        ws = wb[wb.sheetnames[0]]
+        with mock.patch.object(kpi_board, 'latest_complete_date', return_value=date(2026, 10, 8)):
+            ws = _wb().worksheets[0]
         self.assertEqual(ws['E1'].value, 31)     # Oct has 31 days
-        self.assertEqual(ws['H1'].value, 8)
+        self.assertEqual(ws['H1'].value, 8)      # the board's days_elapsed (data through the 8th)
 
     def test_export_endpoint(self):
         from apps.tests.factories import make_admin
         _, _, client = make_admin('kpi_export_admin')
-        resp = client.get('/api/forecasting/kpi-board/export/',
-                           {'year': 2026, 'month': 10, 'models': 'avg'})
+        resp = client.get('/api/forecasting/kpi-board/export/', {'year': 2026, 'month': 10})
         self.assertEqual(resp.status_code, 200)
         self.assertIn('spreadsheetml', resp['Content-Type'])
-        self.assertIn('kpi_target_2026_10.xlsx', resp['Content-Disposition'])
+        self.assertIn('kpi_target_2026_10_thru_2026-10-31.xlsx', resp['Content-Disposition'])
         self.assertTrue(resp.content[:2] == b'PK')      # xlsx is a zip
 
     def test_export_endpoint_bad_month(self):
@@ -250,12 +287,7 @@ class KpiExportTests(TestCase):
             self.assertGreater(r.forecast_value, 0)
 
 
-# ── golden layout: the 5-branch export must stay byte-identical (piece 1, task 5) ──
-import json
-import os
-from pathlib import Path
-
-GOLDEN = Path(__file__).parent / 'fixtures' / 'kpi_export_5_golden.json'
+# ── the legacy 5-branch layout (piece 1, task 5) ─────────────────────────────
 # production display order (branches migration 0013): 160, 170, 140, 150, 130
 FIVE = [('160', 1), ('170', 2), ('140', 3), ('150', 4), ('130', 5)]
 
@@ -277,31 +309,16 @@ def _plant_branch(code, order, mult, *, kind=Branch.KIND_RETAIL):
     return b
 
 
-def _snapshot(wb):
-    """Every cell's value/formula + number format, merged ranges and panes, per sheet."""
-    out = {}
-    for ws in wb.worksheets:
-        cells = {}
-        for row in ws.iter_rows():
-            for c in row:
-                if c.value is not None:
-                    cells[c.coordinate] = [c.value, c.number_format]
-        out[ws.title] = {'cells': cells,
-                         'merged': sorted(str(r) for r in ws.merged_cells.ranges),
-                         'freeze': ws.freeze_panes, 'rtl': bool(ws.sheet_view.rightToLeft)}
-    return out
-
-
 class KpiExportLayoutTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         # planted out of display order on purpose: the export must follow display_order
         for i, (code, order) in enumerate(sorted(FIVE)):
             _plant_branch(code, order, 1.0 + i * 0.15)
-        # the call-center block reads the call-center crew's rows (crews piece 2b Part B); same
-        # figures as the old fake «CC» branch, so the workbook stays identical to the golden file
+        # the call-center block reads the call-center crew's rows and its approved crew targets
         from apps.crews.models import Crew
         cc = Crew.objects.create(name='الكول سنتر', type='call_center')
+        cls.cc = cc
         for (y, m, k) in [(2025, 10, 1.0), (2026, 9, 1.1), (2026, 8, 1.2)]:
             _roll(None, y, m, K.M_CASH_DELIVERY, round(200_000 * k), crew=cc)
             _roll(None, y, m, K.M_GROSS_PROFIT, round(40_000 * k), crew=cc)
@@ -310,28 +327,38 @@ class KpiExportLayoutTests(TestCase):
         for metric, v in [(K.M_CASH_DELIVERY, 75_000), (K.M_GROSS_PROFIT, 14_000),
                           (K.M_BEAUTY, 6_000), (K.M_CUSTOMERS, 150), (K.M_CALL_COUNT, 900)]:
             _roll(None, 2026, 10, metric, v, crew=cc)
+            _target(None, metric, v * 4, crew=cc, scope='crew')
+        for b in Branch.objects.filter(softech_branch_id__in=[c for c, _ in FIVE]):
+            _target(b, K.M_CASH_DELIVERY, 1_000_000)
 
     def _build(self):
-        return build_target_workbook(2026, 10, models=('a', 'b', 'avg'), days_elapsed=8)
+        with mock.patch.object(kpi_board, 'latest_complete_date', return_value=date(2026, 10, 8)):
+            return _wb()
 
-    def test_five_branch_export_identical_to_baseline(self):
-        snap = json.loads(json.dumps(_snapshot(self._build()), ensure_ascii=False))
-        if os.environ.get('KPI_GOLDEN_WRITE') == '1':      # regenerate only on purpose
-            GOLDEN.parent.mkdir(exist_ok=True)
-            GOLDEN.write_text(json.dumps(snap, ensure_ascii=False, indent=1, sort_keys=True),
-                              encoding='utf-8')
-        golden = json.loads(GOLDEN.read_text(encoding='utf-8'))
-        self.assertEqual(sorted(snap), sorted(golden))
-        for title in golden:
-            self.assertEqual(snap[title]['merged'], golden[title]['merged'], title)
-            self.assertEqual(snap[title]['freeze'], golden[title]['freeze'], title)
-            self.assertEqual(snap[title]['rtl'], golden[title]['rtl'], title)
-            self.assertEqual(snap[title]['cells'], golden[title]['cells'], title)
+    def test_five_branch_legacy_rows_and_cc_block(self):
+        ws = self._build().worksheets[0]
+        self.assertEqual([str(ws[f'C{r}'].value) for r in TARGET_ROWS], ['160', '170', '140', '150', '130'])
+        self.assertEqual([ws[f'I{r}'].value for r in TARGET_ROWS], [1_000_000] * 5)
+        self.assertEqual(ws['I18'].value, '=I8+I10+I12+I14+I16')
+        self.assertEqual(ws['H19'].value, '=H9+H11+H13+H15+H17')
+        self.assertEqual(ws['H1'].value, 8)
+        # call center: approved crew targets + crew actuals, paced with H1
+        self.assertEqual((ws['F22'].value, ws['I22'].value, ws['R22'].value), (300_000, 56_000, 3_600))
+        self.assertEqual((ws['E23'].value, ws['H23'].value, ws['Q23'].value), (75_000, 14_000, 900))
+        self.assertEqual(ws['F23'].value, '=F22/$E$1*$H$1')
+        self.assertEqual(ws['AC24'].value, '=AG22-AG23')
+        self.assertEqual(ws.freeze_panes, 'A8')
+
+    def test_chain_target_overrides_the_branch_sum(self):
+        _target(None, K.M_CASH_DELIVERY, 6_000_000, scope='chain')
+        ws = self._build().worksheets[0]
+        self.assertEqual(ws['I18'].value, 6_000_000)
+        self.assertEqual(ws['I19'].value, '=I18/$E$1*$H$1')
 
     def test_six_branch_export_no_crash_and_shifted(self):
         from apps.forecasting.kpi_export import KpiLayout
         _plant_branch('230', 6, 1.9)
-        ws = self._build()['Model A أكتوبر']
+        ws = self._build().worksheets[0]
         L = KpiLayout(6)
         self.assertEqual([L.target_row(i) for i in range(6)], [8, 10, 12, 14, 16, 18])
         self.assertEqual((L.total_tgt_row, L.total_ach_row), (20, 21))
@@ -361,7 +388,7 @@ class KpiExportLayoutTests(TestCase):
     def test_branch_order_follows_display_order(self):
         Branch.objects.filter(softech_branch_id='130').update(display_order=0)
         Branch.objects.filter(softech_branch_id='160').update(display_order=9)
-        ws = self._build()['Avg (A+B) أكتوبر']
+        ws = self._build().worksheets[0]
         self.assertEqual([str(ws[f'C{r}'].value) for r in (8, 10, 12, 14, 16)],
                          ['130', '170', '140', '150', '160'])
 

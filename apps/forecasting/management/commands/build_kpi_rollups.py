@@ -28,6 +28,7 @@ class Command(BaseCommand):
 
     def handle(self, *args, **opts):
         from apps.branches.models import Branch
+        from apps.forecasting import kpi_board
         from apps.forecasting.kpi import KpiResolver
         from apps.forecasting.models import KpiActualRollup
 
@@ -48,13 +49,18 @@ class Command(BaseCommand):
         resolver = KpiResolver()
         total = 0
         for (year, month) in periods:
+            # the last FULL day of data in the month (never a partial today); the rows say so
+            through = kpi_board.latest_complete_date(year, month)
+            if through is None:
+                self.stdout.write(f'  {year}-{month:02d}: no full day of data yet — skipped')
+                continue
             for b in branches:
-                metrics = resolver.compute_branch_month(b.id, year, month)
+                metrics = resolver.compute_branch_month(b.id, year, month, through=through)
                 with transaction.atomic():
                     for key, val in metrics.items():
                         KpiActualRollup.objects.update_or_create(
                             branch=b, year=year, month=month, metric=key,
-                            defaults={'value': val},
+                            defaults={'value': val, 'data_through': through},
                         )
                     total += len(metrics)
                 self.stdout.write(

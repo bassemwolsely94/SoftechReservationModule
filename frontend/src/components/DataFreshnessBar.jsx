@@ -118,8 +118,13 @@ function DomainFreshness({ domains, canEdit, compact, onRefresh }) {
   )
 }
 
-function daysBehind(dateStr) {
+function daysBehind(dateStr, expectedStr) {
   if (!dateStr) return null
+  // the KPI board says which day it should be through (the server's cut-off): compare to that,
+  // so a closed month (through its last day) is never "behind"
+  if (expectedStr) {
+    return Math.max(0, Math.round((new Date(expectedStr + 'T00:00:00') - new Date(dateStr + 'T00:00:00')) / 86400000))
+  }
   const d = new Date(dateStr + 'T00:00:00')
   const today = new Date(); today.setHours(0, 0, 0, 0)
   // "complete through yesterday" is on-time (today is still in progress)
@@ -135,7 +140,7 @@ export default function DataFreshnessBar({ domains, compact, onRefresh, ...rest 
   return <KpiFreshness {...rest} />
 }
 
-function KpiFreshness({ dataThrough, daysElapsed, daysTotal, canEdit, invalidateKeys = [] }) {
+function KpiFreshness({ dataThrough, expectedThrough, rebuildPending, daysElapsed, daysTotal, canEdit, invalidateKeys = [] }) {
   const qc = useQueryClient()
   const [refreshing, setRefreshing] = useState(false)
   const { data: sync } = useQuery({
@@ -151,8 +156,8 @@ function KpiFreshness({ dataThrough, daysElapsed, daysTotal, canEdit, invalidate
   })
   const staleMonths = (roll?.months || []).filter(m => m.stale)
   const lastSync = sync?.completed_at || sync?.started_at
-  const behind = daysBehind(dataThrough)
-  const stale = (behind != null && behind >= 1) || staleMonths.length > 0
+  const behind = daysBehind(dataThrough, expectedThrough)
+  const stale = (behind != null && behind >= 1) || staleMonths.length > 0 || !!rebuildPending
 
   async function refresh() {
     setRefreshing(true)
@@ -177,11 +182,12 @@ function KpiFreshness({ dataThrough, daysElapsed, daysTotal, canEdit, invalidate
     <div className={`mb-3 text-xs rounded-lg px-3 py-2 border flex flex-wrap items-center gap-x-3 gap-y-1 ${cls}`}>
       <span>
         {dataThrough
-          ? <>🕒 البيانات محسوبة بنظام الشهر حتى تاريخه (MTD) — مكتملة حتى <b>{dataThrough}</b>{daysTotal ? <> · يوم <b>{daysElapsed}</b> من <b>{daysTotal}</b></> : null}</>
+          ? <>🕒 البيانات حتى <b>{dataThrough}</b> — آخر يوم مكتمل، اليوم الجارى لا يدخل (المحقق والهدف حتى تاريخه){daysTotal ? <> · يوم <b>{daysElapsed}</b> من <b>{daysTotal}</b></> : null}</>
           : <>🕒 بيانات التنبؤ مبنية على المجاميع الشهرية (KpiActualRollup)</>}
       </span>
       {lastSync && <span className="opacity-80">· آخر مزامنة {new Date(lastSync).toLocaleString('ar-EG')}</span>}
-      {behind != null && behind >= 1 && <span className="font-bold">· متأخّرة ~{behind} يوم عن أمس</span>}
+      {behind != null && behind >= 1 && <span className="font-bold">· متأخّرة ~{behind} يوم عن {expectedThrough ? `آخر يوم مكتمل (${expectedThrough})` : 'أمس'}</span>}
+      {rebuildPending && !(behind >= 1) && <span className="font-bold">· يُعاد الحساب حتى آخر يوم مكتمل خلال 30 دقيقة</span>}
       {staleMonths.length > 0 && (
         <span className="font-bold" title="مبيعات هذه الأشهر تغيّرت بعد آخر حساب للمجاميع — تُحدَّث تلقائياً كل 30 دقيقة">
           · مجاميع تحتاج تحديث: {staleMonths.map(m => `${m.year}-${String(m.month).padStart(2, '0')}`).join('، ')}
