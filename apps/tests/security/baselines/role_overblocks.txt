@@ -371,6 +371,10 @@ pharmacist POST /api/hr/shift-assignments/
 pharmacist POST /api/hr/shifts/
 salesperson POST /api/hr/shift-assignments/
 salesperson POST /api/hr/shifts/
+# reason: owner 2026-12-14 (users 0067) — the quality manager gained hr create for their own leave /
+#   permit filings only; shift planning stays with managers (Z-9a)
+quality_manager POST /api/hr/shift-assignments/
+quality_manager POST /api/hr/shifts/
 # reason: Z-9a — sales targets are edited by admin / supervisor / purchasing; quality_manager
 # holds analytics export, which the middleware counts as a write grant
 quality_manager POST /api/incentives/targets/

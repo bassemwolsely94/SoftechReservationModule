@@ -13,7 +13,8 @@ checks); sales targets sit on the KPI board's side: analytics view, writes still
 supervisor / purchasing; shift templates and assignments are written by managers only (admin /
 supervisor / purchasing); a staff member's own incentive progress and attendance check-in / out stay
 open to every role — viewer included. Filing an HR request (leave, permit, overtime, expense,
-advance) needs hr create (UAT W5, owner 2026-11-17): viewer and quality_manager hold hr view only.
+advance) needs hr create (UAT W5, owner 2026-11-17): viewer holds hr view only. The quality manager
+files their own requests since 2026-12-14 (owner; users 0067).
 """
 from django.test import TestCase, override_settings
 
@@ -90,18 +91,16 @@ class PeopleReportsTests(TestCase):
         self.assertEqual(self._call('quality_manager', 'get', '/api/analytics/sales/').status_code, 200)
 
     def test_hr_view_only_roles_cannot_file_leave(self):
-        for role in ('viewer', 'quality_manager'):
-            with self.subTest(role=role):
-                r = self._call(role, 'post', '/api/hr/leave-requests/submit/', _LEAVE)
-                self.assertEqual(r.status_code, 403, r.content)
+        r = self._call('viewer', 'post', '/api/hr/leave-requests/submit/', _LEAVE)
+        self.assertEqual(r.status_code, 403, r.content)
 
     def test_hr_view_only_roles_cannot_file_other_requests(self):
         self.assertEqual(self._call('viewer', 'post', '/api/hr/permits/submit/').status_code, 403)
-        self.assertEqual(self._call('quality_manager', 'post', '/api/hr/overtime/submit/').status_code, 403)
+        self.assertNotEqual(self._call('quality_manager', 'post', '/api/hr/overtime/submit/').status_code, 403)
 
     def test_roles_with_hr_create_still_file_leave(self):
         _seed_hr()
-        for role in ('salesperson', 'accountant'):
+        for role in ('salesperson', 'accountant', 'quality_manager'):
             with self.subTest(role=role):
                 user, profile, _ = make_user(f'z9a_{role}', role=role)
                 profile.hr_code = f'HR-{role}'                   # leave needs the employee's HR code

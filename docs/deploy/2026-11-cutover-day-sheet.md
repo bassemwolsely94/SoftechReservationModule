@@ -29,6 +29,7 @@ Office: the project folder, `venv\Scripts\python manage.py <command>`.
 | ☐ | Ain Shams route on the HQ MikroTik | owner steps §6 |
 | ☐ | VPS DB checks: `check_schema_drift` clean, `makemigrations --check` clean, live `auto_repair` value noted: ____ | round-2 SUMMARY "Left open" |
 | ☐ | Branches told: system down in the window, new address `https://elrezeikyapp.dawalvry.com` | — |
+| ☐ | Real roles on real accounts applied from the owner's sheet (UAT D4, 2026-12-14), then `SELF_APPROVAL_ADMIN_EXEMPT=False` | owner sheet |
 | ☐ | Today's office writer flags written down (expect 16 ON; boot log line `writer flags ON: …`) | office web window |
 
 ---
@@ -49,6 +50,7 @@ Office: the project folder, `venv\Scripts\python manage.py <command>`.
 | ☐ | **W7** | VPS | Writer flags **one at a time**, up to the signed table, never more than the office had (order below). After each: restart, one real operation, read it back in SOFTECH | each read-back matches | |
 | ☐ | | VPS | `/sync` → «🔐 مفاتيح الكتابة» | matches the signed table | |
 | ☐ | **W8** | VPS | `RBAC_ENFORCEMENT=enforce`, restart | normal users still reach their screens | |
+| ☐ | | VPS | `DEBUG=False` (owner 2026-12-14: the office keeps DEBUG on until this day) | an unknown URL shows the plain 404, no code | |
 | ☐ | **W9** | VPS | External channels (runbook §11.7): WhatsApp / Meta webhooks, VAPID, `FRONTEND_BASE_URL` | webhook verified; bell WebSocket 101 | |
 | ☐ | | VPS | AMI bridge: office copy already stopped (W4) → `sudo systemctl enable --now elrezeiky-ami-bridge` | `/pbx/live` → «🩺 فحص الاتصال» all green, «السنترال: متصل» | |
 | ☐ | | office | Attendance agent: `url` under `[erp]` in `agent.ini` → the VPS (`https`), restart the agent. `HR_ATTENDANCE_ENABLED` off on the office (attendance doc §11) | agent reaches the VPS | |
@@ -93,4 +95,5 @@ Tax sending was drained at W3, so switching back loses no receipt.
 | ☐ | 📸 LDC snapshot `04-live` |
 | ☐ | Office copy kept as a cold fallback for 2 weeks: data intact, reader, nothing auto-starting |
 | ☐ | First 7 mornings: «المشتريات والوارد» freshness green through yesterday; `journalctl -u elrezeiky-web -u elrezeiky-scheduler --since yesterday -p err`; RAM / swap in Cockpit |
+| ☐ | Daily small counts on for **every** branch (owner 2026-12-14): `DAILY_COUNT_ENABLED=True`, restart, tick «الجرد اليومي» on each open branch | 
 | ☐ | Then turn the other switches on one per calm day, with the owner (checklist §4) |

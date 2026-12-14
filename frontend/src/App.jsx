@@ -87,6 +87,7 @@ const ErpPermissionsPage = lazy(() => import('./pages/ErpPermissionsPage'))
 const DeliveryDashboard = lazy(() => import('./pages/DeliveryDashboard'))
 const DeliveryAnalyticsPage = lazy(() => import('./pages/DeliveryAnalyticsPage'))
 const DriverDeliveryApp = lazy(() => import('./pages/DriverDeliveryApp'))
+const RiderLeavePage = lazy(() => import('./pages/RiderLeavePage'))
 const DispatchBoard = lazy(() => import('./pages/DispatchBoard'))
 import useNumberInputGuards from './hooks/useNumberInputGuards'
 // FE-19: the phone (/m) and rider (/rider) shells load only when one of their routes opens;
@@ -328,6 +329,8 @@ export default function App() {
           {/* Standalone mobile rider screen (no desktop sidebar) */}
           <Route path="/rider" element={<RequireAuth><RequireRole module="rider" legacyRoles={legacyRolesFor('/rider')}><RiderLayout><DriverDeliveryApp /></RiderLayout></RequireRole></RequireAuth>} />
           <Route path="/rider/security" element={<RequireAuth><RequireRole module="rider" legacyRoles={legacyRolesFor('/rider')}><RiderLayout><SecurityPage /></RiderLayout></RequireRole></RequireAuth>} />
+          {/* «إجازاتي»: the rider's own leave requests (owner 2026-12-14); hr view = the matrix grant every role holds */}
+          <Route path="/rider/leave" element={<RequireAuth><RequireRole module="rider" legacyRoles={legacyRolesFor('/rider')}><RiderLayout><RiderLeavePage /></RiderLayout></RequireRole></RequireAuth>} />
 
           {/* ── Standalone mobile web surfaces (no desktop sidebar) ─────────
               Phone-friendly, thin views over the existing APIs. Pilot: reservations.
