@@ -395,7 +395,7 @@ class ProbeHelpersTests(SimpleTestCase):
                'docnumber2': '0', 'personnewbal': '55.5'}
         d = probe_cmd.diff_sent(sent, got)
         self.assertEqual(d['differs'], {})
-        self.assertEqual(d['set_by_softech'], {'docnumber': '901', 'personnewbal': '55.5'})
+        self.assertEqual(d['set_by_softech'], {'personnewbal': '55.5'})   # docnumber was sent (@dn)
         d = probe_cmd.diff_sent({**sent, 'vf2': "'INV8'"}, got)
         self.assertEqual(d['differs'], {'vf2': ['INV8', 'INV7']})
 
