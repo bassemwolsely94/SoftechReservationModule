@@ -246,3 +246,191 @@ def record_full_on(*, reason, changed_keys, zeroed_keys, branch_map, full_max, r
     return StockFullCheck.objects.create(
         at=now, reason=reason, rows_full=rows_full, corrected=len(changed_keys), zeroed=len(zeroed_keys),
         per_branch=per_branch, ok=not changed_keys and not zeroed_keys, full_ms=int(full_ms), note=note)
+
+
+# ── Customers, SHADOW only (doc 40 §4.2, §6.1) ───────────────────────────────────────────────────────────────
+#
+# The hourly full customer read still writes, exactly as today. In `shadow` three small reads run after it and
+# are only compared: localcustomers rows by table_dumped (indexed) and by trans_time (not indexed), and the PICs
+# whose personphones rows changed. The run records which real changes none of them returned (missed), and which
+# changes ONLY ONE of them caught — that answers gate G2 (which stamp moves when a field changes). Each read's HQ
+# disk cost (server @@total_read before/after) goes in the note, because the disk is what slows the call centre.
+
+CUSTOMER_STREAM = 'localcustomers'
+CUSTOMER_STAMPS = (('dumped', 'localcustomers.table_dumped'), ('trans', 'localcustomers.trans_time'),
+                   ('phones', 'personphones'))
+# Fields filled from personsdata (the LEFT JOIN), not from localcustomers: a change there stamps nothing in
+# localcustomers. personsdata is 1.8 k rows, so an ON mode reads it in full every run; SHADOW counts such
+# changes apart and does not call them misses.
+PERSONSDATA_FIELDS = ('softech_ptcode', 'softech_ptclassifcode', 'softech_global_code')
+
+
+def customers_mode():
+    """off | shadow (doc 40 §4.2). `on` is not built yet; a server set to `on` runs SHADOW."""
+    mode = str(getattr(settings, 'SYNC_DELTA_CUSTOMERS', 'off') or 'off').strip().lower()
+    if mode == 'on':
+        return 'shadow'
+    return mode if mode in ('off', 'shadow') else 'off'
+
+
+def customer_key(pic, softech_id):
+    """The mirror's unique key: the PIC when there is one, else the per-branch customer number."""
+    pic = str(pic or '').strip()
+    return pic if pic else f'id:{softech_id}'
+
+
+def _row_key(r):
+    try:
+        cust = str(int(float(r[1]))) if r[1] is not None else ''
+    except (TypeError, ValueError):
+        cust = str(r[1]).strip()
+    return customer_key(r[10], cust)
+
+
+def _total_reads(conn):
+    from apps.sync.sybase_queries import QUERY_TOTAL_READS
+    try:
+        cur = conn.cursor()
+        cur.execute(QUERY_TOTAL_READS)
+        return int(cur.fetchall()[0][0])
+    except Exception:
+        return None
+
+
+def _delta_read(conn, sql, since):
+    """(rows, ms, physical reads on the server or None, error text or '')."""
+    before = _total_reads(conn)
+    t0 = time.monotonic()
+    try:
+        cur = conn.cursor()
+        cur.execute(sql, [since])
+        rows = cur.fetchall()
+    except Exception as exc:                        # a shadow read must never break the real sync
+        return [], int((time.monotonic() - t0) * 1000), None, str(exc)[:60]
+    ms = int((time.monotonic() - t0) * 1000)
+    after = _total_reads(conn)
+    reads = after - before if before is not None and after is not None else None
+    return rows, ms, reads, ''
+
+
+def shadow_customers(conn, *, changed_keys, new_keys, personsdata_only, full_max, rows_full, full_ms):
+    """Compare one full customer run's real changes with what the delta reads return. Never raises.
+
+    changed_keys / new_keys: customer keys (customer_key) whose localcustomers or phone fields changed this run /
+    that are new. personsdata_only: how many changed only in personsdata fields (not a miss, see above).
+    full_max: {'dumped'|'trans'|'phones': largest stamp in the full read (naive) or None}."""
+    from apps.sync.models import DeltaShadowRun, SyncWatermark
+    from apps.sync.sybase_queries import (QUERY_CUSTOMERS_DELTA_DUMPED, QUERY_CUSTOMERS_DELTA_TRANS,
+                                          QUERY_PHONE_PICS_DELTA)
+    try:
+        now = timezone.now()
+        marks = {}
+        for short, stream in CUSTOMER_STAMPS:
+            wm, _ = SyncWatermark.objects.get_or_create(stream=stream)
+            wm.mode, wm.last_full_at, wm.last_full_ok = 'shadow', now, True
+            marks[short] = wm
+        shadow = DeltaShadowRun(stream=CUSTOMER_STREAM, rows_full=rows_full,
+                                rows_changed=len(changed_keys) + len(new_keys), full_ms=int(full_ms),
+                                watermark_from=marks['trans'].value_ts)
+
+        stored = {k: (_naive(wm.value_ts) if wm.value_ts else None) for k, wm in marks.items()}
+        # First run (or a stamp that has just appeared): seed only. A stamp SOFTECH never fills stays unset
+        # and its read is skipped below, instead of seeding for ever.
+        seeded = [k for k in marks if stored[k] is None and full_max.get(k) is not None]
+        if seeded or all(v is None for v in stored.values()):
+            for k in seeded:
+                marks[k].value_ts = _aware(full_max[k])
+            for wm in marks.values():
+                wm.save()
+            shadow.note, shadow.watermark_to = 'seed', marks['trans'].value_ts
+            shadow.save()
+            return shadow
+        reset = [k for k in stored if full_max.get(k) is not None and full_max[k] < stored[k] - OVERLAP]
+        if reset:
+            logger.error('customer watermark(s) %s moved backwards — re-seeded (doc 40 S6)', reset)
+            for k in reset:
+                marks[k].value_ts = _aware(full_max[k])
+                marks[k].save()
+            shadow.note = f'S6: {",".join(reset)} moved backwards; re-seeded'[:200]
+            shadow.save()
+            return shadow
+
+        def read(k, sql):
+            if stored[k] is None:                  # SOFTECH has no value in this stamp column: nothing to read
+                return [], 0, 0, 'n/a'
+            return _delta_read(conn, sql, (stored[k] - OVERLAP).strftime('%Y%m%d %H:%M:%S'))
+
+        d_rows, d_ms, d_io, d_err = read('dumped', QUERY_CUSTOMERS_DELTA_DUMPED)
+        t_rows, t_ms, t_io, t_err = read('trans', QUERY_CUSTOMERS_DELTA_TRANS)
+        p_rows, p_ms, p_io, p_err = read('phones', QUERY_PHONE_PICS_DELTA)
+        by_dumped = {_row_key(r) for r in d_rows}
+        by_trans = {_row_key(r) for r in t_rows}
+        by_phones = {str(r[0] or '').strip() for r in p_rows} - {''}
+        seen = by_dumped | by_trans | by_phones
+        real = set(changed_keys) | set(new_keys)
+        missed = set(changed_keys) - seen
+        missed_new = set(new_keys) - seen
+
+        shadow.rows_delta = len(d_rows) + len(t_rows) + len(p_rows)
+        shadow.delta_ms = d_ms + t_ms + p_ms
+        shadow.missed, shadow.missed_new = len(missed), len(missed_new)
+        shadow.missed_sample = sorted(missed | missed_new)[:SAMPLE_MAX]
+        only = {'dumped': len(real & (by_dumped - by_trans - by_phones)),
+                'trans': len(real & (by_trans - by_dumped - by_phones)),
+                'phones': len(real & (by_phones - by_dumped - by_trans))}
+
+        def part(name, rows, ms, io, err):
+            return f'{name} {len(rows)}r/{ms}ms/{"?" if io is None else io}io' + (f' ERR {err}' if err else '')
+        shadow.note = ('; '.join([part('dumped', d_rows, d_ms, d_io, d_err), part('trans', t_rows, t_ms, t_io, t_err),
+                                  part('phones', p_rows, p_ms, p_io, p_err)])
+                       + f'; only d/t/p {only["dumped"]}/{only["trans"]}/{only["phones"]}; pd {personsdata_only}')[:200]
+
+        delta_max = {'dumped': max_stamp(d_rows, 21), 'trans': max_stamp(t_rows, 20)}
+        for k, wm in marks.items():
+            vals = [s for s in (stored[k], full_max.get(k), delta_max.get(k)) if s is not None]
+            if vals:
+                wm.value_ts = _aware(max(vals))
+                wm.last_delta_at = now
+        marks['dumped'].rows_last_delta = len(d_rows)
+        marks['trans'].rows_last_delta = len(t_rows)
+        marks['phones'].rows_last_delta = len(p_rows)
+        for wm in marks.values():
+            wm.misses_last_shadow = len(missed) + len(missed_new)
+            wm.save()
+        shadow.watermark_to = marks['trans'].value_ts
+        shadow.save()
+        if missed or missed_new:
+            logger.warning('customer delta SHADOW missed %d changed + %d new customers (e.g. %s) — doc 40 S9',
+                           len(missed), len(missed_new), shadow.missed_sample[:3])
+        return shadow
+    except Exception as exc:
+        logger.warning('customer delta shadow failed: %s', exc)
+        return None
+
+
+def customer_changes(with_pic, without_pic, fields):
+    """Before the full read writes: which customers really changed against our copy, keyed by customer_key.
+    Returns (changed_keys, new_keys, personsdata_only_count). `fields` = the fields the full read writes,
+    minus labels (they follow the lookup tables, not the customer row)."""
+    from apps.customers.models import Customer
+
+    cmp_fields = [f for f in fields if f not in ('person_type_label', 'person_classif_label', 'is_guest')]
+    current = {}
+    for vals in Customer.objects.filter(is_guest=False).values_list('softech_pic', 'softech_id', *cmp_fields):
+        pic, sid = vals[0], vals[1]
+        current[customer_key(pic, sid)] = dict(zip(cmp_fields, vals[2:]))
+    changed, new, pd_only = set(), set(), 0
+    for obj in list(with_pic) + list(without_pic):
+        key = customer_key(obj.softech_pic, obj.softech_id)
+        old = current.get(key)
+        if old is None:
+            new.add(key)
+            continue
+        diff = {f for f in cmp_fields if getattr(obj, f) != old[f]}
+        if not diff:
+            continue
+        if diff <= set(PERSONSDATA_FIELDS):
+            pd_only += 1
+        else:
+            changed.add(key)
+    return changed, new, pd_only

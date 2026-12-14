@@ -15,6 +15,7 @@ Performance strategy (per-table):
 import datetime as _dt
 from decimal import Decimal
 import logging
+import time
 from collections import defaultdict
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -1255,6 +1256,7 @@ def sync_customers(conn, sync_run):
       [13] pd.ptclassifcode           (channel code — AUTHORITATIVE; falls back to row[8])
       [14] pd.personglobalcode        (global person code from personsdata)
       [15..18] lc.phcodestatus, piclock, picdied, picpoints → account state (customers/account_state.py)
+      [19] lc.custdate   [20] lc.trans_time   [21] lc.table_dumped  (the last two: delta SHADOW stamps, doc 40 §4.2)
 
     Person-type lookups:
       persontypes       ptcode → ptdescr (Arabic label, e.g. '01' → 'عميل')
@@ -1339,6 +1341,10 @@ def sync_customers(conn, sync_run):
 
     # ── Pre-load all phones from personphones keyed by PIC (phcode) ───────────
     pic_phone_map: dict = {}  # phcode → [primary_phone, alt_phone, ...]
+    from apps.sync import delta as _delta
+    _cust_mode = _delta.customers_mode()
+    _full_t0 = time.monotonic()
+    _phones_max = None        # largest personphones.modif_lastupdate (delta SHADOW watermark)
     try:
         ph_cur = conn.cursor()
         ph_cur.execute(QUERY_CUSTOMER_PHONES)
@@ -1347,6 +1353,10 @@ def sync_customers(conn, sync_run):
             phone = str(ph_row[1] or '').strip()
             if pic and phone:
                 pic_phone_map.setdefault(pic, []).append(phone)
+            if _cust_mode != 'off' and len(ph_row) > 3:
+                st = _delta._stamp(ph_row[3])
+                if st is not None and (_phones_max is None or st > _phones_max):
+                    _phones_max = st
         logger.info(f"Loaded phones for {len(pic_phone_map)} PICs from personphones")
     except Exception as ph_err:
         logger.warning(f"personphones pre-load failed (falling back to mobileno): {ph_err}")
@@ -1354,6 +1364,7 @@ def sync_customers(conn, sync_run):
     cursor = conn.cursor()
     cursor.execute(QUERY_CUSTOMERS)
     rows = cursor.fetchall()
+    _full_ms = (time.monotonic() - _full_t0) * 1000
 
     branch_map = {
         b.softech_branch_id: b.id
@@ -1469,6 +1480,14 @@ def sync_customers(conn, sync_run):
     if hasattr(Customer, 'is_chronic_softech'):
         update_fields.append('is_chronic_softech')
 
+    # Delta SHADOW (doc 40 §4.2): note what really changed against our copy BEFORE this read overwrites it.
+    _shadow_in = None
+    if _cust_mode == 'shadow':
+        try:
+            _shadow_in = _delta.customer_changes(with_pic, without_pic, update_fields)
+        except Exception as e:
+            logger.warning(f"customer delta shadow: change check failed: {e}")
+
     if with_pic:
         Customer.objects.bulk_create(
             with_pic,
@@ -1522,6 +1541,13 @@ def sync_customers(conn, sync_run):
         sync_run=sync_run, table_name='localcustomers', records_processed=count
     )
     logger.info(f"Customers synced: {count}")
+    if _shadow_in is not None:
+        _changed, _new, _pd_only = _shadow_in
+        _delta.shadow_customers(
+            conn, changed_keys=_changed, new_keys=_new, personsdata_only=_pd_only,
+            full_max={'trans': _delta.max_stamp(rows, 20), 'dumped': _delta.max_stamp(rows, 21),
+                      'phones': _phones_max},
+            rows_full=len(rows), full_ms=_full_ms)
     return count
 
 
