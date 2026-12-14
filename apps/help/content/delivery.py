@@ -299,6 +299,8 @@ SCREENS = [
             T('«إبلاغ العميل عبر واتساب» يرسل له حالة الطلب ورابط التتبع.', '"Notify customer on WhatsApp" sends the status and the tracking link.'),
             T('بعد التسليم: «تحصيل نقدي» وأدخل المبلغ المحصَّل — النظام يحسب العجز أو الزيادة مقابل (قيمة الأصناف + رسوم التوصيل).',
               'After delivery: "Cash collection" and enter the collected amount — the system shows any shortage or excess vs (items + delivery fee).'),
+            T('لو اتكتب «0» على طلب كاش أو مختلط بيتسجّل عجز بالمبلغ كله على المندوب؛ الطلب المدفوع مسبقاً (فيزا، محفظة، تأمين) مالوش تحصيل. الطلب المختلط بيتحسب متوقّعه بالإجمالي كله، والإدارة بتسوّي الجزء المدفوع يدوي.',
+              'Entering "0" on a cash or mixed order records a shortage of the full amount against the rider; a prepaid order (visa, wallet, insurance) has nothing to collect. A mixed order expects the full total, and the office settles the paid part by hand.'),
         ],
         'tips': [
             T('إلغاء الطلب وإغلاقه من صلاحيات المشرف/مسؤول التوزيع — السائق لا يستطيع ذلك حتى على طلبه.',
@@ -462,9 +464,9 @@ SCREENS = [
                        'Saved under your name with no location check, and moves the order to "On the way" or "Delivered" at once.'),
              'open_hint': T('افتح طلب واضغط «✍️ إدخال يدوي».', 'Open an order and press "✍️ Manual entry".')},
         ],
-        'updated': '2026-11-20',
-        'change_note': T('جديد: شريط «طلبات مفتوحة أقدم من 24 ساعة» بحالتها في SOFTECH، والإغلاق التلقائي للي SOFTECH خلّصها (مطفأ لحد قرار الإدارة) · الشاشة تفتح لكل دور يملك موديولها في «الصلاحيات»',
-                         'New: an "Orders open over 24 hours" bar with their SOFTECH status, and auto-close for those SOFTECH finished (off until management decides) · The screen opens for every role that holds its module on Permissions'),
+        'updated': '2026-12-14',
+        'change_note': T('«0» في المبلغ المحصَّل على طلب كاش بقى عجز بالمبلغ كله (كان بيتحسب محصَّل بالكامل) · جديد: شريط «طلبات مفتوحة أقدم من 24 ساعة» بحالتها في SOFTECH، والإغلاق التلقائي للي SOFTECH خلّصها (مطفأ لحد قرار الإدارة) · الشاشة تفتح لكل دور يملك موديولها في «الصلاحيات»',
+                         '"0" collected on a cash order is now a full shortage (it used to count as fully collected) · New: an "Orders open over 24 hours" bar with their SOFTECH status, and auto-close for those SOFTECH finished (off until management decides) · The screen opens for every role that holds its module on Permissions'),
     },
     {
         'key': 'delivery.dispatch',

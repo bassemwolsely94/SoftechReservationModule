@@ -147,6 +147,13 @@ def _parse_collected_amount(raw):
     return value.quantize(_CENT), None   # same value, two decimals (e.g. 10.500 → 10.50)
 
 
+def _collected_or_expected(order, expected):
+    """The cash a cash/mixed order's collection row records. Owner 2026-12-14: an entered 0 is a full
+    shortfall against the rider (it used to count as fully collected, because Decimal 0 is falsy).
+    Nothing entered keeps the old meaning: the expected amount. Prepaid / credit orders get no cash row."""
+    return expected if order.collected_amount is None else order.collected_amount
+
+
 # ── Geofencing (pickup must be at branch · delivery must be at the address) ─────
 import math as _math
 from apps.config.services import get_setting as _get_setting
@@ -616,7 +623,7 @@ def _complete_delivery(request, order, collected):
     # Auto-create cash collection record if payment is cash
     if order.payment_method in (DeliveryOrder.PAY_CASH, DeliveryOrder.PAY_MIXED):
         expected = order.total_with_fees
-        collected_val = order.collected_amount or expected
+        collected_val = _collected_or_expected(order, expected)
         cash_status = 'collected'
         variance = collected_val - expected
         if variance < 0:
@@ -799,16 +806,13 @@ def delivery_collect_cash(request, pk):
     denied = guard(request, 'finalize', 'approve', order=order, rider_ok=True)
     if denied:
         return denied
-    collected_amount = request.data.get('collected_amount')
+    collected_amount, bad = _parse_collected_amount(request.data.get('collected_amount'))
+    if bad:
+        return bad
     if collected_amount is None:
         return Response({'detail': 'المبلغ المحصَّل مطلوب.'}, status=status.HTTP_400_BAD_REQUEST)
 
-    try:
-        collected_amount = float(collected_amount)
-    except (TypeError, ValueError):
-        return Response({'detail': 'قيمة غير صالحة للمبلغ.'}, status=status.HTTP_400_BAD_REQUEST)
-
-    expected = float(order.total_with_fees)
+    expected = order.total_with_fees          # Decimal end to end (it went through float before)
     variance = collected_amount - expected
     cash_status = 'collected'
     if variance < 0:
@@ -2211,7 +2215,7 @@ def delivery_backfill(request, pk):
                         notes=f'تأكيد تسليم يدوي — {profile.full_name}')
         if order.payment_method in (DeliveryOrder.PAY_CASH, DeliveryOrder.PAY_MIXED):
             expected = order.total_with_fees
-            collected_val = order.collected_amount or expected
+            collected_val = _collected_or_expected(order, expected)
             variance = collected_val - expected
             CashCollection.objects.update_or_create(order=order, defaults={
                 'expected_amount': expected, 'collected_amount': collected_val,

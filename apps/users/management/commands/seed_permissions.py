@@ -300,7 +300,7 @@ PERMISSIONS = {
         'audit':        RE,
         'help':         {'view', 'edit'},   # trainers: edit the in-app help text
         'finance':      RO,
-        'hr':           RE,                  # view + export; own requests
+        'hr':           {'view', 'create', 'export'},   # own leave/permit requests (owner 2026-12-14)
         'approvals':    {'view', 'approve'}, # batch_quarantine authorization
         'replacement':  RE,                  # بدل الروشتة — audit/read (doc 25)
         'stock_audit':  {'view', 'approve', 'export', 'edit'},   # review + thresholds (doc 32)
