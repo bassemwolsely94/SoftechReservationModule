@@ -275,6 +275,11 @@ function SlowRequestsPanel() {
 
 // doc 40 §6: delta sync SHADOW — the full read still writes; a small "changed since last time" read is only
 // compared. A stream may switch ON only after 7 days with 0 missed rows and the owner's sign-off.
+const DELTA_STREAMS = [
+  { key: 'stkbal', label: 'المخزون' },
+  { key: 'localcustomers', label: 'العملاء' },
+]
+
 function DeltaShadowPanel() {
   const { data, error } = useQuery({
     queryKey: ['deltaShadow'],
@@ -283,26 +288,35 @@ function DeltaShadowPanel() {
   })
   const { sorted: recent, headerProps } = useSortableRows(data?.recent || [])
   if (error || !data) return null
-  const mode = data.mode?.stkbal || 'off'
-  const st = (data.streams || []).find(s => s.stream === 'stkbal')
+  const modeText = m => (m === 'on' ? 'تشغيل فعلي (on)' : m === 'shadow' ? 'مقارنة (shadow)' : 'متوقف (off)')
+  const streamLabel = k => DELTA_STREAMS.find(s => s.key === k)?.label || k
   return (
     <div data-tour="admin-sync-delta-shadow" className="bg-white rounded-2xl border border-gray-200 p-4">
-      <SectionTitle icon="🔍">قراءة التغيّرات فقط — وضع المقارنة (المخزون)</SectionTitle>
+      <SectionTitle icon="🔍">قراءة التغيّرات فقط — وضع المقارنة</SectionTitle>
       <p className="text-xs text-gray-500 mb-2">
-        الوضع الحالي: <b>{mode === 'on' ? 'تشغيل فعلي (on) — بنقرا المتغيّر بس + قراءة كاملة يومياً بعد ٤ الصبح' : mode === 'shadow' ? 'مقارنة (shadow)' : 'متوقف (off)'}</b>.
-        {' '}القراءة الكاملة هي اللي بتكتب زي النهارده؛ في وضع المقارنة بنقرا كمان الصفوف اللي اتغيّرت بس ونقارن.
+        القراءة الكاملة هي اللي بتكتب زي النهارده؛ في وضع المقارنة بنقرا كمان الصفوف اللي اتغيّرت بس ونقارن.
         {' '}«فوائت» = صف اتغيّر فعلاً والقراءة الصغيرة ماجابتهوش — لازم تفضل صفر ٧ أيام قبل التشغيل الفعلي.
+        {' '}المخزون في وضع on بيقرا المتغيّر بس + قراءة كاملة يومياً بعد ٤ الصبح.
       </p>
-      {st ? (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3 text-sm">
-          <div className="rounded-lg bg-gray-50 p-2"><div className="text-xs text-gray-500">مقارنات ({data.days} يوم)</div><div className="font-bold tabnum">{st.runs}</div></div>
-          <div className={`rounded-lg p-2 ${st.missed_total ? 'bg-red-50 text-red-700' : 'bg-green-50 text-green-700'}`}><div className="text-xs">فوائت</div><div className="font-bold tabnum">{st.missed_total}</div></div>
-          <div className="rounded-lg bg-gray-50 p-2"><div className="text-xs text-gray-500">صفوف القراءة الصغيرة / الكاملة</div><div className="font-bold tabnum">{st.delta_rows_avg} / {st.full_rows_avg}</div></div>
-          <div className="rounded-lg bg-gray-50 p-2"><div className="text-xs text-gray-500">الزمن (مللي) صغيرة / كاملة</div><div className="font-bold tabnum">{st.delta_ms_avg} / {st.full_ms_avg}</div></div>
-        </div>
-      ) : (
-        <div className="text-sm text-gray-400 mb-2">لسه مفيش مقارنات{mode === 'off' ? ' — الوضع متوقف.' : '.'}</div>
-      )}
+      {DELTA_STREAMS.map(({ key, label }) => {
+        const st = (data.streams || []).find(s => s.stream === key)
+        const mode = data.mode?.[key] || 'off'
+        return (
+          <div key={key} className="mb-3">
+            <div className="text-xs font-bold text-gray-600 mb-1">{label} — الوضع الحالي: {modeText(mode)}</div>
+            {st ? (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm">
+                <div className="rounded-lg bg-gray-50 p-2"><div className="text-xs text-gray-500">مقارنات ({data.days} يوم)</div><div className="font-bold tabnum">{st.runs}</div></div>
+                <div className={`rounded-lg p-2 ${st.missed_total || st.missed_new_total ? 'bg-red-50 text-red-700' : 'bg-green-50 text-green-700'}`}><div className="text-xs">فوائت</div><div className="font-bold tabnum">{st.missed_total}{st.missed_new_total ? ` (+${st.missed_new_total} جديد)` : ''}</div></div>
+                <div className="rounded-lg bg-gray-50 p-2"><div className="text-xs text-gray-500">صفوف القراءة الصغيرة / الكاملة</div><div className="font-bold tabnum">{st.delta_rows_avg} / {st.full_rows_avg}</div></div>
+                <div className="rounded-lg bg-gray-50 p-2"><div className="text-xs text-gray-500">الزمن (مللي) صغيرة / كاملة</div><div className="font-bold tabnum">{st.delta_ms_avg} / {st.full_ms_avg}</div></div>
+              </div>
+            ) : (
+              <div className="text-sm text-gray-400">لسه مفيش مقارنات{mode === 'off' ? ' — الوضع متوقف.' : '.'}</div>
+            )}
+          </div>
+        )
+      })}
       {(data.full_checks || []).length > 0 && (
         <div className="mb-3">
           <div className="text-xs font-bold text-gray-600 mb-1">القراءات الكاملة (المطابقة اليومية): صفوف اتصحّحت = فرق سابه التشغيل السريع</div>
@@ -321,6 +335,7 @@ function DeltaShadowPanel() {
           <table className="w-full text-sm">
             <thead className="text-xs text-gray-500"><tr>
               <SortTh {...headerProps('at')} className="text-right p-1.5">الوقت</SortTh>
+              <SortTh {...headerProps('stream')} className="text-right p-1.5">المصدر</SortTh>
               <SortTh {...headerProps('rows_changed', 'number')} className="p-1.5">اتغيّر فعلاً</SortTh>
               <SortTh {...headerProps('rows_delta', 'number')} className="p-1.5">القراءة الصغيرة</SortTh>
               <SortTh {...headerProps('missed', 'number')} className="p-1.5">فوائت</SortTh>
@@ -331,9 +346,10 @@ function DeltaShadowPanel() {
               {recent.map(r => (
                 <tr key={r.at + r.stream} className="border-t border-gray-100">
                   <td className="p-1.5 tabnum">{format(new Date(r.at), 'd/M HH:mm')}</td>
+                  <td className="p-1.5">{streamLabel(r.stream)}</td>
                   <td className="p-1.5 text-center tabnum">{r.rows_changed}</td>
                   <td className="p-1.5 text-center tabnum">{r.rows_delta}</td>
-                  <td className={`p-1.5 text-center tabnum ${r.missed ? 'text-red-600 font-bold' : ''}`}>{r.missed}</td>
+                  <td className={`p-1.5 text-center tabnum ${r.missed || r.missed_new ? 'text-red-600 font-bold' : ''}`}>{r.missed}{r.missed_new ? ` (+${r.missed_new} جديد)` : ''}</td>
                   <td className="p-1.5 text-center tabnum">{r.delta_ms}</td>
                   <td className="p-1.5 text-xs text-gray-500" dir="ltr">{r.note || (r.missed_sample || []).join(', ')}</td>
                 </tr>
