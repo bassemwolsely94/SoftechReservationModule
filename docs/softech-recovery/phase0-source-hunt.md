@@ -19,6 +19,19 @@ sweep of every drive for `.pbl/.pbw/.pbt/.sr*`, keys (`.pfx/.snk/.pem/.p12`), li
 (`makelic/keygen/licgen`), the PB IDE (`PB220.exe`), and `SSB9*` archives; writes `phase0_findings.txt`.
 Run it on each machine below (with consent) instead of the manual `dir` commands.
 
+## Concrete source locations — recovered from DLL PDB paths (2026-12-14)
+Read-only string inspection of `C:\SSB9\SofTechLib*.dll` exposed the developer's **build paths**
+(embedded PDB strings). These are the exact folders to target on **his machine** (this office PC has
+only `C:`; the source was on his `D:`/`E:` drives):
+- **`D:\SSB\`** — main SSB source tree (`SofTechLib`, `SofTechLib2` live here).
+- **`D:\SoftWare\PB125\SSB7\`** — PowerBuilder **12.5** source for **SSB7** (older version; the SSB9
+  PB 2022 source is likely a sibling, e.g. `D:\SoftWare\PB2022\SSB9` or under `D:\SSB`).
+- **`E:\My_Work\LEARN\C#\Project_DLL_To_PowerBuilder\`** — the C# helper-DLL projects.
+Also: `pbcrypt.dll` = **Crypto++** (AES/Rijndael/CTR/OFB/CFB) and `SofTechLib4.dll` = e-invoice
+signing/QR/email — so the **sqlHandle key is in the PowerScript p-code**, not these DLLs. A hardcoded
+**backup password** exists in `fun_ssb.dll` (value kept out of git; see private notes) — useful for
+restoring old `SOFTECHDB8` backups.
+
 ## What we are looking for (how to recognise it)
 
 | Target | Looks like | Why it matters |
