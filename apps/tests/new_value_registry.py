@@ -48,8 +48,9 @@ ABSENT_ALL = frozenset({PENDING, CLOSED, CALL_CENTER})
 
 def kpi_export():
     """KPI target board workbook (apps/forecasting/kpi_export.py)."""
+    from apps.forecasting import kpi_board
     from apps.forecasting.kpi_export import build_target_workbook
-    return _xlsx(build_target_workbook(2026, 10, models=('a', 'b', 'avg'), days_elapsed=8))
+    return _xlsx(build_target_workbook(kpi_board.board_snapshot(2026, 10)))
 
 
 def purchasing_pivot_v2():

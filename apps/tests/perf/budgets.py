@@ -48,6 +48,9 @@ BUDGETS: dict[str, Budget] = {
                                                                    'measured 28 flat (12→36 rows) — one bulk query per lookup, '
                                                                    'never per row'),
     'purchasing/metrics': Budget('list', 7, 'measured 5 on 2026-11-19'),
+    'forecasting/kpi-board': Budget('report', 18, 'KPI board snapshot, 2026-12-14: fixed reads (sync time, '
+                                                  'rollups, branches, targets, order, call-center crew) '
+                                                  '+ auth; not measured locally — CI first run'),
     'purchasing/filter-options': Budget('list', 14, 'measured 12 on 2026-11-19'),
     'delivery/payouts/rides': Budget('list', 12, 'C22, 2026-11-20: estimate (scope + count + one joined page); '
                                                  'set from the first CI run'),

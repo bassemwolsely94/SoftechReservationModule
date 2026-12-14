@@ -515,10 +515,14 @@ class KpiResolver:
         }
 
     # ── public: full month for one branch (rollup builder) ─────────────────────
-    def compute_branch_month(self, branch_id, year, month) -> dict:
-        """Return {metric_key: Decimal} for one branch × month (used by build_kpi_rollups)."""
+    def compute_branch_month(self, branch_id, year, month, through=None) -> dict:
+        """Return {metric_key: Decimal} for one branch × month (used by build_kpi_rollups).
+        through = the last day to count (the KPI cut-off, kpi_board.last_full_day); None = the
+        whole month."""
         from apps.forecasting.models import KpiActualRollup as K
         start, end = self.month_bounds(year, month)
+        if through is not None:
+            end = min(end, through)
         keys = [
             K.M_CASH_DELIVERY, K.M_CASH, K.M_DELIVERY, K.M_REGULAR, K.M_CREDIT,
             K.M_INSURANCE, K.M_NET_REVENUE, K.M_GROSS_PROFIT, K.M_CUSTOMERS,

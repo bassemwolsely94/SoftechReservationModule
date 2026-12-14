@@ -194,7 +194,9 @@ class CcSeedTests(TestCase):
 
     def test_call_center_crew_helper_used_everywhere(self):
         root = pathlib.Path(__file__).resolve().parents[1] / 'forecasting'
-        for name in ('views.py', 'references.py', 'kpi_export.py', 'engine.py', 'rollup_refresh.py'):
+        # the board's call-center block lives in kpi_board.py (the one snapshot the view and the
+        # export share) since PR 327
+        for name in ('kpi_board.py', 'references.py', 'kpi_export.py', 'engine.py', 'rollup_refresh.py'):
             src = (root / name).read_text(encoding='utf-8')
             self.assertNotIn('legacy_cc_branch', src, name)
             self.assertIn('call_center_crew', src, name)

@@ -1,39 +1,31 @@
 """
 KPI target-sheet Excel export  (doc 16, Phase 7)
 ================================================
-Reproduces the owner's legacy monthly "تارجت الشهر" workbook FROM the new system:
-per-branch KPI rows (cash / delivery / عميل دائم, credit, profit, customers,
-cosmetics) with achieved + target + % + the weighted-scoring block, chain totals,
-the call-center section, and the management-summary block — all as LIVE Excel
-formulas identical to the legacy sheet, so the output behaves penny-for-penny like
-the owner's own workbook.
+Reproduces the owner's legacy monthly "تارجت الشهر" workbook FROM the KPI board: per-branch KPI
+rows (cash / delivery / عميل دائم, credit, profit, customers, cosmetics) with achieved + target +
+% + the weighted-scoring block, chain totals, the call-center section, and the management-summary
+block — as LIVE Excel formulas identical to the legacy sheet.
 
-Inputs injected per branch:
-  • ACHIEVED  E/F/G (cash/delivery/عميل دائم), K (credit), Q (profit),
-              T (customers), Y (cosmetics)  ← KpiActualRollup (net of returns)
-  • TARGETS   I (cash+del), L (credit), R (profit), U (customers), Z (cosmetics)
-              ← ForecastEngine (Model A / B / avg) over base=M-12, LM=M-1, PM=M-2
-Everything else is a formula referencing those cells.
+Every number comes from ``kpi_board.board_snapshot`` — the payload the /kpi-board screen shows:
+  • ACHIEVED  E/F/G (cash/delivery/عميل دائم), K (credit), Q (profit), T (customers),
+              Y (cosmetics) ← KpiActualRollup through the last FULL day of data (data_through)
+  • TARGETS   I (cash+del), L (credit), R (profit), U (customers), Z (cosmetics) ← the APPROVED
+              SalesTargets (committed from /forecast-scenarios or edited on the board), as is
+  • H1 (days elapsed) = the snapshot's days_elapsed, so the to-date target = target ÷ E1 × H1
+    is the screen's «حتى تاريخه» to the piastre.
+The header states «البيانات حتى <date>» and that the targets are the approved ones.
 
-A sheet is produced per requested model. Optional reconciliation sheet(s) read the
-owner's own legacy workbook(s) and diff the achieved values against our rollups.
-Read-only: never writes to SOFTECH. Deterministic (no LLM).
+Optional reconciliation sheet(s) read the owner's own legacy workbook(s) and diff the achieved
+values against our rollups. Read-only: never writes to SOFTECH. Deterministic (no LLM).
 """
-from calendar import monthrange
-from datetime import date
 from decimal import Decimal
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-from .engine import ForecastEngine, _shift_month, round_up_step, kpi_round_steps
 from .models import KpiActualRollup as K
 
-
-def _whole(x):
-    """Round an exact/actual value to the nearest whole number (int)."""
-    return int(round_up_step(x, 1))
 
 # ── styling ──────────────────────────────────────────────────────────────────
 _THIN = Side(style='thin', color='B0B0B0')
@@ -96,99 +88,12 @@ class KpiLayout:
 WEIGHTS = {'AC': 0.5, 'AD': 0.1, 'AE': 0.1, 'AF': 0.05, 'AG': 0.1, 'AH': 0.15}
 
 
-# ── forecast targets (A / B / avg) over the scope ────────────────────────────
 def _roll(branch_id, year, month, metric, *, crew_id=None):
-    """One rollup value — a branch's, or the call-center crew's when crew_id is given."""
+    """One rollup value — a branch's, or the call-center crew's when crew_id is given (the
+    reconciliation sheet's «النظام الجديد» column)."""
     who = {'crew_id': crew_id} if crew_id is not None else {'branch_id': branch_id}
     r = K.objects.filter(year=year, month=month, metric=metric, **who).first()
     return Decimal(r.value) if r else Decimal('0')
-
-
-def forecast_targets(year, month, *, incentive_threshold=Decimal('0.90'),
-                     benchmark_growth=Decimal('0.30'), inflation=Decimal('0'),
-                     promotion_lift=Decimal('0'), factors=None):
-    """
-    Return {'branches': [{code,name,id, <metric>:{a,b,avg}}...],
-            'chain': {<metric>:{a,b,avg}}} full-month targets per model.
-    Uses the same math as ForecastEngine.compute_models (deterministic).
-    """
-    from apps.branches.models import order_codes
-    from .kpi import analytics_branches
-    fac = factors or ForecastEngine.DEFAULT_FACTORS
-    metrics = ForecastEngine.METRICS
-    by, bm = _shift_month(year, month, -12)
-    ly, lm = _shift_month(year, month, -1)
-    py, pm = _shift_month(year, month, -2)
-    thr = incentive_threshold or Decimal('0.90')
-
-    def models_for(branch_id, metric):
-        g, wl, wp, wy = fac[metric]
-        base = _roll(branch_id, by, bm, metric)
-        lmv = _roll(branch_id, ly, lm, metric)
-        pmv = _roll(branch_id, py, pm, metric)
-        ma, mb = ForecastEngine.compute_models(
-            base, lmv, pmv, growth=g, w_lm=wl, w_pm=wp, w_yoy=wy,
-            seasonality=Decimal('1'), bench=benchmark_growth,
-            infl=inflation, promo=promotion_lift)
-        avg = (ma + mb) / 2
-        return {'a': ma / thr, 'b': mb / thr, 'avg': avg / thr}
-
-    branches, chain = [], {m: {'a': Decimal('0'), 'b': Decimal('0'), 'avg': Decimal('0')} for m in metrics}
-    # the live retail set (analytics_branches) in the owner's display order (branch settings)
-    live = list(analytics_branches())
-    rank = {c: i for i, c in enumerate(order_codes(b.softech_branch_id for b in live))}
-    for b in sorted(live, key=lambda b: rank[b.softech_branch_id]):
-        row = {'code': b.code or b.softech_branch_id, 'name': getattr(b, 'name_ar', '') or b.name, 'id': b.id}
-        for m in metrics:
-            mm = models_for(b.id, m)
-            row[m] = mm
-            for k in ('a', 'b', 'avg'):
-                chain[m][k] += mm[k]
-        branches.append(row)
-    return {'branches': branches, 'chain': chain}
-
-
-def cc_targets(year, month, *, incentive_threshold=Decimal('0.90'),
-               benchmark_growth=Decimal('0.30'), factors=None):
-    """Call-center targets (sales/profit/beauty/orders) per model from the call-center crew's
-    rollup history (KpiActualRollup crew rows)."""
-    from apps.forecasting.call_center import call_center_crew
-    crew = call_center_crew()
-    if not crew:
-        return None
-    fac = factors or ForecastEngine.DEFAULT_FACTORS
-    thr = incentive_threshold or Decimal('0.90')
-    by, bm = _shift_month(year, month, -12)
-    ly, lm = _shift_month(year, month, -1)
-    py, pm = _shift_month(year, month, -2)
-    # CC metric → factor key to borrow (sales≈cash_delivery, orders≈customer_count)
-    cc_map = {'sales': (K.M_CASH_DELIVERY, 'cash_delivery'),
-              'profit': (K.M_GROSS_PROFIT, 'gross_profit'),
-              'beauty': (K.M_BEAUTY, 'beauty'),
-              'orders': (K.M_CUSTOMERS, 'customer_count')}
-    out = {}
-    for name, (metric, fkey) in cc_map.items():
-        g, wl, wp, wy = fac[fkey]
-        base = _roll(None, by, bm, metric, crew_id=crew.id)
-        lmv = _roll(None, ly, lm, metric, crew_id=crew.id)
-        pmv = _roll(None, py, pm, metric, crew_id=crew.id)
-        ma, mb = ForecastEngine.compute_models(
-            base, lmv, pmv, growth=g, w_lm=wl, w_pm=wp, w_yoy=wy,
-            seasonality=Decimal('1'), bench=benchmark_growth, infl=Decimal('0'), promo=Decimal('0'))
-        out[name] = {'a': ma / thr, 'b': mb / thr, 'avg': (ma + mb) / 2 / thr}
-    out['_crew_id'] = crew.id
-    return out
-
-
-def _achieved(branch_id, year, month, *, crew_id=None):
-    """Per-branch (or call-center crew) achieved dict from the rollup (net of returns)."""
-    who = {'crew_id': crew_id} if crew_id is not None else {'branch_id': branch_id}
-    rows = {r['metric']: Decimal(r['value']) for r in K.objects.filter(
-        year=year, month=month, **who).values('metric', 'value')}
-    g = lambda m: float(rows.get(m, Decimal('0')))
-    return {'cash': g(K.M_CASH), 'delivery': g(K.M_DELIVERY), 'regular': g(K.M_REGULAR),
-            'credit': g(K.M_CREDIT), 'profit': g(K.M_GROSS_PROFIT),
-            'customers': g(K.M_CUSTOMERS), 'beauty': g(K.M_BEAUTY)}
 
 
 # ── month label (Arabic) ─────────────────────────────────────────────────────
@@ -196,11 +101,22 @@ _AR_MONTHS = ['', 'يناير', 'فبراير', 'مارس', 'أبريل', 'ما�
               'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر']
 
 
-# ── one faithful replica sheet for a model ───────────────────────────────────
-def _write_model_sheet(ws, year, month, data, cc, achieved_by_branch, model, days_elapsed, steps):
-    days = monthrange(year, month)[1]
-    mkey = model  # 'a' | 'b' | 'avg'
-    L = KpiLayout(len(data['branches']))
+# ── one faithful replica sheet of the board snapshot ─────────────────────────
+_SHEET_METRICS = {'I': K.M_CASH_DELIVERY, 'L': K.M_CREDIT, 'R': K.M_GROSS_PROFIT,
+                  'U': K.M_CUSTOMERS, 'Z': K.M_BEAUTY}      # target column → board metric
+
+
+def _money(v):
+    """A figure exactly as the board holds it (2 dp) — the cell's #,##0 format shows the whole
+    number the screen shows, and the % formulas divide the same exact values the screen does."""
+    return 0 if v is None else round(float(v), 2)
+
+
+def _write_model_sheet(ws, snap):
+    year, month = snap['year'], snap['month']
+    days = snap['days_total']
+    branches = snap['branches']
+    L = KpiLayout(len(branches))
 
     def put(coord, value, *, fmt=None, font=None, fill=None, align=None, border=True):
         c = ws[coord]
@@ -217,14 +133,19 @@ def _write_model_sheet(ws, year, month, data, cc, achieved_by_branch, model, day
             c.border = BORDER
         return c
 
-    # row 1 — day knobs
+    # row 1 — day knobs (H1 = the days the figures cover: through the last FULL day)
     put('D1', 'عدد ايام الشهر كله', font=BOLD, align=RIGHT, border=False)
     put('E1', days, font=BOLD, align=CTR)
     put('G1', 'تاريخ اليوم فى الشهر المحسوب عليه', font=BOLD, align=RIGHT, border=False)
-    put('H1', days_elapsed, font=BOLD, align=CTR)
+    put('H1', snap['days_elapsed'], font=BOLD, align=CTR)
 
-    model_lbl = {'a': 'Model A — نمو الهدف', 'b': 'Model B — مزيج مرجّح', 'avg': 'المتوسط (A+B)/2'}[mkey]
-    put('C5', f'تارجت مبيعات الفروع صيدليات الرزيقى عن شهر {_AR_MONTHS[month]} {year}  —  [{model_lbl}]',
+    # rows 3–4 — what the file is: the same cut-off and targets as the screen
+    through = snap.get('data_through') or '—'
+    put('C3', f'البيانات حتى {through} (آخر يوم مكتمل — لا يدخل اليوم الجارى)  ·  Data through {through}',
+        font=BOLD, align=RIGHT, border=False)
+    put('C4', 'الأهداف: المعتمدة من سيناريوهات التنبؤ / الأهداف البيعية  ·  Targets: approved',
+        align=RIGHT, border=False)
+    put('C5', f'تارجت مبيعات الفروع صيدليات الرزيقى عن شهر {_AR_MONTHS[month]} {year}  —  [الأهداف المعتمدة]',
         font=BOLD, align=RIGHT, border=False)
     put('AC5', 'التحقيقات بالوزن النسبى', font=BOLD, align=CTR, fill=SUB_FILL)
     put('C6', f'01-{month}-{year}/{days}-{month}-{year}', align=RIGHT, border=False)
@@ -251,45 +172,49 @@ def _write_model_sheet(ws, year, month, data, cc, achieved_by_branch, model, day
     put('AK7', '=E1', font=BOLD, align=CTR)
 
     # ── branch blocks ────────────────────────────────────────────────────────
-    for i, b in enumerate(data['branches']):
+    for i, b in enumerate(branches):
         rt, ra = L.target_row(i), L.ach_row(i)
-        ach = achieved_by_branch[b['id']]
-        # TARGETS rounded UP to the memorable per-KPI step (forecast stays exact in the model)
-        tgt = {m: int(round_up_step(b[m][mkey], steps.get(m, 1))) for m in ForecastEngine.METRICS}
-        # target row
+        c = b['cells']
+        split = b.get('split') or {}
+        # the approved full-month targets, exactly as approved (no re-rounding)
+        tgt = {col: _money(c[m]['target']) for col, m in _SHEET_METRICS.items()}
         put(f'A{rt}', 'cash', align=CTR, fill=TGT_FILL)
         put(f'C{rt}', b['code'], align=CTR, font=BOLD, fill=TGT_FILL)
         put(f'D{rt}', b['name'], align=RIGHT, font=BOLD, fill=TGT_FILL)
-        put(f'I{rt}', tgt['cash_delivery'], fmt=MONEY, fill=TGT_FILL)
+        put(f'I{rt}', tgt['I'], fmt=MONEY, fill=TGT_FILL)
         put(f'J{rt}', f'=I{rt}/$E$1', fmt=MONEY, fill=TGT_FILL)
-        put(f'L{rt}', tgt['credit'], fmt=MONEY, fill=TGT_FILL)
+        put(f'L{rt}', tgt['L'], fmt=MONEY, fill=TGT_FILL)
         put(f'O{rt}', f'=I{rt}+L{rt}', fmt=MONEY, fill=TGT_FILL)
-        put(f'R{rt}', tgt['gross_profit'], fmt=MONEY, fill=TGT_FILL)
-        put(f'U{rt}', tgt['customer_count'], fmt=MONEY, fill=TGT_FILL)
-        put(f'Z{rt}', tgt['beauty'], fmt=MONEY, fill=TGT_FILL)
+        put(f'R{rt}', tgt['R'], fmt=MONEY, fill=TGT_FILL)
+        put(f'U{rt}', tgt['U'], fmt=MONEY, fill=TGT_FILL)
+        put(f'Z{rt}', tgt['Z'], fmt=MONEY, fill=TGT_FILL)
         put(f'AB{rt}', b['name'], align=RIGHT, font=BOLD, fill=TGT_FILL)
-        # achieved row — exact actuals, rounded to the nearest whole number
+        # achieved row — the board's actuals; E+F+G is the board's cash+delivery: any amount on a
+        # channel outside the three sub-buckets is added to «cash» so H never differs from it
+        cash_del = _money(c[K.M_CASH_DELIVERY]['actual'])
+        dlv, reg = _money(split.get(K.M_DELIVERY)), _money(split.get(K.M_REGULAR))
+        cash = round(cash_del - dlv - reg, 2)
         put(f'A{ra}', 'delivery', align=CTR)
         put(f'D{ra}', 'المحقق', align=CTR, font=BOLD)
-        put(f'E{ra}', _whole(ach['cash']), fmt=MONEY)
-        put(f'F{ra}', _whole(ach['delivery']), fmt=MONEY)
-        put(f'G{ra}', _whole(ach['regular']), fmt=MONEY)
+        put(f'E{ra}', cash, fmt=MONEY)
+        put(f'F{ra}', dlv, fmt=MONEY)
+        put(f'G{ra}', reg, fmt=MONEY)
         put(f'H{ra}', f'=E{ra}+F{ra}+G{ra}', fmt=MONEY)
         put(f'I{ra}', f'=I{rt}/$E$1*$H$1', fmt=MONEY)
         put(f'J{ra}', f'=H{ra}/I{ra}', fmt=PCT)
-        put(f'K{ra}', _whole(ach['credit']), fmt=MONEY)
+        put(f'K{ra}', _money(c[K.M_CREDIT]['actual']), fmt=MONEY)
         put(f'L{ra}', f'=L{rt}/$E$1*$H$1', fmt=MONEY)
         put(f'M{ra}', f'=K{ra}/L{ra}', fmt=PCT)
         put(f'N{ra}', f'=H{ra}+K{ra}', fmt=MONEY)
         put(f'O{ra}', f'=I{ra}+L{ra}', fmt=MONEY)
         put(f'P{ra}', f'=N{ra}/O{ra}', fmt=PCT)
-        put(f'Q{ra}', _whole(ach['profit']), fmt=MONEY)
+        put(f'Q{ra}', _money(c[K.M_GROSS_PROFIT]['actual']), fmt=MONEY)
         put(f'R{ra}', f'=R{rt}/$E$1*$H$1', fmt=MONEY)
         put(f'S{ra}', f'=Q{ra}/R{ra}', fmt=PCT)
-        put(f'T{ra}', _whole(ach['customers']), fmt=MONEY)
+        put(f'T{ra}', _money(c[K.M_CUSTOMERS]['actual']), fmt=MONEY)
         put(f'U{ra}', f'=U{rt}/$E$1*$H$1', fmt=MONEY)
         put(f'V{ra}', f'=T{ra}/U{ra}', fmt=PCT)
-        put(f'Y{ra}', _whole(ach['beauty']), fmt=MONEY)
+        put(f'Y{ra}', _money(c[K.M_BEAUTY]['actual']), fmt=MONEY)
         put(f'Z{ra}', f'=Z{rt}/$E$1*$H$1', fmt=MONEY)
         put(f'AA{ra}', f'=Y{ra}/Z{ra}', fmt=PCT)
         put(f'AB{ra}', 'المحقق', align=CTR, font=BOLD)
@@ -306,28 +231,39 @@ def _write_model_sheet(ws, year, month, data, cc, achieved_by_branch, model, day
     tsum = lambda col: '+'.join(f'{col}{r}' for r in L.target_rows)
     asum = lambda col: '+'.join(f'{col}{r}' for r in L.ach_rows)
     put(f'B{tr}', 'اجمالى الفروع', font=BOLD, align=RIGHT, fill=TOTAL_FILL)
+    chain = set(snap.get('chain_target_metrics') or [])
     for col in ('I', 'L', 'O', 'R', 'U', 'Z'):
-        put(f'{col}{tr}', f'={tsum(col)}', fmt=MONEY, font=BOLD, fill=TOTAL_FILL)
+        metric = _SHEET_METRICS.get(col)
+        if metric in chain:     # a chain-scope target: the board's total uses it, not the sum
+            put(f'{col}{tr}', _money(snap['totals'][metric]['target']), fmt=MONEY, font=BOLD,
+                fill=TOTAL_FILL)
+        else:
+            put(f'{col}{tr}', f'={tsum(col)}', fmt=MONEY, font=BOLD, fill=TOTAL_FILL)
     put(f'AB{tr}', 'إجمالى الفروع', font=BOLD, align=RIGHT, fill=TOTAL_FILL)
 
     put(f'B{ar}', 'اجمالى المحقق', font=BOLD, align=RIGHT, fill=TOTAL_FILL)
     put(f'H{ar}', f'={asum("H")}', fmt=MONEY, font=BOLD, fill=TOTAL_FILL)
-    put(f'I{ar}', f'={asum("I")}', fmt=MONEY, fill=TOTAL_FILL)
+    put(f'I{ar}', (f'=I{tr}/$E$1*$H$1' if _SHEET_METRICS['I'] in chain
+                       else f'={asum("I")}'), fmt=MONEY, fill=TOTAL_FILL)
     put(f'J{ar}', f'=H{ar}/I{ar}', fmt=PCT, font=BOLD, fill=TOTAL_FILL)
     put(f'K{ar}', f'={asum("K")}', fmt=MONEY, font=BOLD, fill=TOTAL_FILL)
-    put(f'L{ar}', f'={asum("L")}', fmt=MONEY, fill=TOTAL_FILL)
+    put(f'L{ar}', (f'=L{tr}/$E$1*$H$1' if _SHEET_METRICS['L'] in chain
+                       else f'={asum("L")}'), fmt=MONEY, fill=TOTAL_FILL)
     put(f'M{ar}', f'=K{ar}/L{ar}', fmt=PCT, font=BOLD, fill=TOTAL_FILL)
     put(f'N{ar}', f'={asum("N")}', fmt=MONEY, font=BOLD, fill=TOTAL_FILL)
     put(f'O{ar}', f'={asum("O")}', fmt=MONEY, fill=TOTAL_FILL)
     put(f'P{ar}', f'=N{ar}/O{ar}', fmt=PCT, font=BOLD, fill=TOTAL_FILL)
     put(f'Q{ar}', f'={asum("Q")}', fmt=MONEY, font=BOLD, fill=TOTAL_FILL)
-    put(f'R{ar}', f'={asum("R")}', fmt=MONEY, fill=TOTAL_FILL)
+    put(f'R{ar}', (f'=R{tr}/$E$1*$H$1' if _SHEET_METRICS['R'] in chain
+                       else f'={asum("R")}'), fmt=MONEY, fill=TOTAL_FILL)
     put(f'S{ar}', f'=Q{ar}/R{ar}', fmt=PCT, font=BOLD, fill=TOTAL_FILL)
     put(f'T{ar}', f'={asum("T")}', fmt=MONEY, font=BOLD, fill=TOTAL_FILL)
-    put(f'U{ar}', f'={asum("U")}', fmt=MONEY, fill=TOTAL_FILL)
+    put(f'U{ar}', (f'=U{tr}/$E$1*$H$1' if _SHEET_METRICS['U'] in chain
+                       else f'={asum("U")}'), fmt=MONEY, fill=TOTAL_FILL)
     put(f'V{ar}', f'=T{ar}/U{ar}', fmt=PCT, font=BOLD, fill=TOTAL_FILL)
     put(f'Y{ar}', f'={asum("Y")}', fmt=MONEY, font=BOLD, fill=TOTAL_FILL)
-    put(f'Z{ar}', f'={asum("Z")}', fmt=MONEY, fill=TOTAL_FILL)
+    put(f'Z{ar}', (f'=Z{tr}/$E$1*$H$1' if _SHEET_METRICS['Z'] in chain
+                       else f'={asum("Z")}'), fmt=MONEY, fill=TOTAL_FILL)
     put(f'AA{ar}', f'=Y{ar}/Z{ar}', fmt=PCT, font=BOLD, fill=TOTAL_FILL)
     put(f'AB{ar}', 'المحقق', font=BOLD, align=CTR, fill=TOTAL_FILL)
     put(f'AC{ar}', f'=$AC$7*$J{ar}', fmt=PCT, fill=TOTAL_FILL)
@@ -339,7 +275,7 @@ def _write_model_sheet(ws, year, month, data, cc, achieved_by_branch, model, day
     put(f'AI{ar}', f'=SUM(AC{ar}:AH{ar})', fmt=PCT, font=BOLD, fill=TOTAL_FILL)
 
     # ── call center section ──────────────────────────────────────────────────
-    _write_cc_block(ws, cc, mkey, put, steps, L)
+    _write_cc_block(put, snap, L)
     # ── management summary block ─────────────────────────────────────────────
     _write_mgmt_block(ws, put, L)
 
@@ -355,61 +291,64 @@ def _write_model_sheet(ws, year, month, data, cc, achieved_by_branch, model, day
     ws.freeze_panes = 'A8'
 
 
-def _write_cc_block(ws, cc, mkey, put, steps, L):
+def _write_cc_block(put, snap, L):
+    """The call-center block from the snapshot's call_center (approved crew targets, the crew
+    rows' actuals). Its to-date targets use H1 — or the crew rows' own day count when those were
+    built through a different day than the branches (the board paces each block to its rows)."""
     lr, t_r, a_r = L.cc_label_row, L.cc_tgt_row, L.cc_ach_row     # 21 / 22 / 23 with ≤5 branches
-    # labels row
+    cc = snap.get('call_center')
+    cells = (cc or {}).get('cells') or {}
     for col, txt in [('W', 'المبيعات'), ('X', 'الربحية'), ('Y', 'التجميل'),
                      ('Z', 'عدد العملاء'), ('AA', 'عدد المكالمات'), ('AC', 'الاجمالى'),
                      ('AG', 'Cash'), ('AH', 'Credit'), ('AI', 'Profit Factor'),
                      ('AJ', 'PIC'), ('AK', 'Cosm+O')]:
         put(f'{col}{lr}', txt, font=HDR_FONT, fill=HDR_FILL, align=CTR)
-    # targets row — CC targets (rounded to the same per-KPI step) + weights
-    _cc_step = {'sales': 'cash_delivery', 'profit': 'gross_profit',
-                'beauty': 'beauty', 'orders': 'customer_count'}
-    t = (lambda name: int(round_up_step(cc[name][mkey], steps.get(_cc_step[name], 1)))
-         if cc and name in cc else 0)
+
+    def tgt(metric):
+        return _money((cells.get(metric) or {}).get('target'))
+
+    def act(metric):
+        return _money((cells.get(metric) or {}).get('actual'))
+
+    days = '$H$1'
+    if cc and cc.get('days_elapsed') != snap['days_elapsed']:
+        days = str(cc.get('days_elapsed') or 0)
     put(f'C{t_r}', 1, align=CTR, fill=CC_FILL)
     put(f'D{t_r}', 'call center', font=BOLD, align=CTR, fill=CC_FILL)
     put(f'E{t_r}', 'الاجمالى المبيعات', align=RIGHT, fill=CC_FILL)
-    put(f'F{t_r}', t('sales'), fmt=MONEY, fill=CC_FILL)
+    put(f'F{t_r}', tgt(K.M_CASH_DELIVERY), fmt=MONEY, fill=CC_FILL)
     put(f'H{t_r}', 'الربحية', align=RIGHT, fill=CC_FILL)
-    put(f'I{t_r}', t('profit'), fmt=MONEY, fill=CC_FILL)
+    put(f'I{t_r}', tgt(K.M_GROSS_PROFIT), fmt=MONEY, fill=CC_FILL)
     put(f'K{t_r}', 'التجميل', align=RIGHT, fill=CC_FILL)
-    put(f'L{t_r}', t('beauty'), fmt=MONEY, fill=CC_FILL)
+    put(f'L{t_r}', tgt(K.M_BEAUTY), fmt=MONEY, fill=CC_FILL)
     put(f'N{t_r}', 'عدد العملاء', align=RIGHT, fill=CC_FILL)
-    put(f'O{t_r}', t('orders'), fmt=MONEY, fill=CC_FILL)
+    put(f'O{t_r}', tgt(K.M_CUSTOMERS), fmt=MONEY, fill=CC_FILL)
     put(f'Q{t_r}', 'عدد المكالمات', align=RIGHT, fill=CC_FILL)
-    put(f'R{t_r}', '', fmt=MONEY, fill=CC_FILL)   # calls target: manual (no CDR history)
+    put(f'R{t_r}', tgt(K.M_CALL_COUNT), fmt=MONEY, fill=CC_FILL)
     put(f'U{t_r}', 0, align=CTR, fill=CC_FILL)
     for col, w in [('W', 0.5), ('X', 0.1), ('Y', 0.15), ('Z', 0.1), ('AA', 0.15)]:
         put(f'{col}{t_r}', w, align=CTR, fmt='0.00', fill=CC_FILL)
     # management achievers (targets row, AG..AK)
     put(f'AF{t_r}', 'إجمالى الفروع المحققة', font=BOLD, align=RIGHT, fill=SUB_FILL)
     _mgmt_branch_formula(put, t_r, L, achieved=True)
-    # achieved row — CC achieved (from rollup). CC stores cash_delivery as ONE metric
-    # (no cash/delivery/عميل دائم split), so read it directly for sales.
-    ym = (_CC_CTX['year'], _CC_CTX['month'])
-    cc_ach = _achieved(None, *ym, crew_id=cc['_crew_id']) if cc else None
-    cc_sales = float(_roll(None, *ym, K.M_CASH_DELIVERY, crew_id=cc['_crew_id'])) if cc else 0
-    cc_calls = float(_roll(None, *ym, K.M_CALL_COUNT, crew_id=cc['_crew_id'])) if cc else 0
     a, g = a_r, t_r
     put(f'D{a}', 'المحقق', align=CTR, font=BOLD)
-    put(f'E{a}', _whole(cc_sales) if cc else 0, fmt=MONEY)
-    put(f'F{a}', f'=F{g}/$E$1*$H$1', fmt=MONEY)
+    put(f'E{a}', act(K.M_CASH_DELIVERY), fmt=MONEY)
+    put(f'F{a}', f'=F{g}/$E$1*{days}', fmt=MONEY)
     put(f'G{a}', f'=E{a}/F{a}', fmt=PCT)
-    put(f'H{a}', _whole(cc_ach['profit']) if cc else 0, fmt=MONEY)
-    put(f'I{a}', f'=I{g}/$E$1*$H$1', fmt=MONEY)
+    put(f'H{a}', act(K.M_GROSS_PROFIT), fmt=MONEY)
+    put(f'I{a}', f'=I{g}/$E$1*{days}', fmt=MONEY)
     put(f'J{a}', f'=H{a}/I{a}', fmt=PCT)
-    put(f'K{a}', _whole(cc_ach['beauty']) if cc else 0, fmt=MONEY)
-    put(f'L{a}', f'=L{g}/$E$1*$H$1', fmt=MONEY)
+    put(f'K{a}', act(K.M_BEAUTY), fmt=MONEY)
+    put(f'L{a}', f'=L{g}/$E$1*{days}', fmt=MONEY)
     put(f'M{a}', f'=K{a}/L{a}', fmt=PCT)
-    put(f'N{a}', _whole(cc_ach['customers']) if cc else 0, fmt=MONEY)
-    put(f'O{a}', f'=O{g}/$E$1*$H$1', fmt=MONEY)
+    put(f'N{a}', act(K.M_CUSTOMERS), fmt=MONEY)
+    put(f'O{a}', f'=O{g}/$E$1*{days}', fmt=MONEY)
     put(f'P{a}', f'=N{a}/O{a}', fmt=PCT)
-    put(f'Q{a}', _whole(cc_calls), fmt=MONEY)                # calls achieved (0 w/o CDR)
-    put(f'R{a}', f'=R{g}/$E$1*$H$1', fmt=MONEY)
+    put(f'Q{a}', act(K.M_CALL_COUNT), fmt=MONEY)                # calls achieved (0 w/o CDR)
+    put(f'R{a}', f'=R{g}/$E$1*{days}', fmt=MONEY)
     put(f'S{a}', f'=IF(R{a}=0,0,Q{a}/R{a})', fmt=PCT)
-    put(f'U{a}', f'=U{g}/$E$1*$H$1', fmt=MONEY)
+    put(f'U{a}', f'=U{g}/$E$1*{days}', fmt=MONEY)
     put(f'W{a}', f'=$G{a}*$W{g}', fmt=PCT)
     put(f'X{a}', f'=$J${a}*$X${g}', fmt=PCT)
     put(f'Y{a}', f'=$M${a}*$Y${g}', fmt=PCT)
@@ -472,10 +411,8 @@ def _write_mgmt_block(ws, put, L):
     put(f'AH{wtd}', f'=SUM(AC{wtd}:AG{wtd})', fmt=PCT, font=BOLD)
 
 
-# module-level CC context (year/month) for the CC achieved lookup inside _write_cc_block
 # the legacy workbook's call-center row (23) in _read_legacy_achieved's result
 LEGACY_CALL_CENTER_KEY = 'call_center'
-_CC_CTX = {'year': None, 'month': None}
 
 
 # ── reconciliation sheet (legacy workbook vs our rollups) ────────────────────
@@ -639,32 +576,18 @@ def build_scenario_workbook(scenario):
 
 
 # ── public entry point ───────────────────────────────────────────────────────
-def build_target_workbook(year, month, *, models=('a', 'b', 'avg'), days_elapsed=None,
-                          recon_legacy=None, incentive_threshold=Decimal('0.90'),
-                          benchmark_growth=Decimal('0.30'), factors=None):
+def build_target_workbook(snap, *, recon_legacy=None):
     """
-    Build the faithful target workbook. `models` → one sheet each ('a','b','avg').
+    Build the faithful target workbook from a ``kpi_board.board_snapshot(year, month)`` — the
+    same payload the /kpi-board screen renders, so the file and the screen hold the same numbers.
     `recon_legacy` → list of legacy xlsx paths (same month) to append reconciliation sheets.
     Returns an openpyxl Workbook.
     """
-    _CC_CTX['year'], _CC_CTX['month'] = year, month
-    if days_elapsed is None:
-        today = date.today()
-        days_elapsed = today.day if (today.year, today.month) == (year, month) else monthrange(year, month)[1]
-
-    data = forecast_targets(year, month, incentive_threshold=incentive_threshold,
-                            benchmark_growth=benchmark_growth, factors=factors)
-    cc = cc_targets(year, month, incentive_threshold=incentive_threshold,
-                    benchmark_growth=benchmark_growth, factors=factors)
-    achieved_by_branch = {b['id']: _achieved(b['id'], year, month) for b in data['branches']}
-    steps = kpi_round_steps()
-
+    year, month = snap['year'], snap['month']
     wb = Workbook()
     wb.remove(wb.active)
-    model_names = {'a': 'Model A', 'b': 'Model B', 'avg': 'Avg (A+B)'}
-    for mk in models:
-        ws = wb.create_sheet(title=f'{model_names[mk]} {_AR_MONTHS[month]}')
-        _write_model_sheet(ws, year, month, data, cc, achieved_by_branch, mk, days_elapsed, steps)
+    ws = wb.create_sheet(title=f'المعتمد {_AR_MONTHS[month]}')
+    _write_model_sheet(ws, snap)
     for path in (recon_legacy or []):
         ws = wb.create_sheet(title='مطابقة')
         _write_recon_sheet(ws, year, month, path)

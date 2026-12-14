@@ -16,7 +16,7 @@ counts). cc_softech keeps the number-only rule: the comparison's "old rule" colu
 Read-only. Usercodes and month bounds are `?` parameters; dates are 'YYYYMMDD' strings (jConnect
 rejects Python datetimes).
 """
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from config.sybase import get_sybase_connection
@@ -40,22 +40,28 @@ _SQL = """
 ZERO = {'amount': Decimal('0'), 'profit': Decimal('0'), 'docs': 0}
 
 
-def _month_bounds(year: int, month: int) -> tuple:
+def _month_bounds(year: int, month: int, through: date | None = None) -> tuple:
+    """['YYYYMMDD' first day, 'YYYYMMDD' day after the last counted) — the month, or up to and
+    including `through` (the KPI cut-off) when it falls inside the month."""
     ny, nm = (year + 1, 1) if month == 12 else (year, month + 1)
-    return date(year, month, 1).strftime('%Y%m%d'), date(ny, nm, 1).strftime('%Y%m%d')
+    end = date(ny, nm, 1)
+    if through is not None:
+        end = min(end, through + timedelta(days=1))
+    return date(year, month, 1).strftime('%Y%m%d'), end.strftime('%Y%m%d')
 
 
-def returns_sql(year: int, month: int, usercodes) -> tuple:
+def returns_sql(year: int, month: int, usercodes, through: date | None = None) -> tuple:
     """(sql, params). Codes: quotes stripped (as cc_softech does), de-duplicated, sorted."""
     codes = sorted({str(c).replace("'", '') for c in usercodes} - {''})
-    return _SQL.format(codes=','.join('?' * len(codes))), [*_month_bounds(year, month), *codes]
+    return (_SQL.format(codes=','.join('?' * len(codes))),
+            [*_month_bounds(year, month, through), *codes])
 
 
-def returns_for_codes(year: int, month: int, usercodes) -> dict:
+def returns_for_codes(year: int, month: int, usercodes, through: date | None = None) -> dict:
     """{'amount', 'profit', 'docs'} of the month's returns linked (number + date) to a sale by one
     of these seller codes. No codes → zero, SOFTECH not asked. Raises when SOFTECH is
     unreachable — the caller marks it, never zeroes."""
-    sql, params = returns_sql(year, month, usercodes)
+    sql, params = returns_sql(year, month, usercodes, through)
     if len(params) == 2:
         return dict(ZERO)
     conn = get_sybase_connection()
