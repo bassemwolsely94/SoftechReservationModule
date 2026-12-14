@@ -9,7 +9,7 @@ Covers the root causes found on the office data:
   • the freshness date was the UTC day, not the Cairo one.
 Synthetic data only.
 """
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone as dt_timezone
 from decimal import Decimal
 from io import BytesIO
 from unittest import mock
@@ -61,7 +61,7 @@ class LastFullDayTests(TestCase):
 
     def test_cairo_calendar_day_not_utc(self):
         # 22:30 UTC on 13 June is already 14 June in Cairo (UTC+2/+3) → the last full day is the 13th
-        now = datetime(2026, 6, 13, 22, 30, tzinfo=timezone.utc)
+        now = datetime(2026, 6, 13, 22, 30, tzinfo=dt_timezone.utc)
         self._sync_at(now)
         self.assertEqual(kpi_board.last_full_day(now), date(2026, 6, 13))
 
@@ -212,9 +212,11 @@ class ScreenEqualsExportTests(TestCase):
         with mock.patch.object(kpi_board, 'last_full_day', return_value=CUTOFF):
             data = self.client_.get('/api/forecasting/kpi-board/').json()
         self.assertEqual((data['year'], data['month']), (2026, 6))
+        K.objects.filter(year=2026, month=6).update(data_through=date(2026, 6, 30))
         with mock.patch.object(kpi_board, 'last_full_day', return_value=date(2026, 6, 30)):
             data = self.client_.get('/api/forecasting/kpi-board/').json()   # it is 1 July
         self.assertEqual((data['year'], data['month'], data['data_through']), (2026, 6, '2026-06-30'))
+        self.assertEqual(data['days_elapsed'], 30)
 
     def test_bad_period_400(self):
         r = self.client_.get('/api/forecasting/kpi-board/', {'year': 2026, 'month': 13})

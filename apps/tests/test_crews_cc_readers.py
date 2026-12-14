@@ -239,15 +239,21 @@ class EngineCrewMemberTests(TestCase):
 
 
 class KpiExportCrewTests(TestCase):
-    def test_cc_targets_from_crew_rows(self):
-        from apps.forecasting.kpi_export import cc_targets
-        self.assertIsNone(cc_targets(2026, 10))
+    def test_cc_block_from_crew_rows_and_approved_crew_targets(self):
+        # the workbook's call-center block is the board snapshot's: crew rows + approved crew
+        # targets (no forecast model recomputed at export time any more)
+        from apps.forecasting import kpi_board
+        from apps.forecasting.kpi_export import build_target_workbook
+        self.assertIsNone(kpi_board.board_snapshot(2026, 10)['call_center'])
         c = _crew()
-        for (y, m) in [(2025, 10), (2026, 9), (2026, 8)]:
-            _roll(y, m, 'cash_delivery', 200_000, crew=c)
-        out = cc_targets(2026, 10)
-        self.assertEqual(out['_crew_id'], c.pk)
-        self.assertGreater(out['sales']['a'], 0)
+        _roll(2026, 10, 'cash_delivery', 75_000, crew=c)
+        SalesTarget.objects.create(scope_type=SalesTarget.SCOPE_CREW, crew=c, metric='cash_delivery',
+                                   period_start=date(2026, 10, 1), period_end=date(2026, 10, 31),
+                                   target_value=Decimal('300000'))
+        snap = kpi_board.board_snapshot(2026, 10)
+        self.assertEqual(snap['call_center']['crew_id'], c.pk)
+        ws = build_target_workbook(snap).worksheets[0]
+        self.assertEqual((ws['F22'].value, ws['E23'].value), (300000, 75000))
 
     def test_legacy_workbook_call_center_key(self):
         import tempfile
