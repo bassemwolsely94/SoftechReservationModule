@@ -359,6 +359,16 @@ def _signed_sum_sql(
     )
 
 
+def softech_net_ex_vat(alias: str = '') -> str:
+    """FRD-2: SOFTECH's own VAT-exclusive value of one stktrans line, verbatim from its sales report
+    (sar641 ``net_sales_value``, datawindow_sources_full.txt:305): VAT is taken off per UNIT
+    (transqty × itemsalestax) and only when the line carries an additional discount. Use it for both
+    the sale (115) and the return (30) side so the two are on one basis. ``alias`` = table alias."""
+    p = f'{alias}.' if alias else ''
+    return (f"(case {p}additionaldiscp when 0.0 then {p}transprice_total "
+            f"else ({p}transprice_total - ({p}transqty * {p}itemsalestax)) end)")
+
+
 def apply_doccode_sign(rows: list[dict], sign_table: dict[str, int]) -> list[dict]:
     """
     Post-process a list of stktrans row-dicts by applying signs from a sign table.
@@ -536,8 +546,9 @@ def get_sales_by_month(
             t.itemsalestax,
             t.origintaxp,
             t.transprice_total                                  AS gross_revenue,
-            ISNULL(t.itemsalestax, 0)                           AS tax_amount,
-            t.transprice_total - ISNULL(t.itemsalestax, 0)     AS net_revenue
+            t.additionaldiscp,
+            t.transprice_total - {softech_net_ex_vat('t')}     AS tax_amount,
+            {softech_net_ex_vat('t')}                           AS net_revenue
         FROM   {DB}.stktrans t
         WHERE  {where}
         ORDER  BY t.docdate, t.docnumber
@@ -581,7 +592,8 @@ def get_sales_returns_by_month(
             t.itemcode,
             t.transqty,
             t.transprice,
-            t.transprice_total  AS return_value
+            t.transprice_total  AS return_value,
+            {softech_net_ex_vat('t')} AS return_value_net
         FROM   {DB}.stktrans t
         WHERE  {where}
         ORDER  BY t.docdate, t.docnumber
@@ -627,14 +639,17 @@ def get_monthly_branch_snapshot(
       total_purchases_net    — same but after tax deduction
       total_purchase_returns — supplier returns value (doccode 120, positive)
       total_sales_gross      — gross sales value (doccode 115, excl. returns)
-      total_sales_net        — same but after tax deduction
+      total_sales_net        — same, VAT-exclusive on SOFTECH's basis (softech_net_ex_vat, FRD-2)
       total_sales_returns    — customer returns value (doccode 30, positive)
-      total_tax              — total itemsalestax on sales rows
+      total_sales_returns_net— the same returns, VAT-exclusive on the same basis as total_sales_net
+      total_tax              — sales VAT on that basis (total_sales_gross − total_sales_net)
 
     Signed (netted) columns — returns already subtracted, ready for display:
       net_revenue    = total_sales_gross   - total_sales_returns
       net_purchases  = total_purchases_gross - total_purchase_returns
-      gross_profit   = net_revenue - net_purchases  (Python-derived, appended post-query)
+      gross_profit   = net_revenue - net_purchases  (Python-derived, appended post-query;
+                       NOT cost-of-sales gross profit — the finance engine takes cost of sales from
+                       GLBranchCost, FRD-1, and ignores this column)
     """
     period = _period_clause("docdate", year, month)
     sql = f"""
@@ -651,18 +666,22 @@ def get_monthly_branch_snapshot(
             SUM(CASE WHEN doccode = '{DOCCODE_SALES}'
                      THEN transprice_total ELSE 0 END)                   AS total_sales_gross,
             SUM(CASE WHEN doccode = '{DOCCODE_SALES}'
-                     THEN transprice_total - ISNULL(itemsalestax, 0)
+                     THEN {softech_net_ex_vat()}
                      ELSE 0 END)                                          AS total_sales_net,
             SUM(CASE WHEN doccode = '{DOCCODE_CUSTOMER_RETURN}'
                      THEN transprice_total ELSE 0 END)                   AS total_sales_returns,
+            SUM(CASE WHEN doccode = '{DOCCODE_CUSTOMER_RETURN}'
+                     THEN {softech_net_ex_vat()}
+                     ELSE 0 END)                                          AS total_sales_returns_net,
             SUM(CASE WHEN doccode = '{DOCCODE_SALES}'
-                     THEN ISNULL(itemsalestax, 0) ELSE 0 END)            AS total_tax,
+                     THEN transprice_total - {softech_net_ex_vat()}
+                     ELSE 0 END)                                          AS total_tax,
             -- ── Signed net columns (pair netted in one SUM, returns negated) ──
             {_signed_sum_sql('transprice_total',
                              pos=f"'{DOCCODE_SALES}'",
                              neg=f"'{DOCCODE_CUSTOMER_RETURN}'",
                              alias='net_revenue')},
-            {_signed_sum_sql('transprice_total - ISNULL(itemsalestax, 0)',
+            {_signed_sum_sql(softech_net_ex_vat(),
                              pos=f"'{DOCCODE_SALES}'",
                              neg=f"'{DOCCODE_CUSTOMER_RETURN}'",
                              alias='net_revenue_excl_tax')},
@@ -787,7 +806,7 @@ def get_signed_period_totals(
     Returned keys
     ─────────────
       net_revenue         — sales(115) minus customer_returns(30)
-      net_revenue_excl_tax— net_revenue excluding itemsalestax
+      net_revenue_excl_tax— net_revenue VAT-exclusive on SOFTECH's basis (softech_net_ex_vat)
       net_purchases       — purchases(10) minus supplier_returns(120)
       gross_profit        — net_revenue - net_purchases
       gross_margin_pct    — gross_profit / net_revenue × 100
@@ -796,7 +815,7 @@ def get_signed_period_totals(
       sales_returns       — raw 30 total  (positive — the amount returned)
       purchases_gross     — raw 10 total  (before subtracting returns)
       purchase_returns    — raw 120 total (positive — the amount returned)
-      total_tax           — tax on sales rows
+      total_tax           — sales VAT on SOFTECH's basis (gross − softech_net_ex_vat)
 
       branches            — number of distinct branches in the period
       doccode_breakdown   — dict {doccode: {"count": n, "total": v}} for audit
@@ -823,13 +842,14 @@ def get_signed_period_totals(
             SUM(CASE WHEN doccode = '{DOCCODE_SUPPLIER_RETURN}'
                      THEN transprice_total ELSE 0 END)                   AS purchase_returns,
             SUM(CASE WHEN doccode = '{DOCCODE_SALES}'
-                     THEN ISNULL(itemsalestax, 0) ELSE 0 END)            AS total_tax,
+                     THEN transprice_total - {softech_net_ex_vat()}
+                     ELSE 0 END)                                          AS total_tax,
             -- ── Signed net (pair+reversal in one SUM) ─────────────────────
             {_signed_sum_sql('transprice_total',
                              pos=f"'{DOCCODE_SALES}'",
                              neg=f"'{DOCCODE_CUSTOMER_RETURN}'",
                              alias='net_revenue')},
-            {_signed_sum_sql('transprice_total - ISNULL(itemsalestax, 0)',
+            {_signed_sum_sql(softech_net_ex_vat(),
                              pos=f"'{DOCCODE_SALES}'",
                              neg=f"'{DOCCODE_CUSTOMER_RETURN}'",
                              alias='net_revenue_excl_tax')},
@@ -1076,12 +1096,14 @@ def get_ytd_summary(year: int, conn=None) -> list[dict]:
       purchase_returns : doccode '120' (returns to supplier, positive value)
       sales_gross      : doccode '115' (sales to customer)
       sales_returns    : doccode '30'  (customer returns, positive value)
-      total_tax        : itemsalestax on sales rows only
+      total_tax        : sales VAT on SOFTECH's basis (gross − softech_net_ex_vat, FRD-2)
 
     Signed net columns (returns already negated — use these for P&L display):
       net_revenue    = sales_gross   - sales_returns
       net_purchases  = purchases_gross - purchase_returns
-      gross_profit   = net_revenue   - net_purchases  (Python-derived)
+      gross_profit   = net_revenue   - net_purchases  (Python-derived; NOT a cost-of-sales
+                       gross profit — SOFTECH's is sales − Σ transqty × newcostprice, see
+                       apps.finance.gl.branch_cost / FRD-1)
     """
     sql = f"""
         SELECT
@@ -1096,7 +1118,8 @@ def get_ytd_summary(year: int, conn=None) -> list[dict]:
             SUM(CASE WHEN doccode = '{DOCCODE_CUSTOMER_RETURN}'
                      THEN transprice_total ELSE 0 END)                  AS sales_returns,
             SUM(CASE WHEN doccode = '{DOCCODE_SALES}'
-                     THEN ISNULL(itemsalestax, 0) ELSE 0 END)           AS total_tax,
+                     THEN transprice_total - {softech_net_ex_vat()}
+                     ELSE 0 END)                                         AS total_tax,
             -- ── Signed net (pair netted, reversals negated) ────────────────
             {_signed_sum_sql('transprice_total',
                              pos=f"'{DOCCODE_SALES}'",

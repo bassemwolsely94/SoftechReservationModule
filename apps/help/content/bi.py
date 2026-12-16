@@ -178,6 +178,8 @@ SCREENS = [
               'Each cell saves when you leave it or press Enter; a server refusal shows under the cell.'),
         ],
         'tips': [
+            T('تكلفة المبيعات في الفعلي (شهور سوفتيك) هي تكلفة سوفتيك نفسها للمباع ناقص المرتجع، مش المشتريات. شهر مالوش تكلفة سوفتيك مبيتسجلش له سطر تكلفة — شغّل gl_sync_branch_cost للشهر وبعدين أعد البناء.',
+              "Cost of sales in Actuals (SOFTECH months) is SOFTECH's own cost of goods sold minus returned, not purchases. A month without SOFTECH cost gets no cost line — run gl_sync_branch_cost for it, then rebuild."),
             T('الأرقام المعروضة يحسبها السيرفر؛ الشاشة لا تجمع ولا تحسب شيئاً.', 'The server calculates every figure shown; the screen adds and calculates nothing.'),
             T('الشاشة لا تكتب في SOFTECH أبداً، وكل تعديل يُسجّل في سجل المراجعة.', 'The screen never writes to SOFTECH, and every change is logged in the audit log.'),
             T('الشهر «مبدئي» قد يتغير حتى يكتمل: لا تعتمد عليه كرقم نهائي.', 'A "Provisional" month can still change until it is complete: do not treat it as final.'),
@@ -265,8 +267,8 @@ SCREENS = [
                        'Give an employee a grant in their name to open the screen. "Revoke" in the table removes it.'),
              'open_hint': _ACCESS_TAB},
         ],
-        'updated': '2026-12-13',
-        'change_note': T('«اختبارات الضغط» في الخطط: منخفض/أساسي/مرتفع، ما يحرّك النتيجة، وشبكة افتراضين؛ ومسحوبات الملاك',
-                         'Plans: "Stress tests" (low/base/high, what moves the result, two-assumption grid) and owner drawings'),
+        'updated': '2026-12-16',
+        'change_note': T('الفعلي: تكلفة المبيعات بقت تكلفة سوفتيك للمباع (مش المشتريات)',
+                         "Actuals: cost of sales is now SOFTECH's cost of goods sold (not purchases)"),
     },
 ]

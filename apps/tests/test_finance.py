@@ -141,8 +141,10 @@ class FinanceSyncUnknownBranchTests(TestCase):
         self.assertEqual(company.net_revenue, Decimal('570'))     # 600 net − 30 returns
         known = FinancialSnapshot.objects.get(branch=branch)
         self.assertEqual(known.net_revenue, Decimal('490'))
-        self.assertEqual(known.cogs, Decimal('300'))
-        self.assertEqual(known.gross_profit, Decimal('190'))
+        # FRD-1: cost of sales is SOFTECH's (GLBranchCost), never net purchases (300); none here
+        self.assertEqual(known.cogs, Decimal('0'))
+        self.assertEqual(known.gross_profit, Decimal('0'))
+        self.assertFalse(known.is_complete)
         self.assertEqual(FinancialSnapshot.objects.count(), 2)
         self.assertEqual(sorted(engine.skipped_branch_codes), ['', 'X9'])
         self.assertEqual(engine._stats['snapshots_created'], 2)

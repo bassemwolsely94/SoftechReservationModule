@@ -13,6 +13,12 @@ The date match keeps a reused (old) document number from crediting a return to t
 no look-back limit and no membership date on the original sale (a member's 2-year-old sale still
 counts). cc_softech keeps the number-only rule: the comparison's "old rule" column needs it.
 
+Basis (FRD-3): amount and profit are VAT-INCLUSIVE (transprice_total, profit = transprice_total −
+transqty × newcostprice) — the same basis as the crew's sales profit they are subtracted from
+(apps.forecasting.kpi._PROFIT_EXPR, the legacy call-centre workbook's «الربحية»). They are NOT SOFTECH's
+own VAT-exclusive gross profit (sar641: transprice_total − transqty × itemsalestax when
+additionaldiscp ≠ 0); switching one side alone would mix bases, so both stay as they are.
+
 Read-only. Usercodes and month bounds are `?` parameters; dates are 'YYYYMMDD' strings (jConnect
 rejects Python datetimes).
 """

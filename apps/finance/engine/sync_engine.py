@@ -67,6 +67,10 @@ logger = logging.getLogger("finance.sync")
 
 D = decimal.Decimal
 
+# FRD-1: marks a snapshot whose cogs is SOFTECH's cost of sales (GLBranchCost, stktransm.docvalue2)
+# and not the old net-purchases figure; apps.bi.actuals only trusts snapshot cogs carrying it.
+COGS_SOURCE = "stktransm.docvalue2"
+
 
 # ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -210,6 +214,8 @@ class FinanceSyncEngine:
         self.branch_snapshots_written: int = 0
         self.skipped_branch_codes: list[str] = []
         self.created_branch_codes: list[str] = []
+        # Step 2 (FRD-1): {SOFTECH branch code: net cost of sales} from GLBranchCost, or None
+        self.branch_cost: dict[str, decimal.Decimal] | None = None
         # Step 5 outcome: False when the dailyexpenses query returned its _error sentinel or the
         # step raised (both stay non-fatal, as before). True when skipped or loaded.
         self.expenses_ok: bool = True
@@ -380,10 +386,33 @@ class FinanceSyncEngine:
 
     # ── step 2-3: financial snapshots ────────────────────────────────────────
 
+    def _branch_cost(self) -> dict[str, decimal.Decimal] | None:
+        """FRD-1: SOFTECH cost of sales per branch code for the month = GLBranchCost.net_cost
+        (stktransm.docvalue2 = Σ transqty × newcostprice, 115 − 30; Rulings P33/P34) — the one
+        branch-cost source, refreshed here (SELECT only) so a re-run also picks up cost SOFTECH
+        rewrote later (FRD-4: tr_pos_negsales on a delivered reservation). A failed refresh keeps
+        what GLBranchCost already holds; None when the month has no cost rows at all."""
+        from apps.finance.gl.branch_cost import sync_branch_cost
+        from apps.finance.models import GLBranchCost
+        from apps.finance.queries import sybase_gl
+        first = date(self.year, self.month, 1)
+        last = date(self.year, self.month, monthrange(self.year, self.month)[1])
+        try:
+            sync_branch_cost(first, last, fetch=sybase_gl.fetch_on(self._get_conn()))
+        except Exception as e:
+            logger.warning(f"  Branch cost refresh failed (non-fatal, stored cost kept): {e}")
+        cost = {r.branch_code: r.net_cost
+                for r in GLBranchCost.objects.filter(year=self.year, month=self.month)}
+        return cost or None
+
     def _sync_snapshots(self, period: FinancialPeriod) -> None:
         rows = get_monthly_branch_snapshot(self.year, self.month, conn=self._get_conn())
         logger.info(f"  Got {len(rows)} branch snapshot rows from SOFTECH")
         self.snapshot_source_rows = len(rows)
+        self.branch_cost = self._branch_cost()
+        if self.branch_cost is None:
+            logger.warning(f"  Snapshot {self.year}-{self.month:02d}: no SOFTECH cost of sales — "
+                           f"cogs/gross profit left 0 and the snapshot marked incomplete")
 
         with transaction.atomic():
             # Company-wide aggregate snapshot (branch=None)
@@ -447,19 +476,30 @@ class FinanceSyncEngine:
         total_sales_gross      = sum(_d(r.get("total_sales_gross"))       for r in branch_rows)
         total_sales_net        = sum(_d(r.get("total_sales_net"))         for r in branch_rows)
         total_sales_returns    = sum(_d(r.get("total_sales_returns"))     for r in branch_rows)
-        total_tax              = sum(_d(r.get("total_tax"))               for r in branch_rows)
+        # FRD-2: returns on SOFTECH's own VAT-exclusive basis, the same as total_sales_net
+        total_sales_returns_net = sum(_d(r.get("total_sales_returns_net", r.get("total_sales_returns")))
+                                      for r in branch_rows)
 
         net_purchases = total_purchases_net - total_purch_returns
-        net_sales     = total_sales_net     - total_sales_returns
+        net_sales     = total_sales_net     - total_sales_returns_net
 
         gross_revenue    = total_sales_gross
         returns_value    = total_sales_returns
         net_revenue      = net_sales
-        cogs             = net_purchases
-        gross_profit     = net_revenue - cogs
+        # FRD-1: cost of sales is SOFTECH's Σ transqty × newcostprice (115 − 30), never purchases —
+        # branches are stocked by transfer, so purchases made branch profit ≈ sales and HQ negative
+        cost_by_code = getattr(self, 'branch_cost', None)
+        has_cost = cost_by_code is not None
+        if not has_cost:
+            cogs = D("0")
+        elif branch is None:
+            cogs = sum(cost_by_code.values(), D("0"))
+        else:
+            cogs = cost_by_code.get(str(branch.softech_branch_id or '').strip(), D("0"))
+        gross_profit     = net_revenue - cogs if has_cost else D("0")
 
         _MARGIN_CAP = D("99999.99")
-        if net_revenue > 0:
+        if net_revenue > 0 and has_cost:
             raw_margin = (gross_profit / net_revenue * D("100")).quantize(D("0.01"))
             gross_margin_pct = (
                 raw_margin if abs(raw_margin) <= _MARGIN_CAP else D("0")
@@ -477,8 +517,8 @@ class FinanceSyncEngine:
             "total_purchases":         total_purchases_gross,
             "total_purchase_returns":  total_purch_returns,
             "net_purchases":           net_purchases,
-            "data_sources":            ["stktrans"],
-            "is_complete":             True,
+            "data_sources":            ["stktrans", COGS_SOURCE] if has_cost else ["stktrans"],
+            "is_complete":             has_cost,
         }
 
         snap, created = FinancialSnapshot.objects.update_or_create(
@@ -670,19 +710,28 @@ class FinanceSyncEngine:
 
     def _sync_treasury_payments(self, period: FinancialPeriod) -> None:
         """
-        Sync branchesales (aggregated monthly by branch × payment_type)
-        → TreasuryMovement.
+        Sync branchesales (aggregated monthly by branch × payment_type) and the month's treasury
+        vouchers (cheques) → TreasuryMovement.
 
-        One TreasuryMovement per (branch, paymenttype, month) — idempotent
-        via softech_number = 'BSALES-{year}-{month}-{branch}-{paytype}'.
+        6a (FRD-6) — one movement per (branch, paymenttype, month), softech_number
+        'BSALES-{year}-{month}-{branch}-{paytype}': sales (115) − refunds (30), so a refund is
+        never counted as money in; a net refund is direction 'out'. Tenders that move no money
+        (10 credit, 25 store credit, 60 change discount — NON_CASH_PAYMENTTYPES) are not cash flow.
 
-        Also syncs actual bank cheques (cheqtype='20') from the cheques table.
+        6b (FRD-7) — every voucher due in the month, cash and cheque, direction from cheqtype
+        (10 receipt / 20 payment, as the GL treasury reader), keyed
+        'CHQ-{branch}-{cheqsno}-{YYYYMMDD}' (cheqsno repeats across branches and years).
+
+        A source read that returns rows replaces the month's movements from that source (rows no
+        longer produced are removed); an empty or failed read changes nothing.
         """
         from apps.finance.queries.sybase_accounting import (
-            get_branchesales_monthly_aggregated,
-            get_actual_cheques_by_month,
-            get_paymenttypes_dict,
+            NON_CASH_PAYMENTTYPES,
+            _map_payment_method,
             get_banks_balance_dict,
+            get_branchesales_monthly_aggregated,
+            get_paymenttypes_dict,
+            get_vouchers_for_cashflow,
         )
 
         branch_map = _build_branch_map()
@@ -699,7 +748,7 @@ class FinanceSyncEngine:
         except Exception:
             pass
 
-        # ── 6a: branchesales aggregates ───────────────────────────────────────
+        # ── 6a: branchesales tenders, signed by doccode ───────────────────────
         agg_rows = get_branchesales_monthly_aggregated(
             self.year, self.month, conn=self._get_conn()
         )
@@ -710,17 +759,20 @@ class FinanceSyncEngine:
 
         logger.info(f"  Treasury: {len(agg_rows)} payment aggregates from branchesales")
 
-        from apps.finance.queries.sybase_accounting import _map_payment_method
-
         created_tm = 0
+        kept: list[str] = []
         with transaction.atomic():
             for row in agg_rows:
                 branch_code = str(row.get('branchcode') or '').strip()
                 paytype     = str(row.get('paymenttype') or '').strip()
-                total       = _d(row.get('total_payments'))
-
-                if total <= D("0"):
+                if paytype.endswith('.0'):
+                    paytype = paytype[:-2]
+                if paytype in NON_CASH_PAYMENTTYPES:
                     continue
+                net = _d(row.get('total_payments'))
+                if net == D("0"):
+                    continue
+                direction = 'in' if net > 0 else 'out'
 
                 branch = branch_map.get(branch_code)
                 method = _map_payment_method(paytype, paytypes_master)
@@ -731,29 +783,34 @@ class FinanceSyncEngine:
 
                 # Payment type description for the description field
                 type_descr = paytypes_master.get(paytype, f"نوع{paytype}")
+                label = 'مبيعات' if direction == 'in' else 'مرتجعات (صافي)'
 
-                _, created = TreasuryMovement.objects.update_or_create(
+                TreasuryMovement.objects.update_or_create(
                     softech_number=softech_number,
                     defaults={
                         "movement_date":  date(self.year, self.month, 1),
-                        "movement_type":  "receipt",
-                        "direction":      "in",
+                        "movement_type":  "receipt" if direction == 'in' else "payment",
+                        "direction":      direction,
                         "payment_method": method,
                         "branch":         branch,
-                        "amount":         total,
-                        "description":    f"مبيعات {type_descr} — {self.year}/{self.month:02d}",
+                        "amount":         abs(net),
+                        "description":    f"{label} {type_descr} — {self.year}/{self.month:02d}",
                         "period":         period,
                         "source_table":   "branchesales",
                         "party_type":     "customer",
                     },
                 )
+                kept.append(softech_number)
                 created_tm += 1
+            if agg_rows:   # a read with rows replaces the month; stale tenders (10/25/60, old) go
+                TreasuryMovement.objects.filter(period=period, source_table='branchesales').exclude(
+                    softech_number__in=kept).delete()
 
         self._stats["treasury_movements"] += created_tm
         logger.info(f"  Treasury: {created_tm} payment movements upserted")
 
-        # ── 6b: actual bank cheques (cheqtype='20') ───────────────────────────
-        cheque_rows = get_actual_cheques_by_month(
+        # ── 6b: treasury vouchers (cheqtype 10 receipt / 20 payment) ─────────
+        cheque_rows = get_vouchers_for_cashflow(
             self.year, self.month, conn=self._get_conn()
         )
 
@@ -761,12 +818,15 @@ class FinanceSyncEngine:
             logger.warning(f"  Treasury: cheques query failed — {cheque_rows[0]['_error']}")
             cheque_rows = []
 
-        logger.info(f"  Treasury: {len(cheque_rows)} actual cheques")
+        logger.info(f"  Treasury: {len(cheque_rows)} vouchers")
 
         created_cheques = 0
+        kept = []
         with transaction.atomic():
             for row in cheque_rows:
                 cheqsno   = str(row.get('cheqsno') or '').strip()
+                if cheqsno.endswith('.0'):
+                    cheqsno = cheqsno[:-2]
                 cheqvalue = _d(row.get('cheqvalue'))
 
                 if cheqvalue <= D("0") or not cheqsno:
@@ -778,16 +838,18 @@ class FinanceSyncEngine:
                 bankcode    = str(row.get('bankcode') or '').strip()
                 bank_name   = bank_names.get(bankcode, '')
                 direction   = str(row.get('_direction') or 'in')
+                fdc         = str(row.get('financialdoccode') or '').strip()
+                ptcode      = str(row.get('ptcode') or '').strip()
 
-                softech_number = f"CHQ-{cheqsno}"
+                softech_number = f"CHQ-{branch_code}-{cheqsno}-{cheq_date:%Y%m%d}"
 
-                _, created = TreasuryMovement.objects.update_or_create(
+                TreasuryMovement.objects.update_or_create(
                     softech_number=softech_number,
                     defaults={
                         "movement_date":  cheq_date,
                         "movement_type":  "payment" if direction == "out" else "receipt",
                         "direction":      direction,
-                        "payment_method": "cheque",
+                        "payment_method": {'10': 'cash', '20': 'cheque'}.get(fdc, 'other'),
                         "account_code":   bankcode,
                         "branch":         branch,
                         "amount":         cheqvalue,
@@ -795,14 +857,19 @@ class FinanceSyncEngine:
                         "cheque_date":    cheq_date,
                         "bank_name":      bank_name,
                         "party_code":     str(row.get('personcode') or ''),
+                        "party_type":     {'20': 'supplier', '10': 'customer'}.get(ptcode, 'other'),
                         "period":         period,
                         "source_table":   "cheques",
                     },
                 )
+                kept.append(softech_number)
                 created_cheques += 1
+            if cheque_rows:   # replaces the month (drops the old 'CHQ-{cheqsno}' rows too)
+                TreasuryMovement.objects.filter(period=period, source_table='cheques').exclude(
+                    softech_number__in=kept).delete()
 
         self._stats["treasury_movements"] += created_cheques
-        logger.info(f"  Treasury cheques: {created_cheques} records upserted")
+        logger.info(f"  Treasury vouchers: {created_cheques} records upserted")
 
     # ── step 7: update snapshot with expense + treasury totals ────────────────
 
