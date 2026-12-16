@@ -74,7 +74,7 @@ MODULE = {
             {'key': 'queued', 'label': T('بانتظار الترحيل', 'Queued for posting'), 'desc': T('تنتظر الترحيل لـ SOFTECH.', 'Waiting to be posted to SOFTECH.'), 'next': ['pushing']},
             {'key': 'pushing', 'label': T('جارٍ الترحيل', 'Posting'), 'desc': T('تُكتب الآن في SOFTECH.', 'Being written to SOFTECH.'), 'next': ['finalized', 'push_failed']},
             {'key': 'finalized', 'label': T('مُرحَّلة إلى ERP', 'Posted to ERP'), 'desc': T('أصبحت مستند شراء في SOFTECH برقم مستند. «تم التحقق» يؤكد وجوده.', 'It is now a purchase document in SOFTECH with a number. "Verified" confirms it exists.')},
-            {'key': 'push_failed', 'label': T('فشل الترحيل', 'Posting failed'), 'desc': T('لم يكتمل — راجع السبب ثم أعد المحاولة. لو السبب انقطاع الاتصال أثناء الترحيل (timeout-unknown) فالمستند ممكن يكون اتحفظ في SOFTECH: فاتورة المشتريات يتم التحقق منها تلقائياً عند إعادة الترحيل، أما المرتجع فلا يُعاد ترحيله إلا بعد مراجعة SOFTECH ثم «تجاوز التحذيرات».', 'Did not complete — check the reason and retry. If the reason is a dropped connection mid-post (timeout-unknown) the document may already be in SOFTECH: a purchase is checked automatically on retry, a return is posted again only after checking SOFTECH and choosing "override warnings".'), 'next': ['pushing']},
+            {'key': 'push_failed', 'label': T('فشل الترحيل', 'Posting failed'), 'desc': T('لم يكتمل — راجع السبب ثم أعد المحاولة. لو السبب انقطاع الاتصال أثناء الترحيل (timeout-unknown) فالمستند ممكن يكون اتحفظ في SOFTECH: فاتورة المشتريات يتم التحقق منها تلقائياً عند إعادة الترحيل، أما المرتجع فلا يُعاد ترحيله إلا بعد مراجعة SOFTECH ثم «تجاوز التحذيرات». لو SOFTECH نفسه رفض الحفظ (مثلاً الرصيد هيبقى سالب) يظهر «رفض SOFTECH حفظ المستند» برقم السبب — لم يُحفظ شيء وإعادة الترحيل مسموحة بعد تصحيح السبب. والمرتجع اللي رصيده الحالي أقل من كميته يُرفض قبل الإرسال.', 'Did not complete — check the reason and retry. If the reason is a dropped connection mid-post (timeout-unknown) the document may already be in SOFTECH: a purchase is checked automatically on retry, a return is posted again only after checking SOFTECH and choosing "override warnings". If SOFTECH itself refused the save (e.g. the stock would go negative) "SOFTECH refused to save the document" shows with the reason number — nothing was saved and posting again is allowed once the cause is fixed. A return larger than the current stock is refused before anything is sent.'), 'next': ['pushing']},
         ],
     }],
     'journeys': [
@@ -529,7 +529,8 @@ SCREENS = [
              'warn': T('القالب بيأثر على كل فواتير المورد ده الجاية — قالب غلط يبوّظ قراءتها كلها.', "The template affects all this supplier's future invoices — a wrong one spoils them all."),
              'open_hint': T('اضغط «⚙ قالب المورد» الأول.', 'Press "⚙ Supplier template" first.')},
         ],
-        'updated': '2026-11-19',
-        'change_note': T('خانة البحث عن الصنف بقت نفس خانة باقي الشاشات (Ctrl+F1 للبحث المتقدم)', 'The item search box is now the same as on other screens (Ctrl+F1 for advanced search)'),
+        'updated': '2026-12-16',
+        'change_note': T('«فشل الترحيل»: رفض SOFTECH الواضح (برقم السبب) لم يعد «انقطاع اتصال» ويمكن إعادة الترحيل بعد التصحيح، والمرتجع الأكبر من الرصيد الحالي يُرفض قبل الإرسال.',
+                         '"Posting failed": a clear SOFTECH refusal (with its reason number) is no longer treated as a dropped connection and can be posted again once fixed; a return larger than the current stock is refused before sending.'),
     },
 ]

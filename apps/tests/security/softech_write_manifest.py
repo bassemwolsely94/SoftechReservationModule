@@ -207,16 +207,24 @@ WRITE_SITES = {
         tables=('stktransm', 'stktrans'), flag='INVOICE_WRITER_ENABLED', dry_run_default=True,
         idempotency='see _run_write_batch', audit='see _run_write_batch',
         trigger='SQL builder — executed by _run_write_batch', kind='sql-builder'),
+    # audit 2026-12-16: PUR-3 every statement guarded (@err = 0 and @@trancount > 0) and adds abs(@@error);
+    # PUR-6 the return's UPDATEs on the original also filtered on its docdate (day) + storecode;
+    # PUR-8 the itemssuppliers NULL-price fill UPDATE needs PURCHASE_ITEMSSUPPLIERS_FILL_ENABLED as well (OFF).
     'apps/invoices/writer.py::_native_after_save': WriteSite(
         tables=('personsdata', 'itemssuppliers', 'stktransm', 'stktrans'), flag='INVOICE_WRITER_ENABLED',
-        dry_run_default=True, idempotency='see _run_write_batch (same batch; @@rowcount must match or rollback)',
+        dry_run_default=True, idempotency='see _run_write_batch (same batch; @@rowcount must match or rollback; '
+                                          'itemssuppliers fill only sets NULL columns — isnull — so a re-run changes nothing)',
         audit='see _run_write_batch',
-        trigger='SQL builder — native after-save steps, executed by _run_write_batch', kind='sql-builder'),
+        trigger='SQL builder — native after-save steps, executed by _run_write_batch; the itemssuppliers fill '
+                '(audit PUR-8) also needs PURCHASE_ITEMSSUPPLIERS_FILL_ENABLED', kind='sql-builder'),
     'apps/invoices/writer.py::_run_write_batch': WriteSite(
         tables=('stktransm', 'stktrans', 'lastdocnumbers', 'personsdata', 'itemssuppliers'), flag='INVOICE_WRITER_ENABLED', dry_run_default=True,
         idempotency='atomic PG flip into pushing (one writer per invoice); PG status/softech_docnumber; purchases: '
                     'SOFTECH docnumber2 duplicate guard; returns: cumulative received − already-returned check; '
-                    'overrides need a written reason (duplicate / warnings, audited)',
+                    'overrides need a written reason (duplicate / warnings, audited); in-batch: @err sums abs(@@error) '
+                    'of every statement, commit only when @err = 0 and @@trancount > 0 (audit PUR-3); a trigger '
+                    'raiserror 21100–21240 / 22100–22160 = definite failure softech-refused, a return short of '
+                    'stkbal.nowqty is refused before sending (PUR-4)',
         audit='SupplierInvoice erp_payload/readback + AuditLog softech_invoice_pushed (who) — P-16 (views)',
         trigger='POST invoices <pk>/push|push-batch/ (finalize + admin/purchasing/supervisor); probe → '
                 'SOFTECH_PROBES_ENABLED; coupons push/probe; cmd push_coupon_batch; cmd clone_purchase; replacement legs'),
@@ -287,6 +295,8 @@ WRITE_SITES = {
         tables=('stkbal',), flag='SOFTECH_PROBES_ENABLED', dry_run_default=None,
         idempotency='restore in finally (P-13)', audit='logger',
         trigger='cmd push_coverage --probe-branch/--probe-item', kind='rehearsal'),
+    # audit ISR-1 (2026-12-16): _write_isr leaves out lines without a supplier code (stockisr.suppcode /
+    # posuppcode NOT NULL) — review_push warns about each one; no placeholder value is written.
     'apps/purchasing/isr_writer.py::_insert_sql': WriteSite(
         tables=('stockisrm', 'stockisr'), flag='ISR_WRITER_ENABLED', dry_run_default=True,
         idempotency='push_isr_record: per-draft lock + status re-read + isr_guards duplicate check; '
@@ -302,12 +312,18 @@ WRITE_SITES = {
     # default on that path. The read-only rehearsal is GET preview-125 (writer.preview: reads only, never
     # reaches batch_sql) and the rollback probe; the switch TRANSFER_125_WRITER_ENABLED (default OFF) is what
     # gates the live write.
+    # audit T125-5 (2026-12-16): the live write (counter_mode 'none') writes stktransm + stktrans only —
+    # lastdocnumbers is written by the hidden tr_stktransm, or by this batch only in the rollback probe's
+    # counter_mode 'before' / 'after'. T125-4: an in-batch read of stkbal.nowcostprice refuses (no insert) when
+    # the cost moved since the plan. The robot path (apps/rpa, RPA-<id>) and this one cross-check each other
+    # in PostgreSQL before writing (transfers.writer.rpa_twin / direct_twin_for_rpa).
     'apps/transfers/writer_125.py::batch_sql': WriteSite(
-        tables=('stktransm', 'stktrans', 'lastdocnumbers'), flag='TRANSFER_125_WRITER_ENABLED', dry_run_default=False,
+        tables=('stktransm', 'stktrans'), flag='TRANSFER_125_WRITER_ENABLED', dry_run_default=False,
         idempotency='S0: rollback only (commit=False ends in rollback tran; _safety_rollback after every batch). '
                     'S2: pg lock per transfer + status claim packed→writing + reference read-back before any retry; '
                     'counter lastdocnumberout read holdlock in the same tran, written by tr_stktransm itself (probe 2026-11-29); '
-                    'in-batch vf2 guard after the counter holdlock',
+                    'in-batch vf2 guard after the counter holdlock; no double post with the RPA robot: '
+                    'write_transfer refuses when a live RPA issue_125 document has the same branches and quantities',
         audit='S0: JSON report media/reports/softech_125/probe_*.json; S2: audit_softech_write',
         trigger='view pack / retry-write (live write, gated by TRANSFER_125_WRITER_ENABLED default OFF, writer '
                 'instance); read-only rehearsal = GET preview-125 + the rollback probe'),
@@ -389,7 +405,8 @@ SCREEN_WRITE_SITES = {
     'apps/rpa/dispatch.py::claim_next': WriteSite(
         tables=('stktransm', 'stktrans'), flag='RPA_SOFTECH_ENTRY_ENABLED', dry_run_default=True,
         idempotency='RPA-<id> reference + fingerprint lookup before claim; select_for_update skip_locked; '
-                    '10-min lease → needs_person, never auto-requeue',
+                    '10-min lease → needs_person, never auto-requeue; a live issue_125 document matching a direct '
+                    '125 transfer (same branches + quantities) goes to needs_person (audit T125-5)',
         audit='RpaRun + AuditLog rpa_*', trigger='Windows agent POST /api/rpa/agent/claim/',
         kind='screen-robot'),
 }

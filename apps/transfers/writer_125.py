@@ -237,8 +237,17 @@ def batch_sql(plan: Doc125Plan, *, commit: bool, counter_mode: str = DEFAULT_COU
     final = 'commit tran' if commit else 'rollback tran'
     # R17: commit only when no insert raised an error (@err) AND the counts prove the whole document is there
     ok = "@exn = 0 and @hdr = 1 and @lines = " + str(n) + " and @err = 0"
-    live = "@exn = 0 and @@trancount > 0"      # an insert may only run inside the still-open transaction
+    live = "@exn = 0 and @drift = 0 and @@trancount > 0"   # an insert may only run inside the still-open tran
     # (a lock-wait timeout, error 12205, can roll the tran back mid-batch; the batch keeps going unchained)
+    # Audit T125-4: the lines carry the cost read when the plan was built; tr_stktrans stamps
+    # stkbal.nowcostprice at insert time. If that cost moved since, nothing is inserted (@drift > 0 → no
+    # header → @ok = 0 → rollback) and the retry builds a new plan with the current cost. Reads only.
+    plan_cost = {}
+    for ln in plan.lines:
+        plan_cost.setdefault(_code(ln.itemcode), format(_q(ln.cost, Q4), 'f'))
+    drift = ("select @drift = count(*) from stkbal where branchcode = " + bc + " and storecode = " + st +
+             " and (" + ' or '.join("(itemcode = '" + c + "' and nowcostprice <> " + v + ")"
+                                    for c, v in sorted(plan_cost.items())) + ")")
     ref = str(plan.reference or '')       # already validated by _check (via _sql_rows → build_rows): TR<digits>
     guard = ("select @exn = count(*), @ex = max(docnumber) from stktransm where branchcode = " + bc +
              " and doccode = '" + DOC_ISSUE + "' and vf2 = '" + ref + "'") if ref else "select @exn = 0"
@@ -250,7 +259,9 @@ def batch_sql(plan: Doc125Plan, *, commit: bool, counter_mode: str = DEFAULT_COU
     stmts = [
         'set lock wait ' + str(LOCK_WAIT_SECONDS),
         'set chained off',
-        'declare @dn numeric(9,0), @lines int, @hdr int, @err int, @ex numeric(9,0), @exn int, @again int, @ok int',
+        'declare @dn numeric(9,0), @lines int, @hdr int, @err int, @ex numeric(9,0), @exn int, @again int, @ok int, '
+        '@drift int',
+        'select @drift = 0',
         'begin tran',
         "select @dn = lastdocnumberout + 1 from lastdocnumbers holdlock where branchcode = " + bc,
         # D3: two batches for the same key are kept apart by THIS in-batch vf2 guard plus the counter update
@@ -258,6 +269,7 @@ def batch_sql(plan: Doc125Plan, *, commit: bool, counter_mode: str = DEFAULT_COU
         # once, they deadlock on lastdocnumbers and SOFTECH rolls one back as the deadlock victim (error 1205 →
         # unclear, its retry looks the stamp up first). It is not «the second one waits, then sees this one».
         guard,
+        drift,
         *([] if markers else [stkbal, lots, counter]),
         *stage('allocated'),
         *(['if ' + live + ' ' + bump] + stage('counter updated') if counter_mode == 'before' else []),
@@ -286,7 +298,7 @@ def batch_sql(plan: Doc125Plan, *, commit: bool, counter_mode: str = DEFAULT_COU
         'else rollback tran',
         "select @dn as docnumber, @hdr as hdr, @lines as lines, isnull(@err, 0) as err, "
         "@ok as verified, isnull(@ex, 0) as existing, "
-        "isnull(@exn, 0) as existing_count, isnull(@again, -1) as guard_again",
+        "isnull(@exn, 0) as existing_count, isnull(@again, -1) as guard_again, isnull(@drift, 0) as cost_drift",
     ]
     return '\n'.join(stmts)
 
@@ -404,11 +416,13 @@ def _write_tx(conn, plan: Doc125Plan, *, commit: bool, counter_mode: str = DEFAU
     docnumber, hdr, lines, err, verified, existing, existing_count = (
         _i(status.get(k)) for k in ('docnumber', 'hdr', 'lines', 'err', 'verified', 'existing', 'existing_count'))
     guard_again = _i(status.get('guard_again'), -1) if 'guard_again' in status else -1
+    cost_drift = _i(status.get('cost_drift')) if 'cost_drift' in status else 0
     capture = {}
     if at is not None and at == len(CAPTURE_SETS):
         for name, s in zip(CAPTURE_SETS, sets[:at]):
             capture[name] = [dict(zip([str(c).lower() for c in s['cols']], r)) for r in s['rows']]
     return {'docnumber': docnumber, 'hdr': hdr, 'lines': lines, 'err': err, 'verified': verified == 1,
             'existing': existing, 'existing_count': existing_count, 'guard_again': guard_again,
+            'cost_drift': cost_drift,
             'committed': bool(commit and at is not None and verified == 1), 'status_found': at is not None,
             'capture': capture, 'sql_statements': len(sql.splitlines())}

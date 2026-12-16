@@ -30,9 +30,9 @@ def _conn(master, stock):
     return conn
 
 
-def _line(code, qty, gap, nowqty=0, cost=10):
+def _line(code, qty, gap, nowqty=0, cost=10, supp='9'):
     return {'itemcode': code, 'item_name': code, 'itemqty': qty, 'gap': gap, 'nowqty': nowqty,
-            'itemcostprice': cost}
+            'itemcostprice': cost, 'suppcode': supp}
 
 
 class IsrPushReviewTests(TestCase):
