@@ -722,6 +722,14 @@ SCREENS = [
         'summary': T('حالة اتصال الشبكة (المركز الرئيسي + كل الفروع: متصل، غير متصل، منقطع باستمرار) وحالة المزامنة: آخر مزامنة ومدتها، هل المجدول يعمل، وسجل كل عملية. تتحدث تلقائياً كل 5 دقائق.',
                      'Network connection status (HQ + every branch: connected, disconnected, persistently down) and sync status: last sync and duration, whether the scheduler runs, and a log of every run. Refreshes every 5 minutes.'),
         'audience': T('المدير فقط.', 'Admins only.'),
+        'tabs': [
+            {'key': 'status', 'title': T('حالة المزامنة', 'Sync status'),
+             'body': T('حالة الاتصال والمزامنة وسجل العمليات وحمل SOFTECH ومفاتيح الكتابة العامة.',
+                       'Connection and sync status, the run log, SOFTECH load and the global writer switches.')},
+            {'key': 'writer-gates', 'title': T('بوابات الكتابة', 'Writer gates'),
+             'body': T('لكل فرع بوابة تحت كل مفتاح كتابة عام: مغلقة افتراضياً. المفتاح العام هو الأصل — البوابة لا تفتح إلا إذا كان المفتاح العام شغالاً. تشغيل البوابة للمدير فقط، بسبب مكتوب، وأول تشغيل لكل بوابة يحتاج اعتماد المالك. الإيقاف متاح لمن لديه صلاحية التعديل في المزامنة. تحت الجدول حالات المطابقة: كل مستند كتبناه قارنّاه بما يكتبه SOFTECH نفسه؛ الاختلاف يعرض الجدول والعمود فقط دون أي قيم، وأي اختلاف يغلق البوابة تلقائياً.',
+                       'Every branch has a gate under each global writer switch, closed by default. The global switch is the master — a gate only opens while the global switch is on. Only admins switch a gate on, with a written reason, and the first switch-on of each gate needs the owner\'s sign-off. Switching off needs edit access on sync. Below the table are the parity cases: every document we wrote is compared with what SOFTECH itself writes; a difference shows only the table and column, never any values, and any difference closes the gate automatically.')},
+        ],
         'steps': [
             T('«فحص الآن» لاختبار اتصال الشبكة بكل النقاط — للمدير فقط ومرة كل دقيقة (لو ضغطه غيرك أو قبل دقيقة بتشوف آخر حالة محفوظة). «مزامنة الآن» لمزامنة فورية، و«مزامنة كاملة (90 يوم)» لإعادة بناء أوسع.', '"Check now" tests the connection to every node — admins only, once a minute (otherwise you see the last saved status). "Sync now" runs an immediate sync, "Full sync (90 days)" a wider rebuild.'),
             T('لو ظهر «المجدول متوقف — المهام لا تعمل» فالمهام التلقائية (المتابعات، التنبيهات، المزامنة الدورية) متوقفة — أعد تشغيل خدمة السيرفر.', 'If "scheduler stopped — jobs not running" appears, automatic jobs (follow-ups, alerts, periodic sync) are stopped — restart the server service.'),
@@ -819,8 +827,8 @@ SCREENS = [
                  'Each run: success or failure, start and end time, record count and duration, and the error if it failed.\nBelow it the record count per table — useful to see which part (items, customers, sales) was updated.'),
          },
         ],
-        'updated': '2026-12-14',
-        'change_note': T('«🔍 قراءة التغيّرات فقط»: العملاء اتضافوا في وضع المقارنة (SYNC_DELTA_CUSTOMERS) ومعاها تكلفة كل قراءة صغيرة على هارد سيرفر الرئيسي', '"🔍 Read only what changed": customers added in shadow mode (SYNC_DELTA_CUSTOMERS), with the HQ disk cost of each small read'),
+        'updated': '2026-12-16',
+        'change_note': T('تبويب «بوابات الكتابة»: بوابة لكل فرع تحت كل مفتاح كتابة، وحالات المطابقة مع SOFTECH', 'New "Writer gates" tab: a gate per branch under each writer switch, and the parity cases against SOFTECH'),
     },
     {
         'key': 'admin.audit',
