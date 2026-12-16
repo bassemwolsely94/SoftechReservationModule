@@ -74,6 +74,26 @@ class GoldenCompareTests(SimpleTestCase):
         m = compare(o, n, allowed_columns=set(), renumber={})
         self.assertEqual(m[0]["kind"], "extra")
 
+    def test_unlisted_same_table_different_counts(self):
+        n, o = _d(), _d()
+        n["_unlisted_count_changes"] = {"zz": ["1", "2"]}
+        o["_unlisted_count_changes"] = {"zz": ["1", "5"]}
+        m = compare(n, o, allowed_columns=set(), renumber={})
+        self.assertEqual([(x["table"], x["kind"]) for x in m], [("zz", "value")])
+
+    def test_user_code_never_renumbered(self):
+        d = _d()
+        with self.assertRaises(ValueError):
+            compare(d, d, allowed_columns=set(), renumber={"stktransm": ["usercode"]})
+
+    def test_deleted_rows_share_rank_map(self):
+        n = _d(h={"inserted": [{"docnumber": "10"}], "deleted": [{"docnumber": "30"}]})
+        o = _d(h={"inserted": [{"docnumber": "10"}], "deleted": [{"docnumber": "2"}]})
+        m = compare(n, o, allowed_columns=set(), renumber={"h": ["docnumber"]})
+        self.assertTrue(m)
+        o2 = _d(h={"inserted": [{"docnumber": "5"}], "deleted": [{"docnumber": "7"}]})
+        self.assertEqual(compare(n, o2, allowed_columns=set(), renumber={"h": ["docnumber"]}), [])
+
 
 class GoldenCommandTests(SimpleTestCase):
     def _write(self, d, name, diff):

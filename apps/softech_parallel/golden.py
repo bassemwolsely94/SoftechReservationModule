@@ -16,8 +16,9 @@ def _rank_map(diff, renumber):
     vals = set()
     for table, cols in renumber.items():
         part = diff.get(table) or {}
-        rows = list(part.get('inserted', []))
-        rows += [u.get('after') or {} for u in part.get('updated', [])]
+        rows = list(part.get('inserted', [])) + list(part.get('deleted', []))
+        for u in part.get('updated', []):
+            rows += [u.get('key') or {}, u.get('before') or {}, u.get('after') or {}]
         for row in rows:
             for c in cols:
                 v = row.get(c)
@@ -76,9 +77,16 @@ def _multiset_diff(native_rows, our_rows):
 
 
 def compare(native, ours, *, allowed_columns, renumber):
+    """Compare two CaptureDiffs. Inserted/deleted rows are compared as multisets; updated rows are
+    paired by key and compared on key+after only, because both runs start from the same restored
+    baseline (so `before` is identical by construction)."""
     for table, col in allowed_columns:
         if col.lower() in USER_CODE_COLUMNS:
             raise ValueError(f'user code column may not be allowed to differ: {table}.{col}')
+    for cols in renumber.values():
+        for col in cols:
+            if col.lower() in USER_CODE_COLUMNS:
+                raise ValueError(f'user code column may not be renumbered: {col}')
     n = _prepare(native, allowed_columns, renumber)
     o = _prepare(ours, allowed_columns, renumber)
     out = []
@@ -112,7 +120,11 @@ def compare(native, ours, *, allowed_columns, renumber):
                 out.append({'table': table, 'kind': 'extra', 'key': v['key'], 'column': None,
                             'native': None, 'ours': None})
     nu, ou = native.get(UNLISTED) or {}, ours.get(UNLISTED) or {}
-    for t in sorted(set(nu) ^ set(ou)):
-        out.append({'table': t, 'kind': 'missing' if t in nu else 'extra', 'key': {},
-                    'column': None, 'native': None, 'ours': None})
+    for t in sorted(set(nu) | set(ou)):
+        if nu.get(t) == ou.get(t):
+            continue
+        kind = 'missing' if t not in ou else 'extra' if t not in nu else 'value'
+        out.append({'table': t, 'kind': kind, 'key': {}, 'column': None,
+                    'native': None if t not in nu else str(nu[t]),
+                    'ours': None if t not in ou else str(ou[t])})
     return out

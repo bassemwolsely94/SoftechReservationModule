@@ -39,6 +39,12 @@ class Command(BaseCommand):
             mism = compare(nd, od, allowed_columns=allow, renumber=ren)
         except ValueError as e:
             raise CommandError(str(e))
+        def changed(d):
+            return any(v.get('inserted') or v.get('deleted') or v.get('updated')
+                       for k, v in d.items() if k != '_unlisted_count_changes') \
+                or bool(d.get('_unlisted_count_changes'))
+        if not changed(nd) and not changed(od):
+            self.stdout.write('WARNING: both captures contain no changes (vacuous pass)')
         for m in mism:
             self.stdout.write(f"{m['table']} {m['kind']} column={m['column']} key={m['key']} "
                               f"native={m['native']} ours={m['ours']}")
