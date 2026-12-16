@@ -44,6 +44,7 @@ from apps.purchasing.rate_writer import (
     _latest_run, WriterDisabled, _READ_CHUNK, _UPDATE_CHUNK,
     _read_conn_for_target,
     _refresh_maxqty, _refresh_maxqty_sql, _expected_maxqty, MAXQTY_DECIMALS,
+    COVERAGE_MAX, MAXQTY_MAX,                       # STK-2 column limits
     # resume after a dropped connection — one shared copy with the rate writer
     _safe_close, _write_surface_with_resume, MAX_WRITE_ATTEMPTS,
     TARGET_NODE, TARGET_HQ, TARGET_BOTH, _VALID_TARGETS,
@@ -109,6 +110,8 @@ def build_coverage_plan(*, coverage_months, branch_filter=None, item_filter=None
     cov = _round(coverage_months, COVERAGE_DECIMALS)
     if cov <= 0:
         raise ValueError('حدّد عدد أشهر تغطية موجب.')
+    if cov > COVERAGE_MAX:                                   # STK-2: maxnowqtymonths decimal(4,2)
+        raise ValueError(f'أقصى تغطية يقبلها SOFTECH {COVERAGE_MAX} شهراً.')
     target = (target or TARGET_BOTH).lower()
     if target not in _VALID_TARGETS:
         raise ValueError(f'وجهة كتابة غير معروفة: {target}')
@@ -191,6 +194,14 @@ def build_coverage_plan(*, coverage_months, branch_filter=None, item_filter=None
                 change.update(old_months_hq=h_months, cur_rate_hq=h_rate,
                               old_maxqty_hq=h_maxqty,
                               implied_maxqty_hq=_expected_maxqty(h_rate, cov))
+            if write_maxqty and max(change['implied_maxqty'],
+                                    change.get('implied_maxqty_hq', 0)) > MAXQTY_MAX:   # STK-2
+                change.update(eligible=False,
+                              reason=f'rate x coverage > {MAXQTY_MAX} (stkbal.maxnowqty decimal(7,1))')
+                entry['changes'].append(change)
+                entry['skipped_count'] += 1
+                tot['skipped'] += 1
+                continue
             entry['changes'].append(change)
             entry['eligible_count'] += 1
             tot['eligible'] += 1
@@ -396,6 +407,9 @@ def probe_coverage_write(branchcode, itemcode, *, confirm=False, target=TARGET_N
             raise ValueError(f'stkbal row not found for branch {branchcode}/{store} item {code}.')
         original = float(row[0]) if row[0] is not None else 0.0
         marker = _round(original + 1.0, COVERAGE_DECIMALS)   # 1dp-distinct from original
+        if marker > COVERAGE_MAX:                            # STK-2: would overflow decimal(4,2)
+            raise ValueError(f'probe marker {marker} > {COVERAGE_MAX} (maxnowqtymonths decimal(4,2)) '
+                             f'— pick another item; nothing was written.')
 
         def _set(v):
             cur.execute(

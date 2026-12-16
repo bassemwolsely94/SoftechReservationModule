@@ -49,8 +49,22 @@ from config.sybase import get_sybase_connection, _safe_str
 
 logger = logging.getLogger('elrezeiky.loyalty')
 
-# doccode used for all CRM manual adjustments in the picpoints transaction log
+# doccode used for all CRM manual adjustments in the picpoints transaction log (legacy row shape)
 _CRM_DOCCODE = 'ADJ'
+
+# CUS-1 (SOFTECH logic audit 2026-12-16): the native points rows and our other picpoints writers
+# (apps/customers/points_removal.py, from the 05HD999 trace) use branch '100' and doccode '0'.
+# tr_picpoints copies the row's branchcode into a new localcustomerspoints row, so 'CRM' leaked a
+# branch code SOFTECH does not have. Shared with pos_orders.live_checks (D-11 deferred sale points).
+POINTS_BRANCH = '100'
+POINTS_DOCCODE = '0'
+
+
+def native_row_enabled() -> bool:
+    """CUS-1/CUS-2: branch '100', doccode '0' and transdate = getdate() (server clock, sub-second)
+    instead of 'CRM'/'ADJ' and the app clock at 1-second precision (PK (phcode, transdate) →
+    same-second collisions). Changed values in a live INSERT → LOYALTY_PICPOINTS_NATIVE_ROW_ENABLED."""
+    return writer_allowed('LOYALTY_PICPOINTS_NATIVE_ROW_ENABLED')
 
 
 def _operator():
@@ -233,7 +247,8 @@ def read_softech_points_log(softech_pic: str, limit: int = 50) -> list:
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 def adjust_softech_points(softech_pic: str, delta: int,
-                           reason: str = '', operator: str | None = None) -> int:
+                           reason: str = '', operator: str | None = None,
+                           branchcode: str | None = None, doccode: str | None = None) -> int:
     """
     Adjust picpoints for the given PIC by inserting a row into the SOFTECH
     picpoints transaction log — exactly as the ERP screen does.
@@ -246,6 +261,11 @@ def adjust_softech_points(softech_pic: str, delta: int,
 
     Returns the confirmed new balance read back from localcustomers.picpoints.
     Raises RuntimeError on write failure or if readback is inconsistent.
+
+    Row shape: with LOYALTY_PICPOINTS_NATIVE_ROW_ENABLED (or when the caller passes branchcode /
+    doccode explicitly, as the D-11 re-credit does with POINTS_BRANCH / POINTS_DOCCODE) the row is
+    the native one — branch, doccode, transdate = docdate = getdate() on the server. Otherwise the
+    legacy 'CRM'/'ADJ' row with the app clock.
     """
     if delta == 0:
         raise ValueError('delta cannot be 0 — no-op adjustments are not allowed.')
@@ -254,7 +274,12 @@ def adjust_softech_points(softech_pic: str, delta: int,
         raise RuntimeError('SOFTECH loyalty writes are disabled (LOYALTY_SOFTECH_WRITE_ENABLED=False).')
 
     op         = operator or _operator()
-    branchcode = _crm_branchcode()
+    native     = native_row_enabled() or branchcode is not None or doccode is not None
+    if native:
+        branchcode = str(branchcode if branchcode is not None else POINTS_BRANCH)
+        doccode = str(doccode if doccode is not None else POINTS_DOCCODE)
+    else:
+        branchcode, doccode = _crm_branchcode(), _CRM_DOCCODE
     # Sybase JDBC (JPype) does not accept datetime objects — pass as string
     now        = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     vf1        = (reason or '')[:50]   # reason stored in free field vf1
@@ -278,8 +303,19 @@ def adjust_softech_points(softech_pic: str, delta: int,
                 ?,       ?)
     """
     params = [softech_pic, now, delta, branchcode,
-              _CRM_DOCCODE, now,
+              doccode, now,
               vf1, vf2]
+    if native:                         # CUS-2: server clock, like points_removal.py
+        insert_sql = """
+        INSERT INTO SOFTECHDB9.dbo.picpoints
+               (phcode,  transdate, points, branchcode,
+                doccode, docnumber, docdate,
+                vf1,     vf2)
+        VALUES (?,       getdate(), ?,      ?,
+                ?,       0,         getdate(),
+                ?,       ?)
+    """
+        params = [softech_pic, delta, branchcode, doccode, vf1, vf2]
 
     try:
         conn   = get_sybase_connection()

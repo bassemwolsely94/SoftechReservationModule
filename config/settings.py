@@ -587,6 +587,14 @@ PRICING_SOFTECH_WRITE_ENABLED   = config('PRICING_SOFTECH_WRITE_ENABLED', defaul
 REPLICATION_REPAIR_ENABLED      = config('REPLICATION_REPAIR_ENABLED', default=False, cast=bool)      # restamp/push items to branches (manual + scheduled)
 LOYALTY_SOFTECH_WRITE_ENABLED   = config('LOYALTY_SOFTECH_WRITE_ENABLED', default=False, cast=bool)   # manual purchase-points INSERT picpoints
 PERSONAL_COMMENT_WRITE_ENABLED  = config('PERSONAL_COMMENT_WRITE_ENABLED', default=False, cast=bool)  # stktransm.comments / cheques.chequenote
+# SOFTECH logic audit 2026-12-16 (Task 5): changed values inside existing writes. Each stays OFF until
+# the owner checks it on a test copy; with it OFF the write behaves exactly as before.
+PRICING_PRICE_3DP_ENABLED          = config('PRICING_PRICE_3DP_ENABLED', default=False, cast=bool)           # PRC-7 itemsaleprice/unitsaleprice rounded to 3 dp (decimal(10,3))
+PRICING_TIER_NATIVE_FORMAT_ENABLED = config('PRICING_TIER_NATIVE_FORMAT_ENABLED', default=False, cast=bool)  # PRC-5 new tier code zero-padded + Arabic label sent as cp1256
+OFFERS_ITEMBLOCK_ENABLED           = config('OFFERS_ITEMBLOCK_ENABLED', default=False, cast=bool)            # OFF-1 specialoffersitems.itemblock = 0 (NOT NULL column)
+OFFERS_PROMO_DATETIME_ENABLED      = config('OFFERS_PROMO_DATETIME_ENABLED', default=False, cast=bool)       # OFF-2 real start time, finish 23:59:59
+OFFERS_POSDISCP_REVERT_ENABLED     = config('OFFERS_POSDISCP_REVERT_ENABLED', default=False, cast=bool)      # OFF-4 restore the stored previous posdiscp
+LOYALTY_PICPOINTS_NATIVE_ROW_ENABLED = config('LOYALTY_PICPOINTS_NATIVE_ROW_ENABLED', default=False, cast=bool)  # CUS-1/2 picpoints branch '100', doccode '0', transdate getdate()
 # SOFTECH rehearsals and diagnostics (core/softech_switches.py): invoice «probe», coupon
 # «batch-probe», clone_purchase, every writer probe_* and every diagnostic command mode that
 # writes — real DML rolled back or restored; production triggers still fire, locks are held.

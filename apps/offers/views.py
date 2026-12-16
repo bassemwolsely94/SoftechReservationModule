@@ -117,6 +117,27 @@ class OfferViewSet(StableOrderingMixin, viewsets.ModelViewSet):
             return Response(result, status=status.HTTP_409_CONFLICT)
         return Response(result)
 
+    @action(detail=True, methods=['get'], url_path='posdiscp-revert-plan')
+    def posdiscp_revert_plan(self, request, pk=None):
+        """OFF-4 dry-run: the stored previous posdiscp each item goes back to (no writes)."""
+        from .channel_a import revert_plan
+        return Response(revert_plan(self.get_object()))
+
+    @action(detail=True, methods=['post'], url_path='posdiscp-revert')
+    def posdiscp_revert(self, request, pk=None):
+        """OFF-4 — gated real revert of this offer's posdiscp to the stored previous values. Admin
+        only; writes only with POS_OFFERS_POSDISCP_WRITE_ENABLED + OFFERS_POSDISCP_REVERT_ENABLED,
+        confirm=true and a linked SOFTECH usercode."""
+        from .channel_a import revert_posdiscp
+        p = _profile(request)
+        if not (p and p.role == 'admin'):
+            return Response({'detail': 'يتطلب صلاحية مدير'}, status=status.HTTP_403_FORBIDDEN)
+        confirm = str(request.data.get('confirm')).lower() in ('1', 'true')
+        result = revert_posdiscp(self.get_object(), actor=p, commit=True, confirm=confirm)
+        if result.get('requires_confirm'):
+            return Response(result, status=status.HTTP_409_CONFLICT)
+        return Response(result)
+
 
 def _decimalify(plan):
     """JSON-safe: Decimals → float for the API response."""

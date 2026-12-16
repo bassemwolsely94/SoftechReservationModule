@@ -61,16 +61,20 @@ WRITE_SITES = {
     # ── pricing (discount_approvals) ────────────────────────────────────────────
     'apps/discount_approvals/alignment.py::_apply_classification_locked': WriteSite(
         tables=('items',), flag='PRICING_SOFTECH_WRITE_ENABLED', dry_run_default=False,
-        idempotency='lock 7_301_011 + item already at target skipped (no UPDATE) — round-2 R1 Q2',
+        idempotency='lock 7_301_011 + item already at target skipped (no UPDATE) — round-2 R1 Q2; '
+                    'PRC-4 (2026-12-16): a move into a contract tier with no personsdatacomm rows is refused',
         audit='AuditLog softech_item_class_written (who, before → after) — P-16',
         trigger='POST /api/pricing-approvals/alignment/apply/ (admin in view)'),
     'apps/discount_approvals/alignment.py::create_new_tier': WriteSite(
         tables=('itemsorigin', 'custdiscpclassif'), flag='PRICING_SOFTECH_WRITE_ENABLED', dry_run_default=False,
-        idempotency='code-exists check (MAX+1 race)', audit='AuditLog softech_tier_created (who, before → after) — P-16',
+        idempotency='code-exists check (MAX+1 race); PRC-5 (2026-12-16): code zero-padded to the existing '
+                    'width + label sent as cp1256 when PRICING_TIER_NATIVE_FORMAT_ENABLED',
+        audit='AuditLog softech_tier_created (who, before → after) — P-16',
         trigger='POST /api/pricing-approvals/alignment/tier-create/ (admin in view)'),
     'apps/discount_approvals/replication.py::_force_replication_locked': WriteSite(
         tables=('items',), flag='REPLICATION_REPAIR_ENABLED', dry_run_default=False,
-        idempotency='lock 7_301_012 + same item refused within 10 min (force_replication) — round-2 R1 Q2',
+        idempotency='lock 7_301_012 + same item refused within 10 min (force_replication) — round-2 R1 Q2; '
+                    'PRC-3 (2026-12-16): node push only with allow_push=True (push refused, both → restamp only)',
         audit='AuditLog softech_replication_forced on every repair (who, item, mode, result) — round-2 D4; '
               'ReplicationGap.repaired_by (repair_gaps view)',
         trigger='POST pricing-approvals <pk>/force-replication/ + replication/repair/ (IsAdminRole); '
@@ -81,7 +85,8 @@ WRITE_SITES = {
         tables=('items',), flag='PRICING_SOFTECH_WRITE_ENABLED', dry_run_default=False,
         idempotency='request claimed by one conditional status UPDATE (BE-14); in ONE tran: live row read '
                     'HOLDLOCK, already-at-target = no write, compare-and-set WHERE on the approved old '
-                    'values + live packqty/itemsalestaxp, row count must be 1, read-back before COMMIT',
+                    'values + live packqty/itemsalestaxp, row count must be 1, read-back before COMMIT; '
+                    'PRC-7 (2026-12-16): pack/unit price at 3 dp when PRICING_PRICE_3DP_ENABLED',
         audit='ItemPriceChangeRequest (reviewed_by, old/new/executed values, softech_conflict) + AuditLog '
               'softech_price_change_written / _conflict / _refused',
         trigger='POST /api/pricing-approvals/<pk>/approve/ (IsAdminRole); cmd price_change_probe --run '
@@ -223,7 +228,9 @@ WRITE_SITES = {
     # ── loyalty ─────────────────────────────────────────────────────────────────
     'apps/loyalty/pic_bridge.py::adjust_softech_points': WriteSite(
         tables=('picpoints',), flag='LOYALTY_SOFTECH_WRITE_ENABLED', dry_run_default=False,
-        idempotency='view: select_for_update + 120 s duplicate window (P-4); function itself additive',
+        idempotency='view: select_for_update + 120 s duplicate window (P-4); function itself additive; '
+                    "CUS-1/2 (2026-12-16): row branch '100' / doccode '0' / transdate getdate() when "
+                    'LOYALTY_PICPOINTS_NATIVE_ROW_ENABLED or passed explicitly (D-11 re-credit)',
         audit='SoftechPointsLog (view); vf1/vf2 in SOFTECH',
         trigger='POST /api/loyalty/customers/<id>/adjust/ (LOYALTY_ADJUST_ROLES); cmd test_pic_points '
                 '(also SOFTECH_PROBES_ENABLED); D-11 missed-points re-credit: POST /api/pos-orders/'
@@ -233,16 +240,30 @@ WRITE_SITES = {
     # ── offers ──────────────────────────────────────────────────────────────────
     'apps/offers/channel_a.py::_write_posdiscp': WriteSite(
         tables=('items',), flag='POS_OFFERS_POSDISCP_WRITE_ENABLED', dry_run_default=True,
-        idempotency='only items whose mirror differs', audit='AuditLog softech_posdiscp_written (who, before → after) — P-16',
+        idempotency='only items whose mirror differs; OFF-4 (2026-12-16): live posdiscp read first, UPDATE only '
+                    'while SOFTECH still holds it (compare-and-set), previous kept in PosdiscpChange; items with '
+                    'an active native type-2 special offer skipped',
+        audit='AuditLog softech_posdiscp_written (who, before → after) — P-16; PosdiscpChange',
         trigger='POST /api/offers/<pk>/posdiscp-apply/ (admin)'),
+    'apps/offers/channel_a.py::_write_posdiscp_revert': WriteSite(
+        tables=('items',), flag='OFFERS_POSDISCP_REVERT_ENABLED', dry_run_default=True,
+        idempotency='OFF-4: restores PosdiscpChange.previous_posdiscp only while SOFTECH still holds the value we '
+                    'wrote (compare-and-set); already back = no write; reverted rows marked reverted_at',
+        audit='AuditLog softech_posdiscp_reverted (who, before → after); PosdiscpChange.reverted_by/result',
+        trigger='POST /api/offers/<pk>/posdiscp-revert/ (admin, confirm=true; also POS_OFFERS_POSDISCP_WRITE_ENABLED)'),
     'apps/offers/channel_b.py::_insert_specialoffer': WriteSite(
         tables=('specialoffers', 'specialoffersitems'), flag='POS_OFFERS_PROMO_WRITE_ENABLED', dry_run_default=True,
-        idempotency='identical live offer reused; one transaction; pg lock 7301010 (P-15)',
+        idempotency='identical live offer reused; one transaction; pg lock 7301010 (P-15); 2026-12-16: '
+                    'specialoffersitems needs OFFERS_ITEMBLOCK_ENABLED (itemblock=0, OFF-1); dates as real '
+                    'start / 23:59:59 finish with OFFERS_PROMO_DATETIME_ENABLED (OFF-2); type 3 refused (OFF-3); '
+                    'percent refused while Channel-A posdiscp held (OFF-4)',
         audit='AuditLog softech_promo_written (who, before → after) — P-16', trigger='POST /api/offers/<pk>/promo-apply/ (admin)'),
     # ── personal dashboard ──────────────────────────────────────────────────────
     'apps/personal/writeback.py::_write_and_verify': WriteSite(
         tables=('stktransm', 'cheques'), flag='PERSONAL_COMMENT_WRITE_ENABLED', dry_run_default=False,
-        idempotency='absolute SET; ownership re-read', audit='DocumentCommentEdit / DocumentRevision',
+        idempotency='absolute SET; ownership re-read must find exactly ONE row, stktransm keyed with its '
+                    'docdate (PER-1); branch = effective_db_host, never HQ twice (PER-2)',
+        audit='DocumentCommentEdit / DocumentRevision',
         trigger='POST /api/personal/documents/comment/ | cheques/note/ | revision/ (can_edit_erp_comments)'),
     # ── POS (indirect) ──────────────────────────────────────────────────────────
     'apps/pos_orders/writer.py::_build_sql': WriteSite(
@@ -285,7 +306,8 @@ WRITE_SITES = {
         trigger='cmd push_coverage --reset-non-stock --commit'),
     'apps/purchasing/coverage_writer.py::probe_coverage_write._set': WriteSite(
         tables=('stkbal',), flag='SOFTECH_PROBES_ENABLED', dry_run_default=None,
-        idempotency='restore in finally (P-13)', audit='logger',
+        idempotency='restore in finally (P-13); STK-2: a marker past maxnowqtymonths decimal(4,2) is refused '
+                    'before any write', audit='logger',
         trigger='cmd push_coverage --probe-branch/--probe-item', kind='rehearsal'),
     'apps/purchasing/isr_writer.py::_insert_sql': WriteSite(
         tables=('stockisrm', 'stockisr'), flag='ISR_WRITER_ENABLED', dry_run_default=True,
@@ -326,7 +348,8 @@ WRITE_SITES = {
         trigger='POST purchasing rates/pushes/<pk>/execute/ (can_supply_write); cmd push_sales_rates --commit'),
     'apps/purchasing/rate_writer.py::_refresh_maxqty_sql': WriteSite(
         tables=('stkbal',), flag='SALES_RATE_WRITER_ENABLED', dry_run_default=True,
-        idempotency='see callers', audit='see callers',
+        idempotency='see callers; STK-2 (2026-12-16): rows whose rate × coverage would overflow maxnowqty '
+                    'decimal(7,1) are not touched', audit='see callers',
         trigger='SQL builder — rate + coverage writers (COVERAGE_WRITER_ENABLED there)', kind='sql-builder'),
     'apps/purchasing/rate_writer.py::probe_write': WriteSite(
         tables=('stkbal',), flag='SOFTECH_PROBES_ENABLED', dry_run_default=None,
@@ -335,7 +358,8 @@ WRITE_SITES = {
     'apps/purchasing/shortage_writer.py::_write_softech': WriteSite(
         tables=('items',), flag='SHORTAGE_SOFTECH_WRITE_ENABLED', dry_run_default=False,
         idempotency='absolute desired state; synced flag in PG; read → write → verify on one connection; '
-                    'missing item refused (not marked synced)',
+                    'missing item refused (not marked synced); STK-3 (2026-12-16): refused without '
+                    "ERP_SERVICE_USERCODE (no '00001' fallback)",
         audit='AuditLog softech_shortage_written (who, real SOFTECH before → after; undo restores the recorded '
               'pre-change values, Item.shortage_softech_before) — P-16, W2 (queue flush: no actor, retry=True)',
         trigger="POST purchasing shortage flag|unflag|dismiss|retrieve/ (shortage/approve, P-2); cmd sync_shortage_softech"),

@@ -144,6 +144,8 @@ class PointsRecreditTests(TestCase):
         adj.assert_called_once()
         self.assertEqual(adj.call_args.args[:2], ('PIC9', 37))
         self.assertEqual(adj.call_args.kwargs['reason'], live_checks.credit_tag(self.order.pk))
+        self.assertEqual((adj.call_args.kwargs['branchcode'], adj.call_args.kwargs['doccode']),
+                         ('100', '0'))                     # CUS-1: native points row codes
         self.gap.refresh_from_db()
         self.assertEqual(self.gap.status, Gap.STATUS_CREDITED)
         self.assertEqual(self.gap.points_credited, 37)

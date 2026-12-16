@@ -42,7 +42,14 @@ def _enabled():
 
 
 def _usercode():
-    return getattr(settings, 'ERP_SERVICE_USERCODE', '') or '00001'
+    """STK-3 (SOFTECH logic audit 2026-12-16): the write is stamped with the configured ERP service
+    usercode. It used to fall back to '00001' — a SOFTECH user nobody chose, which then appears as
+    the item's last editor. With no ERP_SERVICE_USERCODE the write is now refused (the item stays
+    queued with the reason), never stamped with an invented user."""
+    uc = str(getattr(settings, 'ERP_SERVICE_USERCODE', '') or '').strip()
+    if not uc:
+        raise RuntimeError('ERP_SERVICE_USERCODE غير مضبوط — لا يُكتب في سوفتك بدون مستخدم معروف')
+    return uc
 
 
 def _warning_text():
@@ -119,7 +126,7 @@ def _write_softech(itemcode: str, on_shortage: bool, suspend, before=None):
     if suspend is not None:
         supply = '1' if suspend else before.get(SUPPLY_COL, '0')
         sets.append(f"{SUPPLY_COL} = ?"); params.append(supply)
-    params += [_usercode(), str(itemcode)]
+    params += [_usercode(), str(itemcode)]          # raises before any connection when unset (STK-3)
     conn = get_sybase_connection()
     try:
         cur = conn.cursor()

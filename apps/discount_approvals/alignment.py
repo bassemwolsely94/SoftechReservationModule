@@ -246,6 +246,22 @@ def apply_classification_changes(plan, usercode, *, actor=None):
         return _apply_classification_locked(plan, usercode, actor)
 
 
+# PRC-4 (audit 2026-12-16): POS reads a contract customer's discount for an item from
+# personsdatacomm by (personcode, custdiscpcode = the item's itemstoreclassif) — embedded_sql sar140 /
+# sar350. A tier with no personsdatacomm rows gives every contract customer NO discount on the items
+# moved into it, so such a move is refused (guard only; nothing is copied or invented).
+TIER_NO_COMM_ERROR = ('تصنيف خصم التعاقد {tier} ليس له نسب تعاقد (personsdatacomm) في SOFTECH — '
+                      'نقل الصنف إليه يلغي خصم التعاقدات. أضف نسب التعاقد لهذا التصنيف في SOFTECH أولاً.')
+
+
+def _tier_comm_rows(cur, tier_code) -> int:
+    """personsdatacomm rows for one contract-discount tier (read-only)."""
+    cur.execute('SELECT COUNT(*) FROM SOFTECHDB9.dbo.personsdatacomm WHERE custdiscpcode = ?',
+                [str(tier_code)])
+    row = cur.fetchone()
+    return int(row[0] or 0) if row else 0
+
+
 def _apply_classification_locked(plan, usercode, actor):
     from config.sybase import get_sybase_connection
     from apps.catalog.models import Item
@@ -256,6 +272,7 @@ def _apply_classification_locked(plan, usercode, actor):
     results = []
     conn = get_sybase_connection()
     cur = conn.cursor()
+    tier_rows = {}                                   # PRC-4: store tier → personsdatacomm row count
     try:
         for p in plan:
             it = items.get(p.get('item_id'))
@@ -290,6 +307,14 @@ def _apply_classification_locked(plan, usercode, actor):
                         it.save(update_fields=stale)
                     results.append({'softech_id': it.softech_id, 'ok': True, 'unchanged': True})
                     continue
+                target_tier = next((v for col, _, v in set_cols if col == 'itemstoreclassif'), None)
+                if target_tier is not None:
+                    if target_tier not in tier_rows:
+                        tier_rows[target_tier] = _tier_comm_rows(cur, target_tier)
+                    if tier_rows[target_tier] <= 0:
+                        results.append({'softech_id': it.softech_id, 'ok': False,
+                                        'error': TIER_NO_COMM_ERROR.format(tier=target_tier)})
+                        continue
                 cur.execute(sql, params)
                 cur.execute(read_sql, [it.softech_id])
                 row = cur.fetchone()
@@ -336,11 +361,46 @@ def _tier_schema(cur, spec):
     return cols, template, code_col, desc_cols
 
 
-def _next_code(cur, table, code_col):
-    cur.execute(f"SELECT MAX(CONVERT(INT, {code_col})) FROM SOFTECHDB9.dbo.{table} "
+def _tier_native_format() -> bool:
+    """PRC-5 (audit 2026-12-16): native tier codes are zero-padded ('00013', not '13') and Arabic
+    text must reach SOFTECH as cp1256 bytes (else it is stored as '?'). Changed values in a live
+    INSERT → behind PRICING_TIER_NATIVE_FORMAT_ENABLED (off: the code and label go as before)."""
+    return writer_allowed('PRICING_TIER_NATIVE_FORMAT_ENABLED')
+
+
+def _cp1256_out(s):
+    """Arabic → cp1256 bytes read as latin-1, the pass-through the shortage writer and personal
+    comments use on the default (iso_1) connection."""
+    if not s:
+        return s
+    return str(s).encode('cp1256', 'replace').decode('latin-1')
+
+
+def _pad_code(code, width):
+    code = str(code).strip()
+    return code.zfill(width) if code.isdigit() and width else code
+
+
+def _next_code(cur, table, code_col, typed=None):
+    """The code a new tier gets: the typed one, or MAX+1 over the numeric codes. With the native
+    format on, a numeric code is zero-padded to the width the existing numeric codes use (read from
+    the table, never assumed)."""
+    cur.execute(f"SELECT MAX(CONVERT(INT, {code_col})), MAX(CHAR_LENGTH(RTRIM(LTRIM({code_col})))) "
+                f"FROM SOFTECHDB9.dbo.{table} "
                 f"WHERE {code_col} NOT LIKE '%[^0-9]%'")
-    mx = cur.fetchone()[0] or 0
-    return str(int(mx) + 1)
+    row = cur.fetchone() or (None, None)
+    nxt = str(typed) if typed else str(int(row[0] or 0) + 1)
+    if _tier_native_format():
+        width = int(row[1] or 0) if len(row) > 1 else 0
+        nxt = _pad_code(nxt, width)
+    return nxt
+
+
+def _new_code(cur, table, code_col, code):
+    """Typed code kept as typed while the native format is off (no extra read)."""
+    if code and not _tier_native_format():
+        return str(code)
+    return _next_code(cur, table, code_col, typed=code)
 
 
 def preview_new_tier(kind, label, code=None):
@@ -353,7 +413,7 @@ def preview_new_tier(kind, label, code=None):
     conn = get_sybase_connection(); cur = conn.cursor()
     try:
         cols, template, code_col, desc_cols = _tier_schema(cur, spec)
-        new_code = str(code) if code else _next_code(cur, spec['table'], code_col)
+        new_code = _new_code(cur, spec['table'], code_col, code)
         cur.execute(f"SELECT 1 FROM SOFTECHDB9.dbo.{spec['table']} WHERE {code_col} = ?", [new_code])
         exists = cur.fetchone() is not None
         proposed = dict(zip(cols, template))
@@ -389,7 +449,7 @@ def create_new_tier(kind, label, usercode, code=None, *, actor=None):
     conn = get_sybase_connection(); cur = conn.cursor()
     try:
         cols, template, code_col, desc_cols = _tier_schema(cur, spec)
-        new_code = str(code) if code else _next_code(cur, spec['table'], code_col)
+        new_code = _new_code(cur, spec['table'], code_col, code)
         cur.execute(f"SELECT 1 FROM SOFTECHDB9.dbo.{spec['table']} WHERE {code_col} = ?", [new_code])
         if cur.fetchone():
             return f'الكود {new_code} مستخدم بالفعل', None
@@ -397,7 +457,7 @@ def create_new_tier(kind, label, usercode, code=None, *, actor=None):
         vals = dict(zip(cols, template))
         vals[code_col] = new_code
         for dc in desc_cols:
-            vals[dc] = label
+            vals[dc] = _cp1256_out(label) if _tier_native_format() else label   # PRC-5
         # Sensible overrides for known lookup columns (not blind template copies):
         low_label = str(label).lower()
         is_imported = any(k in low_label for k in ('import', 'مستورد', 'egydrug', 'وكيل'))
