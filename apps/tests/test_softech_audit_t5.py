@@ -395,7 +395,16 @@ class PicpointsRowTests(SimpleTestCase):
         self.assertIn('getdate(), ?, ?, ?, 0, getdate()', sql)
         self.assertEqual(params, ['PIC1', 5, '100', '0', 'r', 'op'])
 
-    def test_explicit_codes_give_the_native_row(self):
+    def test_explicit_codes_keep_the_legacy_row_with_switch_off(self):
+        # Fix round 1: codes passed by a caller (D-11) never force the native row.
+        from apps.loyalty.pic_bridge import POINTS_BRANCH, POINTS_DOCCODE
+        sql, params = self._insert(branchcode=POINTS_BRANCH, doccode=POINTS_DOCCODE)
+        self.assertNotIn('getdate()', sql)
+        self.assertIn('CRM', params[3])
+        self.assertEqual(params[4], 'ADJ')
+
+    @override_settings(LOYALTY_PICPOINTS_NATIVE_ROW_ENABLED=True)
+    def test_explicit_codes_used_with_switch_on(self):
         from apps.loyalty.pic_bridge import POINTS_BRANCH, POINTS_DOCCODE
         sql, params = self._insert(branchcode=POINTS_BRANCH, doccode=POINTS_DOCCODE)
         self.assertEqual(params[2:4], ['100', '0'])
@@ -468,6 +477,25 @@ class StockLimitTests(SimpleTestCase):
     def test_shortage_write_refused_without_service_usercode(self):
         from apps.purchasing import shortage_writer as sw
         with mock.patch('config.sybase.get_sybase_connection') as connect:
-            with self.assertRaises(RuntimeError):
+            with self.assertRaises(sw.ShortageNoUsercode):
                 sw._write_softech('X', True, None)
         connect.assert_not_called()
+
+
+@override_settings(WRITER_INSTANCE=True, SHORTAGE_SOFTECH_WRITE_ENABLED=True, ERP_SERVICE_USERCODE='')
+class ShortageNoUsercodeTests(TestCase):
+
+    def test_item_queued_with_its_own_reason_not_softech_unavailable(self):
+        from apps.purchasing import shortage_writer as sw
+        item = make_item(name='S', softech_id='T5S01')
+        item.in_shortage = True
+        item.save()
+        with mock.patch('config.sybase.get_sybase_connection') as connect, \
+                self.assertLogs('apps.purchasing.shortage_writer', 'WARNING') as logs:
+            self.assertFalse(sw.push_item(item))
+        connect.assert_not_called()
+        item.refresh_from_db()
+        self.assertFalse(item.shortage_softech_synced)
+        self.assertEqual(item.shortage_softech_error, sw.NO_USERCODE_REASON[:300])
+        self.assertIn('no service usercode configured', logs.output[0])
+        self.assertNotIn('SOFTECH unavailable', logs.output[0])

@@ -262,9 +262,8 @@ def adjust_softech_points(softech_pic: str, delta: int,
     Returns the confirmed new balance read back from localcustomers.picpoints.
     Raises RuntimeError on write failure or if readback is inconsistent.
 
-    Row shape: with LOYALTY_PICPOINTS_NATIVE_ROW_ENABLED (or when the caller passes branchcode /
-    doccode explicitly, as the D-11 re-credit does with POINTS_BRANCH / POINTS_DOCCODE) the row is
-    the native one — branch, doccode, transdate = docdate = getdate() on the server. Otherwise the
+    Row shape: ONLY with LOYALTY_PICPOINTS_NATIVE_ROW_ENABLED the row is the native one (branchcode /
+    doccode as passed — the D-11 re-credit passes POINTS_BRANCH / POINTS_DOCCODE — or those defaults) — branch, doccode, transdate = docdate = getdate() on the server. Otherwise the
     legacy 'CRM'/'ADJ' row with the app clock.
     """
     if delta == 0:
@@ -274,7 +273,9 @@ def adjust_softech_points(softech_pic: str, delta: int,
         raise RuntimeError('SOFTECH loyalty writes are disabled (LOYALTY_SOFTECH_WRITE_ENABLED=False).')
 
     op         = operator or _operator()
-    native     = native_row_enabled() or branchcode is not None or doccode is not None
+    # Fix round 1: the native shape is decided by the switch ALONE. Codes passed by a caller (the
+    # D-11 re-credit) are used only when the switch is on; off = the exact legacy CRM/ADJ row.
+    native     = native_row_enabled()
     if native:
         branchcode = str(branchcode if branchcode is not None else POINTS_BRANCH)
         doccode = str(doccode if doccode is not None else POINTS_DOCCODE)
