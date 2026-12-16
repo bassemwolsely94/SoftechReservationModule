@@ -77,6 +77,8 @@ class AuditLog(models.Model):
         # System
         ('sync_completed',             'مزامنة — اكتمال'),
         ('sync_failed',                'مزامنة — فشل'),
+        ('writer_gate_on',             'بوابة كتابة — تشغيل'),
+        ('writer_gate_off',            'بوابة كتابة — إيقاف'),
 
         # Supply orchestration (doc 24)
         ('supply_case_opened',         'توريد — فتح حالة نقص'),

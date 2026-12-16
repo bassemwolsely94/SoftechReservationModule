@@ -233,6 +233,7 @@ INSTALLED_APPS = [
     'apps.vision',     # In-house OCR engine (Phase 1 — OcrSample corpus; sales + purchasing)
     'apps.supply',     # Demand/Allocation/Procurement orchestration spine (doc 24) — reuses engines
     'apps.lineage',    # Shared transaction-lineage graph (DocumentRef/DocumentEdge) — doc 25
+    'apps.softech_parallel',  # SOFTECH parallel operation — per-branch writer gates, capture, parity
     'apps.replacement',  # بدل الروشتة / buy-back case orchestration (doc 25) — Phase 0 read-only
     'apps.referral',
     'apps.pbx',
