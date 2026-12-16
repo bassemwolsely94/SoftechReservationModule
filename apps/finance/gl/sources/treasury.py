@@ -6,6 +6,10 @@ from . import READERS, SourceDoc
 from .sales import code, q, to_date
 
 OTHER_KINDS = {'30': 'employee', '60': 'partner', '70': 'asset_supplier', '80': 'sister_company'}
+# FRD-8: a supplier / customer voucher settles cheqvalue + its deductions (discount, tax, damgha, other:
+# the insurer's withholding, a supplier's discount). The reader carries `deductions` (only when not 0);
+# which accounts take it is finance's choice, made as a rule line in «قواعد الترحيل».
+DEDUCTION_SOURCES = ('supplier_payments', 'customer_collections')
 _CACHE: list = []   # [(fetch, d1, d2, docs)], newest last; strong refs so ids are never reused
 
 
@@ -181,9 +185,13 @@ def _build(date_from, date_to, fetch):
                  'tf_bankcode': code(r.get('tf_bankcode')), 'tf_cheqsno': code(r.get('tf_cheqsno'))}
         if transfer:   # transfer vouchers only, so other cheques keep their content hash
             attrs['counterpart_branch'] = counterpart
+        amounts = {'amount': amount}
+        deductions = q(r.get('deductions'))
+        if deductions and stype in DEDUCTION_SOURCES:   # FRD-8; only then, so other vouchers keep their hash
+            amounts['deductions'] = deductions
         if doc_date and date_from <= doc_date <= date_to:
             docs.append(SourceDoc(stype, f'chq:{branch}:{sno}', doc_date, branch, kind, person,
-                                  {'amount': amount}, attrs))
+                                  amounts, attrs))
         if cheque and due and date_from <= due <= date_to:
             docs.append(SourceDoc('cheque_maturity', f'chqdue:{branch}:{sno}', due, branch, '', person,
                                   {'amount': amount}, attrs))

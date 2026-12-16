@@ -13,6 +13,7 @@ from django.test import SimpleTestCase, TestCase
 from apps.audit.models import AuditLog
 from apps.bi import actuals, allocation
 from apps.bi.models import ActualMonth, BackfillMonth, BiLine, BranchHistory, TopUp
+from apps.finance.engine.sync_engine import COGS_SOURCE
 from apps.branches.models import Branch
 from apps.finance.gl.periods import month_period
 from apps.finance.models import FinancialSnapshot
@@ -27,10 +28,11 @@ def _hist(branch, opened=date(2020, 1, 1), closed=None, source='derived'):
 
 
 def _snap(branch, y, m, sales='0', cogs='0', exp='0'):
-    """branch None = the company (consolidated) snapshot."""
+    """branch None = the company (consolidated) snapshot. cogs is marked as SOFTECH's cost of sales
+    (FRD-1: BI only takes snapshot cogs carrying COGS_SOURCE)."""
     return FinancialSnapshot.objects.create(
         period=month_period(date(y, m, 1)), branch=branch, net_revenue=D(sales), cogs=D(cogs),
-        gross_profit=D(sales) - D(cogs), total_expenses=D(exp))
+        gross_profit=D(sales) - D(cogs), total_expenses=D(exp), data_sources=['stktrans', COGS_SOURCE])
 
 
 def _rows(y, m, source=None):

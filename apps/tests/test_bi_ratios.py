@@ -25,6 +25,7 @@ def actuals(year=YEAR, sales='130000', financing='20000', tax='0', dep='10000', 
         if m in skip:
             continue
         put(year, m, 'net_sales', sales)
+        put(year, m, 'cost_of_sales', '0')   # SOFTECH cost synced (zero): a month without it has blank profit
         put(year, m, 'financing_expenses', financing)
         put(year, m, 'income_tax', tax)
         put(year, m, 'depreciation', dep)

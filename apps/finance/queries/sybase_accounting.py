@@ -343,24 +343,29 @@ def get_acctrans_monthly_totals(
 #   trans_time, intervalcode, bcurrency, bcrate
 #
 # THIS IS A PAYMENT REGISTER (one row per payment line per invoice),
-# NOT a pre-aggregated sales table.  direction = always 'in' (money received).
+# NOT a pre-aggregated sales table. The row's paymentvalue is positive; the doccode gives the
+# direction: 115 = sale (money in), 30 = customer return (refund, money out) — FRD-6.
+# paymenttype codes SOFTECH uses (as apps.finance.gl.sources.sales reads them): 30 cash,
+# 40 card, 60 change discount (خصم فكة — a discount, not money), 10 credit (آجل — no money yet),
+# 25 local payment / store credit (رصيد محلي: issued on a 30, spent on a 115 — not money).
 # ══════════════════════════════════════════════════════════════════════════════
 
-# Payment type code → payment method (heuristic; overridden by paymentstypes master)
+# FRD-7: SOFTECH's real paymenttype codes (the old '1'…'7' map matched no code SOFTECH writes)
 _PAYTYPE_METHOD_MAP: dict[str, str] = {
-    '1': 'cash',
-    '2': 'cheque',
-    '3': 'card',
-    '4': 'transfer',
-    '5': 'credit',
-    '6': 'cash',      # may vary by SOFTECH version
-    '7': 'card',
+    '30': 'cash',
+    '40': 'card',
+    '10': 'credit',
 }
+# FRD-6: tenders that move no money — never cash inflow (credit → credit_sales; 25 store credit;
+# 60 change discount), as in the GL sales readers
+NON_CASH_PAYMENTTYPES = ('10', '25', '60')
 
 
 def _map_payment_method(paymenttype, paytypes_master: dict | None = None) -> str:
     """Map paymenttype code to TreasuryMovement.payment_method choice."""
     code = str(paymenttype or '').strip()
+    if code in _PAYTYPE_METHOD_MAP:
+        return _PAYTYPE_METHOD_MAP[code]
     if paytypes_master and code in paytypes_master:
         descr = paytypes_master[code].lower()
         if any(k in descr for k in ('نقد', 'cash', 'كاش')):
@@ -413,24 +418,25 @@ def get_branchesales_monthly_aggregated(
     conn=None,
 ) -> list[dict]:
     """
-    Aggregate branchesales by (branchcode, paymenttype) for the given month.
+    Aggregate branchesales by (branchcode, paymenttype) for the given month, sales and
+    returns apart (FRD-6): only doccode 115 (sale) and 30 (customer return) carry tenders.
 
-    Returns one row per (branch × payment-type) instead of one row per transaction.
-    This is the efficient path for syncing TreasuryMovement monthly summaries.
-
-    Returns: [{branchcode, paymenttype, total_payments, payment_count, has_cheques}]
+    Returns: [{branchcode, paymenttype, sales_payments, return_payments, total_payments,
+               payment_count}] — total_payments = sales − returns (signed by doccode).
     """
     period = _period_clause('docdate', year, month)
     sql = f"""
         SELECT
             branchcode,
             paymenttype,
-            SUM(ISNULL(paymentvalue, 0))    AS total_payments,
-            COUNT(*)                        AS payment_count,
-            SUM(CASE WHEN cheqdate IS NOT NULL THEN 1 ELSE 0 END) AS has_cheques
+            SUM(CASE WHEN doccode = '115' THEN ISNULL(paymentvalue, 0) ELSE 0 END) AS sales_payments,
+            SUM(CASE WHEN doccode = '30'  THEN ISNULL(paymentvalue, 0) ELSE 0 END) AS return_payments,
+            SUM(CASE WHEN doccode = '115' THEN ISNULL(paymentvalue, 0)
+                     ELSE -ISNULL(paymentvalue, 0) END)                            AS total_payments,
+            COUNT(*)                        AS payment_count
         FROM   {DB}.branchesales
         WHERE  {period}
-        AND    paymentvalue > 0
+        AND    doccode IN ('115', '30')
         GROUP  BY branchcode, paymenttype
         ORDER  BY branchcode, paymenttype
     """
@@ -475,10 +481,15 @@ def get_branchesales_ytd(year: int, conn=None) -> list[dict]:
 # VERIFIED columns: cheqsno, cheqdate, cheqvalue, cheqtype, bankcode,
 #   personcode, wentto_bankstrans, branchcode, financialdoccode
 #
-# cheqtype='10' = cash/POS entry (NOT an actual cheque — skip for cheque ETL)
-# cheqtype='20' = actual bank cheque
-# financialdoccode: e.g. '10'=purchase cheque (OUT), '115'=sales receipt (IN)
+# FRD-7 (as the GL treasury reader, apps.finance.gl.sources.treasury, reads it):
+# cheqtype '10' = receipt (money IN), '20' = payment (money OUT) — NOT cash vs cheque.
+# financialdoccode '10' = cash voucher, '20' = bank cheque, '90' = قيد تسوية (settlement entry, no money;
+# SOFTECH's own bank balance excludes it). cheqsno repeats across branches and years, so a voucher's
+# key is (branchcode, cheqsno, cheqdate). personcode -170 = POS takings (already in branchesales),
+# -180 / -181 = box↔box / box↔bank transfer legs (internal moves).
 # ══════════════════════════════════════════════════════════════════════════════
+
+CASHFLOW_SKIP_PERSONS = ('-170', '-180', '-181')
 
 def get_cheques_columns(conn=None) -> list[str]:
     _conn, _own = _conn_ctx(conn)
@@ -510,20 +521,20 @@ def get_cheques_by_month(year: int, month: int, limit: int = 2000, conn=None) ->
             _conn.close()
 
 
-def get_actual_cheques_by_month(
+def get_vouchers_for_cashflow(
     year: int,
     month: int,
     conn=None,
 ) -> list[dict]:
     """
-    Fetch ACTUAL bank cheques only (cheqtype = '20') for the month.
-    Excludes cash/POS entries (cheqtype='10').
-
-    Returned rows are enriched with a ``_direction`` field:
-      'in'  — cheque received from customer (financialdoccode='115' or similar)
-      'out' — cheque issued to supplier (financialdoccode='10')
+    Treasury vouchers (cheques) for the month's cash flow — FRD-7, aligned with the GL treasury
+    reader: every voucher whose cheqdate (= due date) falls in the month, both cash (fdc 10) and
+    bank cheques (fdc 20), with ``_direction`` from cheqtype ('10' receipt → 'in', '20' payment →
+    'out'). Left out: financialdoccode '90' (settlement entries), POS takings (-170, counted from
+    branchesales) and transfer legs (-180 / -181, internal moves). cheqvalue > 0 only.
     """
     period = _period_clause('cheqdate', year, month)
+    skip = ', '.join(f"'{p}'" for p in CASHFLOW_SKIP_PERSONS)
     sql = f"""
         SELECT
             cheqsno,
@@ -534,11 +545,12 @@ def get_actual_cheques_by_month(
             personcode,
             branchcode,
             financialdoccode,
-            wentto_bankstrans
+            CONVERT(varchar(10), ptcode) AS ptcode
         FROM   {DB}.cheques
         WHERE  {period}
-        AND    cheqtype = '20'
         AND    cheqvalue > 0
+        AND    financialdoccode <> '90'
+        AND    personcode NOT IN ({skip})
         ORDER  BY cheqdate
     """
     _conn, _own = _conn_ctx(conn)
@@ -547,10 +559,7 @@ def get_actual_cheques_by_month(
         result = []
         for r in rows:
             d = _clean(dict(zip(cols, r)))
-            # Infer direction from financialdoccode
-            fdc = str(d.get('financialdoccode') or '').strip()
-            # Purchase doccodes (10, 120...) = cheque issued OUT to supplier
-            d['_direction'] = 'out' if fdc in ('10', '11', '120') else 'in'
+            d['_direction'] = 'in' if str(d.get('cheqtype') or '').strip() == '10' else 'out'
             result.append(d)
         return result
     except Exception as e:

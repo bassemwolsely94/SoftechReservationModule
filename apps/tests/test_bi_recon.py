@@ -38,6 +38,8 @@ class ReconTests(TestCase):
         put(2024, 1, 'net_sales', '600')
         put(2024, 2, 'net_sales', '400')
         put(2024, 1, 'cost_of_sales', '300')
+        put(2024, 2, 'cost_of_sales', '0')    # month 2 has its SOFTECH cost (zero); a SOFTECH month with no
+                                              # cost row is «بلا تكلفة» and its totals are blank (FRD-1, I1)
         official(2024, 'net_sales', '1100')
         official(2024, 'gross_profit', '650')
         rows = recon.year_rows(2024)
@@ -185,6 +187,7 @@ class ReconTests(TestCase):
         for m in (1, 2):
             put(2024, m, 'net_sales', '500')
         put(2024, 1, 'cost_of_sales', '200')
+        put(2024, 2, 'cost_of_sales', '0')    # month 2's SOFTECH cost is synced (zero), not missing
         official(2024, 'net_sales', '1000')
         official(2024, 'net_profit', '900')                  # system net_profit 800 -> difference 100
         months = [recon.official_month(2024, m) for m in range(1, 13)]

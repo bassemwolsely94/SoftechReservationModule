@@ -5,6 +5,7 @@ apps/finance/serializers.py — DRF serializers for the Finance module.
 from rest_framework import serializers
 
 from .models import (
+    COST_DEPENDENT_FIELDS,
     Account,
     AccountBalance,
     ExpenseRecord,
@@ -191,7 +192,23 @@ class ExpenseRecordSerializer(serializers.ModelSerializer):
 
 # ── Financial Snapshot ────────────────────────────────────────────────────────
 
-class FinancialSnapshotSerializer(serializers.ModelSerializer):
+class _CostBasisMixin(serializers.Serializer):
+    """FRD-1 roll-out (review I1): is_complete is False and the cost-dependent figures are blank (None)
+    unless the snapshot's cost is SOFTECH's cost of sales; cost_basis / cost_basis_label say why."""
+    is_complete      = serializers.BooleanField(source='complete', read_only=True)
+    cost_basis       = serializers.CharField(read_only=True)
+    cost_basis_label = serializers.CharField(read_only=True)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if instance.cost_basis != 'softech':
+            for f in COST_DEPENDENT_FIELDS:
+                if f in data:
+                    data[f] = None
+        return data
+
+
+class FinancialSnapshotSerializer(_CostBasisMixin, serializers.ModelSerializer):
     period_label = serializers.CharField(source='period.label',  read_only=True)
     branch_name  = serializers.CharField(source='branch.name',   read_only=True, default='موحد')
 
@@ -219,11 +236,11 @@ class FinancialSnapshotSerializer(serializers.ModelSerializer):
             # Ratios
             'current_ratio', 'quick_ratio', 'debt_ratio',
             # Meta
-            'data_sources', 'is_complete', 'computed_at',
+            'data_sources', 'is_complete', 'cost_basis', 'cost_basis_label', 'computed_at',
         ]
 
 
-class FinancialSnapshotKPISerializer(serializers.ModelSerializer):
+class FinancialSnapshotKPISerializer(_CostBasisMixin, serializers.ModelSerializer):
     """Compact snapshot for executive dashboard cards."""
     period_label = serializers.CharField(source='period.label', read_only=True)
     branch_name  = serializers.CharField(source='branch.name',  read_only=True, default='موحد')
@@ -235,7 +252,7 @@ class FinancialSnapshotKPISerializer(serializers.ModelSerializer):
             'net_revenue', 'gross_profit', 'gross_margin_pct',
             'net_profit', 'net_margin_pct',
             'total_purchases', 'net_purchases',
-            'net_cash_flow', 'is_complete', 'computed_at',
+            'net_cash_flow', 'is_complete', 'cost_basis', 'cost_basis_label', 'computed_at',
         ]
 
 

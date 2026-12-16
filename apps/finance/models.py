@@ -469,6 +469,20 @@ class ExpenseRecord(models.Model):
 # PHASE 6 — FINANCIAL SNAPSHOT (pre-computed KPIs per period)
 # ══════════════════════════════════════════════════════════════════════════════
 
+# FRD-1: marks a snapshot whose cogs is SOFTECH's cost of sales (GLBranchCost, stktransm.docvalue2)
+# and not the old net-purchases figure (engine.sync_engine.COGS_SOURCE; apps.bi.actuals trusts only these).
+SNAPSHOT_COGS_SOURCE = 'stktransm.docvalue2'
+COST_BASIS_LABELS = {
+    'softech': 'تكلفة المبيعات من سوفتيك',
+    'legacy':  'أساس قديم (صافي المشتريات) — أعد مزامنة الشهر',
+    'missing': 'التكلفة لم تُزامن بعد',
+}
+# Shown blank (None) by the API when the snapshot's cost is not SOFTECH's: never revenue − purchases,
+# never revenue − 0 (FRD-1 roll-out, review I1).
+COST_DEPENDENT_FIELDS = ('cogs', 'gross_profit', 'gross_margin_pct', 'operating_profit', 'ebitda',
+                         'net_profit', 'net_margin_pct')
+
+
 class FinancialSnapshot(models.Model):
     """
     Pre-computed financial KPI snapshot for a period × branch combination.
@@ -548,6 +562,25 @@ class FinancialSnapshot(models.Model):
     def __str__(self):
         b = self.branch.name if self.branch else 'موحد'
         return f'{self.period} | {b} | صافي: {self.net_profit:,.0f}'
+
+    @property
+    def cost_basis(self) -> str:
+        """'softech' — cogs is SOFTECH's cost of sales (FRD-1); 'legacy' — written before FRD-1 (cogs =
+        net purchases, revenue VAT basis of the old query) and not re-synced since; 'missing' — synced
+        after FRD-1 but GLBranchCost had no row for the month. Read at query time from data_sources,
+        so old rows are flagged without a data migration."""
+        if SNAPSHOT_COGS_SOURCE in (self.data_sources or []):
+            return 'softech'
+        return 'legacy' if (self.is_complete or self.cogs) else 'missing'
+
+    @property
+    def cost_basis_label(self) -> str:
+        return COST_BASIS_LABELS[self.cost_basis]
+
+    @property
+    def complete(self) -> bool:
+        """is_complete as the API shows it: never complete unless the cost is SOFTECH's."""
+        return bool(self.is_complete) and self.cost_basis == 'softech'
 
 
 # ══════════════════════════════════════════════════════════════════════════════

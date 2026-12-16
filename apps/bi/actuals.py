@@ -6,6 +6,8 @@ Sources, per month (S1 Task 4):
 * SOFTECH — every other month, from the back-filled FinancialSnapshot rows per (non-HQ) branch; the
   company level (branch NULL) = consolidated snapshot − Σ non-HQ branches, which holds HQ's own figures
   and money on no branch, as the GL path does. Provisional from 2026 (the books replace them on close).
+  Cost of sales (FRD-1) is SOFTECH's own (GLBranchCost: Σ transqty × newcostprice, 115 − 30), never
+  net purchases; a month without it stores no cost_of_sales row.
 * Top-ups — accountant amounts spread by allocation.spread (source 'topup').
 * Drivers — branch_count and sales_per_branch_month at company level, carrying the month's source.
 
@@ -26,6 +28,7 @@ from django.utils import timezone
 from apps.bi import allocation
 from apps.bi.allocation import ZERO, q
 from apps.bi.models import ActualMonth, BackfillMonth, BiLine, BranchHistory, TopUp
+from apps.finance.engine.sync_engine import COGS_SOURCE
 
 logger = logging.getLogger('bi.actuals')
 
@@ -49,14 +52,30 @@ def _sum(values: dict, terms) -> Decimal | None:
     return sum((Decimal(v) * s for v, s in present), Decimal(0))
 
 
-def with_totals(values: dict[str, Decimal | None]) -> dict[str, Decimal | None]:
+def with_totals(values: dict[str, Decimal | None], *, cost_missing: bool = False) -> dict[str, Decimal | None]:
     """A copy of `values` (line code → amount) with gross_profit and net_profit filled from their
     components. A missing component counts 0; a total whose components are all missing is None.
-    Expenses are positive."""
+    Expenses are positive. `cost_missing` (a SOFTECH month with no SOFTECH cost of sales yet,
+    ``cost_missing_months``): both totals are None — never gross profit = net sales."""
     out = dict(values)
+    if cost_missing:
+        out['gross_profit'] = out['net_profit'] = None
+        return out
     out['gross_profit'] = _sum(values, GROSS_PROFIT)
     out['net_profit'] = _sum(values, NET_PROFIT)
     return out
+
+
+def cost_missing_months(year: int) -> set[int]:
+    """FRD-1: months of `year` built from SOFTECH snapshots that stored no SOFTECH cost of sales (no
+    GLBranchCost row for the month when it was built — ``_softech_values``). Their gross / net profit
+    are shown blank with «التكلفة لم تُزامن بعد» until gl_sync_branch_cost fills the month and the
+    month is rebuilt. A cost_of_sales top-up is not SOFTECH's cost and does not clear the flag."""
+    rows = ActualMonth.objects.filter(year=year, source='softech')
+    built = set(rows.values_list('month', flat=True).distinct())
+    if not built:
+        return set()
+    return built - set(rows.filter(line__code='cost_of_sales').values_list('month', flat=True).distinct())
 
 
 def _first(year: int, month: int) -> date:
@@ -166,14 +185,49 @@ def _gl_values(year: int, month: int, codes: set[str]) -> dict[int | None, dict[
 
 
 def _snap_values(s) -> dict[str, Decimal]:
-    return {'net_sales': s.net_revenue, 'cost_of_sales': s.cogs,
-            'general_expenses': s.total_expenses}   # the engine stores expenses positive
+    out = {'net_sales': s.net_revenue,
+           'general_expenses': s.total_expenses}   # the engine stores expenses positive
+    if COGS_SOURCE in (s.data_sources or []):   # FRD-1: only a snapshot whose cogs is SOFTECH's cost of sales
+        out['cost_of_sales'] = s.cogs
+    return out
+
+
+def _branch_cost(year: int, month: int) -> dict[int | None, Decimal] | None:
+    """FRD-1: SOFTECH cost of sales (GLBranchCost.net_cost = Σ transqty × newcostprice, 115 − 30) per
+    BI key — a BI branch's id, else None (HQ / call-centre kinds and codes no Branch knows go to
+    company level). None when the month has no GLBranchCost row."""
+    from apps.branches.models import Branch
+    from apps.finance.models import GLBranchCost
+    rows = list(GLBranchCost.objects.filter(year=year, month=month).values_list('branch_code', 'net_cost'))
+    if not rows:
+        return None
+    company_ids = company_level_ids()
+    by_code = {str(c).strip(): pk for pk, c in Branch.objects.exclude(softech_branch_id__isnull=True)
+               .exclude(softech_branch_id='').values_list('pk', 'softech_branch_id')}
+    out: dict[int | None, Decimal] = {}
+    for code, cost in rows:
+        bid = by_code.get(str(code).strip())
+        key = None if bid is None or bid in company_ids else bid
+        out[key] = out.get(key, ZERO) + cost
+    return out
+
+
+def _sum_keys(items) -> dict[str, Decimal]:
+    out: dict[str, Decimal] = {}
+    for d in items:
+        for k, v in d.items():
+            out[k] = out.get(k, ZERO) + v
+    return out
 
 
 def _softech_values(year: int, month: int) -> dict[int | None, dict[str, Decimal]]:
     """Branch snapshots per branch (not HQ / call centre); company level = consolidated − Σ those
     branches (or, with no consolidated row, Σ the HQ and call-centre snapshots). {} when the month has
-    no snapshot at all."""
+    no snapshot at all.
+
+    cost_of_sales (FRD-1) = SOFTECH's cost of sales from GLBranchCost when the month has it, else the
+    snapshot cogs only when the engine marked it as that cost (COGS_SOURCE); a month with neither has
+    no cost_of_sales row (never the old net-purchases figure) and is logged."""
     company_ids = company_level_ids()
     out: dict[int | None, dict[str, Decimal]] = {}
     company, hq = None, []
@@ -185,9 +239,21 @@ def _softech_values(year: int, month: int) -> dict[int | None, dict[str, Decimal
         else:
             out[s.branch_id] = _snap_values(s)
     if company is not None:
-        out[None] = {k: v - sum((b[k] for b in out.values()), ZERO) for k, v in company.items()}
+        branches = _sum_keys(out.values())
+        out[None] = {k: v - branches.get(k, ZERO) for k, v in company.items()}
     elif hq:
-        out[None] = {k: sum((h[k] for h in hq), ZERO) for k in hq[0]}
+        out[None] = _sum_keys(hq)
+    if not out:
+        return out
+    cost = _branch_cost(year, month)
+    if cost is not None:
+        for slot in out.values():
+            slot.pop('cost_of_sales', None)
+        for key, amount in cost.items():
+            out.setdefault(key, {})['cost_of_sales'] = amount
+    elif not any('cost_of_sales' in v for v in out.values()):
+        logger.warning('bi %s-%02d: no SOFTECH cost of sales (GLBranchCost) — cost_of_sales not stored; '
+                       'run gl_sync_branch_cost for the month, then rebuild', year, month)
     return out
 
 

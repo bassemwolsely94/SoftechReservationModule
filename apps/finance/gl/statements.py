@@ -47,8 +47,9 @@ LABELS = {
     'financing_expenses': 'المصاريف التمويلية', 'other_revenue': 'ايرادات',
     'capital_gains': 'ارباح راسمالية بيع اصول', 'net_profit': 'صافى الارباح',
     'total_expenses': 'اجمالى المصاريف', 'unclassified': 'حسابات بدون بند',
-    'softech_sales': 'مبيعات سوفتيك', 'softech_cost': 'تكلفة المبيعات بنسبة سوفتيك',
-    'softech_gross_profit': 'مجمل الربح بسوفتيك',
+    # FRD-3: SOFTECH's own sales reports are VAT-exclusive; these lines are VAT-inclusive (Ruling P34)
+    'softech_sales': 'مبيعات سوفتيك (شاملة الضريبة)', 'softech_cost': 'تكلفة المبيعات بنسبة سوفتيك',
+    'softech_gross_profit': 'مجمل الربح بسوفتيك (شامل الضريبة)',
 }
 
 
@@ -379,6 +380,9 @@ def _softech_rows(date_from, date_to, today):
 def _softech_lines(cols, date_from, date_to, per_code, missing, codes: dict, hq_codes: set) -> None:
     """Ruling P34: SOFTECH's own figures on one basis, separate from the ledger lines: per column
     ``softech_sales``, ``softech_cost`` and ``softech_gross_profit`` = the two's difference, for the
+    whole months the range touches. FRD-3: sales (stktransm.docvalue) and so gross profit are
+    VAT-INCLUSIVE, unlike SOFTECH's own sales reports (docvalue − docvalue3) — labelled so on the
+    screen and in the Excel; never compare them with a VAT-exclusive figure. For the
     whole months the range touches. ``softech_cost_months_missing`` and ``softech_partial_months``
     (the range cuts a month) on every column; the total also carries ``softech_unassigned`` (codes no
     column shows, so the columns + it = the total) and the warnings. Report-time only."""
