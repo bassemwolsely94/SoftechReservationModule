@@ -36,7 +36,8 @@ rule you promote.
    refuses to run otherwise (`config/sybase.py` `test_server_error`: it compares the two,
    case-insensitively, and fails closed; an empty setting refuses everything).
 5. `SOFTECH_READ_ONLY` stays **True** at all times except inside a scratch session, and is set back to
-   True afterwards (step 10 of the session routine).
+   True afterwards (step 10 of the session routine). `WRITER_INSTANCE` is False everywhere except
+   the writer step of a scratch session; never on a live box.
 6. Writer feature flags stay OFF on every live machine. The test `.env` is a separate file.
 
 ## Open before first session
@@ -46,7 +47,7 @@ These are owner decisions not yet made. Do not start a capture session until bot
 | # | Question | Answer | Date | Who |
 |---|---|---|---|---|
 | 1 | Who keys the capture cases in the SOFTECH client (which staff member, and who watches)? | _open_ | | |
-| 2 | Does the SOFTECH client open against the copy (licence is machine/online bound)? Step 7 produces the evidence. | _open_ | | |
+| 2 | Does the SOFTECH client open against the copy (licence is machine/online bound)? Part C produces the evidence. | _open_ | | |
 
 ## Part A. Owner purchases and prerequisites
 
@@ -89,11 +90,17 @@ Two databases on the **same** test server, from the same HQ dump:
 | `<reference-db>` | Read-only reference, refreshed per new dump | Kept |
 | `<scratch-db>` | Where captures and our writer run | Restored before each session, thrown away after |
 
-Our tooling opens the database name `SOFTECHDB9` (the name is built into the connection URL in
-`config/sybase.py`). So the scratch copy must be reachable as `SOFTECHDB9` on the test server. If both
-copies cannot share that name on one server, run the reference copy as a second ASE instance on
-another `<reference-port>` or keep it under its other name and read it only with `isql`. Decide once
-and write it in the private file.
+Our tooling always opens the database named `SOFTECHDB9` (built into the connection URL in
+`config/sybase.py`), so two copies cannot both be `SOFTECHDB9` on one ASE instance. Therefore:
+
+- **Default: two ASE instances.** The **scratch** copy is `SOFTECHDB9` on the main test instance
+  (`<test-server-name>` on `<test-port>`). The **reference** copy is `SOFTECHDB9` on a second ASE
+  instance on `<reference-port>` (its own server name, for example `<reference-server-name>`).
+- **Alternative: reference as a dump file only.** Keep the reference as a dump file
+  (`<reference-dump>`) and load it into a second instance only when someone needs to look.
+- **Which `.env` points where:** every capture/golden `.env` (Part D) points only at the scratch
+  instance (`<test-port>`). Nothing in any `.env` ever points at `<reference-port>`; the reference
+  is read by the admin with `isql` only. Write the choice and both ports in the private file.
 
 1. Create the data and log devices for the database (sizes from the dump; see §6 of HANDOVER).
 2. In `isql` as `sa`: `load database <db> from "<dump-folder>/<dump-file>"`, then `online database <db>`.
@@ -151,7 +158,7 @@ in `config/settings.py`):
 SOFTECH_PROFILE=test
 SOFTECH_TEST_HOST=<test-server-host>
 SOFTECH_TEST_PORT=<test-port>
-SOFTECH_TEST_SERVER_NAME=<test-server-name>
+SOFTECH_TEST_SERVER_NAME=<test-server-name>   # HQ session; branch session: <test-branch-server-name>
 SOFTECH_CAPTURE_DIR=<capture-dir-outside-the-repo>
 SOFTECH_READ_ONLY=True        # change to False only for the writer step of a scratch session
 SYBASE_HOST=<test-server-host>   # see the note below
@@ -167,6 +174,14 @@ Notes, checked against the code:
   `get_sybase_connection()`, which reads `SYBASE_HOST` / `SYBASE_PORT`. So in the test `.env` those two
   must also point at the test server, or the command dials whatever they say. The name guard then
   checks `@@servername` and refuses a mismatch, but treat that as the last safety net, not the plan.
+- `WRITER_INSTANCE` (default False) is **not** in the base block above. It is added only for the
+  writer step (Part E step 8): a writer runs only when `WRITER_INSTANCE=True` and its own flag is on
+  (`config/writers.py` `writer_allowed`). The app refuses to start with `WRITER_INSTANCE=True` and
+  `SOFTECH_READ_ONLY=True` together, so the two change together. **Never set `WRITER_INSTANCE=True`
+  on a live box.** Edit the existing line rather than appending a second one: a duplicated key in
+  `.env` also makes the app refuse to start.
+- Use one node per session: `SOFTECH_TEST_SERVER_NAME` must be the `@@servername` of the node the
+  session talks to (HQ test or branch test; see B3 step 5).
 - `SOFTECH_TEST_SERVER_NAME` empty means every capture refuses. `SOFTECH_CAPTURE_DIR` empty means
   capture refuses (the directory is created if missing; keep it outside the repo).
 - `SOFTECH_READ_ONLY` defaults to True unless the machine is the writer instance
@@ -208,12 +223,21 @@ must not start with `.`).
 6. **Restore scratch again** (same as step 1). This gives our writer the same starting point the
    native case had.
 7. Run `softech_capture begin <case>-ours` with the same `--spec` / `--param` / `--branch`.
-8. **Run our writer** for the same case, with its feature flag turned on **in the test `.env` only**
-   and `SOFTECH_READ_ONLY=False` for this step. Use the writer's own documented command or screen
-   (dry-run first, then the real run). Never on a live machine.
+8. **Run our writer** for the same case, in the test `.env` only.
+   - **Dry run first, with `SOFTECH_READ_ONLY=True`** and the writer flag still OFF. Writers default
+     to a dry-run plan when their flag is off (for example the POS `/push` returns a plan only).
+     There is no single dry-run command for all writers; use the writer's own documented one.
+   - **Real run:** set all three, by editing the existing lines: `WRITER_INSTANCE=True`, the
+     writer's own flag (for example `POS_WRITER_ENABLED=True`) and `SOFTECH_READ_ONLY=False`. Restart
+     the process that runs the writer. You should see the writer startup log list that flag as ON.
+   - **Never set `WRITER_INSTANCE=True` on a live box**, and never run this step against anything
+     but the scratch instance.
 9. `python manage.py softech_capture end <case>-ours` (You should see `capture written: ...<case>-ours.json`).
-10. **Switch back**: set `SOFTECH_READ_ONLY=True`, turn the writer flag OFF again, and confirm in the
-    `.env`. Then discard the scratch database (the next session restores it fresh).
+   `end` only reads (it takes a snapshot and writes a file), so running it while
+   `SOFTECH_READ_ONLY=False` is harmless.
+10. **Switch back together:** set `SOFTECH_READ_ONLY=True`, `WRITER_INSTANCE=False` (or remove the
+    line) and the writer flag OFF, and confirm in the `.env`. Then discard the scratch database (the
+    next session restores it fresh).
 11. **Golden check.**
     ```
     python manage.py softech_golden_check <capture-dir>/<case>-native.json <capture-dir>/<case>-ours.json \
