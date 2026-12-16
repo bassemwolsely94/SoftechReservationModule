@@ -229,10 +229,13 @@ QUERY_MOTALBA_HEADER_FROM_DETAIL = """
 #
 #  CRITICAL: for doccode='30' (returns), SOFTECH stores both values as POSITIVE
 #  but prints them as NEGATIVE.  The importer must negate both when doccode='30'.
-# ── FRD-16 (audit 2026-12-16): the three claim-line reads below also require the receipt to be
-#    OPEN, exactly like SOFTECH's own motalba print (datawindow: motalba JOIN stktransm on
-#    branchcode+doccode+docnumber, invdel=1 AND stktransm.fatcurrentstatus='15').  EXISTS keeps one
-#    row per motalba line (the native inner join would repeat a number that exists twice).
+#  [12] fatcurrentstatus of the receipt header (stktransm), joined on branchcode+doccode+docnumber+docdate
+#
+# ── FRD-16 (audit 2026-12-16, fix round 1): SOFTECH's own open-motalba print shows only receipts
+#    with stktransm.fatcurrentstatus='15' (open); '90' = settled.  We do NOT drop the others: a claim
+#    whose receipts were settled must keep them on resync / re-import.  The status is selected and
+#    stored on the prescription (softech_status) so non-open receipts are FLAGGED.  MAX() in a scalar
+#    subquery keeps exactly one row per motalba line; NULL when the header is missing.
 QUERY_MOTALBA_LINES_BY_NO = """
     SELECT
         m.personcode,
@@ -246,14 +249,14 @@ QUERY_MOTALBA_LINES_BY_NO = """
         m.patientcode,
         m.ppersoncode,
         m.custbranchcode,
-        m.docvaluerequired
+        m.docvaluerequired,
+        (SELECT MAX(s.fatcurrentstatus) FROM SOFTECHDB9.dbo.stktransm s
+          WHERE s.branchcode = m.branchcode AND s.doccode = m.doccode
+            AND s.docnumber = m.docnumber AND s.docdate = m.docdate) AS fatcurrentstatus
     FROM SOFTECHDB9.dbo.motalba m
     WHERE m.personcode = ?
       AND m.motalbano  = ?
       AND m.invdel = 1
-      AND EXISTS (SELECT 1 FROM SOFTECHDB9.dbo.stktransm s
-                  WHERE s.branchcode = m.branchcode AND s.doccode = m.doccode
-                    AND s.docnumber = m.docnumber AND s.fatcurrentstatus = '15')
     ORDER BY m.motalba_docorder, m.docdate, m.docnumber
 """
 
@@ -273,15 +276,15 @@ QUERY_MOTALBA_LINES_BY_PERSONCODE_DATERANGE = """
         m.patientcode,
         m.ppersoncode,
         m.custbranchcode,
-        m.docvaluerequired
+        m.docvaluerequired,
+        (SELECT MAX(s.fatcurrentstatus) FROM SOFTECHDB9.dbo.stktransm s
+          WHERE s.branchcode = m.branchcode AND s.doccode = m.doccode
+            AND s.docnumber = m.docnumber AND s.docdate = m.docdate) AS fatcurrentstatus
     FROM SOFTECHDB9.dbo.motalba m
     WHERE m.personcode = ?
       AND m.docdate >= ?
       AND m.docdate <= ?
       AND m.invdel = 1
-      AND EXISTS (SELECT 1 FROM SOFTECHDB9.dbo.stktransm s
-                  WHERE s.branchcode = m.branchcode AND s.doccode = m.doccode
-                    AND s.docnumber = m.docnumber AND s.fatcurrentstatus = '15')
     ORDER BY m.docdate, m.motalba_docorder, m.docnumber
 """
 
@@ -299,15 +302,16 @@ QUERY_MOTALBA_LINES_TWO_PERSONCODES_DATERANGE = """
         m.docvalue_grandtotal,
         m.patientcode,
         m.ppersoncode,
-        m.custbranchcode
+        m.custbranchcode,
+        m.docvaluerequired,
+        (SELECT MAX(s.fatcurrentstatus) FROM SOFTECHDB9.dbo.stktransm s
+          WHERE s.branchcode = m.branchcode AND s.doccode = m.doccode
+            AND s.docnumber = m.docnumber AND s.docdate = m.docdate) AS fatcurrentstatus
     FROM SOFTECHDB9.dbo.motalba m
     WHERE (m.personcode = ? OR m.personcode = ?)
       AND m.docdate >= ?
       AND m.docdate <= ?
       AND m.invdel = 1
-      AND EXISTS (SELECT 1 FROM SOFTECHDB9.dbo.stktransm s
-                  WHERE s.branchcode = m.branchcode AND s.doccode = m.doccode
-                    AND s.docnumber = m.docnumber AND s.fatcurrentstatus = '15')
     ORDER BY m.docdate, m.motalba_docorder, m.docnumber
 """
 

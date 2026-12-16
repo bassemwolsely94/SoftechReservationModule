@@ -8,6 +8,7 @@ receipts only.
 
 Every SOFTECH connection is an in-memory fake (recording / stateful) — nothing reaches a real node.
 """
+import copy
 import io
 import re
 from datetime import date, datetime
@@ -60,7 +61,8 @@ class ReceiptGuardHelperTests(TestCase):
     def test_edit_and_date_issues(self):
         clean = {'docvaluepay': 0, 'returned_lines': 0, 'einv': [], 'return_links': 0, 'cheque_links': 0}
         self.assertEqual(rg.edit_issues(clean, '1') + rg.date_issues(clean, '1'), [])
-        codes = lambda iss: {i['code'] for i in iss}       # noqa: E731
+        def codes(iss):
+            return {i['code'] for i in iss}
         self.assertEqual(codes(rg.edit_issues(dict(clean, docvaluepay=Decimal('5')), '1')), {'receipt_paid'})
         self.assertEqual(codes(rg.edit_issues(dict(clean, returned_lines=1), '1')), {'receipt_returned'})
         self.assertEqual(codes(rg.edit_issues(dict(clean, einv=[{'jsonretstatus': '200'}]), '1')),
@@ -70,13 +72,15 @@ class ReceiptGuardHelperTests(TestCase):
         # any einv row blocks a DATE edit (its key carries the date), submitted or not
         self.assertEqual(codes(rg.date_issues(dict(clean, einv=[{'submitstatus': ''}]), '1')),
                          {'date_linked_einv'})
+        # I-5: a reservation/delivery (pos_negsales) points at the receipt by osdocdate
+        self.assertEqual(codes(rg.date_issues(dict(clean, negsales_flags={1}), '1')), {'date_linked_reservation'})
 
     def test_tender_plan(self):
         self.assertEqual(rg.tender_plan([], 100, 120, 'HQ', '1'), [])
         self.assertEqual(rg.tender_plan([(7, '10', Decimal('100'))], Decimal('100'), Decimal('120'), 'HQ', '1'),
                          [(7, Decimal('100'), Decimal('120.00'))])
-        with self.assertRaises(ValueError):          # co-pay + credit rows: type not provable → refuse
-            rg.tender_plan([(7, '10', Decimal('80')), (8, '1', Decimal('20'))], 100, 120, 'HQ', '1')
+        with self.assertRaises(ValueError):          # co-pay (cash 30 + credit 10): owner decision pending → refuse
+            rg.tender_plan([(7, '10', Decimal('80')), (8, '30', Decimal('20'))], 100, 120, 'HQ', '1')
         with self.assertRaises(ValueError):          # single row that is not the receipt's net
             rg.tender_plan([(7, '10', Decimal('80'))], Decimal('100'), Decimal('120'), 'HQ', '1')
 
@@ -90,8 +94,10 @@ class ReceiptGuardHelperTests(TestCase):
     def test_cost_delta_native_rule(self):
         self.assertEqual(rg.cost_delta({'transqty': 1, 'newcostprice': 5}, {'transqty': 1, 'newcostprice': 7}),
                          Decimal('2.0000'))
-        self.assertEqual(rg.cost_delta({'transqty': 2, 'newcostprice': 5}, {'transqty': 3, 'newcostprice': 5}),
-                         Decimal('5.0000'))
+        self.assertEqual(rg.cost_delta({'transqty': 2, 'newcostprice': 5}, {'transqty': 2, 'newcostprice': 5}),
+                         Decimal('0.0000'))
+        with self.assertRaises(ValueError):       # I-4: no native rule for a qty change
+            rg.cost_delta({'transqty': 2, 'newcostprice': 5}, {'transqty': 3, 'newcostprice': 5})
 
     def test_negsales_issues(self):
         st = {'negsales_flags': {2}}
@@ -142,6 +148,30 @@ class ReadReceiptKeyTests(TestCase):
 
 # ── shared fixture: one receipt on HQ + branch (stateful fakes) ───────────────
 
+_TX_FIELDS = ('lines', 'header', 'branchesales', 'motalba', 'persondebit')
+
+
+class TxConn(stateful.StatefulConn):
+    """Stateful fake with a real transaction: begin() snapshots the node, rollback() restores it,
+    commit() keeps the writes and counts the commit."""
+
+    def begin(self):
+        self.node._tx = {f: copy.deepcopy(getattr(self.node, f)) for f in _TX_FIELDS}
+
+    def commit(self):
+        self.node.committed = True
+        self.node.commits = getattr(self.node, 'commits', 0) + 1
+        self.node._tx = None
+
+    def rollback(self):
+        self.node.rolled_back = True
+        snap = getattr(self.node, '_tx', None)
+        if snap:
+            for f, v in snap.items():
+                setattr(self.node, f, v)
+        self.node._tx = None
+
+
 class _Fixture(TestCase):
     def setUp(self):
         c = m.InsuranceClient.objects.create(name='جهة أ')
@@ -160,8 +190,11 @@ class _Fixture(TestCase):
         self.user = get_user_model().objects.create_user(username='t1_audit', password='x')
         self.hq = base.FakeNode('HQ', [base._row('A', 2, '100'), base._row('X', 1, '50')], Decimal('1000'))
         self.br = base.FakeNode(BRANCH, [base._row('A', 2, '100'), base._row('X', 1, '50')], Decimal('0'))
-        hq_conn = lambda *a, **k: stateful.StatefulConn(self.hq)     # noqa: E731
-        br_conn = lambda *a, **k: stateful.StatefulConn(self.br)     # noqa: E731
+        def hq_conn(*a, **k):
+            return TxConn(self.hq)
+
+        def br_conn(*a, **k):
+            return TxConn(self.br)
         patches = [mock.patch.object(rs, '_hq_conn', side_effect=hq_conn),
                    mock.patch.object(rs, '_open_branch', side_effect=br_conn),
                    mock.patch.object(les, '_hq_conn', side_effect=hq_conn),
@@ -232,8 +265,8 @@ class RepriceAuditTests(_Fixture):
             self.assertEqual(node.lines[0]['itemsaleprice'], Decimal('110.0'))
 
     def test_two_payment_rows_refused(self):
-        self.hq.branchesales.append({'paymentsno': 502, 'paymenttype': '1', 'paymentvalue': Decimal('5')})
-        with self.assertRaisesRegex(RepriceError, 'branchesales'):
+        self.hq.branchesales.append({'paymentsno': 502, 'paymenttype': '30', 'paymentvalue': Decimal('5')})
+        with self.assertRaisesRegex(RepriceError, 'التحمّل.*سوفتك مباشرة'):
             self._apply()
         self.assertFalse(self.hq.writes() or self.br.writes())
 
@@ -278,6 +311,66 @@ class RepriceAuditTests(_Fixture):
         self._apply()
         self.assertFalse(self.writes(self.hq, 'personsdata'))
 
+    @override_settings(**REPRICE_ON, **PARTY_ON)
+    def test_party_revert_status_save_fails_then_retry_exact(self):
+        """I-2: the REVERTED status is recorded before SOFTECH commits — a failed save leaves SOFTECH
+        unchanged, and the retry subtracts the persondebit Δ exactly once."""
+        before = self.hq.persondebit
+        run = m.SoftechRepriceRun.objects.get(pk=self._apply()['run_id'])
+        orig = m.SoftechRepriceRun.save
+
+        def failing(obj, *a, **k):
+            if 'reverted_at' in (k.get('update_fields') or ()):
+                raise RuntimeError('db hiccup')
+            return orig(obj, *a, **k)
+        with mock.patch.object(m.SoftechRepriceRun, 'save', failing):
+            with self.assertRaises(RuntimeError):
+                rs.revert_run(run)
+        self.assertNotEqual(self.hq.persondebit, before)        # SOFTECH rolled back, still applied
+        run.refresh_from_db()
+        self.assertEqual(run.status, m.SoftechRepriceRun.STATUS_APPLIED)
+        rs.revert_run(run)
+        self.assertEqual(self.hq.persondebit, before)
+        run.refresh_from_db()
+        self.assertEqual(run.status, m.SoftechRepriceRun.STATUS_REVERTED)
+
+    @override_settings(**REPRICE_ON, **PARTY_ON)
+    def test_party_revert_retry_after_softech_committed_does_not_subtract_twice(self):
+        """I-2: SOFTECH already reverted but the run still says APPLIED (status lost after the
+        SOFTECH commit) — the retry records the status and writes nothing."""
+        before = self.hq.persondebit
+        run = m.SoftechRepriceRun.objects.get(pk=self._apply()['run_id'])
+        rs.revert_run(run)
+        self.assertEqual(self.hq.persondebit, before)
+        m.SoftechRepriceRun.objects.filter(pk=run.pk).update(status=m.SoftechRepriceRun.STATUS_APPLIED)
+        run.refresh_from_db()
+        n_writes = len(self.hq.writes())
+        rs.revert_run(run)
+        self.assertEqual(self.hq.persondebit, before)           # not subtracted again
+        self.assertEqual(len(self.hq.writes()), n_writes)
+        run.refresh_from_db()
+        self.assertEqual(run.status, m.SoftechRepriceRun.STATUS_REVERTED)
+
+    @override_settings(**REPRICE_ON, **PARTY_ON)
+    def test_party_revert_refused_when_receipt_drifted(self):
+        run = m.SoftechRepriceRun.objects.get(pk=self._apply()['run_id'])
+        self.hq.header['docvalue'] = Decimal('1.23')
+        with self.assertRaisesRegex(RepriceError, 'لا يطابق قيمة التطبيق'):
+            rs.revert_run(run)
+
+    @override_settings(**REPRICE_ON, **PARTY_ON)
+    def test_apply_records_edits_before_softech_commit(self):
+        """I-2 / P-15: when the edit rows cannot be recorded, nothing reaches SOFTECH."""
+        before = (_state(self.hq), _state(self.br))
+        with mock.patch.object(m.SoftechRepriceEdit.objects, 'bulk_create', side_effect=RuntimeError('pg')):
+            with self.assertRaises(RuntimeError):
+                self._apply()
+        self.assertFalse(self.hq.committed or self.br.committed)
+        self.assertTrue(self.hq.rolled_back and self.br.rolled_back)
+        self.assertEqual(m.SoftechRepriceRun.objects.get().status, m.SoftechRepriceRun.STATUS_FAILED)
+        self.assertFalse(m.SoftechRepriceEdit.objects.exists())
+        self.assertEqual((_state(self.hq), _state(self.br)), before)
+
     def test_preview_blocks_state(self):
         self.hq.state = {'docvaluepay': Decimal('3')}
         with mock.patch('apps.insurance.importer._get_connection',
@@ -297,7 +390,7 @@ class RepriceLegacyRevertTests(_Fixture):
         rk = {'docnumber': DOCNO, 'branchcode': BRANCH, 'doccode': '115'}
         m.SoftechRepriceEdit.objects.create(run=run, node='HQ', table='branchesales', row_key=rk,
                                             field='paymentvalue', before='1', after='2')
-        self.hq.branchesales.append({'paymentsno': 502, 'paymenttype': '1', 'paymentvalue': Decimal('5')})
+        self.hq.branchesales.append({'paymentsno': 502, 'paymenttype': '30', 'paymentvalue': Decimal('5')})
         with self.assertRaises(RepriceError):          # two rows: the old all-rows write is not exact
             rs.revert_run(run)
         self.assertTrue(self.hq.rolled_back)
@@ -364,6 +457,18 @@ class LineEditAuditTests(_Fixture):
         les.revert_line_edit(run, target='both', user=self.user)
         self.assertEqual((_state(self.hq), _state(self.br)), before)
 
+    @override_settings(**LINE_ON, **COST_ON)
+    def test_qty_change_refused_while_cost_refoot_on(self):
+        """I-4: no native docvalue2 rule for a quantity change — refused while the switch is on."""
+        with self.assertRaisesRegex(RepriceError, 'INSURANCE_COST_REFOOT_ENABLED'):
+            self._apply([{'op': 'replace', 'from': 'X', 'dblitemflag': 1, 'to': 'B', 'qty': '2', 'price': '60'}])
+        self.assertFalse(self.hq.writes() or self.br.writes())
+
+    @override_settings(**LINE_ON)
+    def test_qty_change_allowed_with_cost_refoot_off(self):
+        self._apply([{'op': 'replace', 'from': 'X', 'dblitemflag': 1, 'to': 'B', 'qty': '2', 'price': '60'}])
+        self.assertFalse(self.writes(self.hq, 'docvalue2'))
+
     @override_settings(**LINE_ON)
     def test_reservation_linked_line_refused(self):
         self.hq.state = {'negsales_flags': {1}}
@@ -377,7 +482,7 @@ class LineEditAuditTests(_Fixture):
         with self.assertRaises(RepriceError):
             self._apply()
         self.hq.state = {}
-        self.br.branchesales.append({'paymentsno': 502, 'paymenttype': '1', 'paymentvalue': Decimal('5')})
+        self.br.branchesales.append({'paymentsno': 502, 'paymenttype': '30', 'paymentvalue': Decimal('5')})
         with self.assertRaises(RepriceError):
             self._apply()
         self.assertFalse(self.hq.writes() or self.br.writes())
@@ -436,6 +541,8 @@ class _DateCur:
             self._rows = [(st.get('docvaluepay', 0),)]
         elif 'einv_transm' in s:
             self._rows = st.get('einv', [])
+        elif 'pos_negsales' in s:
+            self._rows = [(f,) for f in st.get('negsales', ())]
         elif s.startswith('SELECT'):
             self._rows = []
         else:
@@ -483,7 +590,8 @@ class DateEditAuditTests(TestCase):
         sub = m.InsuranceSubClient.objects.create(client=c, name='ف')
         self.claim = m.InsuranceClaim.objects.create(claim_number='MT-T1-D', subclient=sub,
                                                      period_from=date(2026, 10, 1), period_to=date(2026, 10, 31))
-        mk = lambda: {'docdate': datetime(2026, 10, 30), 'lines': 2, 'stmts': [], 'rc': {}}   # noqa: E731
+        def mk():
+            return {'docdate': datetime(2026, 10, 30), 'lines': 2, 'stmts': [], 'rc': {}}
         self.hq, self.br = mk(), mk()
         from django.utils import timezone
         for p in (mock.patch.object(ds, '_hq_conn', side_effect=lambda **k: _DateConn(self.hq)),
@@ -519,7 +627,7 @@ class DateEditAuditTests(TestCase):
         self.assertEqual(m.SoftechDateEditRun.objects.get().status, 'failed')
 
     def test_linked_rows_refuse_date_edit(self):
-        for st in ({'return_links': 1}, {'cheque_links': 1}, {'einv': [('', '', None, None)]},
+        for st in ({'return_links': 1}, {'cheque_links': 1}, {'einv': [('', '', None, None)]}, {'negsales': [1]},
                    {'docvaluepay': 5}, {'einv': [('Valid', '200', 'u', 'u')]}):
             self.hq['state'] = st
             with self.assertRaises(RepriceError):
@@ -617,16 +725,102 @@ class BackfillBonusqtyTests(TestCase):
 
 # ── FRD-16 ───────────────────────────────────────────────────────────────────
 
-class OpenReceiptReadTests(TestCase):
-    def test_claim_reads_require_open_receipt(self):
+class _MotalbaCur:
+    """Fake HQ cursor for the claim reads: one motalba header + its receipt lines (13 cols, [12] status)."""
+
+    def __init__(self, rows):
+        self.rows, self._r = rows, []
+
+    def execute(self, sql, params=None):
+        flat = ' '.join(sql.split())
+        self._r = [('C1', 77, date(2026, 10, 1), date(2026, 10, 31), 1, 100)] if 'GROUP BY' in flat or \
+            'motalbano' in flat and 'docvaluerequired' not in flat else list(self.rows)
+
+    def fetchone(self):
+        return self._r[0] if self._r else None
+
+    def fetchall(self):
+        return list(self._r)
+
+    def close(self):
+        pass
+
+
+class OpenReceiptFlagTests(TestCase):
+    """FRD-16 fix round 1: non-open receipts are kept and FLAGGED, never dropped."""
+
+    def test_claim_reads_select_status_and_do_not_filter(self):
         from apps.insurance import sybase_queries as q
         from apps.insurance import sync
         for sql in (q.QUERY_MOTALBA_LINES_BY_NO, q.QUERY_MOTALBA_LINES_BY_PERSONCODE_DATERANGE,
                     q.QUERY_MOTALBA_LINES_TWO_PERSONCODES_DATERANGE, sync.MOTALBA_SELECT):
             flat = ' '.join(sql.split())
-            self.assertIn("s.fatcurrentstatus = '15'", flat)
-            self.assertIn('s.docnumber = m.docnumber', flat)
-            self.assertEqual(flat.count('?'), sql.count('?'))
+            self.assertNotIn("fatcurrentstatus = '15'", flat)
+            self.assertIn('AS fatcurrentstatus FROM SOFTECHDB9.dbo.motalba m', flat)
+            self.assertIn('s.docdate = m.docdate', flat)       # M-1: native join carries docdate
+        # the line layout: [11] docvaluerequired, [12] status, in all three claim reads
+        for sql in (q.QUERY_MOTALBA_LINES_BY_NO, q.QUERY_MOTALBA_LINES_BY_PERSONCODE_DATERANGE,
+                    q.QUERY_MOTALBA_LINES_TWO_PERSONCODES_DATERANGE):
+            cols = ' '.join(sql.split()).split(' FROM SOFTECHDB9.dbo.motalba m')[0]
+            self.assertTrue(cols.split('m.docvaluerequired,')[1].strip().startswith('(SELECT MAX(s.fatcurrentstatus)'))
+
+    def test_status_code(self):
+        from apps.insurance.sync import status_code
+        self.assertEqual([status_code(v) for v in ('15', ' 90 ', None, '')], ['15', '90', '?', '?'])
+
+    def _claim(self, status=''):
+        c = m.InsuranceClient.objects.create(name='ج')
+        sub = m.InsuranceSubClient.objects.create(client=c, name='ف', softech_personcode='C1') \
+            if hasattr(m.InsuranceSubClient, 'softech_personcode') else \
+            m.InsuranceSubClient.objects.create(client=c, name='ف')
+        claim = m.InsuranceClaim.objects.create(claim_number='MT-T1-F', subclient=sub, softech_motalba_no='77',
+                                                imported_personcodes='C1', period_from=date(2026, 10, 1),
+                                                period_to=date(2026, 10, 31))
+        rx = m.InsuranceClaimPrescription.objects.create(
+            claim=claim, softech_docnumber='930593', softech_branchcode='160', softech_doccode='115',
+            softech_docdate=date(2026, 10, 3), net_after=Decimal('100'), softech_status=status)
+        return claim, rx
+
+    def _lines(self, status):
+        return [('C1', 77, '160', 930593, datetime(2026, 10, 3), '115', 1, Decimal('120'), 1, 'P1', '160',
+                 Decimal('100'), status)]
+
+    def test_resync_keeps_settled_receipt_and_flags_it(self):
+        from apps.insurance import resync
+        claim, rx = self._claim('15')
+        conn = mock.Mock()
+        conn.cursor.side_effect = lambda: _MotalbaCur(self._lines('90'))
+        with mock.patch('apps.insurance.importer._get_connection', return_value=conn):
+            pv = resync.preview_resync(claim)
+        self.assertEqual(pv['removed'], [])                      # never "deleted from SOFTECH"
+        self.assertEqual(pv['counts']['not_open'], 1)
+        self.assertEqual(pv['not_open'][0]['softech_status'], '90')
+        with mock.patch('apps.insurance.importer._get_connection', return_value=conn), \
+                mock.patch('apps.insurance.importer.read_discount_rates',
+                           return_value=(Decimal('0'), Decimal('0'), Decimal('0'))):
+            res = resync.apply_resync(claim, confirm=True)
+        rx.refresh_from_db()
+        self.assertEqual((res['removed'], res['status_changes'], rx.softech_status), (0, 1, '90'))
+        self.assertTrue(rx.softech_not_open)
+        self.assertFalse(m.InsuranceClaimExclusion.objects.exists())
+        resync.revert_resync(m.ResyncRun.objects.get(pk=res['run_id']))
+        rx.refresh_from_db()
+        self.assertEqual(rx.softech_status, '15')
+
+    def test_flag_shown_in_readiness_and_serializer(self):
+        from apps.insurance.serializers import InsuranceClaimPrescriptionListSerializer
+        from apps.insurance.validation import validate_claim_readiness
+        claim, rx = self._claim('90')
+        checks = {c['key']: c for c in validate_claim_readiness(claim)['checks']}
+        self.assertEqual(checks['softech_not_open']['count'], 1)
+        self.assertEqual(checks['softech_not_open']['severity'], 'warning')
+        rx.softech_status = '15'; rx.save()
+        self.assertNotIn('softech_not_open', {c['key'] for c in validate_claim_readiness(claim)['checks']})
+        rx.softech_status = ''; rx.save()                        # imported before FRD-16: not flagged
+        self.assertFalse(rx.softech_not_open)
+        rx.softech_status = '?'; rx.save()
+        data = InsuranceClaimPrescriptionListSerializer(rx).data
+        self.assertEqual((data['softech_status'], data['softech_not_open']), ('?', True))
 
 
 # ── switches ─────────────────────────────────────────────────────────────────

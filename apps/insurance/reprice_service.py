@@ -498,11 +498,13 @@ def apply_reprice(claim, docno, branch, new_prices, user=None, confirm=False, do
             if not isinstance(rc, int) or rc != 1:
                 raise RepriceError(f'تحديث المطالبة {no} أصاب {rc} صفاً بدل صف واحد (تغيّرت فى سوفتك؟) '
                                    '— أُلغى التطبيق.')
-        bconn.commit(); hq.commit()
-
-        SoftechRepriceEdit.objects.bulk_create(edits, batch_size=500)
-        run.status = SoftechRepriceRun.STATUS_APPLIED
-        run.save(update_fields=['status'])
+        # P-15 order (as _rebalance_locked): the PG record first, SOFTECH LAST.  If recording fails,
+        # nothing reaches SOFTECH — never a committed persondebit/price shift without its edit rows.
+        with transaction.atomic():
+            SoftechRepriceEdit.objects.bulk_create(edits, batch_size=500)
+            run.status = SoftechRepriceRun.STATUS_APPLIED
+            run.save(update_fields=['status'])
+            bconn.commit(); hq.commit()
     except Exception as e:
         try: hq.rollback()
         except Exception: pass
@@ -728,6 +730,35 @@ def _revert_edit(cur, e):
         cur.execute(sql, params)
 
 
+def _party_revert_state(hcur, run, edits):
+    """I-2 (INS-2): the persondebit revert is relative (−Δ), so it must run exactly once.  When the
+    run moved persondebit, read the HQ receipt's live docvalue first:
+      = the applied value  → not reverted yet (False, go on);
+      = the before value   → SOFTECH is already reverted (True: record the status, write nothing);
+      anything else        → the receipt changed since — refuse."""
+    if not any(e.table == 'personsdata' for e in edits):
+        return False
+    hd = [e for e in edits if e.node == 'HQ' and e.table == 'stktransm' and e.field == 'docvalue']
+    if len(hd) != 1:
+        raise RepriceError('سجل العملية لا يحوى صافى الإيصال فى الرئيسى — لا يمكن استرجاع رصيد جهة التأمين بأمان.')
+    rk = hd[0].row_key
+    where = "docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=?"
+    params = [rk['docnumber'], rk['branchcode'], rk['doccode']]
+    if rk.get('docdate'):
+        where += " AND docdate=CONVERT(datetime,?)"; params.append(rk['docdate'])
+    hcur.execute("SELECT docvalue FROM SOFTECHDB9.dbo.stktransm WHERE " + where, params)
+    rows = hcur.fetchall() or []
+    if len(rows) != 1:
+        raise RepriceError(f'الإيصال #{rk["docnumber"]} غير موجود مرة واحدة فى الرئيسى — أُلغى التراجع.')
+    live = r2(_d(rows[0][0]))
+    if live == r2(_d(hd[0].after)):
+        return False
+    if live == r2(_d(hd[0].before)):
+        return True
+    raise RepriceError(f'صافى الإيصال #{rk["docnumber"]} فى الرئيسى ({live}) لا يطابق قيمة التطبيق '
+                       f'({r2(_d(hd[0].after))}) — تغيّر بعد التعديل؛ استرجاع رصيد جهة التأمين محظور.')
+
+
 def _revert_locked(run, user=None):
     if run.status != SoftechRepriceRun.STATUS_APPLIED:
         raise RepriceError('لا يمكن التراجع إلا عن عملية مُطبَّقة.')
@@ -737,6 +768,24 @@ def _revert_locked(run, user=None):
     edits = list(run.edits.all())
     branch_codes = {e.node for e in edits if e.node != 'HQ'}   # rebalance can span branches
     hq = _hq_conn(charset='cp1256'); hcur = hq.cursor()
+    try:
+        already = _party_revert_state(hcur, run, edits)
+    except Exception:
+        hcur.close(); hq.close()
+        raise
+    if already:
+        # SOFTECH already holds the before-values (an earlier revert committed there but its
+        # status was not recorded): writing again would subtract the persondebit Δ twice.
+        hcur.close(); hq.close()
+        run.status = SoftechRepriceRun.STATUS_REVERTED
+        run.reverted_at = timezone.now()
+        run.save(update_fields=['status', 'reverted_at'])
+        from .softech_net_sync import safe_adjust
+        warning = safe_adjust(run, False)
+        res = {'run_id': run.pk, 'status': run.status, 'note': 'سوفتك مُسترجَع بالفعل — سُجّلت الحالة فقط.'}
+        if warning:
+            res['warning'] = warning
+        return res
     bconns = {}
     for br in branch_codes:
         bc = _open_branch(br, charset='cp1256'); bc.begin(); bconns[br] = bc
@@ -752,13 +801,18 @@ def _revert_locked(run, user=None):
             finally:
                 if e.node != 'HQ':
                     cur.close()
-        for bc in bconns.values():
-            bc.commit()
-        hq.commit()
-        run.status = SoftechRepriceRun.STATUS_REVERTED
-        run.reverted_at = timezone.now()
-        run.save(update_fields=['status', 'reverted_at'])
+        # P-15 order: the REVERTED status is recorded first and SOFTECH commits last, so a failed
+        # status save leaves SOFTECH untouched and a retry reverts exactly once.
+        with transaction.atomic():
+            run.status = SoftechRepriceRun.STATUS_REVERTED
+            run.reverted_at = timezone.now()
+            run.save(update_fields=['status', 'reverted_at'])
+            for bc in bconns.values():
+                bc.commit()
+            hq.commit()
     except Exception:
+        try: run.refresh_from_db()          # the atomic block rolled the status back
+        except Exception: pass
         try: hq.rollback()
         except Exception: pass
         for bc in bconns.values():

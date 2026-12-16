@@ -199,7 +199,8 @@ WRITE_SITES = {
                                           'recomputed from live data (retry is a no-op in SOFTECH, new run row); '
                                           'paid/returned/e-invoiced receipt, >1 payment row or open date edit '
                                           'refused; personsdata.persondebit +Δ (HQ, exactly one row) only behind '
-                                          'INSURANCE_PARTY_BALANCE_SYNC_ENABLED (INS-2/4/5/8/9, audit 2026-12-16)',
+                                          'INSURANCE_PARTY_BALANCE_SYNC_ENABLED (INS-2/4/5/8/9, audit 2026-12-16); '
+                                          'edit rows + APPLIED recorded in PG before the SOFTECH commit (P-15)',
         audit='SoftechWritePlan + SoftechRepriceRun/Edit (reason, guard warnings) + InsuranceAuditEvent',
         trigger='POST insurance claims <pk>/softech-reprice/plan/<id>/apply/ (insurance edit; softech_guard)'),
     'apps/insurance/reprice_service.py::_rebalance_locked': WriteSite(
@@ -213,7 +214,10 @@ WRITE_SITES = {
         flag='INSURANCE_SOFTECH_WRITE_ENABLED',
         dry_run_default=False, idempotency='status APPLIED → REVERTED under the run lock, re-read (P-15); via '
                                            '_revert_locked→_revert_edit (table/field whitelist): docdate when recorded, isnull flag, paymentsno, '
-                                           'exactly one row each; persondebit −Δ; refused while a date edit is '
+                                           'exactly one row each; persondebit −Δ only while the HQ receipt still '
+                                           'holds the applied docvalue (already-reverted → status only, drift → '
+                                           'refused); REVERTED recorded before the SOFTECH commit (P-15); '
+                                           'refused while a date edit is '
                                            'open (INS-2/3/4/9, audit 2026-12-16)',
         audit='run status + InsuranceAuditEvent', trigger='POST insurance claims <pk>/softech-reprice/runs/<id>/revert/'),
     # ── invoices ────────────────────────────────────────────────────────────────

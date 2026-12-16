@@ -121,7 +121,8 @@ def edit_issues(state, docno):
 
 
 def date_issues(state, docno):
-    """Extra blocks for a DATE edit: rows that point at the receipt by its date (INS-7)."""
+    """Extra blocks for a DATE edit: rows that point at the receipt by its date (INS-7):
+    returns, chequestrans, einv_transm and pos_negsales (reservation/delivery, by osdocdate)."""
     out = []
     if int(state.get('return_links') or 0) > 0:
         out.append(_issue('date_linked_return', f'على الإيصال #{docno} مرتجع مرتبط بتاريخه — لا يمكن تغيير التاريخ.'))
@@ -131,6 +132,9 @@ def date_issues(state, docno):
     if state.get('einv'):
         out.append(_issue('date_linked_einv', f'للإيصال #{docno} سجل فاتورة إلكترونية مرتبط بتاريخه '
                                               '— لا يمكن تغيير التاريخ.'))
+    if state.get('negsales_flags'):     # I-5: pos_negsales points at the receipt by osdocdate
+        out.append(_issue('date_linked_reservation', f'على الإيصال #{docno} حجز/تسليم (pos_negsales) مرتبط '
+                                                     'بتاريخه — لا يمكن تغيير التاريخ.'))
     return out
 
 
@@ -168,8 +172,12 @@ def tender_plan(rows, old_docvalue, new_docvalue, node, docno):
     if not rows:
         return []
     if len(rows) > 1:
-        raise ValueError(f'الإيصال #{docno} له {len(rows)} صفوف سداد (branchesales) فى العقدة {node} '
-                         '— نوع السداد الآجل غير مؤكَّد، التعديل محظور.')
+        # I-3 / INS-4: a co-pay receipt (patient cash '30' + company credit '10').  The credit row is
+        # known ('10'), but whether the patient share stays fixed when the net moves is an OWNER
+        # DECISION — until then such receipts are refused (fail closed), never half-written.
+        types = '، '.join(sorted({str(r[1]).strip() for r in rows}))
+        raise ValueError(f'الإيصال #{docno} إيصال بتحمّل مريض (نقدى + آجل؛ أنواع السداد {types}) فى العقدة {node} '
+                         '— إعادة تسعير أو تعديل بنود إيصالات التحمّل غير متاح بعد؛ عدّله فى سوفتك مباشرة.')
     sno, _ptype, val = rows[0]
     if r2(val) != r2(old_docvalue):
         raise ValueError(f'صف السداد للإيصال #{docno} فى العقدة {node} ({r2(val)}) لا يساوى صافى الإيصال '
@@ -202,10 +210,12 @@ PARTY_SHIFT_SQL = "UPDATE SOFTECHDB9.dbo.personsdata SET persondebit=persondebit
 
 
 def cost_delta(old_line, new_line):
-    """docvalue2 (receipt cost) change of one edited line: native tr_pos_negsales moves
-    stktransm.docvalue2 by round(transqty * (new cost - old cost), 4); a qty change moves it the
-    same way (docvalue2 = Σ transqty·newcostprice)."""
+    """docvalue2 (receipt cost) change of one edited line — the NATIVE rule only (tr_pos_negsales):
+    a line whose newcostprice changed moves stktransm.docvalue2 by
+    round(old transqty * (new cost - old cost), 4).  A quantity change has no recovered native rule
+    (NEEDS NATIVE CAPTURE), so it raises ValueError and the caller refuses the edit (I-4)."""
     q4 = Decimal('0.0001')
-    new = _d(new_line.get('transqty')) * _d(new_line.get('newcostprice'))
-    old = _d(old_line.get('transqty')) * _d(old_line.get('newcostprice'))
-    return (new - old).quantize(q4)
+    oq, nq = _d(old_line.get('transqty')), _d(new_line.get('transqty'))
+    if oq != nq:
+        raise ValueError('qty')
+    return (oq * (_d(new_line.get('newcostprice')) - _d(old_line.get('newcostprice')))).quantize(q4)

@@ -49,6 +49,7 @@ def _softech_headers(claim, motalba_no=None):
         _get_connection, _to_date, _to_int, _signed_dgt, InsuranceImportError,
     )
     from .sybase_queries import QUERY_MOTALBA_HEADER_FROM_DETAIL, QUERY_MOTALBA_LINES_BY_NO
+    from .sync import status_code
 
     motalbano = (str(motalba_no).strip() if motalba_no else '') or claim.softech_motalba_no
     if not motalbano:
@@ -92,6 +93,9 @@ def _softech_headers(claim, motalba_no=None):
         out[key] = {
             'branch': branch, 'docdate': _to_date(r[4]),
             'doccode': doccode, 'gross': _d(dgt), 'net': _d(dvr),
+            # FRD-16: the receipt's stktransm.fatcurrentstatus — a status change never makes a
+            # receipt "deleted from SOFTECH"; it is only flagged ('' = column not returned)
+            'status': status_code(r[12]) if len(r) > 12 else '',
         }
     return out, pc
 
@@ -158,7 +162,15 @@ def preview_resync(claim: InsuranceClaim, motalba_no=None) -> dict:
         'docnumber': k[0], 'branch': soft[k]['branch'], 'doccode': k[2],
         'date': soft[k]['docdate'].isoformat() if soft[k]['docdate'] else None,
         'gross': float(soft[k]['gross']), 'net': float(soft[k]['net']),
+        'softech_status': soft[k].get('status', ''),
     } for k in new_docs]
+
+    # FRD-16: receipts still in the motalba whose SOFTECH status is not open ('15') — kept and
+    # flagged, with the status we hold now and the one SOFTECH shows.
+    not_open_items = [{
+        'rx_id': ours[k].id, 'docnumber': k[0], 'branch': ours[k].softech_branchcode, 'doccode': k[2],
+        'softech_status': soft[k].get('status', ''), 'our_status': ours[k].softech_status or '',
+    } for k in sorted(both) if soft[k].get('status', '') not in ('', '15')]
 
     removed_items = []
     for k in removed_docs:
@@ -206,7 +218,9 @@ def preview_resync(claim: InsuranceClaim, motalba_no=None) -> dict:
             # legacy rows (no doccode) whose number+branch has several SOFTECH receipts —
             # left out of the diff, never excluded or re-imported on a guess
             'ambiguous_legacy': len(ambiguous_rx),
+            'not_open': len(not_open_items),
         },
+        'not_open': not_open_items,
         'new': new_items,
         'removed': removed_items,
         'changed': changed_items,
@@ -272,7 +286,7 @@ def _restore_prescription(claim, snap):
 
 
 def _import_one(claim, docnumber, branch, docdate, doccode, gross, net, pc,
-                local_disc, imported_disc, tarsia_disc, tarsia_codes, conn):
+                local_disc, imported_disc, tarsia_disc, tarsia_codes, conn, softech_status=''):
     """Fetch ONE receipt's lines from SOFTECH and write a fresh frozen snapshot."""
     from .importer import _fetch_and_classify_lines, _write_prescription_snapshot
     from django.db.models import Max
@@ -286,7 +300,7 @@ def _import_one(claim, docnumber, branch, docdate, doccode, gross, net, pc,
         branchcode=branch, personcode=pc, patient_name=patient_name,
         classified_lines=classified_lines, totals=totals,
         local_disc=local_disc, imported_disc=imported_disc, tarsia_disc=tarsia_disc,
-        doccode=doccode)
+        doccode=doccode, softech_status=softech_status)
 
 
 def apply_resync(claim: InsuranceClaim, approved_change_ids=None,
@@ -342,7 +356,8 @@ def apply_resync(claim: InsuranceClaim, approved_change_ids=None,
                 continue
             rx = _import_one(claim, d, h['branch'], h['docdate'], h['doccode'],
                              _signed_dgt(h['gross'], h['net'], h['doccode'])[0], h['net'],
-                             pc, local_disc, imported_disc, tarsia_disc, tarsia_codes, conn)
+                             pc, local_disc, imported_disc, tarsia_disc, tarsia_codes, conn,
+                             softech_status=h.get('status', ''))
             added_rx_ids.append(rx.pk)
             record_audit(claim, 'resync_add', actor=staff,
                          summary=f'استيراد روشتة جديدة من سوفتك #{d} (فرع {h["branch"]})',
@@ -385,7 +400,8 @@ def apply_resync(claim: InsuranceClaim, approved_change_ids=None,
             old.delete()
             _import_one(claim, d, h['branch'], h['docdate'], h['doccode'],
                         _signed_dgt(h['gross'], h['net'], h['doccode'])[0], h['net'],
-                        pc, local_disc, imported_disc, tarsia_disc, tarsia_codes, conn)
+                        pc, local_disc, imported_disc, tarsia_disc, tarsia_codes, conn,
+                        softech_status=h.get('status', ''))
             record_audit(claim, 'resync_change', actor=staff,
                          summary=f'إعادة تجميد روشتة تغيّرت فى سوفتك #{d} '
                                  f'(صافى {it["our_net"]} → {it["softech_net"]})',
@@ -393,15 +409,25 @@ def apply_resync(claim: InsuranceClaim, approved_change_ids=None,
                          before={'net': it['our_net']}, after={'net': it['softech_net']})
             changed += 1
 
+        # ── FRD-16: refresh the SOFTECH status flag on the receipts we keep (never excludes) ──
+        status_changes = []
+        for rx in claim.prescriptions.filter(is_manual=False):
+            h = soft.get((str(rx.softech_docnumber).strip(), (rx.softech_branchcode or '').strip(),
+                          (rx.softech_doccode or '').strip()))
+            new_status = (h or {}).get('status', '')
+            if h and new_status and new_status != (rx.softech_status or ''):
+                status_changes.append({'rx_id': rx.pk, 'before': rx.softech_status or '', 'after': new_status})
+                InsuranceClaimPrescription.objects.filter(pk=rx.pk).update(softech_status=new_status)
+
         recalculate_claim_final_totals(claim)
 
         run = ResyncRun.objects.create(
             claim=claim, applied_by=staff, added=added, removed=removed, changed=changed,
             payload={'added_rx_ids': added_rx_ids, 'excluded': excluded_rec,
-                     'changed': changed_snaps})
+                     'changed': changed_snaps, 'status_changes': status_changes})
 
     return {'run_id': run.pk, 'added': added, 'removed': removed, 'changed': changed,
-            'reprice_flags': reprice_flags}
+            'reprice_flags': reprice_flags, 'status_changes': len(status_changes)}
 
 
 def revert_resync(run, user=None) -> dict:
@@ -421,6 +447,10 @@ def revert_resync(run, user=None) -> dict:
         # 1) delete newly-imported prescriptions
         InsuranceClaimPrescription.objects.filter(
             pk__in=p.get('added_rx_ids', []), claim=claim).delete()
+        # 1b) FRD-16: the status flag back to what we held before the sync
+        for sc in p.get('status_changes', []):
+            InsuranceClaimPrescription.objects.filter(pk=sc['rx_id'], claim=claim).update(
+                softech_status=sc['before'])
         # 2) undo exclusions WE created (leave pre-existing ones)
         for rec in p.get('excluded', []):
             if rec.get('exclusion_created'):

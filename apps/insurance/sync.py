@@ -70,8 +70,8 @@ def _dec(val):
 
 # ── motalba sync ──────────────────────────────────────────────────────────────
 
-# FRD-16 (audit 2026-12-16): open receipts only (stktransm.fatcurrentstatus='15'), as SOFTECH's own
-# motalba print filters them.
+# FRD-16 (audit 2026-12-16, fix round 1): the receipt's stktransm.fatcurrentstatus is read as [15]
+# and cached (softech_status) so non-open receipts ('90' settled, NULL, …) are flagged, never dropped.
 MOTALBA_SELECT = """
     SELECT
         m.personcode,
@@ -88,15 +88,23 @@ MOTALBA_SELECT = """
         m.ppersoncode,
         m.patientcode,
         m.custbranchcode,
-        m.usercode
+        m.usercode,
+        (SELECT MAX(s.fatcurrentstatus) FROM SOFTECHDB9.dbo.stktransm s
+          WHERE s.branchcode = m.branchcode AND s.doccode = m.doccode
+            AND s.docnumber = m.docnumber AND s.docdate = m.docdate) AS fatcurrentstatus
     FROM SOFTECHDB9.dbo.motalba m
     WHERE m.invdel = 1
-      AND EXISTS (SELECT 1 FROM SOFTECHDB9.dbo.stktransm s
-                  WHERE s.branchcode = m.branchcode AND s.doccode = m.doccode
-                    AND s.docnumber = m.docnumber AND s.fatcurrentstatus = '15')
       AND m.docdate >= ?
     ORDER BY m.docdate, m.motalbano, m.motalba_docorder
 """
+
+
+def status_code(v) -> str:
+    """stktransm.fatcurrentstatus as stored on our rows: '15' open, '90' settled, …;
+    '?' when SOFTECH returned NULL (no header); '' = never read (rows from before FRD-16)."""
+    if v is None:
+        return '?'
+    return str(v).strip()[:4] or '?'
 
 
 def sync_motalba(conn=None, from_date=None, to_date=None) -> dict:
@@ -155,6 +163,7 @@ def sync_motalba(conn=None, from_date=None, to_date=None) -> dict:
                 patientcode         = int(r[12]) if r[12] is not None else None,
                 custbranchcode      = _safe(r[13]),
                 usercode            = _safe(r[14]),
+                softech_status      = status_code(r[15]) if len(r) > 15 else '',
             ))
         except Exception as exc:
             logger.warning('[motalba-sync] Row build error: %s', exc)
@@ -170,7 +179,7 @@ def sync_motalba(conn=None, from_date=None, to_date=None) -> dict:
                 'docdate', 'motalbasdate', 'motalbafdate',
                 'docvalue_grandtotal', 'docvaluerequired',
                 'motalba_docorder', 'ppersoncode', 'patientcode',
-                'custbranchcode', 'usercode', 'synced_at',
+                'custbranchcode', 'usercode', 'softech_status', 'synced_at',
             ],
             batch_size=BATCH_SIZE,
         )

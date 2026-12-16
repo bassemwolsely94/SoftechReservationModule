@@ -840,10 +840,16 @@ def _apply_line_locked(plan, user, reason):
             if len(pr) != 1:
                 raise RepriceError(f'جهة التأمين {ccode} غير موجودة مرة واحدة فى personsdata — التطبيق محظور.')
             party = {'personcode': ccode, 'before': str(_d(pr[0][0])), 'delta': str(r2(net))}
-        # INS-5: cost total re-footed by the replaced lines' cost change (own switch)
+        # INS-5: cost total re-footed by the native rule only — lines whose newcostprice changed,
+        # round(old transqty × (new − old cost), 4).  While the switch is on, a quantity change is
+        # REFUSED (no native rule recovered; leaving docvalue2 silently stale is the riskier choice).
         docvalue2_new = None
         if cost_refoot_enabled():
-            d2 = sum((rg.cost_delta(lines[nl['_src']], nl) for _k, nl in updates), Decimal('0'))
+            try:
+                d2 = sum((rg.cost_delta(lines[nl['_src']], nl) for _k, nl in updates), Decimal('0'))
+            except ValueError:
+                raise RepriceError('تعديل الكمية غير متاح أثناء تشغيل إعادة حساب التكلفة '
+                                   '(INSURANCE_COST_REFOOT_ENABLED) — قاعدة سوفتك لتكلفة الكمية غير مؤكَّدة.')
             if d2 != 0:
                 docvalue2_new = {'HQ': str(_d(hq_raw['header']['docvalue2']) + d2),
                                  branch: str(_d(br_raw['header']['docvalue2']) + d2)}
