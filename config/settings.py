@@ -764,6 +764,9 @@ DEMAND_ENGINE_SCHEDULE_ENABLED = config('DEMAND_ENGINE_SCHEDULE_ENABLED', defaul
 # works either way.
 GL_DRAFTING_SCHEDULE_ENABLED = config('GL_DRAFTING_SCHEDULE_ENABLED', default=False, cast=bool)
 
+# SOFTECH parallel operation: daily 07:30 recheck of per-document parity cases (read-only on SOFTECH).
+SOFTECH_PARITY_RECHECK_ENABLED = config('SOFTECH_PARITY_RECHECK_ENABLED', default=False, cast=bool)
+
 # Project 2 (docs/superpowers/specs/2026-11-03-phone-scan-and-daily-counts-design.md) — ship dark.
 # CAMERA_SCAN_ENABLED: 📷 button on every item search (phone camera reads the barcode; no backend).
 # DAILY_COUNT_ENABLED: small daily stock counts (20 items per salesperson, blind, reviewed); also

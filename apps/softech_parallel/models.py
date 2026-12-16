@@ -19,3 +19,27 @@ class WriterBranchGate(models.Model):
 
     def __str__(self):
         return f'{self.flag} @ {self.branch_id}: {"on" if self.is_on else "off"}'
+
+
+class ParityCase(models.Model):
+    """One checked document of a parallel-operation workflow: did our write match what SOFTECH
+    itself would have written? Unique per (workflow, branch, stamp)."""
+    STATUS = [('ok', 'ok'), ('different', 'different'), ('unchecked', 'unchecked')]
+    workflow = models.CharField(max_length=64)
+    flag = models.CharField(max_length=64)
+    branch = models.ForeignKey('branches.Branch', on_delete=models.PROTECT,
+                               related_name='parity_cases')
+    doc_key = models.JSONField(default=dict)
+    stamp = models.CharField(max_length=128)
+    status = models.CharField(max_length=12, choices=STATUS, default='unchecked')
+    differences = models.JSONField(default=list, blank=True)
+    checks = models.PositiveIntegerField(default=0)
+    first_checked_at = models.DateTimeField(null=True, blank=True)
+    last_checked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['workflow', 'branch', 'stamp'],
+                                               name='uniq_parity_workflow_branch_stamp')]
+
+    def __str__(self):
+        return f'{self.workflow} @ {self.branch_id} {self.stamp}: {self.status}'
