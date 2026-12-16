@@ -27,6 +27,7 @@ COLUMNS = [
     'itemsaleprice', 'itemsalestax', 'itemsaleprice_tax', 'pharmacydiscp', 'additionaldiscp',
     'custdiscp', 'specialdiscp',
     'r_doccode', 'r_docnumber', 'r_docdate', 's_doccode', 's_docnumber', 's_docdate',
+    'dblitemflag',
 ]
 
 _SQL = (
@@ -43,6 +44,7 @@ _STRINGS = {'branchcode': 5, 'doccode': 3, 'storecode': 3, 'storecode2': 3, 'use
             'personcode': 8, 'suppliercode': 8, 'itemcode': 6, 'r_doccode': 3, 's_doccode': 3}
 _DATES = {'docdate', 'itemexpirydate', 'r_docdate', 's_docdate'}
 _NUMBERS = {'docnumber', 'r_docnumber', 's_docnumber'}
+_INTS = {'dblitemflag'}
 
 
 def window_days():
@@ -109,6 +111,8 @@ def row_to_line(row, item_ids):
             data[c] = _date(v)
         elif c in _NUMBERS:
             data[c] = _num(v)
+        elif c in _INTS:
+            data[c] = _num(v) or 0
         elif c == 'trans_time':
             data[c] = _aware(v)
     if not data['branchcode'] or not data['doccode'] or not data['itemcode'] \

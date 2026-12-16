@@ -528,8 +528,8 @@ SCREENS = [
                        'Production code requests from "code" decisions. Sending is off until the owner opens it, needs finalize and the typed count, and the first goes alone.'),
              'open_hint': T('تبويب «🧮 طابور الترميز»، فوق «ملف أكواد الإيصالات».', 'The "🧮 Coding queue" tab, above "Receipt codes file".')},
         ],
-        'updated': '2026-11-19',
-        'change_note': T('«🧮 طابور الترميز»: لوحة «طلبات الإنتاج» لطلب الأكواد من المصلحة الفعلية ومتابعتها، و«جرّب GS1» بعد رفض كود EGS؛ «ملف أكواد الإيصالات (المحصّل)»: «الجهاز المحلي» يقرأ ملف المحصّل على جهاز الختم ويكتبه (معاينة حتى يفتح المالك المفتاح)',
-                         '"🧮 Coding queue": a "Production requests" panel to request codes from ETA production and follow them, and "Try GS1" after an EGS rejection; "Receipt codes file (Invoicer)": "Local device" reads and writes the Invoicer file on the seal PC (preview until the owner opens the switch)'),
+        'updated': '2026-12-16',
+        'change_note': T('«🧾 الإيصالات»: «استيراد اليوم» بيقرأ كمان جدول الإبلاغ الإلكتروني في SOFTECH، واللي سجّله SOFTECH بنفسه بيتحجز بسبب «سجّل هذا المستند في einv_transm» ولا يصدر له إيصال ثانٍ · «🧮 طابور الترميز»: لوحة «طلبات الإنتاج» لطلب الأكواد من المصلحة الفعلية ومتابعتها، و«جرّب GS1» بعد رفض كود EGS؛ «ملف أكواد الإيصالات (المحصّل)»: «الجهاز المحلي» يقرأ ملف المحصّل على جهاز الختم ويكتبه (معاينة حتى يفتح المالك المفتاح)',
+                         '"🧾 Receipts": "Import day" now also reads SOFTECH’s own e-invoicing table, and a document SOFTECH already recorded is held with the reason "SOFTECH recorded this document in einv_transm" and gets no second receipt · "🧮 Coding queue": a "Production requests" panel to request codes from ETA production and follow them, and "Try GS1" after an EGS rejection; "Receipt codes file (Invoicer)": "Local device" reads and writes the Invoicer file on the seal PC (preview until the owner opens the switch)'),
     },
 ]

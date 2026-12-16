@@ -41,6 +41,27 @@ SALES_SQL = """
 """
 
 
+# FRD-15: SOFTECH's own e-invoicing queue. A document with a row here has been (or is being) reported to
+# the ETA by SOFTECH itself; issuing our own receipt for it would report it twice.
+EINV_SQL = """
+    SELECT branchcode, doccode, docnumber, docdate, einv_submitstatus, einv_uuid
+    FROM einv_transm
+    WHERE branchcode = ? AND docdate = ? AND doccode IN ('115', '30')
+"""
+SOFTECH_REPORTED = 'softech_reported'
+
+
+def fetch_reported(conn, branchcode, day):
+    """{(branch, doccode, docnumber, day): einv_submitstatus} of the day's documents SOFTECH already has in
+    einv_transm. Read only."""
+    cur = conn.cursor()
+    cur.execute(EINV_SQL, (branchcode, day.isoformat()))
+    out = {}
+    for r in cur.fetchall():
+        out[(str(r[0]).strip(), str(r[1]).strip(), str(int(float(str(r[2])))), _parse_day(r[3]))] = str(r[4] or '').strip()
+    return out
+
+
 def fetch_day(conn, branchcode, day):
     """Rows of one branch day from SOFTECH. Read only."""
     cur = conn.cursor()
@@ -82,8 +103,11 @@ def _parse_time(value, day):
     return timezone.make_aware(moment) if timezone.is_naive(moment) else moment
 
 
-def import_rows(rows, actor=None):
-    """Upsert documents from SOFTECH rows, idempotent on the document key. Issued receipts never change."""
+def import_rows(rows, actor=None, reported=None):
+    """Upsert documents from SOFTECH rows, idempotent on the document key. Issued receipts never change.
+    `reported` ({(branch, doccode, docnumber, day): submit status}, from fetch_reported) marks documents
+    SOFTECH's own einv_transm already holds: they are held with a reason, never made ready (FRD-15)."""
+    reported = reported or {}
     created = updated = 0
     rules = {r.ptclassifcode: r for r in TaxChannelRule.objects.all()}
     touched = []
@@ -100,6 +124,13 @@ def import_rows(rows, actor=None):
             receipt.channel, receipt.source_value = d['channel'], d['value']
             refs = sorted(d['refs'], key=str)
             receipt.original_ref = [[a, b, str(c)] for a, b, c in refs]
+            receipt.hold_reasons = [h for h in (receipt.hold_reasons or []) if h.get('code') != SOFTECH_REPORTED]
+            if (branch, doccode, docnumber, day) in reported:
+                st = reported[(branch, doccode, docnumber, day)]
+                receipt.hold_reasons.append({
+                    'code': SOFTECH_REPORTED,
+                    'message': 'SOFTECH سجّل هذا المستند في einv_transm' + (f' ({st})' if st else '')
+                               + '؛ لا يُصدر إيصال ثانٍ حتى تتم المراجعة'})
             receipt.save()
             receipt.lines.all().delete()
             TaxReceiptLine.objects.bulk_create([TaxReceiptLine(receipt=receipt, **l) for l in d['lines']])
@@ -119,9 +150,13 @@ def import_branch_day(branchcode, day, actor=None):
     conn = get_branch_connection(branch.db_host, branch.db_port or 5000)
     try:
         rows = fetch_day(conn, branchcode, day)
+        try:
+            reported = fetch_reported(conn, branchcode, day)
+        except Exception as exc:       # unknown is not "not reported": do not import unchecked
+            raise TaxRuleError('تعذر قراءة einv_transm من SOFTECH؛ لم يُستورد اليوم حتى لا يتكرر الإبلاغ') from exc
     finally:
         conn.close()
-    result = import_rows(rows, actor)
+    result = import_rows(rows, actor, reported=reported)
     audit('receipts_imported', actor=actor, entity='receipt_import', entity_id=f'{branchcode}:{day}', after=result)
     return result
 
@@ -134,7 +169,7 @@ def evaluate(receipt, rule=None):
         return receipt
     if rule is None:
         rule = TaxChannelRule.objects.filter(ptclassifcode=receipt.channel).first()
-    issues = []
+    issues = [h for h in (receipt.hold_reasons or []) if h.get('code') == SOFTECH_REPORTED]   # FRD-15 sticks
     lines = list(receipt.lines.all())
     profiles = {p.softech_itemcode: p for p in
                 TaxItemProfile.objects.filter(softech_itemcode__in={l.itemcode for l in lines})}

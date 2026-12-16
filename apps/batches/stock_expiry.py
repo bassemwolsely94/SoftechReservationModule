@@ -19,14 +19,69 @@ logger = logging.getLogger('elrezeiky.batches')
 from .store_roles import CLOSED, LIVE, QUARANTINE_ROLES, ROLE_LABELS
 
 # All on-hand expiry rows on a node (near-future AND already-expired backlog).
+# RD-5: stkbalexpiry holds SIGNED rows (sp_expirytrans books an out with no matching batch as a
+# NEGATIVE row) and synthetic doccode='50' placeholder rows (sp_stkbalexpiry_from_stkbal). So we read
+# every non-zero row plus the store's stkbal.nowqty, and net them in `net_expiry_rows`.
 _SQL = (
     "SET ROWCOUNT 0 "
     "SELECT sbe.itemcode, sbe.itemexpirydate, sbe.itemqty, sbe.storecode, "
-    "       sbe.batchno, i.itemname "
+    "       sbe.batchno, i.itemname, sbe.doccode, sb.nowqty "
     "FROM SOFTECHDB9.dbo.stkbalexpiry sbe "
     "JOIN SOFTECHDB9.dbo.items i ON i.itemcode = sbe.itemcode "
-    "WHERE sbe.itemqty > 0"
+    "LEFT JOIN SOFTECHDB9.dbo.stkbal sb ON sb.storecode = sbe.storecode AND sb.itemcode = sbe.itemcode "
+    "WHERE sbe.itemqty <> 0"
 )
+
+PLACEHOLDER_DOCCODE = '50'     # sp_stkbalexpiry_from_stkbal: balance with no expiry detail, dated @date
+
+
+def net_expiry_rows(rows):
+    """RD-5. `rows` = [(item, expiry_date, qty, store, batch, name, doccode, nowqty)] (the last two
+    optional). Returns [(item, expiry_date, qty, store, batch, name, untracked)] with qty > 0:
+
+    * doccode '50' placeholder rows are returned with untracked=True (their date is a placeholder, not a
+      real expiry) and are not netted against real batches;
+    * per (store, item) the real rows' negative qty (an out with no batch) is taken off the EARLIEST
+      expiry first (FEFO — the batch the pharmacy would have dispensed), never leaving a negative row;
+    * if the batches still total more than stkbal.nowqty, the excess is trimmed from the LATEST expiry
+      (we keep the earliest-expiring units, the conservative side for an expiry alert).
+    """
+    groups = {}
+    out = []
+    for r in rows:
+        item, exp, qty, store, batch, name = r[0], r[1], r[2], r[3], r[4], r[5]
+        doccode = _s(r[6]) if len(r) > 6 else ''
+        nowqty = r[7] if len(r) > 7 else None
+        if doccode == PLACEHOLDER_DOCCODE:
+            if qty > 0:
+                out.append((item, exp, qty, store, batch, name, True))
+            continue
+        g = groups.setdefault((store, item), {'rows': [], 'now': nowqty})
+        g['rows'].append([exp, qty, batch, name])
+    for (store, item), g in groups.items():
+        real = sorted(g['rows'], key=lambda x: x[0])
+        debt = sum((-x[1] for x in real if x[1] < 0), Decimal('0'))
+        pos = [[x[0], x[1], x[2], x[3]] for x in real if x[1] > 0]
+        for x in pos:                                   # earliest first
+            if debt <= 0:
+                break
+            take = min(x[1], debt)
+            x[1] -= take
+            debt -= take
+        pos = [x for x in pos if x[1] > 0]
+        if g['now'] is not None:
+            cap = max(_to_dec(g['now']), Decimal('0'))
+            excess = sum((x[1] for x in pos), Decimal('0')) - cap
+            for x in reversed(pos):                     # latest first
+                if excess <= 0:
+                    break
+                cut = min(x[1], excess)
+                x[1] -= cut
+                excess -= cut
+        for x in pos:
+            if x[1] > 0:
+                out.append((item, x[0], x[1], store, x[2], x[3], False))
+    return out
 
 
 def _s(v):
@@ -99,22 +154,25 @@ def sync_stock_expiry_all(run=None, only_branch=None, timeout=180):
             logger.warning('[StockExpiry] branch %s node unreachable/failed: %s', bc, e)
             continue
 
-        objs = []
+        clean = []
         for r in rows:
             ic = _s(r[0])
             exp = _to_date(r[1])
             if not ic or exp is None:
                 continue
-            store = _s(r[3])
+            clean.append((ic, exp, _to_dec(r[2]), _s(r[3]), _s(r[4]), _s(r[5]),
+                          _s(r[6]) if len(r) > 6 else '', r[7] if len(r) > 7 else None))
+        objs = []
+        for ic, exp, qty, store, batch, name, untracked in net_expiry_rows(clean):
             role = role_of(bc, store)
             objs.append(StockExpiryBalance(
                 branch_code=bc, store_code=store[:10], item_code=ic[:6],
-                item_name=_s(r[5])[:255], batch_no=_s(r[4])[:50],
-                expiry_date=exp, qty=_to_dec(r[2]),
+                item_name=name[:255], batch_no=batch[:50],
+                expiry_date=exp, qty=qty, is_untracked=untracked,
                 is_quarantine=role in QUARANTINE_ROLES, store_role=role,
             ))
         with transaction.atomic():
-            StockExpiryBalance.objects.filter(branch_code=bc).delete()
+            StockExpiryBalance.all_rows.filter(branch_code=bc).delete()
             StockExpiryBalance.objects.bulk_create(objs, batch_size=1000)
         ok += 1
         total_rows += len(objs)

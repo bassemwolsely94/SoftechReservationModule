@@ -91,6 +91,7 @@ QUERY_PURCHASE_EXPIRY_WINDOW = """
 # Arrival doccodes (see apps/stockcount/engine.py header):
 #   10 = purchase from supplier   25 = transfer received (HQ/branch)
 #   30 = customer sales return    50 = stock-count surplus
+#   15 = receipt from HQ          40 = priced arrival (audit RD-1)
 #
 # Grouped by (item, branch, docdate) → one row per receipt date; the caller
 # walks these newest→oldest, accumulating qty until it covers current on-hand.
