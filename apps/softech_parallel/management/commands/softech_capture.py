@@ -7,7 +7,7 @@ import re
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
-from apps.softech_parallel.capture import diff_snapshots, snapshot
+from apps.softech_parallel.capture import DuplicateKeyError, diff_snapshots, snapshot
 
 
 def _open(branch):
@@ -71,7 +71,10 @@ class Command(BaseCommand):
             self._dump(before_path, dict(payload_extra, snapshot=snap))
             self.stdout.write(f'before snapshot saved: {before_path}')
         else:
-            diff = diff_snapshots(saved['snapshot'], snap, spec_d)
+            try:
+                diff = diff_snapshots(saved['snapshot'], snap, spec_d)
+            except DuplicateKeyError as e:
+                raise CommandError(str(e))
             out = os.path.join(d, f'{name}.json')
             self._dump(out, {'spec': spec_d, 'before': saved['snapshot'], 'after': snap, 'diff': diff})
             self.stdout.write(f'capture written: {out}')

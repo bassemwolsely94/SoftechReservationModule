@@ -12,12 +12,29 @@ _PLACEHOLDER = re.compile(r':([A-Za-z_][A-Za-z0-9_]*)')
 _IDENT = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
 
 
+class DuplicateKeyError(ValueError):
+    """A spec key does not identify rows uniquely (or is missing). Names the table and a count only,
+    never a row value."""
+
+
+def _decimal_text(v):
+    s = format(v.normalize(), 'f')
+    return s if s != '-0' else '0'
+
+
 def normalise_value(v):
     if v is None:
         return None
+    if isinstance(v, bool):
+        return str(v)
+    if isinstance(v, float):
+        # The Sybase layer returns numeric/decimal/money as float: take the shortest repr as a
+        # Decimal so 100.0, Decimal('100') and Decimal('100.00') agree and no exponent form leaks.
+        if v != v or v in (float('inf'), float('-inf')):
+            return str(v)
+        return _decimal_text(Decimal(repr(v)))
     if isinstance(v, Decimal):
-        s = format(v.normalize(), 'f')
-        return s if s != '-0' else '0'
+        return _decimal_text(v)
     if isinstance(v, datetime):
         return v.isoformat()
     if isinstance(v, date):
@@ -57,7 +74,7 @@ def snapshot(conn, spec, params):
     try:
         tables, counts = {}, {}
         for t in spec.get('tables', []):
-            name = _ident(t['name'])
+            name = _ident(t['name']).lower()
             sql = f'select * from {name}'
             args = []
             if t.get('where'):
@@ -88,12 +105,29 @@ def _fp(row):
     return tuple(sorted(row.items()))
 
 
-def _diff_table(before, after, key):
+def _keyed(rows, key, table, side):
+    """{key tuple: row}; refuses a missing key column or a repeated key (never merges rows)."""
+    out = {}
+    for r in rows:
+        missing = [k for k in key if k not in r]
+        if missing:
+            raise DuplicateKeyError(
+                f'table {table}: key column(s) {", ".join(missing)} not found in the {side} rows')
+        out[tuple(r[k] for k in key)] = r
+    if len(out) != len(rows):
+        raise DuplicateKeyError(
+            f'table {table}: {len(rows) - len(out)} repeated key value(s) in the {side} rows; '
+            f'the spec key does not identify rows uniquely')
+    return out
+
+
+def _diff_table(before, after, key, table='?'):
     before = [_norm_row(r) for r in before]
     after = [_norm_row(r) for r in after]
     if key:
-        bmap = {tuple(r.get(k) for k in key): r for r in before}
-        amap = {tuple(r.get(k) for k in key): r for r in after}
+        key = [k.lower() for k in key]
+        bmap = _keyed(before, key, table, 'before')
+        amap = _keyed(after, key, table, 'after')
         out = {'inserted': [], 'deleted': [], 'updated': []}
         for k, r in amap.items():
             if k not in bmap:
@@ -119,10 +153,10 @@ def diff_snapshots(before, after, spec):
     out = {}
     listed = set()
     for t in spec.get('tables', []):
-        name = t['name']
-        listed.add(name.lower())
+        name = t['name'].lower()
+        listed.add(name)
         out[name] = _diff_table(before['tables'].get(name, []), after['tables'].get(name, []),
-                                t.get('key'))
+                                t.get('key'), name)
     bc, ac = before.get('counts', {}), after.get('counts', {})
     out['_unlisted_count_changes'] = {
         n: [bc.get(n), ac.get(n)]
