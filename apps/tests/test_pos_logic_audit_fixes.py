@@ -559,19 +559,20 @@ class AccountCodeRequiredTests(TestCase):
         self.assertNotIn('account_errors', res)
 
     # data flow (review C-1/I-1): the POS screen sends the entity personcode as cust_branch_code
-    def _screen_create(self, username):
+    def _screen_create(self, username, **extra):
         br = make_branch()
         _, _, client = make_user(username, role='admin', branch=br, access_all=True)
         # the body usePosOrder._createPayload sends for a claim channel with an إسم العميل entity
         body = {'client_token': None, 'branch': br.pk, 'channel': 'employee', 'doc_kind': 'sale',
                 'customer': None, 'softech_pic': '130HD9668', 'customer_name': 'شركة',
-                'cust_branch_code': '4233', 'doc_date': None, 'change_discount': 0,
+                'screen_account_code': '4233', 'doc_date': None, 'change_discount': 0,
                 'payment_method': 'credit', 'alt_price': False, 'sell_at_cost': False,
                 'print_receipt': True, 'items_reservation': False, 'notes': '',
                 'claim': {'patientname': 'مريض', 'patientno': '1'},
                 'lines': [{'softech_itemcode': '404', 'item_name': '404', 'qty': 1, 'item_sale_price': 10,
                            'cust_discp': 0, 'sale_tax_pct': 0, 'item_expiry': None, 'barcode': '',
                            'bonus_qty': 0, 'pkg_price': 0, 'batchno': '', 'is_reservation': False}]}
+        body.update(extra)
         r = client.post('/api/pos-orders/', body, format='json')
         self.assertIn(r.status_code, (200, 201), getattr(r, 'data', r))
         return SoftechSalesOrder.objects.get(pk=r.data['id'])
@@ -580,6 +581,16 @@ class AccountCodeRequiredTests(TestCase):
         # fix round 2 (N-1): OFF = checkout exactly as before Task 3 — the sent code is not stored
         o = self._screen_create('pos8_screen_off')
         self.assertEqual(o.cust_branch_code or '', '')
+
+    def test_explicit_cust_branch_code_kept_while_switch_off(self):
+        # existing callers (replacement flow …) send cust_branch_code itself — handled exactly as on main
+        o = self._screen_create('pos8_explicit_off', screen_account_code='', cust_branch_code='4479')
+        self.assertEqual(o.cust_branch_code, '4479')
+
+    @override_settings(POS_REQUIRE_CUST_BRANCH_ENABLED=True)
+    def test_screen_code_never_overrides_an_explicit_code(self):
+        o = self._screen_create('pos8_explicit_on', cust_branch_code='4479')
+        self.assertEqual(o.cust_branch_code, '4479')
 
     @override_settings(POS_REQUIRE_CUST_BRANCH_ENABLED=True)
     def test_order_built_like_the_pos_screen_carries_the_account(self):
