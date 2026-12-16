@@ -17,7 +17,7 @@ Evidence paths are relative to `Softech-Copycat/`. The branch-side triggers (`sa
 - Evidence: `recovered/decrypted/trigger_tr_sacctrans.sql:1`, `trigger_tr_sacctrans2.sql:1`,
   `trigger_tr_sacctrans3.sql:1` (`substring(@accsno_str, 3, 10)`). What the prefix encodes is not
   recovered.
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:stock-count:ACC-1` (planned)
 
 ### ACC-2  `tr_sacctrans` advances `accdocnumbers.accsno` only forward and only on the node's branch
@@ -33,7 +33,7 @@ Evidence paths are relative to `Softech-Copycat/`. The branch-side triggers (`sa
   `accdocnumbers.acckey`, `accdocnumbers.accsno`.
 - Trigger, proc or screen: `tr_sacctrans`.
 - Evidence: `recovered/decrypted/trigger_tr_sacctrans.sql:1`.
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:stock-count:ACC-2` (planned)
 
 ### ACC-3  `tr_sacctrans2` sets `accdocnumbers.accsno2` to the last inserted serial
@@ -45,7 +45,7 @@ Evidence paths are relative to `Softech-Copycat/`. The branch-side triggers (`sa
 - Tables and columns: `sacctrans2.accsno`; `accdocnumbers.accsno2`.
 - Trigger, proc or screen: `tr_sacctrans2`.
 - Evidence: `recovered/decrypted/trigger_tr_sacctrans2.sql:1`.
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:stock-count:ACC-3` (planned)
 
 > **SOFTECH defect:** `accsno2` is "the last serial inserted", not "the highest serial". A writer
@@ -60,7 +60,7 @@ Evidence paths are relative to `Softech-Copycat/`. The branch-side triggers (`sa
 - Tables and columns: `sacctrans3.accsno`, `sacctrans3.branchcode`; `lastdocnumbers.accsno3`.
 - Trigger, proc or screen: `tr_sacctrans3`.
 - Evidence: `recovered/decrypted/trigger_tr_sacctrans3.sql:1`.
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:stock-count:ACC-4` (planned)
 
 ### ACC-5  The HQ ledger copies: `tr_acctrans2` and `tr_acctrans3`
@@ -77,7 +77,7 @@ Evidence paths are relative to `Softech-Copycat/`. The branch-side triggers (`sa
 - Trigger, proc or screen: `tr_acctrans2`, `tr_acctrans3`.
 - Evidence: `recovered/db_procs/trigger_tr_acctrans2.sql:15-18`,
   `recovered/db_procs/trigger_tr_acctrans3.sql:3`; `POSTING-NUMBERING-ANALYSIS.md:87-89`.
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:purchase:ACC-5` (planned)
 
 ### ACC-6  The main ledger trigger `tr_acctrans` is not recovered

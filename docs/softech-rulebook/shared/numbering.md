@@ -19,7 +19,7 @@ How SOFTECH numbers documents and payments. Marks and evidence roots are explain
   `/* 170 */`, `/* 180 */`, `/* 200 */`, `/* 300 */`). Correction applied: `REBUILD-SPEC.md:33-34`
   say doccodes 110, 125, 140, 150, 160, 170, 190, 195 are IN and use `lastdocnumberin`; that is wrong
   (audit RD-11, `audit:206-208`). The trigger text is the authority.
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:purchase:NUM-1` (planned), `parity:transfer-send:NUM-1` (planned)
 
 > **SOFTECH defect:** the counter threshold is `< 99` but the stock direction threshold is `< 100`
@@ -42,7 +42,7 @@ How SOFTECH numbers documents and payments. Marks and evidence roots are explain
   `audit:221` (125 writer `counter_mode='none'` confirmed correct: pre-bumping trips 21193).
   Correction applied: `REBUILD-SPEC.md:43-44` describes "assign docnumber -> write back" as if the
   client writes the counter. The write-back is the trigger's job.
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:transfer-send:NUM-2` (planned), `parity:purchase:NUM-2` (planned)
 
 ### NUM-3  The writer chooses the document number as the counter plus one
@@ -72,7 +72,7 @@ How SOFTECH numbers documents and payments. Marks and evidence roots are explain
 - Trigger, proc or screen: `tr_lastdocnumbers` (FOR UPDATE), fired by the `tr_stktransm` counter update.
 - Evidence: `recovered/decrypted/trigger_tr_lastdocnumbers.sql:1` (blocks "lastdocnumberout" and
   "lastdocnumberin", error text "Error On OUT S/No" and "Error On IN S/No").
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:transfer-send:NUM-4` (planned)
 
 > **SOFTECH defect:** the guard reads `deleted` and `lastdocnumbers` filtered on `ver_branch='1'`, so
@@ -93,7 +93,7 @@ How SOFTECH numbers documents and payments. Marks and evidence roots are explain
 - Trigger, proc or screen: `tr_lastdocnumbers`.
 - Evidence: `recovered/decrypted/trigger_tr_lastdocnumbers.sql:1` (the three `branchcode='000'`
   blocks; no block for `_supp` columns).
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:purchase:NUM-5` (planned), `parity:customer-return:NUM-5` (planned)
 
 > **SOFTECH defect:** the guard for the customer counters and `paymentsno` is effectively off for
@@ -110,7 +110,7 @@ How SOFTECH numbers documents and payments. Marks and evidence roots are explain
 - Tables and columns: `stktransm.docnumber`, `stktransm.branchcode`.
 - Trigger, proc or screen: `tr_stktransm`, block `/* no zero */`.
 - Evidence: `recovered/decrypted/trigger_tr_stktransm.sql:1` (`raiserror 1981`).
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:purchase:NUM-6` (planned)
 
 ### NUM-7  Counters move only on the node that owns the document
@@ -125,7 +125,7 @@ How SOFTECH numbers documents and payments. Marks and evidence roots are explain
 - Trigger, proc or screen: `tr_stktransm`, block `/* 100 */` (`if @branch=@ver_branch`).
 - Evidence: `recovered/decrypted/trigger_tr_stktransm.sql:1` (`/* 100 */`);
   `audit:35-38` (the recovered text is the HQ copy; other nodes differ in `@ver_branch`).
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:transfer-receive:NUM-7` (planned)
 
 ### NUM-8  Payment serials are set by the `branchesales` insert trigger
@@ -143,7 +143,7 @@ How SOFTECH numbers documents and payments. Marks and evidence roots are explain
 - Evidence: `recovered/decrypted/trigger_tr_branchesales_insert.sql:1` (`if @doccode = '30' and
   @paymenttype = '25'`); `recovered/decrypted/trigger_tr_branchesales5_insert.sql:1`
   (`where lastdocnumbers.branchcode = '000'`); `SQLHANDLE-MINED-POSTING.md:35` (read pattern).
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:customer-return:NUM-8` (planned)
 
 ### NUM-9  Some auxiliary entities are numbered by scanning for the maximum plus one

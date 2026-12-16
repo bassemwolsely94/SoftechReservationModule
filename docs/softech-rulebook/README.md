@@ -27,14 +27,12 @@ marks. IDs are never reused. A retired rule keeps its heading and says why it wa
 
 | Mark | Meaning |
 |---|---|
-| V | Verified by a native capture on the test server (a staff member keyed the document in the real SOFTECH screen; before and after rows recorded) |
-| T | Read from decrypted trigger or stored procedure text |
+| V | Read from recovered decrypted SQL (trigger or stored procedure text) |
+| T | Confirmed by a native capture on the test server (a staff member keyed the document in the real SOFTECH screen; before and after rows recorded) |
 | I | Inferred from PowerScript, embedded SQL or data patterns |
 | G | Gap, unknown. The rule says what is missing instead of guessing |
 
-At stage 0 nothing is V yet. Native captures are what promote T and I rules to V. Note: spec section
-5.2 uses the letters differently (V = recovered SQL, T = native capture). This README is the
-authority for the rulebook; the spec letters should be aligned to it.
+At stage 0 nothing is T yet. Native captures are what promote V and I rules to T.
 
 ## Evidence
 

@@ -22,7 +22,7 @@ comments. The decrypted text is the HQ copy (node `100`); see REP-1.
   `audit:206-208`); doccodes 170 and 70 are expense issue and its return, not a sale channel (audit
   RD-12 / FRD-20, `audit:209`, `audit:172`); also `REBUILD-SPEC.md:33` lists 20, 25, 40, 50, 70, 90, 95
   as OUT, which is wrong for the same reason (all below 100, so IN).
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:purchase:STK-1` (planned), `parity:purchase-return:STK-1` (planned)
 
 ### STK-2  The trigger computes `newqty` and rewrites the line
@@ -42,7 +42,7 @@ comments. The decrypted text is the HQ copy (node `100`); see REP-1.
   final `update stktrans set newqty, newcostprice, trans_time` (error 21240).
 - Evidence: `recovered/decrypted/trigger_tr_stktrans.sql:3` (blocks above; the final update after
   `raiserror 21235`); `audit:218` (purchase lines leave `newcostprice` and `trans_time` to the trigger).
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:purchase:STK-2` (planned), `parity:stock-count:STK-2` (planned)
 
 > **SOFTECH defect:** the snaps are not symmetrical and they change `newqty` by up to 0.0001 from
@@ -65,7 +65,7 @@ comments. The decrypted text is the HQ copy (node `100`); see REP-1.
 - Trigger, proc or screen: `tr_stktrans` block `/* 3.1 */`.
 - Evidence: `recovered/decrypted/trigger_tr_stktrans.sql:3` (`/* 3.1 */`, `raiserror 21110`).
   `stkbal` is keyed by (`storecode`, `itemcode`) only (audit RD-16, `audit:176`).
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:purchase:STK-3` (planned)
 
 ### STK-4  Purchases and receipts use a weighted-average cost on the line total
@@ -84,7 +84,7 @@ comments. The decrypted text is the HQ copy (node `100`); see REP-1.
 - Evidence: `recovered/decrypted/trigger_tr_stktrans.sql:3` (`/* 4.1.2 */`); matches `audit:218-219`.
   Correction applied: `REBUILD-SPEC.md:66-69` calls the formula inferred, says money has 2 decimals (the trigger rounds cost to 4 and totals are numeric(13,4)) and uses unit cost times
   `transqty`; the trigger uses the stored line total.
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:purchase:STK-4` (planned), `parity:transfer-receive:STK-4` (planned)
 
 > **SOFTECH defect:** because the line total is used, a discount, a bonus quantity or a total that
@@ -105,7 +105,7 @@ comments. The decrypted text is the HQ copy (node `100`); see REP-1.
 - Trigger, proc or screen: `tr_stktrans` block `/* 4.1.3 */` (`@is_reserve = substring(s_doccode,1,1)`,
   `@updt_whcost = '0'`).
 - Evidence: `recovered/decrypted/trigger_tr_stktrans.sql:3` (`/* 4.1.3 */`).
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:customer-return:STK-5` (planned)
 
 > **SOFTECH defect:** the test is only "first character of `s_doccode` is 1", so it is also true for
@@ -124,7 +124,7 @@ comments. The decrypted text is the HQ copy (node `100`); see REP-1.
 - Trigger, proc or screen: `tr_stktrans` blocks `/* 4.2.1 */`, `/* 4.2.2 */`.
 - Evidence: `recovered/decrypted/trigger_tr_stktrans.sql:3` (`/* 4.2.1 */`); `audit:225`
   (`newcostprice` as cost at sale matches SOFTECH COGS).
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:purchase-return:STK-6` (planned), `parity:transfer-send:STK-6` (planned)
 
 ### STK-7  A balance below zero is refused unless the branch allows it
@@ -138,7 +138,7 @@ comments. The decrypted text is the HQ copy (node `100`); see REP-1.
 - Trigger, proc or screen: `tr_stktrans` (after block `/* 4.3 */`).
 - Evidence: `recovered/decrypted/trigger_tr_stktrans.sql:3` (`raiserror 21220`, `raiserror 21225`);
   `audit:82` (PUR-4: 21225 and 21220 must be treated as definite failures).
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:purchase-return:STK-7` (planned), `parity:transfer-send:STK-7` (planned)
 
 ### STK-8  Items with `itemtrans = '0'` never touch the balance
@@ -153,7 +153,7 @@ comments. The decrypted text is the HQ copy (node `100`); see REP-1.
 - Trigger, proc or screen: `tr_stktrans` blocks `/* 2.1.1 */` (own branch) and `/* 2.2 */`.
 - Evidence: `recovered/decrypted/trigger_tr_stktrans.sql:1` and `:3` (`/* 2.1.1 */`, `/* 2.2 */`);
   `audit:175`, RD-15 (`itemtrans='0'` lines at cost 0 can explain a 1-5% gross-profit gap).
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:purchase:STK-8` (planned)
 
 ### STK-9  The HQ-replica path updates only the balance
@@ -169,7 +169,7 @@ comments. The decrypted text is the HQ copy (node `100`); see REP-1.
 - Trigger, proc or screen: `tr_stktrans` block `/* 4.3 */`.
 - Evidence: `recovered/decrypted/trigger_tr_stktrans.sql:3` (`/* 4.3 */`, `raiserror 21200`,
   `raiserror 21210`); `audit:35-38` (HQ copy and replica path); `audit:165` (RD-4).
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:transfer-receive:STK-9` (planned)
 
 ### STK-10  A receipt (doccode 25) adds to `bonusqty` on the issuing 125 line, at HQ
@@ -184,7 +184,7 @@ comments. The decrypted text is the HQ copy (node `100`); see REP-1.
 - Trigger, proc or screen: `tr_stktrans` block `/* 4.1.6 */`.
 - Evidence: `recovered/decrypted/trigger_tr_stktrans.sql:3` (`/* 4.1.6 */`, `raiserror 21165`);
   audit RD-6 and RD-14 (`audit:167`, `audit:174`).
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:transfer-receive:STK-10` (planned)
 
 ### STK-11  A customer return (doccode 30) adds to `docvaluereturn` on the sale header
@@ -200,7 +200,7 @@ comments. The decrypted text is the HQ copy (node `100`); see REP-1.
 - Evidence: `recovered/decrypted/trigger_tr_stktrans.sql:3` (`/* 4.1.5.1 */`, `raiserror 21150`).
   The accumulation of `stktrans.retqty` on the sale line is done by PowerScript, not the trigger:
   `SQLHANDLE-MINED-POSTING.md:92-95`.
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:customer-return:STK-11` (planned)
 
 ### STK-12  The trigger reads one row of `inserted`
@@ -216,7 +216,7 @@ comments. The decrypted text is the HQ copy (node `100`); see REP-1.
 - Evidence: `recovered/decrypted/trigger_tr_stktrans.sql:1` (first `select ... from inserted`);
   `audit:31-34` (every posting trigger is insert-only; INSERT posts), `audit:221` (125 writer uses
   single-row inserts), INS-1 (an `INSERT ... SELECT` posts; `audit:49`).
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:transfer-send:STK-12` (planned), `parity:stock-count:STK-12` (planned)
 
 > **SOFTECH defect:** multi-row inserts silently corrupt balances. Our writers insert one line per
@@ -234,7 +234,7 @@ comments. The decrypted text is the HQ copy (node `100`); see REP-1.
 - Trigger, proc or screen: `tr_stkbal_update`; native POS (`nowqtyout`).
 - Evidence: `recovered/decrypted/trigger_tr_stkbal_update.sql:1`; `audit:164` (RD-3, one row per
   statement), `audit:61` (POS-1, `nowqtyout` by native POS).
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:stock-count:STK-13` (planned)
 
 > **SOFTECH defect:** a set-based bulk update stamps only one row, so our stock delta read misses the

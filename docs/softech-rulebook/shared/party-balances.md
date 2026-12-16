@@ -16,7 +16,7 @@ evidence roots are explained in [../README.md](../README.md). Evidence paths are
 - Trigger, proc or screen: `tr_stktransm`, block `/* 700 */` and block `/* 90 */`.
 - Evidence: `recovered/decrypted/trigger_tr_stktransm.sql:1` (`/* 700 */`, `/* 90 */`: the
   `@personcode <> '1500' and @personcode <> '1510'` tests).
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:purchase:BAL-1` (planned), `parity:transfer-send:BAL-1` (planned)
 
 ### BAL-2  Balance is debit minus credit across three column pairs
@@ -30,7 +30,7 @@ evidence roots are explained in [../README.md](../README.md). Evidence paths are
   `personcredit1`, `personcredit2`.
 - Trigger, proc or screen: `tr_stktransm`, block `/* 700 */`.
 - Evidence: `recovered/decrypted/trigger_tr_stktransm.sql:1` (`/* 700 */`).
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:purchase:BAL-2` (planned)
 
 ### BAL-3  On the document's own node the trigger computes the new balance but stores nothing
@@ -53,7 +53,7 @@ evidence roots are explained in [../README.md](../README.md). Evidence paths are
   `personcredit = personcredit + ?`), `:147` (purchase return lowers supplier credit);
   `audit:225-226` (party balance formula checked correct for our writers). Which amount the screen
   adds (full `docvalue` or only the unpaid part) was not recovered from the screen.
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:purchase:BAL-3` (planned), `parity:purchase-return:BAL-3` (planned)
 
 ### BAL-4  On the HQ-replica path the trigger writes the balance itself
@@ -74,7 +74,7 @@ evidence roots are explained in [../README.md](../README.md). Evidence paths are
   `/* 90.10 */`.
 - Evidence: `recovered/decrypted/trigger_tr_stktransm.sql:1` (blocks above); `audit:35-38` (HQ
   copy and replica path "credit supplier balance itself").
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:purchase:BAL-4` (planned), `parity:customer-return:BAL-4` (planned)
 
 > **SOFTECH defect:** the same field means two things. On the own node the paid amount is
@@ -124,7 +124,7 @@ evidence roots are explained in [../README.md](../README.md). Evidence paths are
 - Trigger, proc or screen: `tr_branchesales_insert`, `tr_branchesales5_insert`.
 - Evidence: `recovered/decrypted/trigger_tr_branchesales_insert.sql:1` (`/* 1100 */` block);
   `recovered/decrypted/trigger_tr_branchesales5_insert.sql:1`.
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:customer-return:BAL-7` (planned)
 
 > **SOFTECH defect:** the stamp uses the database clock at insert time, so a payment written late
@@ -146,7 +146,7 @@ evidence roots are explained in [../README.md](../README.md). Evidence paths are
 - Trigger, proc or screen: `tr_branchesales_insert`, update `[1]` of the trigger.
 - Evidence: `recovered/decrypted/trigger_tr_branchesales_insert.sql:1`
   (`if @doccode = '115' and @paymenttype = '25'`).
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:customer-return:BAL-8` (planned)
 
 > **SOFTECH defect:** `localpayment_remain` can go negative. The customer-return design (stage 5,

@@ -20,7 +20,7 @@ explained in [../README.md](../README.md). Evidence paths are relative to `Softe
 - Evidence: `recovered/decrypted/trigger_tr_stktrans.sql:3` (`if @itemexpiry='1' and @itemexpirydate
   is not null`, `execute @ret_value = sp_expirytrans`); `recovered/decrypted/proc_sp_expirytrans.sql:1`
   (parameter list). `audit:92` (T125-1: our writer wrongly requires a lot for non-expiry items).
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:purchase:LOT-1` (planned), `parity:transfer-send:LOT-1` (planned)
 
 ### LOT-2  A lot is identified by store, item and expiry date only
@@ -34,7 +34,7 @@ explained in [../README.md](../README.md). Evidence paths are relative to `Softe
 - Trigger, proc or screen: `sp_expirytrans`, all `where` clauses.
 - Evidence: `recovered/decrypted/proc_sp_expirytrans.sql:1` (blocks `/* 100.10 */`, `/* 100.20 */`);
   `audit:94` (T125-3: SOFTECH keys lots by store, item and expiry only).
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:purchase:LOT-2` (planned), `parity:transfer-receive:LOT-2` (planned)
 
 ### LOT-3  An IN movement creates the lot when it does not exist
@@ -47,7 +47,7 @@ explained in [../README.md](../README.md). Evidence paths are relative to `Softe
 - Tables and columns: `stkbalexpiry` (all of the columns above).
 - Trigger, proc or screen: `sp_expirytrans`, block `/* 100.10.10 */`.
 - Evidence: `recovered/decrypted/proc_sp_expirytrans.sql:1` (`/* 100.10.10 */`, `return 22100`).
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:purchase:LOT-3` (planned)
 
 > **SOFTECH defect:** the lot row does not record which document created it (`doccode '0'`,
@@ -64,7 +64,7 @@ explained in [../README.md](../README.md). Evidence paths are relative to `Softe
 - Tables and columns: `stkbalexpiry.itemqty`.
 - Trigger, proc or screen: `sp_expirytrans`, block `/* 100.10.20 */`.
 - Evidence: `recovered/decrypted/proc_sp_expirytrans.sql:1` (`/* 100.10.20 */`, `return 22120`).
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:purchase:LOT-4` (planned), `parity:transfer-receive:LOT-4` (planned)
 
 ### LOT-5  An OUT movement on a missing lot creates a negative row and succeeds
@@ -78,7 +78,7 @@ explained in [../README.md](../README.md). Evidence paths are relative to `Softe
 - Trigger, proc or screen: `sp_expirytrans`, block `/* 100.20.10 */`.
 - Evidence: `recovered/decrypted/proc_sp_expirytrans.sql:1` (`/* 100.20.10 */`, `return 22130`);
   `audit:166` (RD-5: signed rows, minus quantity for unknown-expiry outs).
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:purchase-return:LOT-5` (planned), `parity:transfer-send:LOT-5` (planned)
 
 > **SOFTECH defect:** an OUT of a lot that does not exist is not refused, it records a negative lot.
@@ -98,7 +98,7 @@ explained in [../README.md](../README.md). Evidence paths are relative to `Softe
 - Trigger, proc or screen: `sp_expirytrans`, block `/* 100.20 */` (including the commented-out older
   snap and the active `/* 100.20.20 */` snaps).
 - Evidence: `recovered/decrypted/proc_sp_expirytrans.sql:1` (`return 22140`, `22150`, `22160`).
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:purchase-return:LOT-6` (planned), `parity:stock-count:LOT-6` (planned)
 
 ### LOT-7  Any lot failure rolls back the whole document
@@ -113,7 +113,7 @@ explained in [../README.md](../README.md). Evidence paths are relative to `Softe
 - Trigger, proc or screen: `tr_stktrans` (`if @ret_value != 0 ... raiserror @ret_value`).
 - Evidence: `recovered/decrypted/trigger_tr_stktrans.sql:3` (`raiserror @ret_value`);
   `audit:82` (PUR-4) and spec section 5.3 point 5 (22100-22160 are definite failures).
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:purchase:LOT-7` (planned)
 
 ### LOT-8  The HQ-replica path does not run the lot procedure
@@ -146,7 +146,7 @@ explained in [../README.md](../README.md). Evidence paths are relative to `Softe
 - Evidence: `recovered/db_procs/proc_sp_stkbalexpiry_from_stkbal.sql:21` (delete), `:56-57`
   (insert, `doccode '50'`); `audit:166` (RD-5, placeholder rows), `audit:70` (POS-10, the two
   placeholder dates in our code; the native choice is a gap).
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:stock-count:LOT-9` (planned)
 
 > **SOFTECH defect:** the first statement deletes all rows with that expiry date, including real lots

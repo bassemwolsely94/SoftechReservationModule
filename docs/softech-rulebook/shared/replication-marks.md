@@ -22,7 +22,7 @@ differently at HQ and at a branch node. Marks and evidence roots are explained i
   (`select @ver_branchcode='100'`); `trigger_tr_dm_stktrans.sql:1`; `audit:35-38` (the decrypted text is
   the HQ copy). The branch-node versions were not recovered and must be read from the test server
   copy of a branch dump.
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:transfer-receive:REP-1` (planned), `parity:purchase:REP-1` (planned)
 
 ### REP-2  Non-HQ nodes copy their own documents into `r3stktransm` and `r3stktrans`
@@ -42,7 +42,7 @@ differently at HQ and at a branch node. Marks and evidence roots are explained i
 - Evidence: `recovered/decrypted/trigger_tr_stktransm.sql:3` (`insert into r3stktransm`, `if
   @ver_branch <> '100'`); `recovered/decrypted/trigger_tr_stktrans.sql:3` and `:5`
   (`insert into r3stktrans`); `audit:220` (we never write `r3*`; the triggers do).
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:purchase:REP-2` (planned), `parity:transfer-send:REP-2` (planned)
 
 ### REP-3  Only the header gets `table_dumped`, set by the trigger
@@ -61,7 +61,7 @@ differently at HQ and at a branch node. Marks and evidence roots are explained i
   the line updates). Correction applied: `REBUILD-SPEC.md:97-98` and `SQLHANDLE-MINED-POSTING.md:101`
   say `table_dumped` is set on `stktrans` and `stktransm`; the trigger text sets it on the header only.
   Another process may set the line value later (unknown, G).
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:purchase:REP-3` (planned)
 
 ### REP-4  Time stamps are written by the triggers, not by the writer
@@ -76,7 +76,7 @@ differently at HQ and at a branch node. Marks and evidence roots are explained i
 - Evidence: `recovered/decrypted/trigger_tr_stktransm.sql:1` (`/* 500 */`);
   `recovered/decrypted/trigger_tr_stktrans.sql:3`; `audit:218` (we leave `trans_time` to the trigger);
   `audit:163` and `audit:164` (RD-2 and RD-3: some native edits do not move the stamps).
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:purchase:REP-4` (planned)
 
 ### REP-5  A branch document has a second set of effects at HQ
@@ -94,7 +94,7 @@ differently at HQ and at a branch node. Marks and evidence roots are explained i
 - Evidence: `recovered/decrypted/trigger_tr_stktrans.sql:3` (`/* 4.3 */`);
   `recovered/decrypted/trigger_tr_stktransm.sql:1` (`/* 90 */`, `/* 100 */`); `audit:35-38`;
   `audit:165` (RD-4: HQ `stkbal` for branch stores is HQ's own recalculation and lags).
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:transfer-receive:REP-5` (planned), `parity:purchase:REP-5` (planned)
 
 ### REP-6  Delivery-order staging copies to `r3dm_*` on non-HQ nodes
@@ -109,7 +109,7 @@ differently at HQ and at a branch node. Marks and evidence roots are explained i
 - Trigger, proc or screen: `tr_dm_stktrans`, `tr_dm_stktransm`.
 - Evidence: `recovered/decrypted/trigger_tr_dm_stktrans.sql:1` and `:3`;
   `recovered/decrypted/trigger_tr_dm_stktransm.sql:1` and `:3`.
-- Confidence: T
+- Confidence: V
 - Parity test: `parity:customer-return:REP-6` (planned)
 
 ### REP-7  How the two replication layers fit together is not settled
