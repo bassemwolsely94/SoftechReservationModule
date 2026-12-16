@@ -112,3 +112,25 @@ class GoldenCommandTests(SimpleTestCase):
                 call_command("softech_golden_check", a, c)
             with self.assertRaises(CommandError):
                 call_command("softech_golden_check", a, b, "--allowed", "t.usercode")
+
+
+class GoldenMixedCaseTests(SimpleTestCase):
+    def test_mixed_case_table_names_match_lowercase_allowed_and_renumber(self):
+        n = _d(StkTransM={"inserted": [{"docnumber": "10", "trans_time": "a", "x": "1"}]})
+        o = _d(stktransm={"inserted": [{"docnumber": "55", "trans_time": "b", "x": "1"}]})
+        self.assertEqual(
+            compare(n, o, allowed_columns={("stktransm", "trans_time")},
+                    renumber={"stktransm": ["docnumber"]}), [])
+
+    def test_cli_with_mixed_case_spec_diff(self):
+        with tempfile.TemporaryDirectory() as d:
+            def w(name, diff):
+                p = os.path.join(d, name)
+                with open(p, "w", encoding="utf-8") as f:
+                    json.dump({"diff": diff}, f)
+                return p
+            a = w("a.json", _d(StkTransM={"inserted": [{"docnumber": "1", "note": "a"}]}))
+            b = w("b.json", _d(StkTransM={"inserted": [{"docnumber": "1", "note": "b"}]}))
+            with self.assertRaises(CommandError):
+                call_command("softech_golden_check", a, b)
+            call_command("softech_golden_check", a, b, "--allowed", "StkTransM.note")

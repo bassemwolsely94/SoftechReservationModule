@@ -76,6 +76,10 @@ def _multiset_diff(native_rows, our_rows):
     return missing, extra
 
 
+def _lower_tables(diff):
+    return {(t if t == UNLISTED else t.lower()): v for t, v in diff.items()}
+
+
 def compare(native, ours, *, allowed_columns, renumber):
     """Compare two CaptureDiffs. Inserted/deleted rows are compared as multisets; updated rows are
     paired by key and compared on key+after only, because both runs start from the same restored
@@ -87,6 +91,9 @@ def compare(native, ours, *, allowed_columns, renumber):
         for col in cols:
             if col.lower() in USER_CODE_COLUMNS:
                 raise ValueError(f'user code column may not be renumbered: {col}')
+    allowed_columns = {(t.lower(), c.lower()) for t, c in allowed_columns}
+    renumber = {t.lower(): [c.lower() for c in cols] for t, cols in renumber.items()}
+    native, ours = _lower_tables(native), _lower_tables(ours)
     n = _prepare(native, allowed_columns, renumber)
     o = _prepare(ours, allowed_columns, renumber)
     out = []
