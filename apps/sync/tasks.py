@@ -1109,7 +1109,7 @@ STOCK_RECONCILE_MIN_ROWS = 1000
 
 def sync_stock(conn, sync_run, full=False):
     """
-    stkbal PK: storecode + itemcode + branchcode
+    stkbal PK: (storecode, itemcode) — branchcode is a column, not part of the key (RD-16)
     Quantity column: nowqty
 
     Optimisation: this is the largest table (~130k+ rows).
@@ -1626,6 +1626,16 @@ def sync_sales(conn, sync_run, full_history=False, query=None, seen_ids=None):
             row[4],                # docdate
         )
         invoices[key].append(row)
+        if seen_ids is not None:
+            # "seen" = SOFTECH returned it, whatever happens to it below (a skipped / unresolved invoice
+            # must never look deleted). Same id rule as inv_id further down.
+            _dd = row[4]
+            if isinstance(_dd, _dt.datetime):
+                _dd = timezone.localtime(_dd) if timezone.is_aware(_dd) else _dd
+                _ds = _dd.strftime('%Y%m%d')
+            else:
+                _ds = str(_dd)[:10].replace('-', '') if _dd else 'nodate'
+            seen_ids.add(f"{key[1]}-{key[2]}-{key[3]}-{_ds}")
 
     total_count = 0
     invoice_items = list(invoices.items())
@@ -1656,8 +1666,6 @@ def sync_sales(conn, sync_run, full_history=False, query=None, seen_ids=None):
                 else:
                     date_str = str(docdate)[:10].replace('-', '') if docdate else 'nodate'
                 inv_id = f"{branchcode}-{doccode}-{docnumber}-{date_str}"
-                if seen_ids is not None:
-                    seen_ids.add(inv_id)
 
                 total    = sum(_to_decimal(l[8]) for l in lines)
                 usercode = next(
@@ -3087,22 +3095,34 @@ def _run_sales_history_wide_resync(days=WIDE_RESYNC_DAYS):
 
 def prune_deleted_invoices(seen_ids, start, end):
     """Delete mirror PurchaseHistory rows (doc 115/30, invoice_date in [start, end)) whose id SOFTECH did not
-    return in a full read of that window. Returns how many were removed (0 when refused / nothing read)."""
+    return in a full read of that window. Guards, per branch: a branch with no row at all in the read is
+    never pruned; a branch where more than WIDE_RESYNC_MAX_DELETE_SHARE of its local window would go is
+    refused. Returns how many were removed."""
     if not seen_ids:
         return 0                      # an empty read is "unknown", never "everything was deleted"
+    from django.db.models import Count
     local = PurchaseHistory.objects.filter(doc_code__in=('115', '30'),
                                            invoice_date__date__gte=start, invoice_date__date__lt=end)
-    total = local.count()
-    gone = local.exclude(softech_invoice_id__in=seen_ids)
-    n = gone.count()
-    if not n:
-        return 0
-    if total and n / total > WIDE_RESYNC_MAX_DELETE_SHARE:
-        logger.error('[APScheduler] wide re-sync refused to remove %s of %s invoices (> %d%%) - read looks partial',
-                     n, total, int(WIDE_RESYNC_MAX_DELETE_SHARE * 100))
-        return 0
-    gone.delete()
-    return n
+    seen_branches = {sid.split('-', 1)[0] for sid in seen_ids}
+    totals = dict(local.values_list('branch__softech_branch_id').annotate(n=Count('id')))
+    removed = 0
+    for bc, total in totals.items():
+        branch_rows = local.filter(branch__softech_branch_id=bc)
+        gone = branch_rows.exclude(softech_invoice_id__in=seen_ids)
+        n = gone.count()
+        if not n:
+            continue
+        if str(bc) not in seen_branches:
+            logger.error('[APScheduler] wide re-sync: branch %s has %s local invoices but none in the read - not pruned', bc, total)
+            continue
+        if n / total > WIDE_RESYNC_MAX_DELETE_SHARE:
+            logger.error('[APScheduler] wide re-sync refused to remove %s of %s invoices of branch %s (> %d%%) - read looks partial',
+                         n, total, bc, int(WIDE_RESYNC_MAX_DELETE_SHARE * 100))
+            continue
+        gone.delete()
+        removed += n
+        logger.info('[APScheduler] wide re-sync: branch %s removed %s of %s invoices', bc, n, total)
+    return removed
 
 
 def _run_sales_history_catchup(days=7):

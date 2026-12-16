@@ -1010,6 +1010,18 @@ class ReceiptTests(Fixture, TestCase):
         receipts.import_rows([row(7)], reported={})
         self.assertEqual(self.one('7').status, TaxReceipt.READY)
 
+    def test_ready_receipt_is_held_on_reimport_and_switch_lifts_it(self):
+        receipts.import_rows([row(7)])
+        self.assertEqual(self.one().status, TaxReceipt.READY)
+        receipts.import_rows([row(7)], reported={('150', '115', '7', dt.date(2026, 11, 1)): 'Valid'})
+        self.assertEqual(self.one().status, TaxReceipt.HELD)
+        receipts.import_rows([row(7)], reported={})
+        self.assertEqual(self.one().status, TaxReceipt.READY)
+
+    def test_setting_exists_and_defaults_on(self):
+        from django.conf import settings
+        self.assertTrue(settings.TAX_SOFTECH_EINV_HOLD_ENABLED)
+
     def test_same_number_on_another_date_is_another_document(self):
         receipts.import_rows([row(7), row(7, day=dt.datetime(2026, 11, 2))])
         self.assertEqual(TaxReceipt.objects.filter(docnumber='7').count(), 2)

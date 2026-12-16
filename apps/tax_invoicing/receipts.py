@@ -119,7 +119,7 @@ def import_rows(rows, actor=None, reported=None):
                 softech_branchcode=branch, doccode=doccode, docnumber=docnumber, docdate=day,
                 defaults={'channel': d['channel'], 'source_value': d['value'],
                           'sold_at': _parse_time(d['time'], day), 'status': TaxReceipt.HELD})
-            if not is_new and receipt.status not in (TaxReceipt.HELD, TaxReceipt.BY_INVOICE):
+            if not is_new and receipt.status not in (TaxReceipt.HELD, TaxReceipt.BY_INVOICE, TaxReceipt.READY):   # READY re-checked (FRD-15)
                 continue
             receipt.channel, receipt.source_value = d['channel'], d['value']
             refs = sorted(d['refs'], key=str)
@@ -151,7 +151,9 @@ def import_branch_day(branchcode, day, actor=None):
     try:
         rows = fetch_day(conn, branchcode, day)
         try:
-            reported = fetch_reported(conn, branchcode, day)
+            # Owner switch: if SOFTECH writes einv_transm for every document the hold would stop every
+            # receipt, so TAX_SOFTECH_EINV_HOLD_ENABLED=False turns the check (and the holds) off.
+            reported = fetch_reported(conn, branchcode, day) if getattr(settings, 'TAX_SOFTECH_EINV_HOLD_ENABLED', True) else {}
         except Exception as exc:       # unknown is not "not reported": do not import unchecked
             raise TaxRuleError('تعذر قراءة einv_transm من SOFTECH؛ لم يُستورد اليوم حتى لا يتكرر الإبلاغ') from exc
     finally:

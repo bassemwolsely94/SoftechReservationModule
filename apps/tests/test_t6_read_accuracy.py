@@ -297,3 +297,69 @@ class CrmStatus80Tests(TestCase):
         self._apply(50)
         self.order.refresh_from_db()
         self.assertEqual(self.order.status, 'out_for_delivery')
+
+
+class WideResyncFixRound1Tests(TestCase):
+    """Fix round 1: seen at grouping time, per-branch guard."""
+
+    def _conn(self, rows):
+        class Cur:
+            def execute(self, *a, **k):
+                pass
+
+            def fetchall(self):
+                return rows
+
+        class Conn:
+            def cursor(self):
+                return Cur()
+        return Conn()
+
+    def test_invoice_softech_returns_but_sync_skips_is_seen_not_deleted(self):
+        from apps.customers.models import PurchaseHistory
+        from apps.sync.tasks import prune_deleted_invoices, sync_sales
+        from apps.sync.models import SyncRun
+        from apps.tests.factories import make_customer
+        b = make_branch('B', '140')
+        PurchaseHistory.objects.create(customer=make_customer(), branch=b, doc_code='115', total_amount=D('1'),
+                                       softech_invoice_id='140-115-5-20261210',
+                                       invoice_date=timezone.now() - dt.timedelta(days=2))
+        # branch 999 is unknown locally -> the row is skipped by sync_sales, but SOFTECH returned it
+        row = ('P1', '999', '115', 5.0, dt.datetime(2026, 12, 10), 'I', 1, 1, 1, '1', 'u', '', '', '', '', 0, None)
+        row2 = ('P1', '140', '115', 5.0, dt.datetime(2026, 12, 10), 'I', 1, 1, 1, '1', 'u', '', '', '', '', 0, None)
+        seen = set()
+        run = SyncRun.objects.create(status='running')
+        with mock.patch('apps.customers.account_link.CustomerLinker') as L:
+            L.return_value.resolve.return_value = None        # customer no longer resolves
+            sync_sales(self._conn([row, row2]), run, query='x', seen_ids=seen)
+        self.assertIn('140-115-5-20261210', seen)
+        self.assertIn('999-115-5-20261210', seen)
+        t = timezone.localdate()
+        self.assertEqual(prune_deleted_invoices(seen, t - dt.timedelta(days=45), t + dt.timedelta(days=1)), 0)
+        self.assertEqual(PurchaseHistory.objects.count(), 1)
+
+    def _mk(self, branch, n, cust):
+        from apps.customers.models import PurchaseHistory
+        return PurchaseHistory.objects.create(
+            customer=cust, branch=branch, doc_code='115', total_amount=D('1'),
+            softech_invoice_id=f'{branch.softech_branch_id}-115-{n}-X',
+            invoice_date=timezone.now() - dt.timedelta(days=3))
+
+    def test_per_branch_guard_and_branch_missing_from_read(self):
+        from apps.customers.models import PurchaseHistory
+        from apps.sync.tasks import prune_deleted_invoices
+        from apps.tests.factories import make_customer
+        a, b, c = make_branch('A', '140'), make_branch2('B', '150'), make_branch('C', '160')
+        cust = make_customer()
+        rows_a = [self._mk(a, i, cust) for i in range(100)]
+        rows_b = [self._mk(b, i, cust) for i in range(10)]
+        [self._mk(c, i, cust) for i in range(10)]
+        seen = {r.softech_invoice_id for r in rows_a[:-1]}          # a: 1 of 100 gone (ok)
+        seen |= {r.softech_invoice_id for r in rows_b[:5]}          # b: 5 of 10 gone (refused, but global 5/120 small)
+        # c: nothing in the read at all (never pruned)
+        t = timezone.localdate()
+        n = prune_deleted_invoices(seen, t - dt.timedelta(days=45), t + dt.timedelta(days=1))
+        self.assertEqual(n, 1)
+        self.assertEqual(PurchaseHistory.objects.filter(branch=a).count(), 99)
+        self.assertEqual(PurchaseHistory.objects.filter(branch=b).count(), 10)
+        self.assertEqual(PurchaseHistory.objects.filter(branch=c).count(), 10)
