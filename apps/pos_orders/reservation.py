@@ -29,15 +29,15 @@ from django.conf import settings
 from config.sybase import get_branch_connection
 from .writer import (
     _exec_insert, _q1, _raw_value, _TODAY_MIDNIGHT, _NOW, _write_charset, WriterDisabled,
-    writer_enabled, RESERVATION_PLACEHOLDER_DATE,
+    writer_enabled,
 )
 
-# The placeholder expiry a حجز line carries before the real batch is known. POS-10 (audit 2026-12-16):
-# this used to be its own '2012-12-11' (+ a settings override) while the pending sale's reservation slice
-# stamps '2012-12-12' — two dates split the same reservation into separate +/- stkbalexpiry rows. There is
-# now ONE constant (writer.RESERVATION_PLACEHOLDER_DATE, golden-verified on native pendings). The native
-# حجز (80) value still needs a native capture before push_reservation is ever enabled (dormant, no callers).
-PLACEHOLDER_EXPIRY = RESERVATION_PLACEHOLDER_DATE
+# The placeholder expiry a حجز line carries before the real batch is known (observed
+# 2012-12-11 on native reservations). Overridable for installs that use a different sentinel.
+# POS-10 (audit 2026-12-16): the pending sale's reservation slice (writer.RESERVATION_PLACEHOLDER_DATE)
+# stamps the observed '2012-12-12'. Each keeps its own observed native value; unifying them waits for a
+# native capture (NEEDS NATIVE CAPTURE in the Task-3 report).
+PLACEHOLDER_EXPIRY = getattr(settings, 'POS_RESERVATION_PLACEHOLDER_EXPIRY', '2012-12-11')
 RESERVATION_DOCCODE = '80'
 RESERVATION_COUNTER = 'lastdocnumberin'     # branch row (ver_branch=1)
 

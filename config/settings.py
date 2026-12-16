@@ -703,6 +703,11 @@ POS_SLICE_REFOOT_ENABLED = config('POS_SLICE_REFOOT_ENABLED', default=False, cas
 # POS-7: a partial-quantity return recomputes the loose units (pharmacydiscp) for the returned qty. OFF =
 # a partial return whose copied loose units would not match is refused (whole lines still return).
 POS_RETURN_LOOSE_UNITS_ENABLED = config('POS_RETURN_LOOSE_UNITS_ENABLED', default=False, cast=bool)
+# POS-8: refuse a live push of a named-account or credit sale with no cust_branch_code (view AND push_order).
+# OFF = a logged, non-blocking warning only (it would otherwise newly block checkout).
+POS_REQUIRE_CUST_BRANCH_ENABLED = config('POS_REQUIRE_CUST_BRANCH_ENABLED', default=False, cast=bool)
+# POS-3: availability and FEFO subtract quantities held by pending (stktrans5) sales. OFF = today's reads.
+POS_PENDING_STOCK_SUBTRACT_ENABLED = config('POS_PENDING_STOCK_SUBTRACT_ENABLED', default=False, cast=bool)
 # Project 3 (docs/superpowers/specs/2026-11-03-missed-sales-and-missed-calls-design.md). Both ship
 # dark. Missed sales = OUR POS carts' unsold items for a known customer → reservation SUGGESTIONS a
 # person confirms; missed calls = automatic call-back in the existing queue (call-center pool).

@@ -21,7 +21,7 @@ from apps.pos_orders.models import (
     SoftechSalesOrder, SoftechSalesOrderLine, SoftechSalesOrderPayment,
 )
 from apps.pos_orders.validators import validate_order
-from .factories import make_branch
+from .factories import make_branch, make_user
 
 
 class FakeCur:
@@ -84,6 +84,32 @@ def _line(o, code='404', qty='3', price='10', **kw):
 
 
 # ── POS-3 ───────────────────────────────────────────────────────────────────────────────────────
+class PendingStockSwitchOffTests(TestCase):
+    """POS_PENDING_STOCK_SUBTRACT_ENABLED OFF (default) → exactly the old reads, no stktrans5 query."""
+
+    def test_fefo_reads_only_stkbalexpiry(self):
+        conn = FakeConn(lambda sql, p: [('2027-01-01 00:00:00', 5.0, ' B1 ')] if 'stkbalexpiry' in sql
+                        else [('2027-01-01 00:00:00', 4.0)])
+        self.assertEqual(writer._fefo_batches(conn, '130', '404'), [('2027-01-01', 5.0, 'B1')])
+        self.assertFalse(any('stktrans5' in s for s in conn.sql()))
+
+    def test_stock_guard_reads_raw_nowqty(self):
+        o = _order(); _line(o, qty='1')
+
+        def answer(sql, params):
+            if 'FROM stkbal' in sql:
+                return [(0.5,)]
+            if 'FROM items' in sql:
+                return [('1',)]
+            return [(9.0,)]
+        conn = FakeConn(answer)
+        with mock.patch.object(stock, 'get_branch_connection', return_value=conn):
+            errs = stock.check_order_stock(o)
+        self.assertFalse(any('stktrans5' in s for s in conn.sql()))
+        self.assertAlmostEqual(errs[0]['available'], 0.5)
+
+
+@override_settings(POS_PENDING_STOCK_SUBTRACT_ENABLED=True)
 class PendingAwareFefoTests(TestCase):
 
     def _conn(self, batches, pending):
@@ -451,39 +477,157 @@ class AccountCodeRequiredTests(TestCase):
         SoftechSalesOrderPayment.objects.create(order=o, pay_type=pay_type, amount=Decimal('10'))
         return o
 
+    # switch OFF (default): never a new block — a logged, non-blocking warning
+    def test_switch_off_warns_without_refusing(self):
+        o = self._o('employee', 'credit')
+        with self.assertLogs('elrezeiky.pos_orders', level='WARNING'):
+            try:
+                validate_order(o, for_push=True)
+            except ValidationError as e:
+                self.assertNotIn('cust_branch_code', e.detail)
+        self.assertEqual(len(o._push_warnings), 1)
+
+    def test_switch_off_credit_on_any_channel_warns(self):
+        o = self._o('vip', 'credit')
+        try:
+            validate_order(o, for_push=True)
+        except ValidationError as e:
+            self.assertNotIn('cust_branch_code', e.detail)
+        self.assertTrue(getattr(o, '_push_warnings', None))
+
+    # switch ON: refused in the validator
+    @override_settings(POS_REQUIRE_CUST_BRANCH_ENABLED=True)
     def test_named_account_without_code_refused(self):
         with self.assertRaises(ValidationError) as cm:
             validate_order(self._o('employee', 'credit'), for_push=True)
         self.assertIn('cust_branch_code', cm.exception.detail)
 
+    @override_settings(POS_REQUIRE_CUST_BRANCH_ENABLED=True)
     def test_credit_tender_without_code_refused_on_any_channel(self):
         with self.assertRaises(ValidationError) as cm:
             validate_order(self._o('vip', 'credit'), for_push=True)
         self.assertIn('cust_branch_code', cm.exception.detail)
 
+    @override_settings(POS_REQUIRE_CUST_BRANCH_ENABLED=True)
     def test_with_code_passes(self):
+        o = self._o('employee', 'credit', cust_branch_code='4233')
         try:
-            validate_order(self._o('employee', 'credit', cust_branch_code='4233'), for_push=True)
+            validate_order(o, for_push=True)
         except ValidationError as e:
             self.assertNotIn('cust_branch_code', e.detail)
+        self.assertFalse(getattr(o, '_push_warnings', None))
 
+    @override_settings(POS_REQUIRE_CUST_BRANCH_ENABLED=True)
     def test_cash_walk_in_needs_no_code(self):
+        o = self._o('cash', 'cash')
         try:
-            validate_order(self._o('cash', 'cash'), for_push=True)
+            validate_order(o, for_push=True)
         except ValidationError as e:
             self.assertNotIn('cust_branch_code', e.detail)
+        self.assertFalse(getattr(o, '_push_warnings', None))
 
+    @override_settings(POS_REQUIRE_CUST_BRANCH_ENABLED=True)
     def test_preview_is_not_blocked(self):
         try:
             validate_order(self._o('employee', 'credit'))                 # dry-run validation
         except ValidationError as e:
             self.assertNotIn('cust_branch_code', e.detail)
 
+    # switch ON: refused inside push_order too (flush job / command / replacement legs), before any write
+    @override_settings(POS_REQUIRE_CUST_BRANCH_ENABLED=True, POS_WRITER_ENABLED=True)
+    def test_push_order_refuses_before_the_claim(self):
+        o = self._o('employee', 'credit', status=SoftechSalesOrder.STATUS_READY)   # priced already
+        with mock.patch('apps.pos_orders.stock.check_item_restrictions', return_value=[]), \
+             mock.patch('config.sybase.get_branch_connection') as gbc:
+            res = writer.push_order(o, dry_run=False, live=True)
+        gbc.assert_not_called()
+        self.assertFalse(res['wrote_to_softech'])
+        self.assertEqual(res['account_errors'][0]['field'], 'cust_branch_code')
+        o.refresh_from_db()
+        self.assertEqual(o.status, SoftechSalesOrder.STATUS_PUSH_FAILED)
+
+    @override_settings(POS_WRITER_ENABLED=True)
+    def test_push_order_switch_off_does_not_refuse(self):
+        o = self._o('employee', 'credit', status=SoftechSalesOrder.STATUS_READY)   # priced already
+        with mock.patch('apps.pos_orders.stock.check_item_restrictions', return_value=[]), \
+             mock.patch('apps.pos_orders.stock.enabled', return_value=False), \
+             self.assertLogs('elrezeiky.pos_orders', level='WARNING'):
+            try:
+                res = writer.push_order(o, dry_run=False, live=True)
+            except ValueError:                 # stops later (no db_host) — past the account guard
+                res = {}
+        self.assertNotIn('account_errors', res)
+
+    # data flow (review C-1/I-1): the POS screen sends the entity personcode as cust_branch_code
+    @override_settings(POS_REQUIRE_CUST_BRANCH_ENABLED=True)
+    def test_order_built_like_the_pos_screen_carries_the_account(self):
+        br = make_branch()
+        _, _, client = make_user('pos8_screen', role='admin', branch=br, access_all=True)
+        # the body usePosOrder._createPayload sends for a claim channel with an إسم العميل entity
+        body = {'client_token': None, 'branch': br.pk, 'channel': 'employee', 'doc_kind': 'sale',
+                'customer': None, 'softech_pic': '130HD9668', 'customer_name': 'شركة',
+                'cust_branch_code': '4233', 'doc_date': None, 'change_discount': 0,
+                'payment_method': 'credit', 'alt_price': False, 'sell_at_cost': False,
+                'print_receipt': True, 'items_reservation': False, 'notes': '',
+                'claim': {'patientname': 'مريض', 'patientno': '1'},
+                'lines': [{'softech_itemcode': '404', 'item_name': '404', 'qty': 1, 'item_sale_price': 10,
+                           'cust_discp': 0, 'sale_tax_pct': 0, 'item_expiry': None, 'barcode': '',
+                           'bonus_qty': 0, 'pkg_price': 0, 'batchno': '', 'is_reservation': False}]}
+        r = client.post('/api/pos-orders/', body, format='json')
+        self.assertIn(r.status_code, (200, 201), getattr(r, 'data', r))
+        o = SoftechSalesOrder.objects.get(pk=r.data['id'])
+        self.assertEqual(o.cust_branch_code, '4233')
+        SoftechSalesOrderPayment.objects.create(order=o, pay_type='credit', amount=o.doc_value)
+        try:
+            validate_order(o, for_push=True)
+        except ValidationError as e:
+            self.assertNotIn('cust_branch_code', e.detail)
+        self.assertEqual(writer._header_row(o, 1, '2050')['cust_branch_code'], '4233')
+
+    def test_credit_return_carries_the_sale_account(self):
+        o = _order(channel='employee', doc_kind='return', return_of_invoice=7046)
+        fake = [{'itemcode': 'A', 'dblitemflag': 1, 'transqty': 1.0, 'transprice_total': 100.0,
+                 'itemsaleprice': 100.0, 'custdiscp': 0, 'vf4': None, 's_doccode': '000', 'pharmacydiscp': 0,
+                 'packqty': 1.0, 'returnable': 1.0, 'blocked': False, 'returned_prev': 0,
+                 'is_reservation': False, 'sale_cust_branch_code': '4478'}]
+        with mock.patch.object(writer, 'read_finalized_sale',
+                               return_value=('2026-09-05 00:00:00', fake, [{'paymenttype': '10',
+                                                                          'paymentvalue': 100.0}])), \
+             mock.patch.object(writer, 'read_return_full_only', return_value=False):
+            writer.build_return_from_sale(o)
+        o.refresh_from_db()
+        self.assertEqual(o.cust_branch_code, '4478')
+        self.assertEqual(writer._header_row(o, 1, '2050')['cust_branch_code'], '4478')
+
+    def test_read_finalized_sale_hands_on_the_account(self):
+        br = make_branch()
+        br.db_host = 'hq.test'
+        br.save()
+
+        def answer(sql, params):
+            if sql.startswith('SELECT docdate, cust_branch_code FROM stktransm'):
+                return [('2026-09-05 00:00:00', ' 4478 ')]
+            if 'FROM stktrans WHERE' in sql and "doccode='115'" in sql:
+                return [tuple(None for _ in writer._SALE_LINE_COLS)]
+            return []
+        conn = FakeConn(answer)
+        with mock.patch('config.sybase.get_branch_connection', return_value=conn), \
+             mock.patch.object(type(br), 'effective_db_host', new_callable=mock.PropertyMock,
+                               return_value='hq.test'):
+            try:
+                _, lines, _ = writer.read_finalized_sale(br, br.softech_branch_id, 7046)
+            except Exception as e:                              # pragma: no cover - surfaced below
+                self.fail(f'read_finalized_sale raised {e!r}')
+        self.assertEqual(lines[0]['sale_cust_branch_code'], '4478')
+
 
 # ── POS-10 ──────────────────────────────────────────────────────────────────────────────────────
 class OnePlaceholderTests(TestCase):
 
-    def test_pending_slice_and_hagz_line_share_the_date(self):
+    def test_each_placeholder_keeps_its_observed_native_value(self):
+        # Fix round 1 (I-2): doc 80 keeps its observed 2012-12-11; the pending slice keeps 2012-12-12.
+        # Unifying them waits for a native capture.
         from apps.pos_orders import reservation
-        self.assertEqual(reservation.PLACEHOLDER_EXPIRY, writer.RESERVATION_PLACEHOLDER_DATE)
+        self.assertEqual(reservation.PLACEHOLDER_EXPIRY, '2012-12-11')
+        self.assertEqual(writer.RESERVATION_PLACEHOLDER_DATE, '2012-12-12')
         self.assertTrue(writer.RESERVATION_PLACEHOLDER_EXPIRY.startswith(writer.RESERVATION_PLACEHOLDER_DATE))

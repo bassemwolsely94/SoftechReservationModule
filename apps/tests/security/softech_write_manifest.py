@@ -270,7 +270,10 @@ WRITE_SITES = {
         flag='POS_WRITER_ENABLED', dry_run_default=True,
         idempotency="PG status + 'POS<pk>' vf2 adopt; atomic claim, one flush job (P-11); stkbal.nowqtyout "
                     "+qty (POS-1) only with POS_NOWQTYOUT_SYNC_ENABLED, inside the same transaction as the "
-                    "INSERTs (rolled back with them)",
+                    "INSERTs (rolled back with them); push_order refuses a named-account/credit sale with no "
+                    "cust_branch_code before the claim only with POS_REQUIRE_CUST_BRANCH_ENABLED (POS-8, "
+                    "else a logged warning); pending stktrans5 quantities subtracted from FEFO only with "
+                    "POS_PENDING_STOCK_SUBTRACT_ENABLED (POS-3)",
         audit='SoftechSalesOrder erp_payload/readback + AuditLog softech_pos_order_pushed (who) — P-16 (views)',
         trigger='POST pos-orders <pk>/push/ + flush/ (CanPushPosOrders); jobs pos_orders_flush + pos_flush_queued; '
                 'cmds flush_pos_orders / pos_probe --commit / pos_writer_live_test; replacement legs; '

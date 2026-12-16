@@ -55,6 +55,8 @@ WRITER_FLAGS = {
     'POS_NOWQTYOUT_SYNC_ENABLED':          {'protects': 'حجز الرصيد المعلّق stkbal.nowqtyout لطلبات نقطة البيع'},
     'POS_SLICE_REFOOT_ENABLED':            {'protects': 'تقريب آخر شريحة باتش ليساوي مجموع السطر (stktrans5)'},
     'POS_RETURN_LOOSE_UNITS_ENABLED':      {'protects': 'إعادة حساب الوحدات (pharmacydiscp) في المرتجع الجزئى'},
+    'POS_REQUIRE_CUST_BRANCH_ENABLED':     {'protects': 'رفض إرسال بيع الحساب/الآجل بدون كود حساب العميل'},
+    'POS_PENDING_STOCK_SUBTRACT_ENABLED':  {'protects': 'طرح كميات الأوامر المعلّقة من الرصيد المتاح والتشغيلات'},
     'PRICING_SOFTECH_WRITE_ENABLED':       {'protects': 'أسعار وخصومات وتصنيف الأصناف'},
     'REPLICATION_REPAIR_ENABLED':          {'protects': 'إعادة دفع الأصناف للفروع'},
     'LOYALTY_SOFTECH_WRITE_ENABLED':       {'protects': 'نقاط الشراء اليدوية picpoints'},

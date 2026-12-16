@@ -104,6 +104,16 @@ def return_loose_units_enabled():
     return writer_allowed('POS_RETURN_LOOSE_UNITS_ENABLED')
 
 
+def require_cust_branch_enabled():
+    """POS-8: refuse (instead of warn) a named-account / credit push without cust_branch_code. Default OFF."""
+    return writer_allowed('POS_REQUIRE_CUST_BRANCH_ENABLED')
+
+
+def pending_stock_subtract_enabled():
+    """POS-3: subtract pending stktrans5 sale quantities from availability / FEFO. Default OFF."""
+    return writer_allowed('POS_PENDING_STOCK_SUBTRACT_ENABLED')
+
+
 def _write_charset():
     """Charset for the writeback connection. Must be 'iso_1' for the Arabic-write trick in
     _sql_literal to work: jConnect+CHARSET='cp1256' GARBLES Arabic to '?' (verified), and 'utf8' is
@@ -324,12 +334,15 @@ def read_finalized_sale(branch, branchcode, invoice):
     inv = int(invoice)
     try:
         cur = conn.cursor()
-        cur.execute("SELECT docdate FROM stktransm WHERE branchcode=? AND doccode='115' AND docnumber=?",
-                    [branchcode, inv])
+        # POS-8: the sale's customer ACCOUNT code too (stktransm.cust_branch_code) — a credit return must
+        # book back to the same account; it is handed on per line as 'sale_cust_branch_code'.
+        cur.execute("SELECT docdate, cust_branch_code FROM stktransm WHERE branchcode=? AND doccode='115' "
+                    "AND docnumber=?", [branchcode, inv])
         h = cur.fetchone()
         if not h:
             raise ValueError(f'لم يتم العثور على الفاتورة {inv} في هذا الفرع للمرتجع.')
         sale_docdate = str(h[0])
+        sale_account = (str(h[1]).strip() if len(h) > 1 and h[1] is not None else '')
         cur.execute(f"SELECT {', '.join(_SALE_LINE_COLS)} FROM stktrans WHERE branchcode=? AND "
                     f"doccode='115' AND docnumber=? ORDER BY dblitemflag", [branchcode, inv])
         lines = []
@@ -375,6 +388,7 @@ def read_finalized_sale(branch, branchcode, invoice):
             prev = returned.get((str(d['itemcode']).strip(), d['is_reservation'], _d10(d.get('itemexpirydate'))), 0.0)
             d['returned_prev'] = round(prev, 5)
             d['returnable'] = 0.0 if d['blocked'] else round(float(d.get('transqty') or 0) - prev, 5)
+            d['sale_cust_branch_code'] = sale_account
         # the sale's OWN payment rows → mirrored as the refund tenders (a co-pay contract refunds BOTH
         # the company credit AND the patient cash — native return 537: type10 1318.8 + type30 500.75).
         cur.execute("SELECT paymenttype, paymentvalue FROM branchesales WHERE branchcode=? AND "
@@ -469,6 +483,12 @@ def build_return_from_sale(order: SoftechSalesOrder, selection=None):
     hdr = dict(order.source_header_raw or {})
     hdr['sale_docdate'] = sale_docdate
     order.source_header_raw = hdr
+    # POS-8: the return books back to the SALE's customer account (stktransm.cust_branch_code) when the
+    # return order carries none — a credit refund with no account would leave the customer debt untouched.
+    _acct = next((str(d.get('sale_cust_branch_code') or '').strip() for d in lines
+                  if str(d.get('sale_cust_branch_code') or '').strip()), '')
+    if _acct and not (order.cust_branch_code or '').strip():
+        order.cust_branch_code = _acct
 
     # eligible = dispensed lines (reservations blocked) that still have returnable qty; `excluded` marks
     # that SOMETHING was left out (a blocked reservation or an already-returned line) → not a pristine mirror.
@@ -924,6 +944,21 @@ def push_order(order: SoftechSalesOrder, *, dry_run=True, live=False, confirmed_
         return {'mode': 'commit', 'wrote_to_softech': False, 'ok': False,
                 'order_id': order.pk, 'restriction_errors': _restr}
 
+    # ── POS-8 account-code guard (POS_REQUIRE_CUST_BRANCH_ENABLED, default OFF): a named-account / credit
+    # sale with no cust_branch_code settles with NO customer debt. The view refuses it too; this covers
+    # the flush job/command and replacement legs that call push_order directly. Refuse BEFORE any write.
+    from .validators import missing_cust_branch_code, CUST_BRANCH_REQUIRED_MSG
+    if missing_cust_branch_code(order):
+        if require_cust_branch_enabled():
+            order.status = SoftechSalesOrder.STATUS_PUSH_FAILED
+            order.erp_error = 'ACCOUNT — ' + CUST_BRANCH_REQUIRED_MSG
+            order.save(update_fields=['status', 'erp_error', 'updated_at'])
+            logger.warning('[pos_orders] order=%s REJECTED (no cust_branch_code)', order.pk)
+            return {'mode': 'commit', 'wrote_to_softech': False, 'ok': False, 'order_id': order.pk,
+                    'account_errors': [{'field': 'cust_branch_code', 'detail': CUST_BRANCH_REQUIRED_MSG}]}
+        logger.warning('[pos_orders] order=%s live push without cust_branch_code (channel=%s) — '
+                       'POS_REQUIRE_CUST_BRANCH_ENABLED is off, not refused', order.pk, order.channel)
+
     # ── OOS guard: refuse an order we can't finalize (we don't write حجز 80), matching native
     # منع الصرف (RAISERROR 21225 on reservation-disabled branches). Reject BEFORE any write.
     if _stock.enabled():
@@ -1228,22 +1263,26 @@ def _fefo_batches(conn, store_code, itemcode):
     quantity already promised to a pending sale (any terminal — native or ours) is subtracted first:
     Σ stktrans5.transqty of pending SALE lines (doccode 115) on that store/item/expiry. Reservation slices
     (s_doccode '100') hold no stock and pending returns are not counted back (conservative). Without this
-    two pending orders could draw the same batch → negative stkbalexpiry or RAISERROR 21225 at the cashier."""
+    two pending orders could draw the same batch → negative stkbalexpiry or RAISERROR 21225 at the cashier.
+    Behind POS_PENDING_STOCK_SUBTRACT_ENABLED (default OFF = the raw stkbalexpiry balances, as before),
+    because it changes which sales pass / get reserved at checkout."""
+    subtract = pending_stock_subtract_enabled()
     cur = conn.cursor()
+    pending = {}
     try:
         cur.execute("SELECT itemexpirydate, itemqty, batchno FROM stkbalexpiry "
                     "WHERE storecode=? AND itemcode=? AND itemqty>0 ORDER BY itemexpirydate",
                     [str(store_code), str(itemcode)])
         rows = cur.fetchall()
-        cur.execute("SELECT itemexpirydate, SUM(transqty) FROM stktrans5 "
-                    "WHERE storecode=? AND itemcode=? AND doccode='115' AND itemexpirydate IS NOT NULL "
-                    "AND isnull(s_doccode, '') <> '100' GROUP BY itemexpirydate",
-                    [str(store_code), str(itemcode)])
-        pending = {}
-        for r in cur.fetchall():
-            if r[0] is not None:
-                k = str(r[0])[:10]
-                pending[k] = pending.get(k, 0.0) + float(r[1] or 0)
+        if subtract:
+            cur.execute("SELECT itemexpirydate, SUM(transqty) FROM stktrans5 "
+                        "WHERE storecode=? AND itemcode=? AND doccode='115' AND itemexpirydate IS NOT NULL "
+                        "AND isnull(s_doccode, '') <> '100' GROUP BY itemexpirydate",
+                        [str(store_code), str(itemcode)])
+            for r in cur.fetchall():
+                if r[0] is not None:
+                    k = str(r[0])[:10]
+                    pending[k] = pending.get(k, 0.0) + float(r[1] or 0)
     finally:
         cur.close()
     out = []
@@ -1252,6 +1291,10 @@ def _fefo_batches(conn, store_code, itemcode):
             continue
         exp = str(r[0])[:10]
         qty = float(r[1] or 0)
+        if not subtract:                             # switch OFF: exactly the old tuple
+            bno = (str(r[2]).strip() if r[2] is not None else '')
+            out.append((exp, qty, (bno or None)))
+            continue
         held = min(qty, pending.get(exp, 0.0))      # several rows on one expiry: earliest rows absorb first
         if held > 0:
             pending[exp] -= held
