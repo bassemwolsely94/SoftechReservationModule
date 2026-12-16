@@ -71,3 +71,40 @@ class GateTests(TestCase):
         with CaptureQueriesContext(connection) as q:
             switch_off(F, '130', reason='r')
         self.assertTrue(any('FOR UPDATE' in x['sql'] for x in q.captured_queries))
+
+
+class GateAuditPayloadTests(TestCase):
+    def setUp(self):
+        make_branch(softech_id='130')
+        self.admin = make_admin()[1]
+
+    def test_switch_on_audit_carries_sign_off(self):
+        gate = switch_on(F, '130', by=self.admin, reason='stage 1 pilot', owner_signed_off=True)
+        row = AuditLog.objects.get(action='writer_gate_on')
+        self.assertEqual(row.changes['is_on'], [False, True])
+        self.assertEqual(row.changes['signed_off_at'], [None, gate.signed_off_at.isoformat()])
+        self.assertEqual(row.extra['owner_signed_off'], True)
+        self.assertEqual(row.extra['flag'], F)
+        self.assertEqual(row.extra['branch_code'], '130')
+        self.assertEqual(row.note, 'stage 1 pilot')
+        self.assertEqual(row.user_id, self.admin.pk)
+
+    def test_second_switch_on_records_unchanged_sign_off(self):
+        gate = switch_on(F, '130', by=self.admin, reason='first', owner_signed_off=True)
+        switch_off(F, '130', reason='r')
+        switch_on(F, '130', by=self.admin, reason='again')
+        row = AuditLog.objects.filter(action='writer_gate_on').order_by('-id').first()
+        iso = gate.signed_off_at.isoformat()
+        self.assertEqual(row.changes['signed_off_at'], [iso, iso])
+        self.assertEqual(row.extra['owner_signed_off'], False)
+        self.assertEqual(row.changes['is_on'], [False, True])
+
+    def test_switch_off_audit_payload(self):
+        switch_on(F, '130', by=self.admin, reason='first', owner_signed_off=True)
+        switch_off(F, '130', reason='parity difference')
+        row = AuditLog.objects.get(action='writer_gate_off')
+        self.assertEqual(row.changes, {'is_on': [True, False]})
+        self.assertEqual(row.extra['flag'], F)
+        self.assertEqual(row.extra['branch_code'], '130')
+        self.assertEqual(row.note, 'parity difference')
+        self.assertIsNone(row.user_id)

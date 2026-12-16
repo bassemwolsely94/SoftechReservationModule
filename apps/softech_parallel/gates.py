@@ -41,13 +41,22 @@ def _locked_gate(flag, branch_code):
     return WriterBranchGate.objects.select_for_update().get(flag=flag, branch=branch)
 
 
-def _apply(gate, new_on, by, reason, action):
+def _iso(dt):
+    return dt.isoformat() if dt else None
+
+
+def _apply(gate, new_on, by, reason, action, *, old_signed_off=None, owner_signed_off=None):
     old = gate.is_on
     gate.is_on = new_on
     gate.reason = reason
     gate.changed_by = by
     gate.save()
-    AuditLog.log(action, user=by, obj=gate, changes={'is_on': [old, new_on]}, note=reason)
+    changes = {'is_on': [old, new_on]}
+    extra = {'flag': gate.flag, 'branch_code': gate.branch.softech_branch_id}
+    if owner_signed_off is not None:  # switch-on only: record the owner's sign-off on the audit row
+        changes['signed_off_at'] = [_iso(old_signed_off), _iso(gate.signed_off_at)]
+        extra['owner_signed_off'] = owner_signed_off
+    AuditLog.log(action, user=by, obj=gate, changes=changes, extra=extra, note=reason)
     return gate
 
 
@@ -61,11 +70,13 @@ def switch_on(flag, branch_code, *, by, reason, owner_signed_off=False):
         raise ValidationError('سبب التشغيل مطلوب.')
     with transaction.atomic():
         gate = _locked_gate(flag, branch_code)
+        old_signed_off = gate.signed_off_at
         if gate.signed_off_at is None:
             if not owner_signed_off:
                 raise ValidationError('أول تشغيل لهذه البوابة يحتاج اعتماد المالك.')
             gate.signed_off_at = timezone.now()
-        return _apply(gate, True, by, reason.strip(), 'writer_gate_on')
+        return _apply(gate, True, by, reason.strip(), 'writer_gate_on',
+                      old_signed_off=old_signed_off, owner_signed_off=bool(owner_signed_off))
 
 
 def switch_off(flag, branch_code, *, reason, by=None):
