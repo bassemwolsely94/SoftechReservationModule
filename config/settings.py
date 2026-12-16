@@ -1028,6 +1028,9 @@ TAX_ETA_CLIENT_SECRET = config('TAX_ETA_CLIENT_SECRET', default='')
 TAX_SIGNER_CLASS = config('TAX_SIGNER_CLASS', default='apps.tax_invoicing.signing.NotConfiguredSigner')
 TAX_RECONCILE_WAIT_MINUTES = config('TAX_RECONCILE_WAIT_MINUTES', default=15, cast=int)
 TAX_ERECEIPT_SUBMIT_ENABLED = config('TAX_ERECEIPT_SUBMIT_ENABLED', default=False, cast=bool)
+# FRD-15: hold a receipt whose document SOFTECH already has in einv_transm (no second ETA report). Turn OFF if
+# SOFTECH turns out to write einv_transm for every document and this holds everything.
+TAX_SOFTECH_EINV_HOLD_ENABLED = config('TAX_SOFTECH_EINV_HOLD_ENABLED', default=True, cast=bool)
 TAX_ETA_CODING_ENABLED = config('TAX_ETA_CODING_ENABLED', default=False, cast=bool)
 TAX_ETA_PRODUCTION_ALLOWED = config('TAX_ETA_PRODUCTION_ALLOWED', default=False, cast=bool)
 # Item-code requests to ETA's production system (coding.production_gate), from any server whatever it sends

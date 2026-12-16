@@ -1109,7 +1109,7 @@ STOCK_RECONCILE_MIN_ROWS = 1000
 
 def sync_stock(conn, sync_run, full=False):
     """
-    stkbal PK: storecode + itemcode + branchcode
+    stkbal PK: (storecode, itemcode) — branchcode is a column, not part of the key (RD-16)
     Quantity column: nowqty
 
     Optimisation: this is the largest table (~130k+ rows).
@@ -1553,7 +1553,7 @@ def sync_customers(conn, sync_run):
 
 # ── sync_sales ────────────────────────────────────────────────────────────────
 
-def sync_sales(conn, sync_run, full_history=False, query=None):
+def sync_sales(conn, sync_run, full_history=False, query=None, seen_ids=None):
     """
     Purchase history from stktrans lines.
     Groups lines into invoices by (personcode, branchcode, doccode, docnumber, docdate).
@@ -1568,6 +1568,9 @@ def sync_sales(conn, sync_run, full_history=False, query=None):
           4. bulk_create for the new lines
       • This replaces ~2 queries/invoice + ~2 queries/line with
         ~4 queries per batch of 1000 invoices.
+
+    `seen_ids` (optional set): filled with every softech_invoice_id the read returned, for the weekly
+    wide re-sync (RD-7) that removes invoices SOFTECH has since deleted.
     """
     INVOICE_BATCH = 1000
 
@@ -1623,6 +1626,16 @@ def sync_sales(conn, sync_run, full_history=False, query=None):
             row[4],                # docdate
         )
         invoices[key].append(row)
+        if seen_ids is not None:
+            # "seen" = SOFTECH returned it, whatever happens to it below (a skipped / unresolved invoice
+            # must never look deleted). Same id rule as inv_id further down.
+            _dd = row[4]
+            if isinstance(_dd, _dt.datetime):
+                _dd = timezone.localtime(_dd) if timezone.is_aware(_dd) else _dd
+                _ds = _dd.strftime('%Y%m%d')
+            else:
+                _ds = str(_dd)[:10].replace('-', '') if _dd else 'nodate'
+            seen_ids.add(f"{key[1]}-{key[2]}-{key[3]}-{_ds}")
 
     total_count = 0
     invoice_items = list(invoices.items())
@@ -3040,6 +3053,78 @@ def _run_attendance_health():
         logger.error('[APScheduler] attendance health check failed: %s', exc)
 
 
+# RD-7: a wide weekly re-read. The 2-day fast lane, the 7-day catch-up and the 3-day ledger window all
+# key on docdate, so a back-dated / late-posted / post-edited document, or one SOFTECH deleted afterwards,
+# was never corrected. This re-reads WIDE_RESYNC_DAYS and removes mirror invoices SOFTECH no longer has.
+WIDE_RESYNC_DAYS = 45
+# Refuse to delete when the read looks partial: more than this share of the window's local invoices.
+WIDE_RESYNC_MAX_DELETE_SHARE = 0.20
+
+
+def _run_sales_history_wide_resync(days=WIDE_RESYNC_DAYS):
+    """Weekly: re-sync the last `days` days of PurchaseHistory (same bounded window query and upsert as the
+    7-day catch-up) and delete local 115/30 invoices in that window that SOFTECH no longer returns.
+    The delete only runs after a clean full read that returned rows, and is refused (logged, nothing
+    removed) if it would remove more than WIDE_RESYNC_MAX_DELETE_SHARE of the window. READ-ONLY vs SOFTECH."""
+    from .sybase_queries import QUERY_CUSTOMER_SALES_LINES_WINDOW
+    today = timezone.localdate()
+    start, end = today - _dt.timedelta(days=days), today + _dt.timedelta(days=1)
+    sync_run = SyncRun.objects.create(status='running', lane='wide_resync')
+    conn = None
+    try:
+        conn = get_sybase_connection()
+        seen = set()
+        n = sync_sales(conn, sync_run, query=QUERY_CUSTOMER_SALES_LINES_WINDOW.format(
+            start=start.strftime('%Y%m%d'), end=end.strftime('%Y%m%d')), seen_ids=seen)
+        removed = prune_deleted_invoices(seen, start, end)
+        sync_run.status, sync_run.records_synced = 'success', n
+        logger.info('[APScheduler] sales-history wide re-sync done: %s invoices, %s removed (%s → %s)',
+                    n, removed, start, end)
+    except Exception as exc:
+        sync_run.status, sync_run.error_message = 'failed', str(exc)[:500]
+        logger.error('[APScheduler] sales-history wide re-sync failed: %s', exc)
+    finally:
+        sync_run.completed_at = timezone.now()
+        sync_run.save()
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def prune_deleted_invoices(seen_ids, start, end):
+    """Delete mirror PurchaseHistory rows (doc 115/30, invoice_date in [start, end)) whose id SOFTECH did not
+    return in a full read of that window. Guards, per branch: a branch with no row at all in the read is
+    never pruned; a branch where more than WIDE_RESYNC_MAX_DELETE_SHARE of its local window would go is
+    refused. Returns how many were removed."""
+    if not seen_ids:
+        return 0                      # an empty read is "unknown", never "everything was deleted"
+    from django.db.models import Count
+    local = PurchaseHistory.objects.filter(doc_code__in=('115', '30'),
+                                           invoice_date__date__gte=start, invoice_date__date__lt=end)
+    seen_branches = {sid.split('-', 1)[0] for sid in seen_ids}
+    totals = dict(local.values_list('branch__softech_branch_id').annotate(n=Count('id')))
+    removed = 0
+    for bc, total in totals.items():
+        branch_rows = local.filter(branch__softech_branch_id=bc)
+        gone = branch_rows.exclude(softech_invoice_id__in=seen_ids)
+        n = gone.count()
+        if not n:
+            continue
+        if str(bc) not in seen_branches:
+            logger.error('[APScheduler] wide re-sync: branch %s has %s local invoices but none in the read - not pruned', bc, total)
+            continue
+        if n / total > WIDE_RESYNC_MAX_DELETE_SHARE:
+            logger.error('[APScheduler] wide re-sync refused to remove %s of %s invoices of branch %s (> %d%%) - read looks partial',
+                         n, total, bc, int(WIDE_RESYNC_MAX_DELETE_SHARE * 100))
+            continue
+        gone.delete()
+        removed += n
+        logger.info('[APScheduler] wide re-sync: branch %s removed %s of %s invoices', bc, n, total)
+    return removed
+
+
 def _run_sales_history_catchup(days=7):
     """Re-sync the last `days` docdate days of PurchaseHistory with the bounded window query.
     The fast lane only re-reads today + yesterday, so a day missed while the sync or a branch
@@ -4419,6 +4504,17 @@ def start_scheduler():
     _scheduler.add_job(
         _run_sales_history_catchup, 'cron', hour=3, minute=45, id='sales_history_catchup',
         replace_existing=True, max_instances=1, misfire_grace_time=3600,
+    )
+    # RD-7: weekly wide re-sync (Sunday 02:50, 45 days): re-reads back-dated / edited documents and removes
+    # invoices SOFTECH deleted; the stock ledger (replace-by-day) gets the same wide window.
+    _scheduler.add_job(
+        _run_sales_history_wide_resync, 'cron', day_of_week='sun', hour=2, minute=50,
+        id='sales_history_resync_weekly',
+        replace_existing=True, max_instances=1, misfire_grace_time=6 * 3600,
+    )
+    _scheduler.add_job(
+        _run_stock_ledger_sync, 'cron', day_of_week='sun', hour=2, minute=20, id='stock_ledger_resync_weekly',
+        kwargs={'days': WIDE_RESYNC_DAYS}, replace_existing=True, max_instances=1, misfire_grace_time=6 * 3600,
     )
     # Payment exception checks — 05:10 nightly; a no-op until payments.exception_checks_enabled is on.
     _scheduler.add_job(

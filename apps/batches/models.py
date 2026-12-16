@@ -356,6 +356,14 @@ class PurchaseExpiryAuditRun(models.Model):
                                  'suppliers_count', 'lines_fetched', 'lines_upserted'])
 
 
+class _TrackedExpiryManager(models.Manager):
+    """Default manager: hides RD-5 placeholder rows (SOFTECH doccode '50' balance-with-no-expiry-detail,
+    whose date is a placeholder, not a real expiry). Use `StockExpiryBalance.all_rows` to see them."""
+
+    def get_queryset(self):
+        return super().get_queryset().filter(is_untracked=False)
+
+
 class StockExpiryBalance(models.Model):
     """
     Local mirror of SOFTECH `stkbalexpiry` (current on-hand per-batch expiry)
@@ -383,8 +391,13 @@ class StockExpiryBalance(models.Model):
     # is_quarantine stays for compatibility: role in (return_candidate, write_off, cosmetics_expired).
     store_role  = models.CharField(max_length=20, blank=True, default='', db_index=True,
                                    verbose_name='دور المخزن')
+    # RD-5: a doccode '50' placeholder row — stock on hand with no real expiry recorded.
+    is_untracked = models.BooleanField(default=False, db_index=True, verbose_name='بدون صلاحية مسجلة')
 
     synced_at   = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    objects  = _TrackedExpiryManager()      # real expiry rows only (every report reads this)
+    all_rows = models.Manager()             # incl. untracked placeholders
 
     def save(self, *args, **kwargs):
         if not self.store_role:
