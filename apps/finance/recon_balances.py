@@ -62,12 +62,19 @@ def money_direction(payment) -> str:
     return _CHEQTYPE_DIRECTION.get((payment.cheqtype or '').strip(), payment.direction)
 
 
-def direction_q(direction: str):
+def direction_q(direction: str, prefix: str = ''):
     """ORM filter matching ``money_direction(p) == direction`` (cheqtype first, stored direction
-    as the fallback for a blank/unknown cheqtype)."""
+    as the fallback for a blank/unknown cheqtype). ``prefix`` reaches the Payment through a
+    relation, e.g. ``direction_q('out', 'payment__')`` on an Allocation query."""
     from django.db.models import Q
     code = '10' if direction == 'in' else '20'
-    return Q(cheqtype=code) | (~Q(cheqtype__in=('10', '20')) & Q(direction=direction))
+    return (Q(**{f'{prefix}cheqtype': code})
+            | (~Q(**{f'{prefix}cheqtype__in': ('10', '20')}) & Q(**{f'{prefix}direction': direction})))
+
+
+def normal_direction(party_type: str) -> str:
+    """The way a party's money normally moves: supplier 'out' (we pay), customer 'in' (we collect)."""
+    return _NORMAL_DIRECTION.get(party_type, 'out')
 
 
 def apply_balances(rows: list[dict]) -> dict:

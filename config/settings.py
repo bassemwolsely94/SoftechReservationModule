@@ -890,6 +890,12 @@ INVOICE_WRITER_ENABLED  = config('INVOICE_WRITER_ENABLED', default=False, cast=b
 INVOICE_WRITER_PROFILE  = config('INVOICE_WRITER_PROFILE', default='test')   # test|prod
 INVOICE_DEFAULT_USERCODE = config('INVOICE_DEFAULT_USERCODE', default='')    # fallback buyer usercode
 INVOICE_WRITE_CHARSET   = config('INVOICE_WRITE_CHARSET', default='cp1256')
+# Audit 2026-12-16 PUR-2: numbers in the live purchase/return batch rounded half-up to the SOFTECH column
+# scale as fixed-point text (off = the pre-audit str(float) text). PUR-3: every statement's @@error counts
+# and any error rolls the document back (off = the pre-audit rule: last statement's @@error, row counts
+# decide). Both change the live batch — OFF until one probe_invoice purchase and return on the test copy.
+PURCHASE_FIXED_LITERALS_ENABLED     = config('PURCHASE_FIXED_LITERALS_ENABLED', default=False, cast=bool)
+PURCHASE_STRICT_BATCH_ERROR_ENABLED = config('PURCHASE_STRICT_BATCH_ERROR_ENABLED', default=False, cast=bool)
 
 # ── Gift-coupon stocking (apps/vouchers/coupons.py) ──────────────────────────
 # One coupon serial = one purchase line on EACH item from supplier 1268 into HQ.
@@ -1102,6 +1108,9 @@ if _RUNNING_TESTS:
 # every 2 h replaces the last 3 docdate days; 03:15 catch-up replaces 7 days and prunes.
 STOCK_AUDIT_ENABLED     = config('STOCK_AUDIT_ENABLED', default=True, cast=bool)
 STOCK_AUDIT_WINDOW_DAYS = config('STOCK_AUDIT_WINDOW_DAYS', default=365, cast=int)
+# Audit 2026-12-16 RD-7 (final review I-4): the Sunday 02:50 45-day sales-history re-read that also DELETES
+# mirror invoices SOFTECH no longer returns (CASCADE to lines and offer matches). OFF = the job only logs.
+SALES_WIDE_RESYNC_ENABLED = config('SALES_WIDE_RESYNC_ENABLED', default=False, cast=bool)
 
 # Gamification (apps/gamification) — points / levels / badges / rankings, recognition only.
 # Scheduler scores today every 30 min and closes yesterday at 00:20. Reads our tables only.

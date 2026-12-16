@@ -44,6 +44,8 @@ WRITER_FLAGS = {
     'INVOICE_WRITER_ENABLED':              {'protects': 'ترحيل فواتير الشراء والكوبونات (stktransm / stktrans)'},
     'INVOICE_SUPPLIER_ITEM_WRITE_ENABLED': {'protects': 'أكواد الموردين itemssuppliers'},
     'PURCHASE_ITEMSSUPPLIERS_FILL_ENABLED': {'protects': 'إكمال أسعار ربط الصنف بالمورد الفارغة عند الشراء (itemssuppliers)'},
+    'PURCHASE_FIXED_LITERALS_ENABLED':     {'protects': 'تقريب أرقام فاتورة الشراء والمرتجع لعدد خانات عمود SOFTECH (stktransm / stktrans)'},
+    'PURCHASE_STRICT_BATCH_ERROR_ENABLED': {'protects': 'إلغاء فاتورة الشراء أو المرتجع كلها عند أي خطأ في أي جملة (stktransm / stktrans)'},
     'SHORTAGE_SOFTECH_WRITE_ENABLED':      {'protects': 'علامات النواقص في items'},
     'AP_RECONCILE_WRITER_ENABLED':         {'protects': 'سداد الموردين (chequestrans / docvaluepay)'},
     'POS_OFFERS_EXECUTION_ENABLED':        {'protects': 'تنفيذ العروض على الطلبات'},

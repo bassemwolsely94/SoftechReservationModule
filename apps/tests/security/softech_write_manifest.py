@@ -252,7 +252,9 @@ WRITE_SITES = {
         tables=('stktransm', 'stktrans'), flag='INVOICE_WRITER_ENABLED', dry_run_default=True,
         idempotency='see _run_write_batch', audit='see _run_write_batch',
         trigger='SQL builder — executed by _run_write_batch', kind='sql-builder'),
-    # audit 2026-12-16: PUR-3 every statement guarded (@err = 0 and @@trancount > 0) and adds abs(@@error);
+    # audit 2026-12-16: PUR-3 every statement guarded (@err = 0 and @@trancount > 0) and adds abs(@@error)
+    # — only with PURCHASE_STRICT_BATCH_ERROR_ENABLED (OFF = the pre-audit batch); PUR-2 column-scale
+    # literals only with PURCHASE_FIXED_LITERALS_ENABLED (OFF = str(float));
     # PUR-6 the return's UPDATEs on the original also filtered on its docdate (day) + storecode;
     # PUR-8 the itemssuppliers NULL-price fill UPDATE needs PURCHASE_ITEMSSUPPLIERS_FILL_ENABLED as well (OFF).
     'apps/invoices/writer.py::_native_after_save': WriteSite(
@@ -266,8 +268,10 @@ WRITE_SITES = {
         tables=('stktransm', 'stktrans', 'lastdocnumbers', 'personsdata', 'itemssuppliers'), flag='INVOICE_WRITER_ENABLED', dry_run_default=True,
         idempotency='atomic PG flip into pushing (one writer per invoice); PG status/softech_docnumber; purchases: '
                     'SOFTECH docnumber2 duplicate guard; returns: cumulative received − already-returned check; '
-                    'overrides need a written reason (duplicate / warnings, audited); in-batch: @err sums abs(@@error) '
-                    'of every statement, commit only when @err = 0 and @@trancount > 0 (audit PUR-3); a trigger '
+                    'overrides need a written reason (duplicate / warnings, audited); in-batch: with '
+                    'PURCHASE_STRICT_BATCH_ERROR_ENABLED @err sums abs(@@error) of every statement, commit only when '
+                    '@err = 0 and @@trancount > 0 (audit PUR-3; OFF = the pre-audit row-count rule); numeric '
+                    'literals at the column scale only with PURCHASE_FIXED_LITERALS_ENABLED (PUR-2); a trigger '
                     'raiserror 21100–21240 / 22100–22160 = definite failure softech-refused, a return short of '
                     'stkbal.nowqty is refused before sending (PUR-4)',
         audit='SupplierInvoice erp_payload/readback + AuditLog softech_invoice_pushed (who) — P-16 (views)',

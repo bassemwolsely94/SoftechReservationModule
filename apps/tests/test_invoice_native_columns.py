@@ -3,7 +3,7 @@ custdiscp = 1.0 on purchase lines (owner-approved 2026-10-31; 862/871 native lin
 branch 130; rollback probe 2026-10-26 showed no trigger sets it). Returns stay 0."""
 from types import SimpleNamespace as NS
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 
 from apps.invoices import writer as IW
 
@@ -209,6 +209,42 @@ class ReturnMirrorsOriginalTests(SimpleTestCase):
 class NativeAfterSaveTests(SimpleTestCase):
     """The native screen's own statements after a save (captured purchase 66179 / return
     11325): supplier balance ± docvalue, item↔supplier link, original marked returned."""
+    def _inv(self, kind, orig=0):
+        return NS(doc_kind=kind, return_of_docnumber=orig, vendor=NS(softech_personcode='565'))
+
+    def test_purchase_moves_balance_and_links_items(self):
+        rows = [{'itemcode': '113523', 'transprice': 231.5789, 'pharmacydiscp': 20.0, 'additionaldiscp': 0,
+                 'specialdiscp': 0, 'itemsaleprice': 330.0, 'itemsalestax': 32.4211, 'saleprice_extrap': 14.0,
+                 'storecode2': '0'},
+                {'itemcode': '113523', 'transprice': 0.0}]                      # free line: no 2nd link
+        sql, expected = IW._native_after_save(self._inv('purchase'), {'docvalue': 4172.02}, rows, [], '100')
+        self.assertIn("personcredit = personcredit + 4172.02 where personcode = '565'", sql)
+        self.assertEqual(sql.count('insert into itemssuppliers'), 1)
+        self.assertIn("if not exists (select 1 from itemssuppliers where itemcode = '113523'", sql)
+        self.assertIn('231.5789, 32.4211, 14.0)', sql)
+        self.assertEqual(expected, 1)                   # only the balance update is row-counted
+
+    def test_vat_in_cost_link_keeps_pre_tax_cost(self):
+        rows = [{'itemcode': '114479', 'transprice': 104.0022, 'saleprice_extrap': 14.0, 'storecode2': '1',
+                 'itemsaleprice': 130.0, 'itemsalestax': 12.7722, 'pharmacydiscp': 19.9983}]
+        sql, _ = IW._native_after_save(self._inv('purchase'), {'docvalue': 208.0}, rows, [], '100')
+        self.assertIn(', 91.23, 12.7722, 14.0)', sql)
+
+    def test_return_reverses_balance_and_marks_original(self):
+        sql, expected = IW._native_after_save(self._inv('return', 66179), {'docvalue': 264.0},
+                                              [{'transprice_total': 231.578, 'itemsalestax': 16.2105, 'transqty': 2}],
+                                              [(4, '129591', 2.0)], '100')
+        self.assertIn('personcredit = personcredit - 264.0', sql)
+        self.assertIn('docvaluereturn = docvaluereturn + 264.0', sql)
+        self.assertIn("retqty = retqty + 2.0 where branchcode = '100' and doccode = '10' and docnumber = 66179 "
+                      "and itemcode = '129591' and dblitemflag = 4", sql)
+        self.assertEqual(expected, 3)
+
+
+@override_settings(WRITER_INSTANCE=True, PURCHASE_FIXED_LITERALS_ENABLED=True, PURCHASE_STRICT_BATCH_ERROR_ENABLED=True)
+class NativeAfterSaveSwitchesOnTests(NativeAfterSaveTests):
+    """The same statements with the audit switches PURCHASE_FIXED_LITERALS_ENABLED (PUR-2, column-scale
+    fixed point) and PURCHASE_STRICT_BATCH_ERROR_ENABLED (PUR-3, guarded statements) on."""
     def _inv(self, kind, orig=0):
         return NS(doc_kind=kind, return_of_docnumber=orig, vendor=NS(softech_personcode='565'))
 

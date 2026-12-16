@@ -493,3 +493,51 @@ class ApDirectionPreExistingRowTests(TestCase):
         self.assertEqual(settled(Payment.objects.get(cheqsno=7), 'supplier'), D('40'))
         self.assertEqual(ap_balances_as_of([party], date(2026, 12, 31))[party.pk],
                          (party.opening_balance or D('0')) - D('40'))
+
+
+class ApReportsDirectionTests(TestCase):
+    """Final review I-2: 'incomplete payments' and 'paid on time' read the voucher direction from
+    cheqtype like the A/P balance, so a supplier refund mirrored before the FRD-9 ingest fix (stored
+    'out') and one mirrored after it (stored 'in') are both left out, and a real payment stays in."""
+
+    def setUp(self):
+        from apps.finance.models import APInvoice, Payment, ReconParty
+        self.party = ReconParty.objects.create(party_type='supplier', softech_personcode='565', name='مورد')
+        self.inv = APInvoice.objects.create(party=self.party, branchcode='130', doccode='10', docnumber='1',
+                                            docdate=date(2026, 8, 1), doc_value=D('1000'), doc_value_pay=D('1000'),
+                                            party_type='supplier')
+
+        def pay(no, cheqtype, direction):
+            return Payment.objects.create(party=self.party, branchcode='130', cheqsno=no, cheqtype=cheqtype,
+                                          direction=direction, party_type='supplier',
+                                          voucher_date=date(2026, 8, 10), amount=D('100'), is_unallocated=True)
+        self.payment = pay(10, '20', 'out')
+        self.old_refund = pay(11, '10', 'out')        # pre-existing row: stored the party's normal direction
+        self.new_refund = pay(12, '10', 'in')         # re-ingested after FRD-9
+
+    def test_partial_payments_ignores_refunds_old_and_new(self):
+        from apps.finance import recon_reports as R
+        from apps.finance.models import Allocation
+        for p in (self.payment, self.old_refund, self.new_refund):     # each voucher part-used
+            Allocation.objects.create(payment=p, invoice=self.inv, amount=D('40'), origin='softech')
+        _, pay_rows = R.partial_payments()
+        self.assertEqual([p['voucher'] for p in pay_rows], ['130/10'])
+
+    def test_on_time_paid_and_linked_ignore_refunds_old_and_new(self):
+        from apps.finance.models import Allocation
+        from apps.finance.supplier_terms import on_time
+        for p in (self.payment, self.old_refund, self.new_refund):
+            Allocation.objects.create(payment=p, invoice=self.inv, amount=D('100'), origin='softech')
+        rows = {r['personcode']: r for r in on_time(as_of=date(2026, 8, 31))}
+        self.assertEqual((rows['565']['paid_value'], rows['565']['linked_value']), (D('100'), D('100')))
+
+    def test_direction_q_prefix_matches_money_direction(self):
+        from apps.finance.models import Allocation, Payment
+        from apps.finance.recon_balances import direction_q, money_direction
+        for p in (self.payment, self.old_refund, self.new_refund):
+            Allocation.objects.create(payment=p, invoice=self.inv, amount=D('100'), origin='softech')
+        for d in ('in', 'out'):
+            want = {p.pk for p in Payment.objects.all() if money_direction(p) == d}
+            self.assertEqual(set(Payment.objects.filter(direction_q(d)).values_list('pk', flat=True)), want)
+            self.assertEqual(set(Allocation.objects.filter(direction_q(d, 'payment__'))
+                                 .values_list('payment_id', flat=True)), want)

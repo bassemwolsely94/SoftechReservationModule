@@ -3065,7 +3065,12 @@ def _run_sales_history_wide_resync(days=WIDE_RESYNC_DAYS):
     """Weekly: re-sync the last `days` days of PurchaseHistory (same bounded window query and upsert as the
     7-day catch-up) and delete local 115/30 invoices in that window that SOFTECH no longer returns.
     The delete only runs after a clean full read that returned rows, and is refused (logged, nothing
-    removed) if it would remove more than WIDE_RESYNC_MAX_DELETE_SHARE of the window. READ-ONLY vs SOFTECH."""
+    removed) if it would remove more than WIDE_RESYNC_MAX_DELETE_SHARE of the window. READ-ONLY vs SOFTECH.
+    A logged no-op while SALES_WIDE_RESYNC_ENABLED is off (default; final review I-4: it deletes mirror rows)."""
+    from django.conf import settings as _s
+    if not getattr(_s, 'SALES_WIDE_RESYNC_ENABLED', False):
+        logger.info('[APScheduler] sales-history wide re-sync skipped: SALES_WIDE_RESYNC_ENABLED is off')
+        return
     from .sybase_queries import QUERY_CUSTOMER_SALES_LINES_WINDOW
     today = timezone.localdate()
     start, end = today - _dt.timedelta(days=days), today + _dt.timedelta(days=1)
@@ -4506,7 +4511,8 @@ def start_scheduler():
         replace_existing=True, max_instances=1, misfire_grace_time=3600,
     )
     # RD-7: weekly wide re-sync (Sunday 02:50, 45 days): re-reads back-dated / edited documents and removes
-    # invoices SOFTECH deleted; the stock ledger (replace-by-day) gets the same wide window.
+    # invoices SOFTECH deleted; the stock ledger (replace-by-day) gets the same wide window. The sales half is
+    # a logged no-op until SALES_WIDE_RESYNC_ENABLED is on (it deletes mirror invoices).
     _scheduler.add_job(
         _run_sales_history_wide_resync, 'cron', day_of_week='sun', hour=2, minute=50,
         id='sales_history_resync_weekly',

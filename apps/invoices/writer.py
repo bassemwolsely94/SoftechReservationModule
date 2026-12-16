@@ -641,10 +641,29 @@ _COL_SCALE = {
 }
 
 
+# PUR-2 and PUR-3 change the live purchase batch, so each has its own switch (final review I-3), default
+# OFF: with both off the batch text is exactly the pre-audit one (str(float) literals, last-@@error rule).
+FIXED_LITERALS_FLAG = 'PURCHASE_FIXED_LITERALS_ENABLED'
+STRICT_BATCH_ERROR_FLAG = 'PURCHASE_STRICT_BATCH_ERROR_ENABLED'
+
+
+def fixed_literals_enabled() -> bool:
+    return writer_allowed(FIXED_LITERALS_FLAG)
+
+
+def strict_batch_error_enabled() -> bool:
+    return writer_allowed(STRICT_BATCH_ERROR_FLAG)
+
+
 def _fixed(val, dp: int) -> str:
     """A number as fixed-point SQL text, `dp` decimals, half-up (never exponent notation)."""
     d = val if isinstance(val, Decimal) else Decimal(val) if isinstance(val, int) else Decimal(repr(float(val)))
     return format(d.quantize(Decimal(1).scaleb(-dp), rounding=ROUND_HALF_UP), 'f')
+
+
+def _num(val, dp: int) -> str:
+    """A number for an UPDATE: column-scale fixed point with PUR-2 on, else the pre-audit str(float)."""
+    return _fixed(val, dp) if fixed_literals_enabled() else str(float(val))
 
 
 def _sql_literal(val, scale=None):
@@ -654,6 +673,8 @@ def _sql_literal(val, scale=None):
         return 'NULL'
     if isinstance(val, bool):
         return '1' if val else '0'
+    if isinstance(val, (int, float, Decimal)) and not fixed_literals_enabled():
+        return str(val) if isinstance(val, int) else str(float(val))      # pre-audit text (switch off)
     if isinstance(val, int) and scale is None:
         return str(val)
     if isinstance(val, (int, float, Decimal)):
@@ -985,12 +1006,16 @@ def _native_after_save(invoice, hdr_row: dict, line_rows: list, ret_marks: list,
     Return: the original's UPDATEs are also filtered on its docdate (day) and storecode when known
     (audit PUR-6) — ret_marks items are (dblitemflag, itemcode, qty[, line storecode])."""
     supp = _sql_literal(invoice.vendor.softech_personcode)
-    dv = _fixed(hdr_row.get('docvalue') or 0, _MONEY)
+    dv = _num(hdr_row.get('docvalue') or 0, _MONEY)
+    strict = strict_batch_error_enabled()
     stmts, expected = [], 0
 
     def add(sql, rows=1):
         nonlocal expected
-        stmts.append(f"if {_LIVE} {sql}\nselect @after = @after + @@rowcount, @err = @err + abs(@@error)")
+        if strict:
+            stmts.append(f"if {_LIVE} {sql}\nselect @after = @after + @@rowcount, @err = @err + abs(@@error)")
+        else:
+            stmts.append(f"{sql}\nselect @after = @after + @@rowcount")
         expected += rows
 
     if invoice.doc_kind == 'return':
@@ -1008,7 +1033,7 @@ def _native_after_save(invoice, hdr_row: dict, line_rows: list, ret_marks: list,
                 dbl, code, qty = mark[0], mark[1], mark[2]
                 lstore = mark[3] if len(mark) > 3 and mark[3] else orig_store
                 lfilter = f" and storecode = {_sql_literal(str(lstore).strip())}" if lstore else ''
-                add(f"update stktrans set retqty = retqty + {_fixed(qty, _QTY)} where branchcode = "
+                add(f"update stktrans set retqty = retqty + {_num(qty, _QTY)} where branchcode = "
                     f"{_sql_literal(branch)} and doccode = '10' and docnumber = {orig} and itemcode = "
                     f"{_sql_literal(code)} and dblitemflag = {int(dbl)}{day}{lfilter}")
         return '\n'.join(stmts), expected
@@ -1031,7 +1056,8 @@ def _native_after_save(invoice, hdr_row: dict, line_rows: list, ret_marks: list,
                 'itemcostprice': cost, 'itemsalestax': r.get('itemsalestax') or 0, 'itemsalestaxp': rate}
         lit = {k: _sql_literal(float(v), sc[k]) for k, v in vals.items()}
         key = f"itemcode = {_sql_literal(code)} and suppcode = {supp}"
-        sql = (f"if {_LIVE} and not exists (select 1 from itemssuppliers where {key})\n"
+        live = f"{_LIVE} and " if strict else ''
+        sql = (f"if {live}not exists (select 1 from itemssuppliers where {key})\n"
                f"  insert into itemssuppliers (itemcode, suppcode, suppitemcode, itemsort, main_supp, modif_lastupdate,"
                f" pharmacydiscp, additionaldiscp, specialdiscp, itemsaleprice, itemcostprice, itemsalestax, itemsalestaxp)"
                f" values ({_sql_literal(code)}, {supp}, '', 0, '0', getdate(), {lit['pharmacydiscp']},"
@@ -1042,9 +1068,9 @@ def _native_after_save(invoice, hdr_row: dict, line_rows: list, ret_marks: list,
             # prices gets this purchase's values in its NULL columns only — a set value is never changed
             sets = ', '.join(f"{c} = isnull({c}, {lit[c]})" for c in _LINK_PRICE_COLS)
             nulls = ' or '.join(f"{c} is null" for c in _LINK_PRICE_COLS)
-            sql += (f"\nelse if {_LIVE}\n  update itemssuppliers set {sets}, modif_lastupdate = getdate()"
+            sql += (f"\nelse{' if ' + _LIVE if strict else ''}\n  update itemssuppliers set {sets}, modif_lastupdate = getdate()"
                     f" where {key} and ({nulls})")
-        stmts.append(f"{sql}\n{_ACC_ERR}")
+        stmts.append(f"{sql}\n{_ACC_ERR}" if strict else sql)
     return '\n'.join(stmts), expected
 
 
@@ -1084,6 +1110,11 @@ def read_stkbal(conn, branch, store, itemcodes):
                   [branch, store, code])
         out[code] = float(row[0]) if row and row[0] is not None else 0.0
     return out
+
+
+def _guarded(stmt: str, strict: bool) -> str:
+    """PUR-3 on: the statement runs only while nothing failed and the tran is open, and adds its @@error."""
+    return f"if {_LIVE} {stmt}\n{_ACC_ERR}" if strict else stmt
 
 
 # ── UNCHAINED-mode single-batch writer (the fix) ────────────────────────────────
@@ -1157,6 +1188,7 @@ def _run_write_batch(conn, invoice, computed, header, ptclassifcode, usercode, n
     is_return = invoice.doc_kind == 'return'
     n = len(computed)
     bc = _sql_literal(branch)
+    strict = strict_batch_error_enabled()          # PUR-3 (switch PURCHASE_STRICT_BATCH_ERROR_ENABLED)
 
     # RETURN: link to the original purchase — pull its per-item cost + docdate (r_docdate).
     orig_cost, r_docdate, orig_lines, orig_vat_outside = {}, None, {}, 0.0
@@ -1200,7 +1232,7 @@ def _run_write_batch(conn, invoice, computed, header, ptclassifcode, usercode, n
         if not is_return:
             _finish_purchase_line(line_row, c, extra)
         line_rows.append(line_row)
-        line_stmts.append(f"if {_LIVE} {_insert_sql('stktrans', line_row)}\n{_ACC_ERR}")
+        line_stmts.append(_guarded(_insert_sql('stktrans', line_row), strict))
     # header totals come from the FINAL line rows (after per-line overrides)
     hdr_row = _header_row(invoice, header, _Raw('@dn'), ptclassifcode, usercode)
     totals = _native_purchase_totals(line_rows)
@@ -1211,7 +1243,7 @@ def _run_write_batch(conn, invoice, computed, header, ptclassifcode, usercode, n
         totals.update({'docvalue': dv, 'docvaluebc': dv, 'docvalue3': 0.0})
     hdr_row.update(totals)
     hdr_row.update(header_extra or {})
-    inserts = '\n'.join([f"if {_LIVE} {_insert_sql('stktransm', hdr_row)}\n{_ACC_ERR}"] + line_stmts)
+    inserts = '\n'.join([_guarded(_insert_sql('stktransm', hdr_row), strict)] + line_stmts)
     after_sql, after_expected = _native_after_save(invoice, hdr_row, line_rows, ret_marks, branch,
                                                    orig_docdate=orig_docdate, orig_store=orig_store)
     final = 'commit tran' if do_commit else 'rollback tran'
@@ -1226,8 +1258,10 @@ def _run_write_batch(conn, invoice, computed, header, ptclassifcode, usercode, n
     # Audit PUR-3: @err sums abs(@@error) of EVERY statement (a duplicate-key header used to be lost behind
     # the last line's 0), each statement runs only while @err = 0 and the transaction is open, and the
     # verdict (@ok) is taken BEFORE commit — after it @@trancount is 0 — and needs @err = 0 and an open tran.
-    ok_expr = (f"@err = 0 and @@trancount > 0 and @hdr = 1 and @lines = {n} and @after = {after_expected}")
-    batch = f"""
+    # Behind PURCHASE_STRICT_BATCH_ERROR_ENABLED (default OFF = the pre-audit batch below).
+    if strict:
+        ok_expr = (f"@err = 0 and @@trancount > 0 and @hdr = 1 and @lines = {n} and @after = {after_expected}")
+        batch = f"""
 set chained off
 declare @dn numeric(9,0), @lines int, @hdr int, @err int, @after int, @ok int
 select @err = 0, @after = 0, @ok = 0
@@ -1244,6 +1278,26 @@ select @lines = count(*) from stktrans where branchcode={bc} and doccode='{docco
 if @ok = 1 {final}
 else if @@trancount > 0 rollback tran
 select @dn as docnumber, @hdr as hdr, @lines as lines, isnull(@err,0) as err, @ok as verified
+"""
+    else:
+        # the pre-audit batch (main 570190d0), byte for byte: @err is the last insert's @@error and the
+        # commit rests on the row counts only
+        batch = f"""
+set chained off
+declare @dn numeric(9,0), @lines int, @hdr int, @err int, @after int
+begin tran
+select @dn = {counter} + 1 from lastdocnumbers holdlock where branchcode = {bc}
+{inserts}
+select @err = @@error
+select @after = 0
+{after_sql}
+update lastdocnumbers set {counter} = @dn where branchcode = {bc}
+select @hdr = count(*) from stktransm where branchcode={bc} and doccode='{doccode}' and docnumber=@dn
+select @lines = count(*) from stktrans where branchcode={bc} and doccode='{doccode}' and docnumber=@dn
+{capture_sql}if @hdr = 1 and @lines = {n} and @after = {after_expected} {final}
+else rollback tran
+select @dn as docnumber, @hdr as hdr, @lines as lines, isnull(@err,0) as err,
+       case when @hdr=1 and @lines={n} and @after={after_expected} then 1 else 0 end as verified
 """
     from config.sybase import apply_write_batch_timeout
     jst = conn._conn.createStatement()

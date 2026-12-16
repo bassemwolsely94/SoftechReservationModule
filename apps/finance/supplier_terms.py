@@ -310,17 +310,18 @@ def on_time(as_of):
     links in the last year, with the allocation coverage % (linked payments ÷ all payments) next to it."""
     from django.db.models import Max, Sum
     from .models import Allocation, APInvoice, Payment
+    from .recon_balances import direction_q   # FRD-9: cheqtype-first, same rule as the A/P balance
     since = as_of - dt.timedelta(days=ON_TIME_WINDOW_DAYS)
     internal = internal_codes()
     native = ('softech', 'written')
     voided = ('reversed', 'reversal')              # a payment cancelled by a receipt settles nothing (doc 23 §17)
     paid = {r['party__softech_personcode']: r['s'] or ZERO for r in
-            Payment.objects.filter(party_type='supplier', direction='out', voucher_date__gt=since,
+            Payment.objects.filter(direction_q('out'), party_type='supplier', voucher_date__gt=since,
                                    voucher_date__lte=as_of)
             .exclude(chain_role__in=voided)
             .values('party__softech_personcode').annotate(s=Sum('amount'))}
     linked = {r['payment__party__softech_personcode']: r['s'] or ZERO for r in
-              Allocation.objects.filter(origin__in=native, payment__direction='out',
+              Allocation.objects.filter(direction_q('out', 'payment__'), origin__in=native,
                                         payment__party_type='supplier', payment__voucher_date__gt=since,
                                         payment__voucher_date__lte=as_of)
               .exclude(payment__chain_role__in=voided)

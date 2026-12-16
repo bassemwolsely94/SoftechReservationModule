@@ -363,3 +363,38 @@ class WideResyncFixRound1Tests(TestCase):
         self.assertEqual(PurchaseHistory.objects.filter(branch=a).count(), 99)
         self.assertEqual(PurchaseHistory.objects.filter(branch=b).count(), 10)
         self.assertEqual(PurchaseHistory.objects.filter(branch=c).count(), 10)
+
+
+class WideResyncSwitchTests(TestCase):
+    """Final review I-4: the weekly wide re-sync (it deletes mirror invoices) is behind
+    SALES_WIDE_RESYNC_ENABLED, default off: the scheduled job then only logs."""
+
+    def test_default_is_off(self):
+        from django.conf import settings
+        self.assertFalse(settings.SALES_WIDE_RESYNC_ENABLED)
+
+    def test_off_is_a_logged_no_op(self):
+        from apps.sync import tasks
+        from apps.sync.models import SyncRun
+        with self.settings(SALES_WIDE_RESYNC_ENABLED=False), \
+                mock.patch.object(tasks, 'get_sybase_connection') as conn, \
+                mock.patch.object(tasks, 'prune_deleted_invoices') as prune, \
+                self.assertLogs('elrezeiky.sync', level='INFO') as logs:
+            tasks._run_sales_history_wide_resync()
+        conn.assert_not_called()
+        prune.assert_not_called()
+        self.assertFalse(SyncRun.objects.filter(lane='wide_resync').exists())
+        self.assertTrue(any('SALES_WIDE_RESYNC_ENABLED is off' in m for m in logs.output))
+
+    def test_on_reads_and_prunes(self):
+        from apps.sync import tasks
+        from apps.sync.models import SyncRun
+        with self.settings(SALES_WIDE_RESYNC_ENABLED=True), \
+                mock.patch.object(tasks, 'get_sybase_connection') as conn, \
+                mock.patch.object(tasks, 'sync_sales', return_value=3) as sync, \
+                mock.patch.object(tasks, 'prune_deleted_invoices', return_value=0) as prune:
+            tasks._run_sales_history_wide_resync()
+        conn.assert_called_once()
+        sync.assert_called_once()
+        prune.assert_called_once()
+        self.assertEqual(SyncRun.objects.get(lane='wide_resync').status, 'success')
