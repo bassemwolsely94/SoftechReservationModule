@@ -218,24 +218,24 @@ class NativeAfterSaveTests(SimpleTestCase):
                  'storecode2': '0'},
                 {'itemcode': '113523', 'transprice': 0.0}]                      # free line: no 2nd link
         sql, expected = IW._native_after_save(self._inv('purchase'), {'docvalue': 4172.02}, rows, [], '100')
-        self.assertIn("personcredit = personcredit + 4172.02 where personcode = '565'", sql)
+        self.assertIn("personcredit = personcredit + 4172.0200 where personcode = '565'", sql)
         self.assertEqual(sql.count('insert into itemssuppliers'), 1)
-        self.assertIn("if not exists (select 1 from itemssuppliers where itemcode = '113523'", sql)
-        self.assertIn('231.5789, 32.4211, 14.0)', sql)
+        self.assertIn("and not exists (select 1 from itemssuppliers where itemcode = '113523'", sql)
+        self.assertIn('231.5789, 32.4211, 14.00)', sql)        # fixed-point at the column scale (PUR-2)
         self.assertEqual(expected, 1)                   # only the balance update is row-counted
 
     def test_vat_in_cost_link_keeps_pre_tax_cost(self):
         rows = [{'itemcode': '114479', 'transprice': 104.0022, 'saleprice_extrap': 14.0, 'storecode2': '1',
                  'itemsaleprice': 130.0, 'itemsalestax': 12.7722, 'pharmacydiscp': 19.9983}]
         sql, _ = IW._native_after_save(self._inv('purchase'), {'docvalue': 208.0}, rows, [], '100')
-        self.assertIn(', 91.23, 12.7722, 14.0)', sql)
+        self.assertIn(', 91.2300, 12.7722, 14.00)', sql)
 
     def test_return_reverses_balance_and_marks_original(self):
         sql, expected = IW._native_after_save(self._inv('return', 66179), {'docvalue': 264.0},
                                               [{'transprice_total': 231.578, 'itemsalestax': 16.2105, 'transqty': 2}],
                                               [(4, '129591', 2.0)], '100')
-        self.assertIn('personcredit = personcredit - 264.0', sql)
-        self.assertIn('docvaluereturn = docvaluereturn + 264.0', sql)
-        self.assertIn("retqty = retqty + 2.0 where branchcode = '100' and doccode = '10' and docnumber = 66179 "
+        self.assertIn('personcredit = personcredit - 264.0000', sql)
+        self.assertIn('docvaluereturn = docvaluereturn + 264.0000', sql)
+        self.assertIn("retqty = retqty + 2.00000 where branchcode = '100' and doccode = '10' and docnumber = 66179 "
                       "and itemcode = '129591' and dblitemflag = 4", sql)
         self.assertEqual(expected, 3)

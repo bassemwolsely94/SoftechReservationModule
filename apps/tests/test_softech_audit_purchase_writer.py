@@ -1,0 +1,261 @@
+"""SOFTECH logic audit 2026-12-16, task 2 — purchase / return writer (apps/invoices/writer.py).
+
+PUR-2 fixed-point literals · PUR-3 error accumulation + open-tran guard · PUR-4 trigger refusals are a
+definite failure, returns pre-checked against stock · PUR-6 the return's UPDATEs filtered on the
+original's day and store · PUR-8 NULL link prices filled behind a switch (default OFF).
+No SOFTECH connection: the batch text is captured, every read is mocked.
+"""
+from contextlib import ExitStack
+from datetime import datetime
+from decimal import Decimal
+from types import SimpleNamespace as NS
+from unittest import mock
+
+from django.test import SimpleTestCase, TestCase, override_settings
+
+from apps.invoices import writer as IW
+from apps.invoices.models import InvoiceLine, SupplierInvoice, VendorProfile
+from .factories import make_branch, make_item
+
+
+class FixedPointLiteralTests(SimpleTestCase):
+    """PUR-2: no float noise, no exponent, the column's own scale."""
+
+    def test_float_noise_is_rounded_to_the_column_scale(self):
+        self.assertEqual(IW._sql_literal(0.1 + 0.2, 5), '0.30000')
+        self.assertEqual(IW._sql_literal(1e-05, 5), '0.00001')
+        self.assertEqual(IW._sql_literal(2.00005, 4), '2.0001')          # half-up, as writer_125
+
+    def test_without_a_scale_it_is_still_fixed_point(self):
+        self.assertEqual(IW._sql_literal(1e-05), '0.00001')
+        self.assertEqual(IW._sql_literal(Decimal('12.50000')), '12.50000')
+        self.assertEqual(IW._sql_literal(7), '7')
+
+    def test_insert_uses_the_ddl_scales(self):
+        sql = IW._insert_sql('stktrans', {'transqty': 0.1 + 0.2, 'newqty': 1e-05, 'transprice': 104.00224,
+                                          'itemsaleprice': 12.3456, 'additionaldiscp': 10, 'dblitemflag': 3,
+                                          'itemcode': '1356'})
+        self.assertIn('0.30000, 0.00001, 104.0022, 12.346, 10.00, 3, ', sql)
+        self.assertNotIn('e-', sql.lower())
+        hdr = IW._insert_sql('stktransm', {'docvalue': 4234.675, 'docnumber2': 8823747203})
+        self.assertIn('4234.6750, 8823747203)', hdr)
+
+
+def _purchase_invoice(kind='purchase', orig=0):
+    return NS(softech_branchcode='130', store_code='130', softech_doccode='10' if kind == 'purchase' else '120',
+              softech_counter_column='lastdocnumber_supp', doc_kind=kind, return_of_docnumber=orig,
+              vendor=NS(softech_personcode='565'), invoice_date='2026-10-29', invoice_number='8823747321')
+
+
+def _entry(qty=2):
+    line = NS(expiry_date='2028-06-06', quantity=qty, batch_number='', item=NS(softech_id='1356'))
+    return {'_line': line, 'qty': qty, 'itemsalestax': 0.0, 'itemsaleprice_tax': 338.0, 'vat_pct': 0,
+            'pharmacydiscp': 18.947, 'additionaldiscp': 0.0, 'specialdiscp': 0.0,
+            'transprice': 273.96, 'transprice_total': 547.92, 'origintaxp': 0.0, 'itemsaleprice': 338.0}
+
+
+def _run(invoice, computed, status_row, **patches):
+    """_run_write_batch with the batch captured instead of sent."""
+    seen = {}
+
+    def lastrow(jst, batch):
+        seen['batch'] = batch
+        return status_row
+    with ExitStack() as stack:
+        stack.enter_context(mock.patch.object(IW, '_run_batch_lastrow', side_effect=lastrow))
+        stack.enter_context(mock.patch('config.sybase.apply_write_batch_timeout'))
+        for name, value in patches.items():
+            stack.enter_context(mock.patch.object(IW, name, **value))
+        res = IW._run_write_batch(mock.MagicMock(), invoice, computed, {'doc_value': 547.92}, '60', '1509',
+                                  {'1356': 10.0}, do_commit=True)
+    return res, seen['batch']
+
+
+class ErrorAccumulationTests(SimpleTestCase):
+    """PUR-3: every statement's @@error is summed; nothing runs after an error or outside the tran;
+    commit only when @err = 0 and the transaction is still open — decided before the commit."""
+
+    def test_every_statement_is_guarded_and_counted(self):
+        res, batch = _run(_purchase_invoice(), [_entry(), _entry(1)], ['66180', '1', '2', '0', '1'])
+        self.assertTrue(res['ok'] and res['committed'])
+        inserts = [ln for ln in batch.splitlines() if 'INSERT INTO' in ln]
+        self.assertEqual(len(inserts), 3)
+        for ln in inserts:
+            self.assertTrue(ln.startswith('if @err = 0 and @@trancount > 0 INSERT INTO'), ln)
+        self.assertIn('if @err = 0 and @@trancount > 0 update lastdocnumbers', batch)
+        self.assertIn('if @err = 0 and @@trancount > 0 update personsdata', batch)
+        # header + 2 lines + counter read + counter update + itemssuppliers link (+ the balance update with @after)
+        self.assertGreaterEqual(batch.count('@err = @err + abs(@@error)'), 6)
+        self.assertNotIn('select @err = @@error', batch)              # the old «last statement only»
+        self.assertIn('select @ok = case when @err = 0 and @@trancount > 0 and @hdr = 1 and @lines = 2', batch)
+        self.assertLess(batch.index('select @ok = case'), batch.index('if @ok = 1 commit tran'))
+        self.assertIn('else if @@trancount > 0 rollback tran', batch)
+        self.assertIn('@ok as verified', batch)
+
+    def test_a_failed_statement_is_never_reported_as_committed(self):
+        res, _ = _run(_purchase_invoice(), [_entry()], ['66180', '1', '1', '2601', '0'])
+        self.assertFalse(res['ok'])
+        self.assertFalse(res['committed'])
+        self.assertEqual(res['err'], 2601)
+
+
+class ReturnFilterTests(SimpleTestCase):
+    """PUR-6: the original purchase's header and line UPDATEs carry its day and store."""
+
+    def test_after_save_filters(self):
+        sql, expected = IW._native_after_save(
+            _purchase_invoice('return', 66179), {'docvalue': 264.0},
+            [{'transprice_total': 231.578}], [(4, '129591', 2.0, '100')], '100',
+            orig_docdate=datetime(2026, 10, 31), orig_store='100')
+        hdr = next(s for s in sql.splitlines() if 'docvaluereturn' in s)
+        self.assertIn("convert(char(8), docdate, 112) = '20261031'", hdr)
+        self.assertIn("and storecode = '100'", hdr)
+        line = next(s for s in sql.splitlines() if 'retqty' in s)
+        self.assertIn("dblitemflag = 4 and convert(char(8), docdate, 112) = '20261031' and storecode = '100'", line)
+        self.assertEqual(expected, 3)
+
+    def test_unknown_original_keeps_the_old_filters(self):
+        sql, _ = IW._native_after_save(_purchase_invoice('return', 66179), {'docvalue': 264.0}, [],
+                                       [(4, '129591', 2.0)], '100')
+        self.assertNotIn('convert(char(8), docdate', sql)
+
+    def test_return_batch_reads_the_original_day_and_store(self):
+        orig_line = {'dblitemflag': 3, 'storecode': '130 ', 'transprice': 273.96, 'itemexpirydate': None,
+                     'pharmacydiscp': 18.947, 'additionaldiscp': 0, 'specialdiscp': 0, 'itemsalestax': 0,
+                     'itemsaleprice': 338.0, 'itemsaleprice_tax': 338.0, 'origintaxp': 0, 'newcostprice': 270.1}
+        res, batch = _run(
+            _purchase_invoice('return', 66178), [_entry()], ['11330', '1', '1', '0', '1'],
+            _read_original_purchase={'return_value': ({'1356': 270.1}, IW._Raw("convert(datetime, '2026-10-29')"), True)},
+            _read_original_lines={'return_value': {'1356': [orig_line]}},
+            _q1={'return_value': (0.0, datetime(2026, 10, 29, 0, 0), '130')})
+        self.assertTrue(res['ok'])
+        self.assertIn("docnumber = 66178 and cust_branch_code = '565' and convert(char(8), docdate, 112) = "
+                      "'20261029' and storecode = '130'", batch)
+        self.assertIn("dblitemflag = 3 and convert(char(8), docdate, 112) = '20261029' and storecode = '130'", batch)
+
+
+class LinkFillTests(SimpleTestCase):
+    """PUR-8: a later purchase fills an existing link's NULL prices — only behind its switch."""
+    ROWS = [{'itemcode': '113523', 'transprice': 231.5789, 'pharmacydiscp': 20.0, 'additionaldiscp': 0,
+             'specialdiscp': 0, 'itemsaleprice': 330.0, 'itemsalestax': 32.4211, 'saleprice_extrap': 14.0,
+             'storecode2': '0'}]
+
+    def test_switch_off_never_updates_a_link(self):
+        sql, _ = IW._native_after_save(_purchase_invoice(), {'docvalue': 100}, self.ROWS, [], '100')
+        self.assertNotIn('update itemssuppliers', sql)
+
+    @override_settings(PURCHASE_ITEMSSUPPLIERS_FILL_ENABLED=True, WRITER_INSTANCE=True)
+    def test_switch_on_fills_only_null_columns(self):
+        sql, expected = IW._native_after_save(_purchase_invoice(), {'docvalue': 100}, self.ROWS, [], '100')
+        self.assertIn('else if @err = 0 and @@trancount > 0\n  update itemssuppliers set pharmacydiscp = '
+                      'isnull(pharmacydiscp, 20.0000)', sql)
+        self.assertIn('itemcostprice = isnull(itemcostprice, 231.5789)', sql)
+        self.assertIn('itemsalestaxp = isnull(itemsalestaxp, 14.00), modif_lastupdate = getdate()', sql)
+        self.assertIn("where itemcode = '113523' and suppcode = '565' and (pharmacydiscp is null or", sql)
+        self.assertEqual(expected, 1)                 # fill rows are not row-counted (0 or 1 is fine)
+
+    @override_settings(PURCHASE_ITEMSSUPPLIERS_FILL_ENABLED=True, WRITER_INSTANCE=False)
+    def test_not_the_writer_instance_never_fills(self):
+        sql, _ = IW._native_after_save(_purchase_invoice(), {'docvalue': 100}, self.ROWS, [], '100')
+        self.assertNotIn('update itemssuppliers', sql)
+
+
+class _SybErr(Exception):
+    def __init__(self, code, text='SybSQLException'):
+        super().__init__(text)
+        self._code = code
+
+    def getErrorCode(self):
+        return self._code
+
+    def getNextException(self):
+        return None
+
+
+class RefusalCodeTests(SimpleTestCase):
+    def test_trigger_and_expiry_ranges(self):
+        self.assertEqual(IW.softech_refusal_code(_SybErr(21225)), 21225)
+        self.assertEqual(IW.softech_refusal_code(_SybErr(22160)), 22160)
+        self.assertIsNone(IW.softech_refusal_code(_SybErr(2601)))
+        self.assertIsNone(IW.softech_refusal_code(_SybErr(21300)))
+
+    def test_text_fallback_needs_an_error_number(self):
+        self.assertEqual(IW.softech_refusal_code(RuntimeError('Msg 21220, Level 16')), 21220)
+        self.assertIsNone(IW.softech_refusal_code(RuntimeError('document 21225 not found')))
+        self.assertIsNone(IW.softech_refusal_code(RuntimeError('JZ0T3: Read timed out (error 21225)')))
+
+    def test_return_shortfall_follows_the_trigger_tolerance(self):
+        c = [_entry(qty=5)]
+        self.assertEqual(IW.return_stock_shortfall(c, {'1356': 1.0}), [('1356', 1.0, 5.0)])
+        self.assertEqual(IW.return_stock_shortfall(c, {'1356': 4.99995}), [])     # |x| < 0.0001 → zero
+        self.assertEqual(IW.return_stock_shortfall(c, {'1356': 5.0}), [])
+
+
+@override_settings(INVOICE_WRITER_ENABLED=True, WRITER_INSTANCE=True)
+class RefusalPushTests(TestCase):
+    """PUR-4 through push_final: a trigger refusal is push_failed with a clear reason (retry allowed), not
+    timeout-unknown; a return short of stock is refused before any batch."""
+
+    def setUp(self):
+        self.br = make_branch()
+        self.item = make_item(softech_id='1356')
+        self.vendor = VendorProfile.objects.create(name='V', softech_personcode='5014', is_main=True)
+
+    def _inv(self, kind='purchase'):
+        inv = SupplierInvoice.objects.create(branch=self.br, vendor=self.vendor, supplier_name='S',
+                                             invoice_number='777', status='confirmed', doc_kind=kind,
+                                             return_of_docnumber=(66178 if kind == 'return' else None))
+        InvoiceLine.objects.create(invoice=inv, item=self.item, manual_name='X',
+                                   quantity=5, public_price=28, unit_price=22)
+        return inv
+
+    def _push(self, inv, *, batch=None, stock=None, q1=None):
+        ok = {'ok': True, 'errors': [], 'warnings': [], 'notices': []}
+        computed = [{'_line': NS(item=NS(softech_id='1356'), quantity=5), 'qty': 5}]
+        with ExitStack() as stack:
+            for p in (mock.patch.object(IW, 'build_plan', return_value={}),
+                      mock.patch('apps.invoices.validations.validate_invoice', return_value=ok),
+                      mock.patch.object(IW, 'branch_host', return_value='h'),
+                      mock.patch.object(IW, 'compute', return_value=(computed, {})),
+                      mock.patch('config.sybase.get_branch_connection', return_value=mock.MagicMock()),
+                      mock.patch('config.sybase.node_identity_error', return_value=''),
+                      mock.patch.object(IW, '_q1', return_value=q1),
+                      mock.patch.object(IW, 'read_stkbal', return_value=stock or {}),
+                      mock.patch.object(IW, 'read_supplier', return_value={'ptclassifcode': '1'})):
+                stack.enter_context(p)
+            run = stack.enter_context(mock.patch.object(IW, '_run_write_batch', side_effect=batch))
+            return IW.push_final(inv, dry_run=False, usercode='1509'), run
+
+    def test_trigger_refusal_is_a_definite_failure(self):
+        inv = self._inv('return')
+        res, _ = self._push(inv, batch=_SybErr(21225), stock={'1356': 50.0})
+        self.assertEqual(res['mode'], 'softech_refused')
+        self.assertEqual(res['refusal_code'], 21225)
+        self.assertIn('21225', res['detail'])
+        inv.refresh_from_db()
+        self.assertEqual(inv.status, 'push_failed')
+        self.assertTrue(inv.erp_error.startswith(IW.SOFTECH_REFUSED), inv.erp_error)
+        self.assertFalse(inv.erp_error.startswith(IW.TIMEOUT_UNKNOWN))
+
+    def test_a_dropped_link_is_still_outcome_unknown(self):
+        inv = self._inv('return')
+        with self.assertRaises(RuntimeError):
+            self._push(inv, batch=RuntimeError('JZ006: Caught IOException: Connection reset'), stock={'1356': 50.0})
+        inv.refresh_from_db()
+        self.assertTrue(inv.erp_error.startswith(IW.TIMEOUT_UNKNOWN))
+
+    def test_return_short_of_stock_is_refused_before_the_batch(self):
+        inv = self._inv('return')
+        res, run = self._push(inv, stock={'1356': 2.0}, q1=(0,))          # branches.negbal = 0
+        self.assertEqual(res['mode'], 'stock_short')
+        self.assertFalse(res['wrote_to_softech'])
+        run.assert_not_called()
+        inv.refresh_from_db()
+        self.assertEqual(inv.status, 'push_failed')
+
+    def test_branch_allowing_negative_stock_goes_on(self):
+        inv = self._inv('return')
+        res, run = self._push(inv, stock={'1356': 2.0}, q1=(1,),
+                              batch=[{'ok': True, 'committed': True, 'docnumber': 11331}])
+        run.assert_called_once()
+        self.assertEqual(res['mode'], 'commit')

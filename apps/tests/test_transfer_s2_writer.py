@@ -50,7 +50,7 @@ class PlanAndChecksTests(wf.WorkflowBase):
 
     def live_rows(self, nowqty='10', lots=(('2027-01-31', '5', ''),)):
         return FakeRows(
-            items=[{'itemsaleprice': 12, 'itemsalestax': 0, 'itemcostprice': 8, 'packqty': 3}],
+            items=[{'itemexpiry': '1', 'itemsaleprice': 12, 'itemsalestax': 0, 'itemcostprice': 8, 'packqty': 3}],
             stkbal=[{'nowqty': nowqty, 'nowcostprice': '7.5'}],
             expiry=[{'itemexpirydate': datetime.datetime.fromisoformat(d), 'itemqty': q, 'batchno': b}
                     for d, q, b in lots])

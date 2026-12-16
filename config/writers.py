@@ -43,6 +43,7 @@ WRITER_FLAGS = {
     'DEMAND_ENGINE_SCHEDULE_ENABLED':      {'protects': 'تشغيل محرك الطلب المجدول'},
     'INVOICE_WRITER_ENABLED':              {'protects': 'ترحيل فواتير الشراء والكوبونات (stktransm / stktrans)'},
     'INVOICE_SUPPLIER_ITEM_WRITE_ENABLED': {'protects': 'أكواد الموردين itemssuppliers'},
+    'PURCHASE_ITEMSSUPPLIERS_FILL_ENABLED': {'protects': 'إكمال أسعار ربط الصنف بالمورد الفارغة عند الشراء (itemssuppliers)'},
     'SHORTAGE_SOFTECH_WRITE_ENABLED':      {'protects': 'علامات النواقص في items'},
     'AP_RECONCILE_WRITER_ENABLED':         {'protects': 'سداد الموردين (chequestrans / docvaluepay)'},
     'POS_OFFERS_EXECUTION_ENABLED':        {'protects': 'تنفيذ العروض على الطلبات'},

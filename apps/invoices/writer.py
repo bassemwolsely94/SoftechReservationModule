@@ -21,6 +21,7 @@ validated on SOFTECH_TEST_HOST first. Use probe_invoice() (real inserts, always
 ROLLBACK) to rehearse with zero residue and observe the counter/trigger behaviour.
 """
 import logging
+import re
 import uuid
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
@@ -612,23 +613,65 @@ def branch_host(invoice):
     return host
 
 
-def _sql_literal(val):
+# Audit PUR-2: numbers go to SOFTECH as fixed-point text at the column's own scale, never as str(float)
+# (float noise such as 0.30000000000000004, or 1e-05, into numeric(12,5) fails under numeric truncation).
+# Scales are the column definitions in recovered/schema/schema_ddl.sql: quantities 5 dp, money 4 dp,
+# the narrower columns (percent 2 dp, itemsaleprice 3 dp) at their own scale. Rounded half-up, as
+# writer_125 does (doc 42 §7).
+_QTY, _MONEY = 5, 4
+_COL_SCALE = {
+    'stktrans': {
+        'docnumber': 0, 'transqty': _QTY, 'transprice': _MONEY, 'newqty': _QTY, 'newcostprice': _MONEY,
+        'itemsaleprice': 3, 'itemsalestax': _MONEY, 'itemsaleprice_tax': _MONEY, 'pharmacydiscp': _MONEY,
+        'additionaldiscp': 2, 'transprice_total': _MONEY, 'origintaxp': 2, 'custdiscp': 2, 'specialdiscp': 2,
+        'bonusqty': _QTY, 'r_docnumber': 0, 'saleprice_extrap': 2, 's_docnumber': 0, 'retqty': _QTY,
+        'rcostprice': _MONEY, 'vf3': 0,
+    },
+    'stktransm': {
+        'docnumber': 0, 'docnumber2': 0, 'docvalue': _MONEY, 'origintaxp': 2, 'custdiscp': 2, 'specialdiscp': 2,
+        'docvaluepay': _MONEY, 'docvaluereturn': _MONEY, 'saleprice_extrap': 2, 'patientpayment': _MONEY,
+        'docvalue1': _MONEY, 'docvalue2': _MONEY, 'docvalue3': _MONEY, 'personnewbal': 2, 'docvaluebc': _MONEY,
+        'docvaluepaybc': _MONEY, 'bcrate': _MONEY,
+    },
+    'itemssuppliers': {
+        'pharmacydiscp': _MONEY, 'additionaldiscp': 2, 'specialdiscp': 2, 'itemsaleprice': 3,
+        'itemcostprice': _MONEY, 'itemsalestax': _MONEY, 'itemsalestaxp': 2,
+    },
+    'personsdata': {'personcredit': _MONEY, 'persondebit': _MONEY},
+}
+
+
+def _fixed(val, dp: int) -> str:
+    """A number as fixed-point SQL text, `dp` decimals, half-up (never exponent notation)."""
+    d = val if isinstance(val, Decimal) else Decimal(val) if isinstance(val, int) else Decimal(repr(float(val)))
+    return format(d.quantize(Decimal(1).scaleb(-dp), rounding=ROUND_HALF_UP), 'f')
+
+
+def _sql_literal(val, scale=None):
     if isinstance(val, _Raw):
         return val.sql
     if val is None:
         return 'NULL'
     if isinstance(val, bool):
         return '1' if val else '0'
-    if isinstance(val, int):
+    if isinstance(val, int) and scale is None:
         return str(val)
-    if isinstance(val, (float, Decimal)):
-        return str(float(val))
+    if isinstance(val, (int, float, Decimal)):
+        if scale is not None:
+            return _fixed(val, scale)
+        d = val if isinstance(val, Decimal) else Decimal(repr(float(val)))
+        return format(d, 'f')                      # exact fixed-point text, no float noise added
     return "'" + str(val).replace("'", "''") + "'"
+
+
+def _row_literals(table, row: dict) -> list:
+    scales = _COL_SCALE.get(table, {})
+    return [_sql_literal(row[c], scales.get(c)) for c in row]
 
 
 def _exec_insert(conn, table, row: dict):
     cols = list(row.keys())
-    vals = [_sql_literal(row[c]) for c in cols]
+    vals = _row_literals(table, row)
     _exec(conn, f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({', '.join(vals)})")
 
 
@@ -898,7 +941,32 @@ def _mirror_original(row: dict, orig: dict, qty: float) -> dict:
     return row
 
 
-def _native_after_save(invoice, hdr_row: dict, line_rows: list, ret_marks: list, branch) -> tuple:
+# Statement guard inside the document batch (audit PUR-3): a statement runs only while no earlier one
+# failed and the transaction is still open — a trigger or lock timeout that rolled the transaction back
+# must never let the rest of the batch run unchained (each statement then commits on its own).
+_LIVE = '@err = 0 and @@trancount > 0'
+_ACC_ERR = 'select @err = @err + abs(@@error)'
+
+# The itemssuppliers price columns a later purchase fills when they are NULL (audit PUR-8): a link made by
+# inject_mapping (supplier_items.py) carries none of them, and the native insert below is skipped for it.
+_LINK_PRICE_COLS = ('pharmacydiscp', 'additionaldiscp', 'specialdiscp', 'itemsaleprice', 'itemcostprice',
+                    'itemsalestax', 'itemsalestaxp')
+LINK_FILL_FLAG = 'PURCHASE_ITEMSSUPPLIERS_FILL_ENABLED'
+
+
+def link_fill_enabled() -> bool:
+    return writer_allowed(LINK_FILL_FLAG)
+
+
+def _day_filter(col, d):
+    """`col` on the same calendar day as d (a date/datetime), or '' when d is unknown."""
+    if not isinstance(d, (date, datetime)):
+        return ''
+    return f" and convert(char(8), {col}, 112) = '{d:%Y%m%d}'"
+
+
+def _native_after_save(invoice, hdr_row: dict, line_rows: list, ret_marks: list, branch, *,
+                       orig_docdate=None, orig_store=None) -> tuple:
     """What the native «مشتريات من الموردين» / «مرتجعات إلى الموردين» screens do right after
     inserting the document, in the same transaction — captured from purchase 66179 and return
     11325 (docs/architecture/softech_native_save_sql_66179_11325.txt, 2026-10-31):
@@ -911,31 +979,42 @@ def _native_after_save(invoice, hdr_row: dict, line_rows: list, ret_marks: list,
                 original line retqty += returned qty (matched by dblitemflag)
 
     Returns (sql, expected): each counted statement adds its @@rowcount to @after, so the
-    batch commits only when every one hit exactly the rows it should."""
+    batch commits only when every one hit exactly the rows it should. Every statement also adds
+    abs(@@error) to @err and runs only while `@err = 0 and @@trancount > 0` (audit PUR-3).
+
+    Return: the original's UPDATEs are also filtered on its docdate (day) and storecode when known
+    (audit PUR-6) — ret_marks items are (dblitemflag, itemcode, qty[, line storecode])."""
     supp = _sql_literal(invoice.vendor.softech_personcode)
-    dv = float(hdr_row.get('docvalue') or 0)
+    dv = _fixed(hdr_row.get('docvalue') or 0, _MONEY)
     stmts, expected = [], 0
 
     def add(sql, rows=1):
         nonlocal expected
-        stmts.append(f"{sql}\nselect @after = @after + @@rowcount")
+        stmts.append(f"if {_LIVE} {sql}\nselect @after = @after + @@rowcount, @err = @err + abs(@@error)")
         expected += rows
 
     if invoice.doc_kind == 'return':
         add(f"update personsdata set personcredit = personcredit - {dv} where personcode = {supp}")
         orig = int(invoice.return_of_docnumber or 0)
         if orig:
+            day = _day_filter('docdate', orig_docdate)
+            hstore = f" and storecode = {_sql_literal(str(orig_store).strip())}" if orig_store else ''
             # = the return's own total, so a return of a header without VAT outside the cost
             # (e.g. 66177) never marks more returned than the purchase is worth
             add(f"update stktransm set docvaluereturn = docvaluereturn + {dv} where branchcode = "
-                f"{_sql_literal(branch)} and doccode = '10' and docnumber = {orig} and cust_branch_code = {supp}")
-            for dbl, code, qty in ret_marks:
-                add(f"update stktrans set retqty = retqty + {float(qty)} where branchcode = {_sql_literal(branch)} "
-                    f"and doccode = '10' and docnumber = {orig} and itemcode = {_sql_literal(code)} "
-                    f"and dblitemflag = {dbl}")
+                f"{_sql_literal(branch)} and doccode = '10' and docnumber = {orig} and cust_branch_code = {supp}"
+                f"{day}{hstore}")
+            for mark in ret_marks:
+                dbl, code, qty = mark[0], mark[1], mark[2]
+                lstore = mark[3] if len(mark) > 3 and mark[3] else orig_store
+                lfilter = f" and storecode = {_sql_literal(str(lstore).strip())}" if lstore else ''
+                add(f"update stktrans set retqty = retqty + {_fixed(qty, _QTY)} where branchcode = "
+                    f"{_sql_literal(branch)} and doccode = '10' and docnumber = {orig} and itemcode = "
+                    f"{_sql_literal(code)} and dblitemflag = {int(dbl)}{day}{lfilter}")
         return '\n'.join(stmts), expected
 
     add(f"update personsdata set personcredit = personcredit + {dv} where personcode = {supp}")
+    fill = link_fill_enabled()
     seen = set()
     for r in line_rows:
         code = str(r.get('itemcode') or '').strip()
@@ -946,13 +1025,26 @@ def _native_after_save(invoice, hdr_row: dict, line_rows: list, ret_marks: list,
         cost = float(r['transprice'])
         if str(r.get('storecode2', '0')).strip() == '1' and rate:
             cost = _r4(cost / (1 + rate / 100.0))     # the link keeps the pre-tax cost
-        stmts.append(
-            f"if not exists (select 1 from itemssuppliers where itemcode = {_sql_literal(code)} and suppcode = {supp})\n"
-            f"  insert into itemssuppliers (itemcode, suppcode, suppitemcode, itemsort, main_supp, modif_lastupdate,"
-            f" pharmacydiscp, additionaldiscp, specialdiscp, itemsaleprice, itemcostprice, itemsalestax, itemsalestaxp)"
-            f" values ({_sql_literal(code)}, {supp}, '', 0, '0', getdate(), {float(r.get('pharmacydiscp') or 0)},"
-            f" {float(r.get('additionaldiscp') or 0)}, {float(r.get('specialdiscp') or 0)},"
-            f" {float(r.get('itemsaleprice') or 0)}, {cost}, {float(r.get('itemsalestax') or 0)}, {rate})")
+        sc = _COL_SCALE['itemssuppliers']
+        vals = {'pharmacydiscp': r.get('pharmacydiscp') or 0, 'additionaldiscp': r.get('additionaldiscp') or 0,
+                'specialdiscp': r.get('specialdiscp') or 0, 'itemsaleprice': r.get('itemsaleprice') or 0,
+                'itemcostprice': cost, 'itemsalestax': r.get('itemsalestax') or 0, 'itemsalestaxp': rate}
+        lit = {k: _sql_literal(float(v), sc[k]) for k, v in vals.items()}
+        key = f"itemcode = {_sql_literal(code)} and suppcode = {supp}"
+        sql = (f"if {_LIVE} and not exists (select 1 from itemssuppliers where {key})\n"
+               f"  insert into itemssuppliers (itemcode, suppcode, suppitemcode, itemsort, main_supp, modif_lastupdate,"
+               f" pharmacydiscp, additionaldiscp, specialdiscp, itemsaleprice, itemcostprice, itemsalestax, itemsalestaxp)"
+               f" values ({_sql_literal(code)}, {supp}, '', 0, '0', getdate(), {lit['pharmacydiscp']},"
+               f" {lit['additionaldiscp']}, {lit['specialdiscp']},"
+               f" {lit['itemsaleprice']}, {lit['itemcostprice']}, {lit['itemsalestax']}, {lit['itemsalestaxp']})")
+        if fill:
+            # PUR-8 (switch PURCHASE_ITEMSSUPPLIERS_FILL_ENABLED, default OFF): a link that exists without
+            # prices gets this purchase's values in its NULL columns only — a set value is never changed
+            sets = ', '.join(f"{c} = isnull({c}, {lit[c]})" for c in _LINK_PRICE_COLS)
+            nulls = ' or '.join(f"{c} is null" for c in _LINK_PRICE_COLS)
+            sql += (f"\nelse if {_LIVE}\n  update itemssuppliers set {sets}, modif_lastupdate = getdate()"
+                    f" where {key} and ({nulls})")
+        stmts.append(f"{sql}\n{_ACC_ERR}")
     return '\n'.join(stmts), expected
 
 
@@ -1002,7 +1094,7 @@ def read_stkbal(conn, branch, store, itemcodes):
 # begin tran … (verify) … commit/rollback tran, exactly like the client.
 def _insert_sql(table, row: dict):
     cols = list(row.keys())
-    vals = [_sql_literal(row[c]) for c in cols]
+    vals = _row_literals(table, row)
     return f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({', '.join(vals)})"
 
 
@@ -1068,15 +1160,19 @@ def _run_write_batch(conn, invoice, computed, header, ptclassifcode, usercode, n
 
     # RETURN: link to the original purchase — pull its per-item cost + docdate (r_docdate).
     orig_cost, r_docdate, orig_lines, orig_vat_outside = {}, None, {}, 0.0
+    orig_docdate, orig_store = None, None
     if is_return and invoice.return_of_docnumber:
         orig_cost, r_docdate, orig_found = _read_original_purchase(conn, branch, invoice.return_of_docnumber)
         if not orig_found:
             return {'ok': False, 'err': -1, 'docnumber': None, 'lines_found': 0,
                     'lines_expected': n, 'error': f'الفاتورة الأصلية {invoice.return_of_docnumber} غير موجودة في SOFTECH'}
         orig_lines = _read_original_lines(conn, branch, invoice.return_of_docnumber)
-        ohdr = _q1(conn, "SELECT docvalue3 FROM stktransm WHERE branchcode=? AND doccode='10' AND docnumber=?",
-                   [branch, int(invoice.return_of_docnumber)])
+        ohdr = _q1(conn, "SELECT docvalue3, docdate, storecode FROM stktransm WHERE branchcode=? AND doccode='10' "
+                         "AND docnumber=?", [branch, int(invoice.return_of_docnumber)])
         orig_vat_outside = float(ohdr[0] or 0) if ohdr else 0.0
+        if ohdr and len(ohdr) >= 3:                      # PUR-6: the original's own day and store
+            orig_docdate = ohdr[1]
+            orig_store = str(ohdr[2]).strip() if ohdr[2] is not None else None
 
     line_stmts, line_rows = [], []
     ret_marks = []           # (original dblitemflag, itemcode, qty) — the original lines a return reverses
@@ -1097,13 +1193,14 @@ def _run_write_batch(conn, invoice, computed, header, ptclassifcode, usercode, n
                 return {'ok': False, 'err': -1, 'docnumber': None, 'lines_found': 0, 'lines_expected': n,
                         'error': f'الصنف {code} غير موجود في الفاتورة الأصلية {invoice.return_of_docnumber}'}
             _mirror_original(line_row, orig, qty)
-            ret_marks.append((int(orig['dblitemflag']), code, qty))
+            ret_marks.append((int(orig['dblitemflag']), code, qty,
+                              (str(orig.get('storecode')).strip() if orig.get('storecode') is not None else None)))
         extra = _line_extra_for(line_extra, c)
         line_row.update(extra)
         if not is_return:
             _finish_purchase_line(line_row, c, extra)
         line_rows.append(line_row)
-        line_stmts.append(_insert_sql('stktrans', line_row))
+        line_stmts.append(f"if {_LIVE} {_insert_sql('stktrans', line_row)}\n{_ACC_ERR}")
     # header totals come from the FINAL line rows (after per-line overrides)
     hdr_row = _header_row(invoice, header, _Raw('@dn'), ptclassifcode, usercode)
     totals = _native_purchase_totals(line_rows)
@@ -1114,8 +1211,9 @@ def _run_write_batch(conn, invoice, computed, header, ptclassifcode, usercode, n
         totals.update({'docvalue': dv, 'docvaluebc': dv, 'docvalue3': 0.0})
     hdr_row.update(totals)
     hdr_row.update(header_extra or {})
-    inserts = '\n'.join([_insert_sql('stktransm', hdr_row)] + line_stmts)
-    after_sql, after_expected = _native_after_save(invoice, hdr_row, line_rows, ret_marks, branch)
+    inserts = '\n'.join([f"if {_LIVE} {_insert_sql('stktransm', hdr_row)}\n{_ACC_ERR}"] + line_stmts)
+    after_sql, after_expected = _native_after_save(invoice, hdr_row, line_rows, ret_marks, branch,
+                                                   orig_docdate=orig_docdate, orig_store=orig_store)
     final = 'commit tran' if do_commit else 'rollback tran'
     capture_sql = ''
     if capture:
@@ -1125,22 +1223,27 @@ def _run_write_batch(conn, invoice, computed, header, ptclassifcode, usercode, n
                        f"select * from stktrans where branchcode={bc} and doccode='{doccode}' and docnumber=@dn "
                        f"order by dblitemflag\n")
 
+    # Audit PUR-3: @err sums abs(@@error) of EVERY statement (a duplicate-key header used to be lost behind
+    # the last line's 0), each statement runs only while @err = 0 and the transaction is open, and the
+    # verdict (@ok) is taken BEFORE commit — after it @@trancount is 0 — and needs @err = 0 and an open tran.
+    ok_expr = (f"@err = 0 and @@trancount > 0 and @hdr = 1 and @lines = {n} and @after = {after_expected}")
     batch = f"""
 set chained off
-declare @dn numeric(9,0), @lines int, @hdr int, @err int, @after int
+declare @dn numeric(9,0), @lines int, @hdr int, @err int, @after int, @ok int
+select @err = 0, @after = 0, @ok = 0
 begin tran
 select @dn = {counter} + 1 from lastdocnumbers holdlock where branchcode = {bc}
+select @err = @err + abs(@@error)
 {inserts}
-select @err = @@error
-select @after = 0
 {after_sql}
-update lastdocnumbers set {counter} = @dn where branchcode = {bc}
+if {_LIVE} update lastdocnumbers set {counter} = @dn where branchcode = {bc}
+{_ACC_ERR}
 select @hdr = count(*) from stktransm where branchcode={bc} and doccode='{doccode}' and docnumber=@dn
 select @lines = count(*) from stktrans where branchcode={bc} and doccode='{doccode}' and docnumber=@dn
-{capture_sql}if @hdr = 1 and @lines = {n} and @after = {after_expected} {final}
-else rollback tran
-select @dn as docnumber, @hdr as hdr, @lines as lines, isnull(@err,0) as err,
-       case when @hdr=1 and @lines={n} and @after={after_expected} then 1 else 0 end as verified
+{capture_sql}select @ok = case when {ok_expr} then 1 else 0 end
+if @ok = 1 {final}
+else if @@trancount > 0 rollback tran
+select @dn as docnumber, @hdr as hdr, @lines as lines, isnull(@err,0) as err, @ok as verified
 """
     from config.sybase import apply_write_batch_timeout
     jst = conn._conn.createStatement()
@@ -1188,6 +1291,84 @@ select @dn as docnumber, @hdr as hdr, @lines as lines, isnull(@err,0) as err,
 # erp_error prefix: the last push timed out mid-batch, so SOFTECH may hold the document (S-2)
 TIMEOUT_UNKNOWN = 'timeout-unknown: '
 DUPLICATE_MISMATCH = 'duplicate-mismatch: '
+
+
+# erp_error prefix: SOFTECH's own trigger refused the document (audit PUR-4) — nothing was saved
+SOFTECH_REFUSED = 'softech-refused: '
+# raiserror numbers of the stock triggers (recovered decrypted/trigger_tr_stktrans.sql: 21100–21240, every
+# one right after `rollback transaction`) and the return values sp_expirytrans hands to `raiserror @ret_value`
+# after its own rollback (decrypted/proc_sp_expirytrans.sql: 22100–22160). Each one means the transaction was
+# rolled back on the server: a definite failure, never «outcome unknown».
+_REFUSAL_RANGES = ((21100, 21240), (22100, 22160))
+_REFUSAL_TEXT = {
+    21225: 'الرصيد سيصبح سالباً والفرع لا يسمح بالرصيد السالب',
+    21220: 'تعذّر حساب الرصيد أو التكلفة الجديدة للصنف',
+}
+# text fallback only for an error NUMBER the driver printed (never any 5-digit figure, e.g. a docnumber)
+_REFUSAL_NUM = re.compile(r'(?:\bmsg|\berror(?:\s*code)?|\braiserror)\s*[:=#]?\s*(2[12]\d{3})(?!\d)', re.I)
+
+
+def _in_refusal_range(code) -> bool:
+    try:
+        code = int(code)
+    except (TypeError, ValueError):
+        return False
+    return any(lo <= code <= hi for lo, hi in _REFUSAL_RANGES)
+
+
+def softech_refusal_code(exc):
+    """The SOFTECH trigger refusal number carried by a driver error (SQLException.getErrorCode, its
+    chained exceptions, or «error 21225» / «Msg 21225» in its text), else None. A timeout or dropped
+    link is never a refusal: its outcome stays unknown."""
+    from config.sybase import is_timeout_error
+    if is_timeout_error(exc):
+        return None
+    seen, e = 0, exc
+    while e is not None and seen < 10:
+        seen += 1
+        try:
+            code = e.getErrorCode()
+        except Exception:
+            code = None
+        if _in_refusal_range(code):
+            return int(code)
+        try:
+            e = e.getNextException()
+        except Exception:
+            e = None
+    for m in _REFUSAL_NUM.finditer(str(exc)):
+        if _in_refusal_range(m.group(1)):
+            return int(m.group(1))
+    return None
+
+
+def refusal_message(code) -> str:
+    detail = _REFUSAL_TEXT.get(int(code), 'رفض SOFTECH المستند')
+    return f'رفض SOFTECH حفظ المستند (رقم {int(code)}): {detail} — لم يُحفظ شيء.'
+
+
+def _branch_allows_negative(conn, branch) -> bool:
+    """branches.negbal = 1 — what tr_stktrans reads before refusing a negative balance (raiserror 21225)."""
+    row = _q1(conn, "SELECT negbal FROM branches WHERE branchcode=?", [branch])
+    try:
+        return bool(row) and row[0] is not None and int(row[0]) == 1
+    except (TypeError, ValueError):
+        return False
+
+
+def return_stock_shortfall(computed, nowqty) -> list:
+    """Items a return would take below zero: [(itemcode, nowqty, qty)]. tr_stktrans (block 4.2) computes
+    round(nowqty - transqty, 5), treats |x| < 0.0001 as zero and refuses anything below that (21225)."""
+    need = {}
+    for c in computed:
+        code = str(c['_line'].item.softech_id).strip()
+        need[code] = need.get(code, Decimal('0')) + Decimal(str(c.get('qty', c['_line'].quantity or 0)))
+    short = []
+    for code, q in need.items():
+        have = Decimal(str(nowqty.get(code, 0) or 0))
+        if (have - q).quantize(Decimal('0.00001'), rounding=ROUND_HALF_UP) <= Decimal('-0.0001'):
+            short.append((code, float(have), float(q)))
+    return short
 
 
 def _same_document(invoice, softech_docvalue) -> bool:
@@ -1322,6 +1503,17 @@ def push_final(invoice: SupplierInvoice, *, dry_run=True, force=False, usercode=
                         'invoice_id': invoice.pk, 'docnumber': int(dup[0])}
 
         nowqty = read_stkbal(conn, branch, store, [c['_line'].item.softech_id for c in computed])
+        if invoice.doc_kind == 'return':
+            # Audit PUR-4: a return that would leave negative stock is refused by tr_stktrans (21225) unless
+            # the branch allows it — say so now instead of sending a batch SOFTECH will roll back.
+            short = return_stock_shortfall(computed, nowqty)
+            if short and not _branch_allows_negative(conn, branch):
+                listed = '، '.join(f'{code} (الرصيد {have:g} والمرتجع {q:g})' for code, have, q in short[:10])
+                detail = f'الرصيد الحالي لا يكفي للمرتجع: {listed} — لم يُرسل شيء إلى SOFTECH.'
+                _release_claim(invoice, detail)
+                return {'mode': 'stock_short', 'wrote_to_softech': False, 'ok': False, 'blocked': True,
+                        'invoice_id': invoice.pk, 'detail': detail,
+                        'short': [{'itemcode': c, 'nowqty': h, 'qty': q} for c, h, q in short]}
         ptclassifcode = read_supplier(conn, invoice.vendor.softech_personcode)['ptclassifcode']
         # UNCHAINED single-batch write: begin tran → inserts → verify → commit/rollback.
         batch_sent = True        # from here on, an error may come after SOFTECH committed (S-4)
@@ -1341,6 +1533,16 @@ def push_final(invoice: SupplierInvoice, *, dry_run=True, force=False, usercode=
             return {'mode': 'queued', 'wrote_to_softech': False, 'ok': False,
                     'queued': True, 'invoice_id': invoice.pk}
         from config.sybase import is_timeout_error
+        refused = softech_refusal_code(exc) if batch_sent else None
+        if refused is not None:
+            # Audit PUR-4: SOFTECH's trigger rolled the transaction back and said why — a definite failure.
+            # Not TIMEOUT_UNKNOWN: that would block a return until someone checked SOFTECH by hand.
+            invoice.status = 'push_failed'
+            invoice.erp_error = f'{SOFTECH_REFUSED}{refused}: {exc}'[:1000]
+            invoice.save(update_fields=['status', 'erp_error', 'updated_at'])
+            logger.warning('[invoices] invoice=%s refused by SOFTECH trigger (%s) — nothing saved', invoice.pk, refused)
+            return {'mode': 'softech_refused', 'wrote_to_softech': False, 'ok': False, 'blocked': True,
+                    'invoice_id': invoice.pk, 'refusal_code': refused, 'detail': refusal_message(refused)}
         invoice.status = 'push_failed'
         invoice.erp_error = str(exc)
         if conn is not None and (batch_sent or is_timeout_error(exc)):

@@ -944,6 +944,9 @@ INVOICE_RETURN_REASON_CODE = config('INVOICE_RETURN_REASON_CODE', default='4')  
 # Write confirmed vendor_item_code → SOFTECH itemssuppliers.suppitemcode (trigger-free
 # master data). Default off; enables first-invoice code→item resolution once seeded.
 INVOICE_SUPPLIER_ITEM_WRITE_ENABLED = config('INVOICE_SUPPLIER_ITEM_WRITE_ENABLED', default=False, cast=bool)
+# Audit PUR-8 (2026-12-16): a purchase also fills the NULL price columns of an existing itemssuppliers link
+# (one made by the code learner has none). A new UPDATE in the purchase batch — off until checked on a test copy.
+PURCHASE_ITEMSSUPPLIERS_FILL_ENABLED = config('PURCHASE_ITEMSSUPPLIERS_FILL_ENABLED', default=False, cast=bool)
 
 # Kill-switch for the insurance receipt re-price writeback (edits stktrans/stktransm/
 # branchesales on HQ + branch so a reprinted receipt matches a re-priced claim).
