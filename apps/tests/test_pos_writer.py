@@ -201,8 +201,22 @@ class PayloadTests(TestCase):
         writer.prepare_order(o, tenders=[{'pay_type': 'cash', 'amount': '275.40'}])
         sql = writer.build_payload(o)['sql']
         self.assertEqual(sql[0], 'BEGIN TRAN')
-        self.assertIn('lastdocnumberout_cust', sql[1])   # sale → _out_cust counter
+        counter = [s for s in sql if 'lastdocnumberout_cust' in s]   # sale → _out_cust counter
+        self.assertEqual(len(counter), 1)
+        # POS-13: the preview shows what really runs — the counter is READ under HOLDLOCK (+1), never
+        # UPDATEd, and the reads come before it (POS-4); no nowqtyout line while its switch is OFF.
+        self.assertIn('HOLDLOCK', counter[0])
+        self.assertFalse(any(s.startswith('UPDATE lastdocnumbers') for s in sql))
+        self.assertLess(next(i for i, s in enumerate(sql) if 'READS FIRST' in s), sql.index(counter[0]))
+        self.assertFalse(any('nowqtyout' in s for s in sql))
         self.assertEqual(sql[-1], 'COMMIT')
+
+    @override_settings(POS_NOWQTYOUT_SYNC_ENABLED=True, WRITER_INSTANCE=True)
+    def test_sql_preview_shows_nowqtyout_when_switch_on(self):
+        o = _order(channel='cash')
+        writer.prepare_order(o, tenders=[{'pay_type': 'cash', 'amount': '275.40'}])
+        sql = writer.build_payload(o)['sql']
+        self.assertTrue(any('stkbal.nowqtyout + <qty>' in s for s in sql))
 
     def test_cloned_line_keeps_expiry_and_native_fields(self):
         # The faithful-clone path must reproduce itemexpirydate (the batch) + native
@@ -376,7 +390,7 @@ class PayloadTests(TestCase):
             {'pay_type': 'cash', 'amount': '64.80'}, {'pay_type': 'credit', 'amount': '210.60'}])
         plan = writer.build_payload(o)
         self.assertEqual(plan['header']['doccode'], '30')
-        self.assertIn('lastdocnumberin_cust', plan['sql'][1])      # return → _in_cust counter
+        self.assertTrue(any('lastdocnumberin_cust' in s for s in plan['sql']))   # return → _in_cust counter
         self.assertEqual(plan['lines'][0]['r_docnumber'], '452724')
 
 
@@ -505,8 +519,9 @@ class ReturnTests(TestCase):
         from unittest.mock import patch
         o = _order(channel='delivery', doc_kind='return', return_of_invoice=7046, cust_branch_code='1500')
         # read_finalized_sale now annotates each line with returnable / blocked / returned_prev.
+        # packqty 1 (POS-7): a partial qty of a 1-unit pack carries 0 loose units — consistent copy
         fake = [{'itemcode': 'A', 'dblitemflag': 1, 'transqty': 1.0, 'transprice_total': 100.0,
-                 'itemsaleprice': 100.0, 'custdiscp': 0, 'vf4': 10, 's_doccode': '000',
+                 'itemsaleprice': 100.0, 'custdiscp': 0, 'vf4': 10, 's_doccode': '000', 'packqty': 1.0,
                  'returnable': 1.0, 'blocked': False, 'returned_prev': 0, 'is_reservation': False},
                 {'itemcode': 'B', 'dblitemflag': 2, 'transqty': 1.0, 'transprice_total': 50.0,
                  'itemsaleprice': 50.0, 'custdiscp': 0, 'vf4': 5, 's_doccode': '000',

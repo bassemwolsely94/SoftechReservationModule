@@ -183,6 +183,14 @@ def validate_order(order, *, for_push=False):
             due = _d(order.doc_value) - _d(order.change_discount)
             if abs(total - due) > Decimal('0.01'):
                 errs['payments'] = f'مجموع طرق السداد ({total}) لا يساوي المطلوب ({due}).'
+        # POS-8 (audit 2026-12-16): the customer ACCOUNT code (stktransm5.cust_branch_code = personcode)
+        # is what SOFTECH's settlement trigger books the debt to. Empty on a named-account sale or on any
+        # credit tender → the cashier settles it with NO customer debt (NULL fails the <> '1500'/'1510'
+        # test in tr_stktransm). Refuse before the write.
+        has_credit = any(p.pay_type == 'credit' for p in pays)
+        if (order.channel in CLAIM_CHANNELS or has_credit) and not (order.cust_branch_code or '').strip():
+            errs['cust_branch_code'] = ('كود حساب العميل (التعاقد/الشركة) مطلوب لهذا البيع — بدونه لا يُسجَّل '
+                                        'المبلغ الآجل على حساب العميل عند التحصيل.')
         # platform sale: the writer emits the bare companiesitems row native «عميل دائم» sales carry
         if order.channel in CLAIM_CHANNELS and not platform_sale and not order.source_companies_raw:
             errs['claim'] = ('بيانات المريض/المطالبة مطلوبة لعميل التعاقد/التأمين '

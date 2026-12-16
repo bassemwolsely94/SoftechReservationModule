@@ -47,7 +47,10 @@ class ReservationBuilderTests(TestCase):
         self.assertEqual(row['r_docnumber'], 452840)       # ← references the sale
         self.assertEqual(row['item_partno'], 'Reservation')
         self.assertIsInstance(row['itemexpirydate'], _Raw)  # placeholder date literal
-        self.assertIn('2012-12-11', row['itemexpirydate'].sql)
+        # POS-10: one placeholder for every reservation row (the pending slice uses the same date)
+        from apps.pos_orders.writer import RESERVATION_PLACEHOLDER_DATE
+        self.assertEqual(RESERVATION_PLACEHOLDER_DATE, '2012-12-12')
+        self.assertIn(RESERVATION_PLACEHOLDER_DATE, row['itemexpirydate'].sql)
 
     def test_push_requires_gate_and_confirm(self):
         o = _order(); _line(o)

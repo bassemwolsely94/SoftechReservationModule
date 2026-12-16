@@ -245,22 +245,32 @@ WRITE_SITES = {
     # ── POS (indirect) ──────────────────────────────────────────────────────────
     'apps/pos_orders/writer.py::_build_sql': WriteSite(
         tables=(), flag=None, dry_run_default=True, idempotency=None, audit=None,
-        trigger='documentation strings for the plan; never executed', kind='not-a-write'),
+        trigger='dry-run preview text for the plan (POS-13 2026-12-16: read+1 under HOLDLOCK, no counter '
+                'UPDATE; nowqtyout line only while POS_NOWQTYOUT_SYNC_ENABLED); never executed',
+        kind='not-a-write'),
     'apps/pos_orders/writer.py::_delete_pending_from_softech': WriteSite(
-        tables=('branchesalescc5', 'companiesitems5', 'branchesales5', 'stktrans5', 'stktransm5'),
+        tables=('branchesalescc5', 'companiesitems5', 'branchesales5', 'stktrans5', 'stktransm5', 'stkbal'),
         flag='POS_WRITER_ENABLED', dry_run_default=False,
-        idempotency='cancelled order returns early; header must exist',
+        idempotency='cancelled order returns early; our header must exist on the full key incl. docdate '
+                    '(POS-11); verified gone before commit; stkbal.nowqtyout released only by the amount '
+                    'erp_readback.nowqtyout_added recorded at push (POS-1, written only with '
+                    'POS_NOWQTYOUT_SYNC_ENABLED), same transaction',
         audit='order status + AuditLog softech_pos_order_cancelled (who) — P-16',
         trigger='POST /api/pos-orders/<pk>/cancel/ (CanPushPosOrders)'),
     'apps/pos_orders/writer.py::_exec_insert': WriteSite(
-        tables=('stktransm5', 'stktrans5', 'branchesales5', 'companiesitems5', 'branchesalescc5', 'pos_cancel'),
+        tables=('stktransm5', 'stktrans5', 'branchesales5', 'companiesitems5', 'branchesalescc5', 'pos_cancel',
+                'stktransm', 'stktrans'),
         flag='POS_WRITER_ENABLED', dry_run_default=True,
-        idempotency='per caller (push_order vf2 tag + status; pos_cancel claim-before-write)',
-        audit='per caller', trigger='push_order / probe_order / reservation / write_pos_cancel_batch'),
+        idempotency='per caller (push_order vf2 tag + status; pos_cancel claim-before-write; '
+                    'reservation.push_reservation confirm=True, dormant — no callers)',
+        audit='per caller',
+        trigger='push_order / probe_order / reservation (stktransm+stktrans doc 80) / write_pos_cancel_batch'),
     'apps/pos_orders/writer.py::_execute_write': WriteSite(
-        tables=('stktransm5', 'stktrans5', 'branchesales5', 'companiesitems5', 'branchesalescc5'),
+        tables=('stktransm5', 'stktrans5', 'branchesales5', 'companiesitems5', 'branchesalescc5', 'stkbal'),
         flag='POS_WRITER_ENABLED', dry_run_default=True,
-        idempotency="PG status + 'POS<pk>' vf2 adopt; atomic claim, one flush job (P-11)",
+        idempotency="PG status + 'POS<pk>' vf2 adopt; atomic claim, one flush job (P-11); stkbal.nowqtyout "
+                    "+qty (POS-1) only with POS_NOWQTYOUT_SYNC_ENABLED, inside the same transaction as the "
+                    "INSERTs (rolled back with them)",
         audit='SoftechSalesOrder erp_payload/readback + AuditLog softech_pos_order_pushed (who) — P-16 (views)',
         trigger='POST pos-orders <pk>/push/ + flush/ (CanPushPosOrders); jobs pos_orders_flush + pos_flush_queued; '
                 'cmds flush_pos_orders / pos_probe --commit / pos_writer_live_test; replacement legs; '

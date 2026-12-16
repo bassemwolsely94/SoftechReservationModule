@@ -692,6 +692,17 @@ POS_WRITER_PROFILE = config('POS_WRITER_PROFILE', default='test')   # test|prod
 # «المبيعات غير المخزنة» activity log — NOT a transactional/financial table). OFF until the
 # owner signs off a dry-run. When False, write_pos_cancel_batch runs in dry-run only.
 POS_CANCEL_WRITE_ENABLED = config('POS_CANCEL_WRITE_ENABLED', default=False, cast=bool)
+# SOFTECH logic audit 2026-12-16 (Task 3). Each adds a statement / changes a value in the live POS write
+# batch, so each ships OFF until the owner checks it on a test copy.
+# POS-1: add stkbal.nowqtyout + qty per dispensed stock line when we save a pending order (native POS shape,
+# embedded_sql.txt:2858/3323) and release exactly that on our own cancel.
+POS_NOWQTYOUT_SYNC_ENABLED = config('POS_NOWQTYOUT_SYNC_ENABLED', default=False, cast=bool)
+# POS-6: the last FEFO slice of a line absorbs the 0.01 rounding so the slices add up to the line total
+# that the header and the payments already carry.
+POS_SLICE_REFOOT_ENABLED = config('POS_SLICE_REFOOT_ENABLED', default=False, cast=bool)
+# POS-7: a partial-quantity return recomputes the loose units (pharmacydiscp) for the returned qty. OFF =
+# a partial return whose copied loose units would not match is refused (whole lines still return).
+POS_RETURN_LOOSE_UNITS_ENABLED = config('POS_RETURN_LOOSE_UNITS_ENABLED', default=False, cast=bool)
 # Project 3 (docs/superpowers/specs/2026-11-03-missed-sales-and-missed-calls-design.md). Both ship
 # dark. Missed sales = OUR POS carts' unsold items for a known customer → reservation SUGGESTIONS a
 # person confirms; missed calls = automatic call-back in the existing queue (call-center pool).
