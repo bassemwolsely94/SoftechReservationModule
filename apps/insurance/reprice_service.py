@@ -324,10 +324,10 @@ def _write_receipt(cur, docno, branch, doccode, new_lines, header_new, tenders, 
             continue
         code = str(ln['itemcode']).strip()
         flag = int(_d(ln.get('dblitemflag')))
-        _exec_one(cur, "UPDATE SOFTECHDB9.dbo.stktrans SET " + ', '.join(f'{f}=?' for f in fields)  # nosec B608 - fields come from the _PRICE_FIELDS whitelist; key clause is the _RECEIPT_WHERE constant
+        _exec_one(cur, "UPDATE SOFTECHDB9.dbo.stktrans SET " + ', '.join(f'{f}=?' for f in fields)
                   + f" WHERE {_RECEIPT_WHERE} AND itemcode=? AND isnull(dblitemflag,0)=?",
                   [float(ln[f]) for f in fields] + p + [code, flag], 'تعديل البند')
-    _exec_one(cur, "UPDATE SOFTECHDB9.dbo.stktransm SET docvalue1=?, docvalue=?, docvalue3=? "  # nosec B608 - only module-constant key clauses (_RECEIPT_WHERE) are joined; values are ? parameters
+    _exec_one(cur, "UPDATE SOFTECHDB9.dbo.stktransm SET docvalue1=?, docvalue=?, docvalue3=? "
                    f"WHERE {_RECEIPT_WHERE}",
               [float(header_new['docvalue1']), float(header_new['docvalue']), float(header_new['docvalue3'])] + p,
               'تعديل رأس الإيصال')
@@ -645,7 +645,7 @@ def _rebalance_locked(run):
             for br, dn, dc, oldbal, ddate in rows:
                 newbal = oldbal + delta
                 dd = _ddp({'docdate': ddate}, dn)          # INS-9: full document key, one row each
-                _exec_one(cur, "UPDATE SOFTECHDB9.dbo.stktransm SET personnewbal=? "  # nosec B608 - only module-constant key clauses (_RECEIPT_WHERE) are joined; values are ? parameters
+                _exec_one(cur, "UPDATE SOFTECHDB9.dbo.stktransm SET personnewbal=? "
                                f"WHERE {_RECEIPT_WHERE}", [float(newbal), dn, br, dc, dd],
                           'إعادة ضبط الرصيد')
                 edits.append(SoftechRepriceEdit(run=run, node='HQ', table='stktransm',
@@ -723,7 +723,7 @@ def _revert_edit(cur, e):
             where += " AND motalbano=CONVERT(int,?)"; params.append(str(rk['motalbano']))
         else:
             one = False
-    sql = f"UPDATE SOFTECHDB9.dbo.{e.table} SET {e.field}=? WHERE {where}"  # nosec B608 - table/field checked against _REVERT_TABLES/_REVERT_FIELDS above; where is built from literals, values are ? parameters
+    sql = f"UPDATE SOFTECHDB9.dbo.{e.table} SET {e.field}=? WHERE {where}"
     if one:
         _exec_one(cur, sql, params, 'التراجع')
     else:

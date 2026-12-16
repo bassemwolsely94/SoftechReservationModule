@@ -130,7 +130,7 @@ class Command(BaseCommand):
                 raise RepriceError(f'تعديل bonusqty أصاب {rc} صفاً بدل صف واحد — أُلغى.')
 
         def node_before(cur, key, item, flag):
-            cur.execute(f'SELECT bonusqty FROM SOFTECHDB9.dbo.stktrans {line_where}', key + [item, flag])  # nosec B608 - line_where is the module constant _RECEIPT_WHERE plus literals; values are ? parameters
+            cur.execute(f'SELECT bonusqty FROM SOFTECHDB9.dbo.stktrans {line_where}', key + [item, flag])
             rows = cur.fetchall() or []
             if len(rows) != 1:
                 raise RepriceError(f'البند {item}/{flag} غير موجود مرة واحدة — أُلغى.')
@@ -173,7 +173,7 @@ class Command(BaseCommand):
                           'docdate': dd, 'itemcode': item, 'dblitemflag': flag}
                     for node, cur, before in (('HQ', hcur, befores[(item, flag)][0]),
                                               (branch, bcur, befores[(item, flag)][1])):
-                        one(cur, f'UPDATE SOFTECHDB9.dbo.stktrans SET bonusqty=? {line_where}',  # nosec B608 - line_where is the module constant _RECEIPT_WHERE plus literals; values are ? parameters
+                        one(cur, f'UPDATE SOFTECHDB9.dbo.stktrans SET bonusqty=? {line_where}',
                             [after] + key + [item, flag])
                         edits.append(SoftechRepriceEdit(
                             run=run, node=node, table='stktrans', row_key=rk,

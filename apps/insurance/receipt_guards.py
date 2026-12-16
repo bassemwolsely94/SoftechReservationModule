@@ -60,11 +60,11 @@ def read_receipt_state(cur, docno, branch, doccode, docdate):
     dd = docdate_param(docdate)
     key = [str(docno), str(branch), str(doccode), dd]
     st = {}
-    st['docvaluepay'] = _d(_one(cur, "SELECT docvaluepay FROM SOFTECHDB9.dbo.stktransm "  # nosec B608 - only module-constant key clauses (RECEIPT_WHERE / DOCDATE_WHERE) are joined; values are ? parameters
+    st['docvaluepay'] = _d(_one(cur, "SELECT docvaluepay FROM SOFTECHDB9.dbo.stktransm "
                                      f"WHERE {RECEIPT_WHERE}", key))
-    st['returned_lines'] = int(_d(_one(cur, "SELECT COUNT(*) FROM SOFTECHDB9.dbo.stktrans "  # nosec B608 - only module-constant key clauses (RECEIPT_WHERE / DOCDATE_WHERE) are joined; values are ? parameters
+    st['returned_lines'] = int(_d(_one(cur, "SELECT COUNT(*) FROM SOFTECHDB9.dbo.stktrans "
                                             f"WHERE {RECEIPT_WHERE} AND isnull(retqty,0) > 0", key)))
-    cur.execute("SELECT einv_submitstatus, einv_jsonretstatus, einv_submituuid, einv_uuid "  # nosec B608 - only module-constant key clauses (RECEIPT_WHERE / DOCDATE_WHERE) are joined; values are ? parameters
+    cur.execute("SELECT einv_submitstatus, einv_jsonretstatus, einv_submituuid, einv_uuid "
                 "FROM SOFTECHDB9.dbo.einv_transm "
                 "WHERE docnumber=CONVERT(numeric(10),?) AND branchcode=? AND doccode=? AND "
                 + DOCDATE_WHERE, key)
@@ -75,7 +75,7 @@ def read_receipt_state(cur, docno, branch, doccode, docdate):
              "AND r_docnumber=CONVERT(numeric(10),?) AND r_docdate=CONVERT(datetime,?)",
         [str(branch), str(doccode), str(docno), dd])))
     st['cheque_links'] = int(_d(_one(
-        cur, "SELECT COUNT(*) FROM SOFTECHDB9.dbo.chequestrans WHERE branchcode=? AND doccode=? "  # nosec B608 - only module-constant key clauses (RECEIPT_WHERE / DOCDATE_WHERE) are joined; values are ? parameters
+        cur, "SELECT COUNT(*) FROM SOFTECHDB9.dbo.chequestrans WHERE branchcode=? AND doccode=? "
              "AND docnumber=CONVERT(numeric(10),?) AND " + DOCDATE_WHERE,
         [str(branch), str(doccode), str(docno), dd])))
     cur.execute("SELECT DISTINCT osdblitemflag FROM SOFTECHDB9.dbo.pos_negsales WHERE osbranchcode=? "
@@ -161,7 +161,7 @@ def state_or_block(cur, docno, branch, doccode, docdate):
 
 def read_tender_rows(cur, docno, branch, doccode, docdate):
     """[(paymentsno, paymenttype, paymentvalue)] of one receipt on one node."""
-    cur.execute("SELECT paymentsno, paymenttype, paymentvalue FROM SOFTECHDB9.dbo.branchesales "  # nosec B608 - only module-constant key clauses (RECEIPT_WHERE / DOCDATE_WHERE) are joined; values are ? parameters
+    cur.execute("SELECT paymentsno, paymenttype, paymentvalue FROM SOFTECHDB9.dbo.branchesales "
                 f"WHERE {RECEIPT_WHERE}", [str(docno), str(branch), str(doccode), docdate_param(docdate)])
     return [(int(_d(r[0])), _txt(r[1]), _d(r[2])) for r in (cur.fetchall() or [])]
 
@@ -185,7 +185,7 @@ def tender_plan(rows, old_docvalue, new_docvalue, node, docno):
     return [(sno, val, r2(new_docvalue))]
 
 
-TENDER_WRITE_SQL = ("UPDATE SOFTECHDB9.dbo.branchesales SET paymentvalue=? WHERE branchcode=? AND paymentsno=? "  # nosec B608 - only module-constant key clauses (RECEIPT_WHERE / DOCDATE_WHERE) are joined; values are ? parameters
+TENDER_WRITE_SQL = ("UPDATE SOFTECHDB9.dbo.branchesales SET paymentvalue=? WHERE branchcode=? AND paymentsno=? "
                     "AND docnumber=CONVERT(numeric(6),?) AND doccode=? AND " + DOCDATE_WHERE)
 
 

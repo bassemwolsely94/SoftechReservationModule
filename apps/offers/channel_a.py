@@ -190,7 +190,7 @@ def _channel_b_items(cur, codes):
     for i in range(0, len(codes), _CHUNK):
         chunk = codes[i:i + _CHUNK]
         marks = ','.join('?' for _ in chunk)
-        cur.execute('SELECT specialoffer_itemcode FROM SOFTECHDB9.dbo.specialoffers '  # nosec B608 - only ? placeholders are interpolated; item codes are parameters
+        cur.execute('SELECT specialoffer_itemcode FROM SOFTECHDB9.dbo.specialoffers '
                     'WHERE specialoffertype = 2 AND specialoffer_finishdate >= GETDATE() '
                     f'AND specialoffer_itemcode IN ({marks})', chunk)
         found.update(str(r[0] or '').strip() for r in cur.fetchall())

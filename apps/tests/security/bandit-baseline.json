@@ -10294,109 +10294,6 @@
    "test_name": "hardcoded_sql_expressions"
   },
   {
-   "code": "66 def _read_receipt(cur, docno, branch, doccode):\n67     cur.execute(\"SELECT \" + \",\".join(_LINE_COLS) +\n68                 \" FROM SOFTECHDB9.dbo.stktrans WHERE docnumber=CONVERT(numeric(6),?) \"\n",
-   "col_offset": 16,
-   "end_col_offset": 25,
-   "filename": "apps/insurance/reprice_service.py",
-   "issue_confidence": "MEDIUM",
-   "issue_cwe": {
-    "id": 89,
-    "link": "https://cwe.mitre.org/data/definitions/89.html"
-   },
-   "issue_severity": "MEDIUM",
-   "issue_text": "Possible SQL injection vector through string-based query construction.",
-   "line_number": 67,
-   "line_range": [
-    67
-   ],
-   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
-   "test_id": "B608",
-   "test_name": "hardcoded_sql_expressions"
-  },
-  {
-   "code": "70     lines = [dict(zip(_LINE_COLS, r)) for r in cur.fetchall()]\n71     cur.execute(\"SELECT \" + \",\".join(_HDR_COLS) +\n72                 \" FROM SOFTECHDB9.dbo.stktransm WHERE docnumber=CONVERT(numeric(6),?) \"\n",
-   "col_offset": 16,
-   "end_col_offset": 25,
-   "filename": "apps/insurance/reprice_service.py",
-   "issue_confidence": "MEDIUM",
-   "issue_cwe": {
-    "id": 89,
-    "link": "https://cwe.mitre.org/data/definitions/89.html"
-   },
-   "issue_severity": "MEDIUM",
-   "issue_text": "Possible SQL injection vector through string-based query construction.",
-   "line_number": 71,
-   "line_range": [
-    71
-   ],
-   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
-   "test_id": "B608",
-   "test_name": "hardcoded_sql_expressions"
-  },
-  {
-   "code": "224             if f in ln and isinstance(ln[f], Decimal):   # only recomputed fields carry Decimals\n225                 cur.execute(f\"UPDATE SOFTECHDB9.dbo.stktrans SET {f}=? \"\n226                             \"WHERE docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=? \"\n227                             \"AND itemcode=? AND dblitemflag=?\",\n228                             [float(ln[f]), docno, branch, doccode, code, flag])\n",
-   "col_offset": 30,
-   "end_col_offset": 65,
-   "filename": "apps/insurance/reprice_service.py",
-   "issue_confidence": "MEDIUM",
-   "issue_cwe": {
-    "id": 89,
-    "link": "https://cwe.mitre.org/data/definitions/89.html"
-   },
-   "issue_severity": "MEDIUM",
-   "issue_text": "Possible SQL injection vector through string-based query construction.",
-   "line_number": 225,
-   "line_range": [
-    225,
-    226,
-    227
-   ],
-   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
-   "test_id": "B608",
-   "test_name": "hardcoded_sql_expressions"
-  },
-  {
-   "code": "229     for f in ('docvalue1', 'docvalue', 'docvalue3'):\n230         cur.execute(f\"UPDATE SOFTECHDB9.dbo.stktransm SET {f}=? \"\n231                     \"WHERE docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=?\",\n232                     [float(header_new[f]), docno, branch, doccode])\n",
-   "col_offset": 22,
-   "end_col_offset": 58,
-   "filename": "apps/insurance/reprice_service.py",
-   "issue_confidence": "MEDIUM",
-   "issue_cwe": {
-    "id": 89,
-    "link": "https://cwe.mitre.org/data/definitions/89.html"
-   },
-   "issue_severity": "MEDIUM",
-   "issue_text": "Possible SQL injection vector through string-based query construction.",
-   "line_number": 230,
-   "line_range": [
-    230,
-    231
-   ],
-   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
-   "test_id": "B608",
-   "test_name": "hardcoded_sql_expressions"
-  },
-  {
-   "code": "511                     where += \" AND dblitemflag=?\"; params.append(int(rk['dblitemflag']))\n512             cur.execute(f\"UPDATE SOFTECHDB9.dbo.{e.table} SET {e.field}=? WHERE {where}\", params)\n513             if e.node != 'HQ':\n",
-   "col_offset": 26,
-   "end_col_offset": 48,
-   "filename": "apps/insurance/reprice_service.py",
-   "issue_confidence": "MEDIUM",
-   "issue_cwe": {
-    "id": 89,
-    "link": "https://cwe.mitre.org/data/definitions/89.html"
-   },
-   "issue_severity": "MEDIUM",
-   "issue_text": "Possible SQL injection vector through string-based query construction.",
-   "line_number": 512,
-   "line_range": [
-    512
-   ],
-   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
-   "test_id": "B608",
-   "test_name": "hardcoded_sql_expressions"
-  },
-  {
    "code": "259         try:\n260             cur.execute(f\"SELECT docnumber2, docnumber FROM stktransm WHERE {where}\", timeout=o['timeout'])\n261         except Exception as e:\n",
    "col_offset": 26,
    "end_col_offset": 76,
@@ -20068,6 +19965,318 @@
     127,
     128,
     129
+   ],
+   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+   "test_id": "B608",
+   "test_name": "hardcoded_sql_expressions"
+  },
+  {
+   "code": "132         def node_before(cur, key, item, flag):\n133             cur.execute(f'SELECT bonusqty FROM SOFTECHDB9.dbo.stktrans {line_where}', key + [item, flag])\n134             rows = cur.fetchall() or []\n",
+   "col_offset": 26,
+   "end_col_offset": 71,
+   "filename": "apps/insurance/management/commands/backfill_bonusqty.py",
+   "issue_confidence": "MEDIUM",
+   "issue_cwe": {
+    "id": 89,
+    "link": "https://cwe.mitre.org/data/definitions/89.html"
+   },
+   "issue_severity": "MEDIUM",
+   "issue_text": "Possible SQL injection vector through string-based query construction.",
+   "line_number": 133,
+   "line_range": [
+    133
+   ],
+   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+   "test_id": "B608",
+   "test_name": "hardcoded_sql_expressions"
+  },
+  {
+   "code": "175                                               (branch, bcur, befores[(item, flag)][1])):\n176                         one(cur, f'UPDATE SOFTECHDB9.dbo.stktrans SET bonusqty=? {line_where}',\n177                             [after] + key + [item, flag])\n",
+   "col_offset": 35,
+   "end_col_offset": 81,
+   "filename": "apps/insurance/management/commands/backfill_bonusqty.py",
+   "issue_confidence": "LOW",
+   "issue_cwe": {
+    "id": 89,
+    "link": "https://cwe.mitre.org/data/definitions/89.html"
+   },
+   "issue_severity": "MEDIUM",
+   "issue_text": "Possible SQL injection vector through string-based query construction.",
+   "line_number": 176,
+   "line_range": [
+    176
+   ],
+   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+   "test_id": "B608",
+   "test_name": "hardcoded_sql_expressions"
+  },
+  {
+   "code": "62     st = {}\n63     st['docvaluepay'] = _d(_one(cur, \"SELECT docvaluepay FROM SOFTECHDB9.dbo.stktransm \"\n64                                      f\"WHERE {RECEIPT_WHERE}\", key))\n65     st['returned_lines'] = int(_d(_one(cur, \"SELECT COUNT(*) FROM SOFTECHDB9.dbo.stktrans \"\n",
+   "col_offset": 37,
+   "end_col_offset": 45,
+   "filename": "apps/insurance/receipt_guards.py",
+   "issue_confidence": "LOW",
+   "issue_cwe": {
+    "id": 89,
+    "link": "https://cwe.mitre.org/data/definitions/89.html"
+   },
+   "issue_severity": "MEDIUM",
+   "issue_text": "Possible SQL injection vector through string-based query construction.",
+   "line_number": 63,
+   "line_range": [
+    63,
+    64
+   ],
+   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+   "test_id": "B608",
+   "test_name": "hardcoded_sql_expressions"
+  },
+  {
+   "code": "64                                      f\"WHERE {RECEIPT_WHERE}\", key))\n65     st['returned_lines'] = int(_d(_one(cur, \"SELECT COUNT(*) FROM SOFTECHDB9.dbo.stktrans \"\n66                                             f\"WHERE {RECEIPT_WHERE} AND isnull(retqty,0) > 0\", key)))\n67     cur.execute(\"SELECT einv_submitstatus, einv_jsonretstatus, einv_submituuid, einv_uuid \"\n",
+   "col_offset": 44,
+   "end_col_offset": 52,
+   "filename": "apps/insurance/receipt_guards.py",
+   "issue_confidence": "LOW",
+   "issue_cwe": {
+    "id": 89,
+    "link": "https://cwe.mitre.org/data/definitions/89.html"
+   },
+   "issue_severity": "MEDIUM",
+   "issue_text": "Possible SQL injection vector through string-based query construction.",
+   "line_number": 65,
+   "line_range": [
+    65,
+    66
+   ],
+   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+   "test_id": "B608",
+   "test_name": "hardcoded_sql_expressions"
+  },
+  {
+   "code": "66                                             f\"WHERE {RECEIPT_WHERE} AND isnull(retqty,0) > 0\", key)))\n67     cur.execute(\"SELECT einv_submitstatus, einv_jsonretstatus, einv_submituuid, einv_uuid \"\n68                 \"FROM SOFTECHDB9.dbo.einv_transm \"\n69                 \"WHERE docnumber=CONVERT(numeric(10),?) AND branchcode=? AND doccode=? AND \"\n70                 + DOCDATE_WHERE, key)\n71     st['einv'] = [dict(zip(('submitstatus', 'jsonretstatus', 'submituuid', 'uuid'), r))\n",
+   "col_offset": 16,
+   "end_col_offset": 92,
+   "filename": "apps/insurance/receipt_guards.py",
+   "issue_confidence": "MEDIUM",
+   "issue_cwe": {
+    "id": 89,
+    "link": "https://cwe.mitre.org/data/definitions/89.html"
+   },
+   "issue_severity": "MEDIUM",
+   "issue_text": "Possible SQL injection vector through string-based query construction.",
+   "line_number": 67,
+   "line_range": [
+    67,
+    68,
+    69,
+    70
+   ],
+   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+   "test_id": "B608",
+   "test_name": "hardcoded_sql_expressions"
+  },
+  {
+   "code": "77     st['cheque_links'] = int(_d(_one(\n78         cur, \"SELECT COUNT(*) FROM SOFTECHDB9.dbo.chequestrans WHERE branchcode=? AND doccode=? \"\n79              \"AND docnumber=CONVERT(numeric(10),?) AND \" + DOCDATE_WHERE,\n80         [str(branch), str(doccode), str(docno), dd])))\n",
+   "col_offset": 13,
+   "end_col_offset": 56,
+   "filename": "apps/insurance/receipt_guards.py",
+   "issue_confidence": "LOW",
+   "issue_cwe": {
+    "id": 89,
+    "link": "https://cwe.mitre.org/data/definitions/89.html"
+   },
+   "issue_severity": "MEDIUM",
+   "issue_text": "Possible SQL injection vector through string-based query construction.",
+   "line_number": 78,
+   "line_range": [
+    78,
+    79
+   ],
+   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+   "test_id": "B608",
+   "test_name": "hardcoded_sql_expressions"
+  },
+  {
+   "code": "163     \"\"\"[(paymentsno, paymenttype, paymentvalue)] of one receipt on one node.\"\"\"\n164     cur.execute(\"SELECT paymentsno, paymenttype, paymentvalue FROM SOFTECHDB9.dbo.branchesales \"\n165                 f\"WHERE {RECEIPT_WHERE}\", [str(docno), str(branch), str(doccode), docdate_param(docdate)])\n166     return [(int(_d(r[0])), _txt(r[1]), _d(r[2])) for r in (cur.fetchall() or [])]\n",
+   "col_offset": 16,
+   "end_col_offset": 24,
+   "filename": "apps/insurance/receipt_guards.py",
+   "issue_confidence": "MEDIUM",
+   "issue_cwe": {
+    "id": 89,
+    "link": "https://cwe.mitre.org/data/definitions/89.html"
+   },
+   "issue_severity": "MEDIUM",
+   "issue_text": "Possible SQL injection vector through string-based query construction.",
+   "line_number": 164,
+   "line_range": [
+    164,
+    165
+   ],
+   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+   "test_id": "B608",
+   "test_name": "hardcoded_sql_expressions"
+  },
+  {
+   "code": "187 \n188 TENDER_WRITE_SQL = (\"UPDATE SOFTECHDB9.dbo.branchesales SET paymentvalue=? WHERE branchcode=? AND paymentsno=? \"\n189                     \"AND docnumber=CONVERT(numeric(6),?) AND doccode=? AND \" + DOCDATE_WHERE)\n190 \n",
+   "col_offset": 20,
+   "end_col_offset": 76,
+   "filename": "apps/insurance/receipt_guards.py",
+   "issue_confidence": "LOW",
+   "issue_cwe": {
+    "id": 89,
+    "link": "https://cwe.mitre.org/data/definitions/89.html"
+   },
+   "issue_severity": "MEDIUM",
+   "issue_text": "Possible SQL injection vector through string-based query construction.",
+   "line_number": 188,
+   "line_range": [
+    188,
+    189
+   ],
+   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+   "test_id": "B608",
+   "test_name": "hardcoded_sql_expressions"
+  },
+  {
+   "code": "90     number (different docdate) are refused, and the lines are read by the header's own docdate.\"\"\"\n91     cur.execute(\"SELECT \" + \",\".join(_HDR_COLS) +\n92                 \" FROM SOFTECHDB9.dbo.stktransm WHERE docnumber=CONVERT(numeric(6),?) \"\n",
+   "col_offset": 16,
+   "end_col_offset": 25,
+   "filename": "apps/insurance/reprice_service.py",
+   "issue_confidence": "MEDIUM",
+   "issue_cwe": {
+    "id": 89,
+    "link": "https://cwe.mitre.org/data/definitions/89.html"
+   },
+   "issue_severity": "MEDIUM",
+   "issue_text": "Possible SQL injection vector through string-based query construction.",
+   "line_number": 91,
+   "line_range": [
+    91
+   ],
+   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+   "test_id": "B608",
+   "test_name": "hardcoded_sql_expressions"
+  },
+  {
+   "code": "326         flag = int(_d(ln.get('dblitemflag')))\n327         _exec_one(cur, \"UPDATE SOFTECHDB9.dbo.stktrans SET \" + ', '.join(f'{f}=?' for f in fields)\n328                   + f\" WHERE {_RECEIPT_WHERE} AND itemcode=? AND isnull(dblitemflag,0)=?\",\n",
+   "col_offset": 23,
+   "end_col_offset": 60,
+   "filename": "apps/insurance/reprice_service.py",
+   "issue_confidence": "LOW",
+   "issue_cwe": {
+    "id": 89,
+    "link": "https://cwe.mitre.org/data/definitions/89.html"
+   },
+   "issue_severity": "MEDIUM",
+   "issue_text": "Possible SQL injection vector through string-based query construction.",
+   "line_number": 327,
+   "line_range": [
+    327
+   ],
+   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+   "test_id": "B608",
+   "test_name": "hardcoded_sql_expressions"
+  },
+  {
+   "code": "329                   [float(ln[f]) for f in fields] + p + [code, flag], 'تعديل البند')\n330     _exec_one(cur, \"UPDATE SOFTECHDB9.dbo.stktransm SET docvalue1=?, docvalue=?, docvalue3=? \"\n331                    f\"WHERE {_RECEIPT_WHERE}\",\n332               [float(header_new['docvalue1']), float(header_new['docvalue']), float(header_new['docvalue3'])] + p,\n",
+   "col_offset": 19,
+   "end_col_offset": 27,
+   "filename": "apps/insurance/reprice_service.py",
+   "issue_confidence": "LOW",
+   "issue_cwe": {
+    "id": 89,
+    "link": "https://cwe.mitre.org/data/definitions/89.html"
+   },
+   "issue_severity": "MEDIUM",
+   "issue_text": "Possible SQL injection vector through string-based query construction.",
+   "line_number": 330,
+   "line_range": [
+    330,
+    331
+   ],
+   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+   "test_id": "B608",
+   "test_name": "hardcoded_sql_expressions"
+  },
+  {
+   "code": "647                 dd = _ddp({'docdate': ddate}, dn)          # INS-9: full document key, one row each\n648                 _exec_one(cur, \"UPDATE SOFTECHDB9.dbo.stktransm SET personnewbal=? \"\n649                                f\"WHERE {_RECEIPT_WHERE}\", [float(newbal), dn, br, dc, dd],\n650                           'إعادة ضبط الرصيد')\n",
+   "col_offset": 31,
+   "end_col_offset": 39,
+   "filename": "apps/insurance/reprice_service.py",
+   "issue_confidence": "LOW",
+   "issue_cwe": {
+    "id": 89,
+    "link": "https://cwe.mitre.org/data/definitions/89.html"
+   },
+   "issue_severity": "MEDIUM",
+   "issue_text": "Possible SQL injection vector through string-based query construction.",
+   "line_number": 648,
+   "line_range": [
+    648,
+    649
+   ],
+   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+   "test_id": "B608",
+   "test_name": "hardcoded_sql_expressions"
+  },
+  {
+   "code": "725             one = False\n726     sql = f\"UPDATE SOFTECHDB9.dbo.{e.table} SET {e.field}=? WHERE {where}\"\n727     if one:\n",
+   "col_offset": 12,
+   "end_col_offset": 34,
+   "filename": "apps/insurance/reprice_service.py",
+   "issue_confidence": "LOW",
+   "issue_cwe": {
+    "id": 89,
+    "link": "https://cwe.mitre.org/data/definitions/89.html"
+   },
+   "issue_severity": "MEDIUM",
+   "issue_text": "Possible SQL injection vector through string-based query construction.",
+   "line_number": 726,
+   "line_range": [
+    726
+   ],
+   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+   "test_id": "B608",
+   "test_name": "hardcoded_sql_expressions"
+  },
+  {
+   "code": "748         where += \" AND docdate=CONVERT(datetime,?)\"; params.append(rk['docdate'])\n749     hcur.execute(\"SELECT docvalue FROM SOFTECHDB9.dbo.stktransm WHERE \" + where, params)\n750     rows = hcur.fetchall() or []\n",
+   "col_offset": 17,
+   "end_col_offset": 71,
+   "filename": "apps/insurance/reprice_service.py",
+   "issue_confidence": "MEDIUM",
+   "issue_cwe": {
+    "id": 89,
+    "link": "https://cwe.mitre.org/data/definitions/89.html"
+   },
+   "issue_severity": "MEDIUM",
+   "issue_text": "Possible SQL injection vector through string-based query construction.",
+   "line_number": 749,
+   "line_range": [
+    749
+   ],
+   "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+   "test_id": "B608",
+   "test_name": "hardcoded_sql_expressions"
+  },
+  {
+   "code": "192         marks = ','.join('?' for _ in chunk)\n193         cur.execute('SELECT specialoffer_itemcode FROM SOFTECHDB9.dbo.specialoffers '\n194                     'WHERE specialoffertype = 2 AND specialoffer_finishdate >= GETDATE() '\n195                     f'AND specialoffer_itemcode IN ({marks})', chunk)\n196         found.update(str(r[0] or '').strip() for r in cur.fetchall())\n",
+   "col_offset": 20,
+   "end_col_offset": 52,
+   "filename": "apps/offers/channel_a.py",
+   "issue_confidence": "MEDIUM",
+   "issue_cwe": {
+    "id": 89,
+    "link": "https://cwe.mitre.org/data/definitions/89.html"
+   },
+   "issue_severity": "MEDIUM",
+   "issue_text": "Possible SQL injection vector through string-based query construction.",
+   "line_number": 193,
+   "line_range": [
+    193,
+    194,
+    195
    ],
    "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
    "test_id": "B608",
