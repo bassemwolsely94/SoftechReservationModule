@@ -136,15 +136,15 @@ def _refuse_open_date_edit(docno, branch, doccode, what='التعديل'):
                            f'استرجع تعديل التاريخ أولاً ثم نفّذ {what}.')
 
 
-def preview_state_issues(cur, docno, branch, doccode, header, extra=None):
+def preview_state_issues(cur, docno, branch, doccode, header, more_blocks=None):
     """READ-ONLY preview blocks (audit 2026-12-16): paid / returned / e-invoiced receipt
     (INS-5/INS-8), a payment layout we cannot move exactly (INS-4), an open date edit (INS-9).
-    `extra(state)` adds caller-specific blocks."""
+    `more_blocks(state)` adds caller-specific blocks."""
     out = []
     st, iss = rg.state_or_block(cur, docno, branch, doccode, (header or {}).get('docdate'))
     out += iss
     if st is not None:
-        out += rg.edit_issues(st, docno) + (extra(st) if extra else [])
+        out += rg.edit_issues(st, docno) + (more_blocks(st) if more_blocks else [])
         try:
             rg.tender_plan(rg.read_tender_rows(cur, docno, branch, doccode, header.get('docdate')),
                            header['docvalue'], header['docvalue'], 'HQ', docno)
@@ -161,11 +161,11 @@ def preview_state_issues(cur, docno, branch, doccode, header, extra=None):
     return out
 
 
-def _state_blocks(cur, docno, branch, doccode, header, extra=None):
-    """INS-5/INS-8 read-only blocks on the live receipt (HQ); `extra(state)` adds more."""
+def _state_blocks(cur, docno, branch, doccode, header, more_blocks=None):
+    """INS-5/INS-8 read-only blocks on the live receipt (HQ); `more_blocks(state)` adds more."""
     st, issues = rg.state_or_block(cur, docno, branch, doccode, (header or {}).get('docdate'))
     if st is not None:
-        issues = rg.edit_issues(st, docno) + (extra(st) if extra else [])
+        issues = rg.edit_issues(st, docno) + (more_blocks(st) if more_blocks else [])
     return [i['message'] for i in issues]
 
 
@@ -324,10 +324,10 @@ def _write_receipt(cur, docno, branch, doccode, new_lines, header_new, tenders, 
             continue
         code = str(ln['itemcode']).strip()
         flag = int(_d(ln.get('dblitemflag')))
-        _exec_one(cur, "UPDATE SOFTECHDB9.dbo.stktrans SET " + ', '.join(f'{f}=?' for f in fields)
+        _exec_one(cur, "UPDATE SOFTECHDB9.dbo.stktrans SET " + ', '.join(f'{f}=?' for f in fields)  # nosec B608 - fields come from the _PRICE_FIELDS whitelist; key clause is the _RECEIPT_WHERE constant
                   + f" WHERE {_RECEIPT_WHERE} AND itemcode=? AND isnull(dblitemflag,0)=?",
                   [float(ln[f]) for f in fields] + p + [code, flag], 'تعديل البند')
-    _exec_one(cur, "UPDATE SOFTECHDB9.dbo.stktransm SET docvalue1=?, docvalue=?, docvalue3=? "
+    _exec_one(cur, "UPDATE SOFTECHDB9.dbo.stktransm SET docvalue1=?, docvalue=?, docvalue3=? "  # nosec B608 - only module-constant key clauses (_RECEIPT_WHERE) are joined; values are ? parameters
                    f"WHERE {_RECEIPT_WHERE}",
               [float(header_new['docvalue1']), float(header_new['docvalue']), float(header_new['docvalue3'])] + p,
               'تعديل رأس الإيصال')
@@ -645,7 +645,7 @@ def _rebalance_locked(run):
             for br, dn, dc, oldbal, ddate in rows:
                 newbal = oldbal + delta
                 dd = _ddp({'docdate': ddate}, dn)          # INS-9: full document key, one row each
-                _exec_one(cur, "UPDATE SOFTECHDB9.dbo.stktransm SET personnewbal=? "
+                _exec_one(cur, "UPDATE SOFTECHDB9.dbo.stktransm SET personnewbal=? "  # nosec B608 - only module-constant key clauses (_RECEIPT_WHERE) are joined; values are ? parameters
                                f"WHERE {_RECEIPT_WHERE}", [float(newbal), dn, br, dc, dd],
                           'إعادة ضبط الرصيد')
                 edits.append(SoftechRepriceEdit(run=run, node='HQ', table='stktransm',
@@ -723,7 +723,7 @@ def _revert_edit(cur, e):
             where += " AND motalbano=CONVERT(int,?)"; params.append(str(rk['motalbano']))
         else:
             one = False
-    sql = f"UPDATE SOFTECHDB9.dbo.{e.table} SET {e.field}=? WHERE {where}"
+    sql = f"UPDATE SOFTECHDB9.dbo.{e.table} SET {e.field}=? WHERE {where}"  # nosec B608 - table/field checked against _REVERT_TABLES/_REVERT_FIELDS above; where is built from literals, values are ? parameters
     if one:
         _exec_one(cur, sql, params, 'التراجع')
     else:

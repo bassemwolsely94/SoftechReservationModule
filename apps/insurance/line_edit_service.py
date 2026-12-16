@@ -314,7 +314,7 @@ def preview_line_plan(claim, docno, branch, ops, user=None, doccode=_DOCCODE):
         flags = _replaced_flags(lines, ops)
         state_issues = preview_state_issues(
             cur, docno, branch, doccode, header,
-            extra=lambda st: rg.negsales_issues(st, flags, docno))
+            more_blocks=lambda st: rg.negsales_issues(st, flags, docno))
     finally:
         if cur is not None:
             cur.close()
@@ -814,7 +814,7 @@ def _apply_line_locked(plan, user, reason):
         from .reprice_service import _state_blocks
         rflags = {k[1] for k, _nl in updates}
         sblocks = _state_blocks(hcur, docno, branch, doccode, header,
-                                extra=lambda st: rg.negsales_issues(st, rflags, docno))
+                                more_blocks=lambda st: rg.negsales_issues(st, rflags, docno))
         if sblocks:
             raise RepriceError('مرفوض: ' + ' · '.join(sblocks))
 

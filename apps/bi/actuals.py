@@ -71,11 +71,11 @@ def cost_missing_months(year: int) -> set[int]:
     GLBranchCost row for the month when it was built — ``_softech_values``). Their gross / net profit
     are shown blank with «التكلفة لم تُزامن بعد» until gl_sync_branch_cost fills the month and the
     month is rebuilt. A cost_of_sales top-up is not SOFTECH's cost and does not clear the flag."""
-    rows = ActualMonth.objects.filter(year=year, source='softech')
-    built = set(rows.values_list('month', flat=True).distinct())
-    if not built:
-        return set()
-    return built - set(rows.filter(line__code='cost_of_sales').values_list('month', flat=True).distinct())
+    from django.db.models import Case, Max, Value, When
+    has_cost = Max(Case(When(line__code='cost_of_sales', then=Value(1)), default=Value(0)))
+    rows = (ActualMonth.objects.filter(year=year, source='softech').order_by()
+            .values('month').annotate(has_cost=has_cost))              # one query per year
+    return {r['month'] for r in rows if not r['has_cost']}
 
 
 def _first(year: int, month: int) -> date:

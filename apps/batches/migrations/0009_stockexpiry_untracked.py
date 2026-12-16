@@ -13,6 +13,6 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='stockexpirybalance',
             name='is_untracked',
-            field=models.BooleanField(db_index=True, default=False, verbose_name='بدون صلاحية مسجلة'),
+            field=models.BooleanField(db_default=False, db_index=True, default=False, verbose_name='بدون صلاحية مسجلة'),
         ),
     ]

@@ -30,7 +30,7 @@ class StockLedgerLine(models.Model):
 
     # RD-13: stktrans.dblitemflag — the line serial inside a document; with trans_time it is the order
     # SOFTECH posts equal-trans_time lines in (tr_stktrans keys on it), so chain checks sort on both.
-    dblitemflag = models.IntegerField(default=0, verbose_name='ترتيب البند')
+    dblitemflag = models.IntegerField(default=0, db_default=0, verbose_name='ترتيب البند')
 
     # ── Item ──────────────────────────────────────────────────────────────────
     itemcode = models.CharField(max_length=6, verbose_name='كود الصنف')

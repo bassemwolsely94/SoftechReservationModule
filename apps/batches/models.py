@@ -392,7 +392,7 @@ class StockExpiryBalance(models.Model):
     store_role  = models.CharField(max_length=20, blank=True, default='', db_index=True,
                                    verbose_name='دور المخزن')
     # RD-5: a doccode '50' placeholder row — stock on hand with no real expiry recorded.
-    is_untracked = models.BooleanField(default=False, db_index=True, verbose_name='بدون صلاحية مسجلة')
+    is_untracked = models.BooleanField(default=False, db_default=False, db_index=True, verbose_name='بدون صلاحية مسجلة')
 
     synced_at   = models.DateTimeField(auto_now_add=True, db_index=True)
 

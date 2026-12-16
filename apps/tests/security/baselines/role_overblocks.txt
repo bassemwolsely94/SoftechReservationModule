@@ -306,8 +306,9 @@ supervisor GET /api/users/staff/987654321/activity-log/
 supervisor GET /api/audit/flags/summary/
 supervisor GET /api/audit/logs/for-user/
 
-# reason: Z-11c — offers channel apply (posdiscp / promo) writes SOFTECH (Z-5a).
+# reason: Z-11c — offers channel apply / revert (posdiscp / promo) writes SOFTECH (Z-5a; revert = OFF-4).
 supervisor POST /api/offers/987654321/posdiscp-apply/
+supervisor POST /api/offers/987654321/posdiscp-revert/
 supervisor POST /api/offers/987654321/promo-apply/
 
 # reason: Z-11c — purchasing branch requests / ISR fulfilment are purchasing + SOFTECH supply groups
@@ -338,6 +339,7 @@ supervisor GET /api/finance/reconciliation/unpaid/export/
 # reason: Z-5a — offers edit lets purchasing past the matrix; the SOFTECH channel A/B writes
 # (posdiscp / specialoffers) stay admin-only inside the view
 purchasing POST /api/offers/987654321/posdiscp-apply/
+purchasing POST /api/offers/987654321/posdiscp-revert/
 purchasing POST /api/offers/987654321/promo-apply/
 # reason: Z-7b — forecasting asks the forecast module since the role review (2026-11-20; it was
 # analytics); forecast export lets quality_manager (and supervisor) past the middleware, the views

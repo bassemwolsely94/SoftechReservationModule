@@ -13,6 +13,6 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='stockledgerline',
             name='dblitemflag',
-            field=models.IntegerField(default=0, verbose_name='ترتيب البند'),
+            field=models.IntegerField(db_default=0, default=0, verbose_name='ترتيب البند'),
         ),
     ]
