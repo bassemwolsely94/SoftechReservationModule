@@ -68,6 +68,8 @@ class LinePreviewTests(TestCase):
         self._patches = [
             mock.patch.object(les, '_hq_conn', return_value=_FakeConn()),
             mock.patch.object(les, 'read_item_master', side_effect=_fake_item_master),
+            # receipt state (paid / returned / e-invoice / payment rows) — test_insurance_audit_t1
+            mock.patch.object(les, 'preview_state_issues', return_value=[]),
         ]
         for p in self._patches:
             p.start()

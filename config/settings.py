@@ -946,6 +946,13 @@ INSURANCE_SOFTECH_WRITE_ENABLED = config('INSURANCE_SOFTECH_WRITE_ENABLED', defa
 # Insurance receipt LINE edit (replace/omit/add an item) — its own switch, separate from the
 # re-price one; OFF until the office dry-run + owner go-live (spec 2026-12-01 §6).
 INSURANCE_SOFTECH_LINE_EDIT_ENABLED = config('INSURANCE_SOFTECH_LINE_EDIT_ENABLED', default=False, cast=bool)
+# Audit 2026-12-16 INS-2: an insurance edit that changes a receipt's net also moves the contract
+# client's personsdata.persondebit on HQ by the same delta (tr_stktransm set it from the original
+# docvalue at insert). New SOFTECH write — OFF until checked on a test copy.
+INSURANCE_PARTY_BALANCE_SYNC_ENABLED = config('INSURANCE_PARTY_BALANCE_SYNC_ENABLED', default=False, cast=bool)
+# Audit 2026-12-16 INS-5: a line-edit replace that changes a line's cost/qty also re-foots the
+# receipt's cost total stktransm.docvalue2 (native tr_pos_negsales rule). OFF until test-copy check.
+INSURANCE_COST_REFOOT_ENABLED = config('INSURANCE_COST_REFOOT_ENABLED', default=False, cast=bool)
 
 # ── Switches read from .env (same defaults as the code's getattr fallbacks) ─────
 # Gift-coupon POS guard (apps/vouchers/coupon_guard.py) — off until verified with the guard-test panel.

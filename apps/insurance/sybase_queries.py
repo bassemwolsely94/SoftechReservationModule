@@ -229,6 +229,10 @@ QUERY_MOTALBA_HEADER_FROM_DETAIL = """
 #
 #  CRITICAL: for doccode='30' (returns), SOFTECH stores both values as POSITIVE
 #  but prints them as NEGATIVE.  The importer must negate both when doccode='30'.
+# ── FRD-16 (audit 2026-12-16): the three claim-line reads below also require the receipt to be
+#    OPEN, exactly like SOFTECH's own motalba print (datawindow: motalba JOIN stktransm on
+#    branchcode+doccode+docnumber, invdel=1 AND stktransm.fatcurrentstatus='15').  EXISTS keeps one
+#    row per motalba line (the native inner join would repeat a number that exists twice).
 QUERY_MOTALBA_LINES_BY_NO = """
     SELECT
         m.personcode,
@@ -247,6 +251,9 @@ QUERY_MOTALBA_LINES_BY_NO = """
     WHERE m.personcode = ?
       AND m.motalbano  = ?
       AND m.invdel = 1
+      AND EXISTS (SELECT 1 FROM SOFTECHDB9.dbo.stktransm s
+                  WHERE s.branchcode = m.branchcode AND s.doccode = m.doccode
+                    AND s.docnumber = m.docnumber AND s.fatcurrentstatus = '15')
     ORDER BY m.motalba_docorder, m.docdate, m.docnumber
 """
 
@@ -272,6 +279,9 @@ QUERY_MOTALBA_LINES_BY_PERSONCODE_DATERANGE = """
       AND m.docdate >= ?
       AND m.docdate <= ?
       AND m.invdel = 1
+      AND EXISTS (SELECT 1 FROM SOFTECHDB9.dbo.stktransm s
+                  WHERE s.branchcode = m.branchcode AND s.doccode = m.doccode
+                    AND s.docnumber = m.docnumber AND s.fatcurrentstatus = '15')
     ORDER BY m.docdate, m.motalba_docorder, m.docnumber
 """
 
@@ -295,6 +305,9 @@ QUERY_MOTALBA_LINES_TWO_PERSONCODES_DATERANGE = """
       AND m.docdate >= ?
       AND m.docdate <= ?
       AND m.invdel = 1
+      AND EXISTS (SELECT 1 FROM SOFTECHDB9.dbo.stktransm s
+                  WHERE s.branchcode = m.branchcode AND s.doccode = m.doccode
+                    AND s.docnumber = m.docnumber AND s.fatcurrentstatus = '15')
     ORDER BY m.docdate, m.motalba_docorder, m.docnumber
 """
 

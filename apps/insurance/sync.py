@@ -70,6 +70,8 @@ def _dec(val):
 
 # ── motalba sync ──────────────────────────────────────────────────────────────
 
+# FRD-16 (audit 2026-12-16): open receipts only (stktransm.fatcurrentstatus='15'), as SOFTECH's own
+# motalba print filters them.
 MOTALBA_SELECT = """
     SELECT
         m.personcode,
@@ -89,6 +91,9 @@ MOTALBA_SELECT = """
         m.usercode
     FROM SOFTECHDB9.dbo.motalba m
     WHERE m.invdel = 1
+      AND EXISTS (SELECT 1 FROM SOFTECHDB9.dbo.stktransm s
+                  WHERE s.branchcode = m.branchcode AND s.doccode = m.doccode
+                    AND s.docnumber = m.docnumber AND s.fatcurrentstatus = '15')
       AND m.docdate >= ?
     ORDER BY m.docdate, m.motalbano, m.motalba_docorder
 """

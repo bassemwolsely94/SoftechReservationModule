@@ -125,7 +125,11 @@ WRITE_SITES = {
     # ── insurance ───────────────────────────────────────────────────────────────
     'apps/insurance/date_service.py::_set_docdate': WriteSite(
         tables=('stktransm', 'stktrans'), flag='INSURANCE_SOFTECH_WRITE_ENABLED', dry_run_default=True,
-        idempotency='refused while an applied edit is open on the receipt; date-edit lock 7301008 (P-15)',
+        idempotency='refused while an applied edit is open on the receipt; date-edit lock 7301008 (P-15); '
+                    'keyed by the full document key incl. the current docdate, header = 1 row, lines = the '
+                    'receipt\'s line count (INS-9/INS-3); refused > 3 days back, when paid/returned/e-invoiced '
+                    'or linked by date (returns, chequestrans, einv_transm), or a time-of-day docdate '
+                    '(INS-5/6/7/8, audit 2026-12-16)',
         audit='SoftechDateEditRun + InsuranceAuditEvent',
         trigger='POST insurance claims <pk>/softech-date/plan/<id>/apply|runs/<id>/revert/ (insurance edit; softech_guard.check_date)'),
     'apps/insurance/date_service.py::_set_motalba_docdate': WriteSite(
@@ -141,44 +145,76 @@ WRITE_SITES = {
         audit='SoftechDateEditRun status/reverted_at + motalba_old_dates it restores',
         trigger='POST insurance claims <pk>/softech-date/runs/<id>/revert/ (insurance edit)'),
     'apps/insurance/line_edit_service.py::_write_line_node': WriteSite(
-        tables=('stktrans', 'stktransm', 'branchesales', 'motalba'), flag='INSURANCE_SOFTECH_LINE_EDIT_ENABLED',
+        tables=('stktrans', 'stktransm', 'branchesales', 'motalba', 'personsdata'),
+        flag='INSURANCE_SOFTECH_LINE_EDIT_ENABLED',
         dry_run_default=True,
         idempotency='only via apply_line_plan: previewed→applying atomic flip + LOCK_LINE_EDIT 7_301_009 '
                     '(per receipt) + open/in-flight run refusal + preview docvalue & net re-check; '
-                    'every line statement must hit exactly one row',
+                    'every statement must hit exactly one row, keyed with docdate (INS-3/INS-9); the single '
+                    'branchesales row by branchcode+paymentsno, >1 row refused (INS-4); paid/returned/'
+                    'e-invoiced receipt, reservation-linked line or open date edit refused (INS-5/8/10); '
+                    'personsdata.persondebit +Δ on HQ only behind INSURANCE_PARTY_BALANCE_SYNC_ENABLED (INS-2), '
+                    'stktransm.docvalue2 re-foot behind INSURANCE_COST_REFOOT_ENABLED (INS-5) — audit 2026-12-16',
         audit='SoftechLineEditRun (full HQ + branch before_image saved before SOFTECH is touched) + SoftechWritePlan',
         trigger='via apply_line_plan (insurance line edit: UPDATE-only — add/omit refused since any stktrans '
                 'INSERT fires tr_stktrans and posts stock (audit INS-1, 2026-12-16); no ledger shift)'),
     'apps/insurance/line_edit_service.py::_revert_write_node': WriteSite(
-        tables=('stktrans', 'stktransm', 'branchesales', 'motalba'), flag='INSURANCE_SOFTECH_LINE_EDIT_ENABLED',
+        tables=('stktrans', 'stktransm', 'branchesales', 'motalba', 'personsdata'),
+        flag='INSURANCE_SOFTECH_LINE_EDIT_ENABLED',
         dry_run_default=True,
         idempotency='only via revert_line_edit→_revert_softech_locked: LOCK_LINE_EDIT per-receipt lock + run status must be '
-                    'applied + current-lines drift check against the applied image',
+                    'applied + current-lines drift check against the applied image; docdate in every key, each '
+                    'payment row by its paymentsno + own before-value, persondebit −Δ when apply moved it, '
+                    'docvalue2 back to the node snapshot when re-footed, refused while a date edit is open '
+                    '(audit 2026-12-16)',
         audit='SoftechLineEditRun status/softech_reverted_at/softech_reverted_by + insurance audit event',
         trigger='via revert_line_edit (POST insurance claims <pk>/softech-lineedit/runs/<id>/revert/); '
                 'undo-omit (an INSERT) refused — audit INS-1'),
     'apps/insurance/management/commands/backfill_bonusqty.py::Command.handle': WriteSite(
         tables=('stktrans',), flag='INSURANCE_SOFTECH_WRITE_ENABLED', dry_run_default=True,
-        idempotency='writes only drifted lines', audit='SoftechRepriceRun/Edit (no user)',
+        idempotency='writes only drifted lines; HQ + branch together (branch offline → receipt skipped, '
+                    'never HQ alone — INS-11); docdate + isnull(dblitemflag,0) key, exactly one row each '
+                    '(INS-3/INS-9, audit 2026-12-16)',
+        audit='SoftechRepriceRun/Edit (no user; each node\'s own before-value)',
         trigger='cmd backfill_bonusqty --apply'),
+    'apps/insurance/receipt_guards.py::<module>': WriteSite(
+        tables=('branchesales', 'personsdata'), flag='INSURANCE_SOFTECH_WRITE_ENABLED', dry_run_default=True,
+        idempotency='TENDER_WRITE_SQL (one payment row by branchcode+paymentsno+docdate) and PARTY_SHIFT_SQL '
+                    '(persondebit +?, behind INSURANCE_PARTY_BALANCE_SYNC_ENABLED) — run only by apply_reprice, '
+                    '_write_line_node and their reverts, each exactly one row (INS-2/INS-4, audit 2026-12-16)',
+        audit='SoftechRepriceEdit / SoftechLineEditRun.before_image',
+        trigger='SQL builder — executed by reprice_service / line_edit_service', kind='sql-builder'),
     'apps/insurance/reprice_service.py::_write_receipt': WriteSite(
         tables=('stktrans', 'stktransm', 'branchesales'), flag='INSURANCE_SOFTECH_WRITE_ENABLED',
-        dry_run_default=True, idempotency='see apply_reprice', audit='SoftechRepriceEdit before/after',
+        dry_run_default=True,
+        idempotency='see apply_reprice; every statement keyed with docdate + isnull(dblitemflag,0) and must hit '
+                    'exactly one row; only the single branchesales row, by branchcode+paymentsno '
+                    '(INS-3/INS-4/INS-9, audit 2026-12-16)',
+        audit='SoftechRepriceEdit before/after (per payment row)',
         trigger='via apply_reprice'),
     'apps/insurance/reprice_service.py::apply_reprice': WriteSite(
-        tables=('motalba', 'stktrans', 'stktransm', 'branchesales'), flag='INSURANCE_SOFTECH_WRITE_ENABLED',
+        tables=('motalba', 'stktrans', 'stktransm', 'branchesales', 'personsdata'),
+        flag='INSURANCE_SOFTECH_WRITE_ENABLED',
         dry_run_default=True, idempotency='plan previewed→applying atomic flip + preview docvalue re-check; '
-                                          'recomputed from live data (retry is a no-op in SOFTECH, new run row)',
+                                          'recomputed from live data (retry is a no-op in SOFTECH, new run row); '
+                                          'paid/returned/e-invoiced receipt, >1 payment row or open date edit '
+                                          'refused; personsdata.persondebit +Δ (HQ, exactly one row) only behind '
+                                          'INSURANCE_PARTY_BALANCE_SYNC_ENABLED (INS-2/4/5/8/9, audit 2026-12-16)',
         audit='SoftechWritePlan + SoftechRepriceRun/Edit (reason, guard warnings) + InsuranceAuditEvent',
         trigger='POST insurance claims <pk>/softech-reprice/plan/<id>/apply/ (insurance edit; softech_guard)'),
     'apps/insurance/reprice_service.py::_rebalance_locked': WriteSite(
         tables=('stktransm',), flag='INSURANCE_SOFTECH_WRITE_ENABLED', dry_run_default=True,
-        idempotency='run lock 7301007 + run re-read; PG record before SOFTECH commit (P-15)',
+        idempotency='run lock 7301007 + run re-read; PG record before SOFTECH commit (P-15); each row keyed '
+                    'with its docdate, exactly one row (INS-3/INS-9)',
         audit='SoftechRepriceEdit + InsuranceAuditEvent',
         trigger='POST insurance claims <pk>/softech-reprice/runs/<id>/rebalance/'),
-    'apps/insurance/reprice_service.py::_revert_locked': WriteSite(
-        tables=('stktrans', 'stktransm', 'branchesales', 'motalba'), flag='INSURANCE_SOFTECH_WRITE_ENABLED',
-        dry_run_default=False, idempotency='status APPLIED → REVERTED under the run lock, re-read (P-15)',
+    'apps/insurance/reprice_service.py::_revert_edit': WriteSite(
+        tables=('stktrans', 'stktransm', 'branchesales', 'motalba', 'personsdata'),
+        flag='INSURANCE_SOFTECH_WRITE_ENABLED',
+        dry_run_default=False, idempotency='status APPLIED → REVERTED under the run lock, re-read (P-15); via '
+                                           '_revert_locked→_revert_edit (table/field whitelist): docdate when recorded, isnull flag, paymentsno, '
+                                           'exactly one row each; persondebit −Δ; refused while a date edit is '
+                                           'open (INS-2/3/4/9, audit 2026-12-16)',
         audit='run status + InsuranceAuditEvent', trigger='POST insurance claims <pk>/softech-reprice/runs/<id>/revert/'),
     # ── invoices ────────────────────────────────────────────────────────────────
     'apps/invoices/management/commands/diag_chained.py::Command.handle.sql_row': WriteSite(
