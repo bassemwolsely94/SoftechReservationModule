@@ -44,6 +44,24 @@ def _round4(val: Decimal) -> Decimal:
     return val.quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP)
 
 
+def _round3(val: Decimal) -> Decimal:
+    return val.quantize(Decimal('0.001'), rounding=ROUND_HALF_UP)
+
+
+def _price_3dp() -> bool:
+    """PRC-7 (audit 2026-12-16): items.itemsaleprice / unitsaleprice are decimal(10,3) (schema_ddl
+    items), so the value we send should already be at 3 dp. Changed values in a live write → behind
+    PRICING_PRICE_3DP_ENABLED (default off: 4 dp exactly as before)."""
+    return writer_allowed('PRICING_PRICE_3DP_ENABLED')
+
+
+# PRC-1 (audit 2026-12-16, NEEDS NATIVE CAPTURE): a pack-price change does NOT update
+# items.itemsalestax (the per-unit tax POS copies into stktrans). The recovered SQL shows where it is
+# read (sar203/sar340/sar350 SELECT itemsalestax) but never how the native item save computes it, so
+# no formula is guessed here. executed_values records '_itemsalestax' = 'not_updated' for VAT items.
+ITEMSALESTAX_NOTE = 'not_updated (PRC-1: native formula not in recovered SQL — needs a native capture)'
+
+
 # D-09 compare-and-set (owner approved 2026-11-19; audit S-11 / BE-14).
 # Two values "match" when they agree to within half a unit of the mirror's 3rd decimal: the
 # approved-against snapshot (old_values) comes from our mirror at 3 dp, SOFTECH keeps 4.
@@ -69,13 +87,18 @@ def _derive(requested: dict, pack_qty, tax_pct) -> dict:
     pack_price changes. The formula is unchanged (D-09 only changes WHERE pack/VAT come from):
         unit_price     = round(pack_price / packqty, 4)
         pack_price_tax = round(pack_price * (1 + sale_tax_pct/100), 4)
+    With PRICING_PRICE_3DP_ENABLED (PRC-7) pack_price and unit_price are rounded to 3 dp, the
+    scale of their SOFTECH columns; pack_price_tax (decimal(11,4)) keeps 4 dp.
     """
     values = dict(requested)
     if 'pack_price' in values:
-        new_pack = values['pack_price']
+        three = _price_3dp()
+        new_pack = _round3(values['pack_price']) if three else values['pack_price']
+        values['pack_price'] = new_pack
         pack_qty = _dec(pack_qty or 1)
         tax_pct  = _dec(tax_pct or 0)
-        values['unit_price']     = _round4(new_pack / pack_qty) if pack_qty > 0 else new_pack
+        unit_round = _round3 if three else _round4
+        values['unit_price']     = unit_round(new_pack / pack_qty) if pack_qty > 0 else new_pack
         values['pack_price_tax'] = _round4(new_pack * (1 + tax_pct / 100))
     return values
 
@@ -306,6 +329,8 @@ def execute_price_change(
         '_itemlastupdate': 'stamped' if outcome == 'written' else 'unchanged',
         '_replication': 'SSB replicate polls itemlastupdate -> pushes full row (incl posdiscp) to all branches (~30 min)',
     }
+    if 'pack_price' in values and _dec(live['sale_tax_pct']) > 0:
+        request.executed_values['_itemsalestax'] = ITEMSALESTAX_NOTE      # PRC-1 — see module note
     request.save(update_fields=[
         'status', 'erp_executed_at', 'erp_usercode', 'erp_username',
         'erp_error', 'executed_values',
@@ -369,6 +394,10 @@ def compute_derived_preview(pack_price_str: str, pack_qty: int, sale_tax_pct_str
         pp = Decimal(str(pack_price_str))
         pq = Decimal(str(max(pack_qty, 1)))
         tx = Decimal(str(sale_tax_pct_str or 0))
+        if _price_3dp():                                  # same rounding as the write (PRC-7)
+            pp = _round3(pp)
+            return {'unit_price': str(_round3(pp / pq)),
+                    'pack_price_tax': str(_round4(pp * (1 + tx / 100)))}
         return {
             'unit_price':     str(_round4(pp / pq)),
             'pack_price_tax': str(_round4(pp * (1 + tx / 100))),

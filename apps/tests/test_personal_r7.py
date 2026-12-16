@@ -163,6 +163,12 @@ class _FakeCursor:
     def fetchone(self):
         return self.conn.rows.pop(0) if self.conn.rows else None
 
+    def fetchall(self):                       # PER-1: the ownership read takes every match
+        row = self.fetchone()
+        if isinstance(row, list):             # a list entry = several rows for one read
+            return row
+        return [row] if row is not None else []
+
     def close(self):
         pass
 
@@ -189,7 +195,7 @@ class WritebackGateTests(TestCase):
 
     def test_document_of_another_person_is_never_updated(self):
         from apps.personal.writeback import CommentWriteError, write_document_comment
-        conn = _FakeConn([('9999', 'old')])
+        conn = _FakeConn([('9999', 'old', datetime(2026, 1, 2))])
         with self.assertRaises(CommentWriteError) as cm:
             self._call(write_document_comment, conn, branchcode='140', doccode='10', docnumber='5',
                        comment='hi', expected_person_code='5014')
@@ -198,7 +204,7 @@ class WritebackGateTests(TestCase):
 
     def test_owned_document_written_and_verified(self):
         from apps.personal.writeback import write_document_comment
-        conn = _FakeConn([('5014', 'old'), ('new text',)])
+        conn = _FakeConn([('5014', 'old', datetime(2026, 1, 2)), ('new text',)])
         out = self._call(write_document_comment, conn, branchcode='NOSRV', doccode='10', docnumber='5.0',
                          comment='new text', expected_person_code='5014')
         self.assertEqual(conn.executed, ['SELECT', 'UPDATE', 'SELECT'])

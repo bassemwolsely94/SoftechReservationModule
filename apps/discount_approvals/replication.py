@@ -366,12 +366,23 @@ LOCK_REPLICATION = 7_301_012          # pg advisory lock: one forced repair at a
 REPAIR_REPEAT_MINUTES = 10            # a second repair of the same item inside this window is refused
 
 
-def force_replication(softech_id, erp_usercode=None, mode='restamp', target_branches=None, actor=None):
+PUSH_MODES = ('push', 'both')
+
+
+def force_replication(softech_id, erp_usercode=None, mode='restamp', target_branches=None, actor=None,
+                      allow_push=False):
     """Guarded entry point (round-2 R1, owner Q2 2026-11-05): one repair at a time
     (LOCK_REPLICATION); the same item repaired again within REPAIR_REPEAT_MINUTES is refused
     ('repaired_recently') — a double click, or the auto_repair job overlapping an admin repair,
     no longer re-stamps SOFTECH twice; every repair that reaches SOFTECH leaves an AuditLog row
-    `softech_replication_forced` (who, item, mode, result) whatever called it (decision D4)."""
+    `softech_replication_forced` (who, item, mode, result) whatever called it (decision D4).
+
+    PRC-3 (audit 2026-12-16): the direct 'push' UPDATEs items ON A NODE, where tr_items_update
+    (if it is the bound UPDATE trigger) inserts r3britems keyed by the node's itemlastupdate — a PK
+    collision rolls the push back (raiserror 21100) or HQ later receives a spurious branch-price row.
+    Restamp is the native path. So a push runs only when the caller asks for it explicitly
+    (allow_push=True): mode='push' without it is refused ('push_not_requested'); mode='both' without
+    it does the restamp only and says so in 'push_skipped'."""
     import datetime
     from django.utils import timezone
     from apps.audit.models import AuditLog
@@ -380,6 +391,11 @@ def force_replication(softech_id, erp_usercode=None, mode='restamp', target_bran
 
     if not writer_allowed('REPLICATION_REPAIR_ENABLED'):
         return {'restamped': False, 'pushed': {}, 'error': 'replication_repair_disabled'}
+    push_skipped = None
+    if mode in PUSH_MODES and not allow_push:
+        if mode == 'push':
+            return {'restamped': False, 'pushed': {}, 'error': 'push_not_requested'}
+        mode, push_skipped = 'restamp', 'push_not_requested'
     with pg_lock(LOCK_REPLICATION) as got:
         if not got:
             return {'restamped': False, 'pushed': {}, 'error': 'busy'}
@@ -388,6 +404,8 @@ def force_replication(softech_id, erp_usercode=None, mode='restamp', target_bran
                                    extra__softech_id=str(softech_id)).exists():
             return {'restamped': False, 'pushed': {}, 'error': 'repaired_recently'}
         result = _force_replication_locked(softech_id, mode, target_branches)
+        if push_skipped:
+            result['push_skipped'] = push_skipped
         if result.get('restamped') or result.get('pushed'):
             audit_softech_write('softech_replication_forced', actor=actor,
                                 after={'restamped': result.get('restamped'), 'pushed': result.get('pushed')},
