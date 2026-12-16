@@ -704,7 +704,10 @@ POS_SLICE_REFOOT_ENABLED = config('POS_SLICE_REFOOT_ENABLED', default=False, cas
 # a partial return whose copied loose units would not match is refused (whole lines still return).
 POS_RETURN_LOOSE_UNITS_ENABLED = config('POS_RETURN_LOOSE_UNITS_ENABLED', default=False, cast=bool)
 # POS-8: refuse a live push of a named-account or credit sale with no cust_branch_code (view AND push_order).
-# OFF = a logged, non-blocking warning only (it would otherwise newly block checkout).
+# OFF = a logged, non-blocking warning only, and the POS-screen / return code is NOT stored (checkout exactly
+# as before Task 3). ON also stores the screen's personcode and copies the sale's code into returns, which
+# turns on: (1) the partial co-pay contract refund cash/credit split, (2) platform-account screen sales
+# refusing cash/card, (3) contract discounts/blocks under POS_LIVE_PRICING. Owner sign-off first.
 POS_REQUIRE_CUST_BRANCH_ENABLED = config('POS_REQUIRE_CUST_BRANCH_ENABLED', default=False, cast=bool)
 # POS-3: availability and FEFO subtract quantities held by pending (stktrans5) sales. OFF = today's reads.
 POS_PENDING_STOCK_SUBTRACT_ENABLED = config('POS_PENDING_STOCK_SUBTRACT_ENABLED', default=False, cast=bool)

@@ -485,9 +485,11 @@ def build_return_from_sale(order: SoftechSalesOrder, selection=None):
     order.source_header_raw = hdr
     # POS-8: the return books back to the SALE's customer account (stktransm.cust_branch_code) when the
     # return order carries none — a credit refund with no account would leave the customer debt untouched.
+    # Only with POS_REQUIRE_CUST_BRANCH_ENABLED (fix round 2): the code switches on the co-pay refund split,
+    # so OFF keeps the return exactly as before Task 3.
     _acct = next((str(d.get('sale_cust_branch_code') or '').strip() for d in lines
                   if str(d.get('sale_cust_branch_code') or '').strip()), '')
-    if _acct and not (order.cust_branch_code or '').strip():
+    if _acct and require_cust_branch_enabled() and not (order.cust_branch_code or '').strip():
         order.cust_branch_code = _acct
 
     # eligible = dispensed lines (reservations blocked) that still have returnable qty; `excluded` marks

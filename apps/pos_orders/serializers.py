@@ -107,6 +107,13 @@ class OrderSerializer(RetentionNoteMixin, serializers.ModelSerializer):
         lines = validated.pop('lines', [])
         payments = validated.pop('payments', [])
         claim = validated.pop('claim', None)
+        # POS-8 (Task 3 fix round 2): the POS screen now sends the entity personcode as cust_branch_code.
+        # Storing it switches on existing logic (co-pay refund split, platform-account tender rule, contract
+        # discounts/blocks under POS_LIVE_PRICING) — so it is kept ONLY with POS_REQUIRE_CUST_BRANCH_ENABLED,
+        # which the owner turns on after signing those effects off. OFF = ignored, checkout as before Task 3.
+        from .writer import require_cust_branch_enabled
+        if not require_cust_branch_enabled():
+            validated.pop('cust_branch_code', None)
         # Map the entered patient/claim into source_companies_raw (companiesitems columns)
         # so the writer creates the contract claim record for fresh orders too.
         if claim:

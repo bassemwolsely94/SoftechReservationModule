@@ -559,10 +559,9 @@ class AccountCodeRequiredTests(TestCase):
         self.assertNotIn('account_errors', res)
 
     # data flow (review C-1/I-1): the POS screen sends the entity personcode as cust_branch_code
-    @override_settings(POS_REQUIRE_CUST_BRANCH_ENABLED=True)
-    def test_order_built_like_the_pos_screen_carries_the_account(self):
+    def _screen_create(self, username):
         br = make_branch()
-        _, _, client = make_user('pos8_screen', role='admin', branch=br, access_all=True)
+        _, _, client = make_user(username, role='admin', branch=br, access_all=True)
         # the body usePosOrder._createPayload sends for a claim channel with an إسم العميل entity
         body = {'client_token': None, 'branch': br.pk, 'channel': 'employee', 'doc_kind': 'sale',
                 'customer': None, 'softech_pic': '130HD9668', 'customer_name': 'شركة',
@@ -575,7 +574,16 @@ class AccountCodeRequiredTests(TestCase):
                            'bonus_qty': 0, 'pkg_price': 0, 'batchno': '', 'is_reservation': False}]}
         r = client.post('/api/pos-orders/', body, format='json')
         self.assertIn(r.status_code, (200, 201), getattr(r, 'data', r))
-        o = SoftechSalesOrder.objects.get(pk=r.data['id'])
+        return SoftechSalesOrder.objects.get(pk=r.data['id'])
+
+    def test_screen_account_code_ignored_while_switch_off(self):
+        # fix round 2 (N-1): OFF = checkout exactly as before Task 3 — the sent code is not stored
+        o = self._screen_create('pos8_screen_off')
+        self.assertEqual(o.cust_branch_code or '', '')
+
+    @override_settings(POS_REQUIRE_CUST_BRANCH_ENABLED=True)
+    def test_order_built_like_the_pos_screen_carries_the_account(self):
+        o = self._screen_create('pos8_screen')
         self.assertEqual(o.cust_branch_code, '4233')
         SoftechSalesOrderPayment.objects.create(order=o, pay_type='credit', amount=o.doc_value)
         try:
@@ -584,7 +592,7 @@ class AccountCodeRequiredTests(TestCase):
             self.assertNotIn('cust_branch_code', e.detail)
         self.assertEqual(writer._header_row(o, 1, '2050')['cust_branch_code'], '4233')
 
-    def test_credit_return_carries_the_sale_account(self):
+    def _return_from_sale(self):
         o = _order(channel='employee', doc_kind='return', return_of_invoice=7046)
         fake = [{'itemcode': 'A', 'dblitemflag': 1, 'transqty': 1.0, 'transprice_total': 100.0,
                  'itemsaleprice': 100.0, 'custdiscp': 0, 'vf4': None, 's_doccode': '000', 'pharmacydiscp': 0,
@@ -596,6 +604,15 @@ class AccountCodeRequiredTests(TestCase):
              mock.patch.object(writer, 'read_return_full_only', return_value=False):
             writer.build_return_from_sale(o)
         o.refresh_from_db()
+        return o
+
+    def test_credit_return_keeps_no_account_while_switch_off(self):
+        # fix round 2 (N-1): OFF = the return is built exactly as before Task 3
+        self.assertEqual(self._return_from_sale().cust_branch_code or '', '')
+
+    @override_settings(POS_REQUIRE_CUST_BRANCH_ENABLED=True)
+    def test_credit_return_carries_the_sale_account(self):
+        o = self._return_from_sale()
         self.assertEqual(o.cust_branch_code, '4478')
         self.assertEqual(writer._header_row(o, 1, '2050')['cust_branch_code'], '4478')
 
