@@ -13,6 +13,15 @@ Detection signals (see SOFTECH_INDIRECT_POS_ORDER_WRITEBACK.md §6h/§6i/§6k):
         (could be a cashier Delete, or our lookup missed it — we never auto-cancel
          on an uncertain read; surface for manual review instead)
 
+POS-5 (audit 2026-12-16): SOFTECH keeps its own pending→final map in `stktransm_5`
+(docnumber5 = the pending number — the native fix-up compares max(docnumber5) with
+max(stktransm5.docnumber), embedded_sql.txt:938 — docdate5 = its date, docnumber = the final
+number, del_docnumber5 = a deletion mark). It is the FIRST signal, keyed on the full pending
+key (doccode + number + date). A map row counts as "settled" only when the final header it
+names really exists in stktransm; a row carrying del_docnumber5 is flagged for review
+(never auto-cancelled). The old branchesales / r_docnumber match stays as a fallback, now
+also limited to documents dated on/after the push.
+
 The SOFTECH-reading part is isolated in SoftechReader so reconcile_order() is unit
 -testable with a fake reader (no Sybase needed).
 """
@@ -41,23 +50,55 @@ class SoftechReader:
         )
         return r is not None
 
+    def _map_row(self, order):
+        """The stktransm_5 row for our pending (doccode, docnumber5[, docdate5]) or None. With no
+        recorded push date the number must map to exactly one row (else None — uncertain)."""
+        params = [order.softech_doccode, int(order.softech_docnumber)]
+        sql = "SELECT docnumber, del_docnumber5 FROM stktransm_5 WHERE doccode=? AND docnumber5=?"
+        if order.softech_docdate:
+            sql += " AND convert(char(8), docdate5, 112)=?"          # yyyymmdd (as the writer's getdate)
+            params.append(f'{order.softech_docdate:%Y%m%d}')
+        self._cur.execute(sql, params)
+        rows = self._cur.fetchall()
+        return rows[0] if len(rows) == 1 else None
+
+    def deleted_at_cashier(self, order) -> bool:
+        """stktransm_5 marks our pending as deleted (del_docnumber5 set, no final number)."""
+        r = self._map_row(order)
+        return bool(r is not None and int(r[1] or 0) != 0 and not int(r[0] or 0))
+
+    def _final_header_exists(self, order, final):
+        r = self._one("SELECT 1 FROM stktransm WHERE branchcode=? AND doccode=? AND docnumber=?",
+                      [order.softech_branchcode, order.softech_doccode, int(final)])
+        return r is not None
+
     def final_doc(self, order):
         """
         Return the final document number if the order was settled, else None.
-          • sale  : the final payment rows link back via branchesales.ref_docnumber = our pending docnumber
-          • return: the final return lines link the original invoice via stktrans.r_docnumber
-        (Both heuristics to be confirmed on the test instance.)
+          1. POS-5: stktransm_5 maps our pending (number + date) to the final number, not deleted,
+             and that final header exists in stktransm.
+          2. fallback — sale  : the final payment rows link back via branchesales.ref_docnumber = our
+                                pending docnumber, dated on/after the push
+                        return: the final return lines link the original invoice via stktrans.r_docnumber,
+                                dated on/after the push
         """
+        m = self._map_row(order)
+        if m is not None and int(m[0] or 0) and not int(m[1] or 0):
+            if self._final_header_exists(order, m[0]):
+                return m[0]
+        since = (f'{order.softech_docdate:%Y%m%d}' if order.softech_docdate else '19000101')
         if order.doc_kind == 'sale':
             r = self._one(
-                "SELECT docnumber FROM branchesales WHERE branchcode=? AND doccode='115' AND ref_docnumber=?",
-                [order.softech_branchcode, int(order.softech_docnumber)],
+                "SELECT docnumber FROM branchesales WHERE branchcode=? AND doccode='115' AND ref_docnumber=? "
+                "AND docdate >= convert(datetime, ?)",
+                [order.softech_branchcode, int(order.softech_docnumber), since],
             )
             return r[0] if r else None
         if order.doc_kind == 'return' and order.return_of_invoice:
             r = self._one(
-                "SELECT docnumber FROM stktrans WHERE branchcode=? AND doccode='30' AND r_docnumber=?",
-                [order.softech_branchcode, int(order.return_of_invoice)],
+                "SELECT docnumber FROM stktrans WHERE branchcode=? AND doccode='30' AND r_docnumber=? "
+                "AND docdate >= convert(datetime, ?)",
+                [order.softech_branchcode, int(order.return_of_invoice), since],
             )
             return r[0] if r else None
         return None
@@ -93,9 +134,13 @@ def reconcile_order(order, reader) -> str:
 
     # pending gone but no final doc: a possible cashier Delete or a lookup miss. NEVER auto-cancel
     # on an uncertain read — flag it for the Exception Center (leakage bucket) and leave as pushed.
-    if not order.needs_review or order.review_reason != 'pending_gone_no_final':
+    # POS-5: when SOFTECH's own map marks it deleted, say so (still a person's decision to cancel).
+    deleted = getattr(reader, 'deleted_at_cashier', None)
+    reason = ('pending_deleted_at_cashier' if (deleted is not None and deleted(order))
+              else 'pending_gone_no_final')
+    if not order.needs_review or order.review_reason != reason:
         order.needs_review = True
-        order.review_reason = 'pending_gone_no_final'
+        order.review_reason = reason
         order.save(update_fields=['needs_review', 'review_reason', 'updated_at'])
     logger.warning(
         '[pos_orders] order=%s: pending row gone but no final doc found '
@@ -122,10 +167,12 @@ def run_reconcile(profile=None) -> dict:
 
     for orders in by_branch.values():
         br = orders[0].branch
-        if not br or not br.db_host:
+        # POS-5: same host rule as the writer (HQ / no own db_host → the central SYBASE_HOST); the old
+        # `br.db_host` skipped HQ orders, so they were never reconciled.
+        if not br or not br.effective_db_host:
             continue
         try:
-            conn = get_branch_connection(br.db_host, br.db_port or 5000, br.db_name or 'SOFTECHDB9')
+            conn = get_branch_connection(br.effective_db_host, br.effective_db_port, br.db_name or 'SOFTECHDB9')
         except Exception as exc:
             summary['branches_down'].append(br.softech_branch_id)
             summary['errors'] += len(orders)

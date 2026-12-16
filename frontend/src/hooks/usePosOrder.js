@@ -1596,6 +1596,9 @@ export default function usePosOrder({ allowServerCheckout = false } = {}) {
     customer: (isClaim ? (customer?.id || picCustomer?.id) : (picCustomer?.id || customer?.id)) || null,
     softech_pic: picCustomer?.softech_pic || customer?.softech_pic || '',
     customer_name: customer?.name || picCustomer?.name || 'Walk-In Customer',
+    // POS-8: the contract/insurance ACCOUNT code (entity personcode) → stktransm5.cust_branch_code — the
+    // code SOFTECH books the credit to at settlement. Claim channels only; retail sends none.
+    ...(isClaim && customer?.personcode ? { cust_branch_code: String(customer.personcode) } : {}),
     seller_usercode: salesperson || undefined,   // مسئول البيع — usercode ONLY to the ERP
     referral_doctor_name: doctorName, referral_doctor_code: doctorCode,
     return_of_invoice: docKind === 'return' && returnInvoice ? Number(returnInvoice) : null,
