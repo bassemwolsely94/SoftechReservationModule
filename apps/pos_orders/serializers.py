@@ -43,6 +43,10 @@ class OrderSerializer(RetentionNoteMixin, serializers.ModelSerializer):
     # entered patient/claim (fresh contract orders) → stored in source_companies_raw so the
     # writer creates a companiesitems record (same path validated for cloned orders).
     claim    = serializers.DictField(write_only=True, required=False)
+    # POS-8: the POS screen's entity personcode; stored as cust_branch_code only with
+    # POS_REQUIRE_CUST_BRANCH_ENABLED (see create()).
+    screen_account_code = serializers.CharField(write_only=True, required=False, allow_blank=True,
+                                                max_length=8)
     softech_doccode      = serializers.CharField(read_only=True)
     softech_ptclassifcode = serializers.CharField(read_only=True)
 
@@ -59,7 +63,7 @@ class OrderSerializer(RetentionNoteMixin, serializers.ModelSerializer):
             'source_call', 'source_call_item', 'notes',
             'seller_usercode', 'cashier_usercode',
             'doc_date', 'change_discount', 'payment_method',
-            'alt_price', 'sell_at_cost', 'print_receipt', 'items_reservation', 'claim',
+            'alt_price', 'sell_at_cost', 'print_receipt', 'items_reservation', 'claim', 'screen_account_code',
             'softech_doccode', 'softech_ptclassifcode',
             'erp_executed_at', 'erp_error', 'created_at', 'updated_at',
             'lines', 'payments',
@@ -107,6 +111,16 @@ class OrderSerializer(RetentionNoteMixin, serializers.ModelSerializer):
         lines = validated.pop('lines', [])
         payments = validated.pop('payments', [])
         claim = validated.pop('claim', None)
+        # POS-8 (Task 3): the POS screen sends the entity personcode as screen_account_code. Storing it as
+        # cust_branch_code switches on existing logic (co-pay refund split, platform-account tender rule,
+        # contract discounts/blocks under POS_LIVE_PRICING) — so it is copied ONLY with
+        # POS_REQUIRE_CUST_BRANCH_ENABLED (owner sign-off first), and never over an explicit cust_branch_code.
+        # OFF = ignored, checkout as before Task 3. cust_branch_code itself is handled exactly as before.
+        screen_account = str(validated.pop('screen_account_code', '') or '').strip()
+        if screen_account and not (validated.get('cust_branch_code') or '').strip():
+            from .writer import require_cust_branch_enabled
+            if require_cust_branch_enabled():
+                validated['cust_branch_code'] = screen_account
         # Map the entered patient/claim into source_companies_raw (companiesitems columns)
         # so the writer creates the contract claim record for fresh orders too.
         if claim:

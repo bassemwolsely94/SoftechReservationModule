@@ -46,8 +46,12 @@ class FakeNode:
                        'docvalue2': Decimal('9'),
                        'docvalue3': sum(l['itemsalestax'] * l['transqty'] for l in lines),
                        'cust_branch_code': 'C1', 'trans_time': datetime(2026, 10, 2, 10, 0),
-                       'personnewbal': personnewbal}
-        self.branchesales = [{'paymentvalue': self.header['docvalue']}]
+                       'personnewbal': personnewbal, 'docdate': datetime(2026, 10, 2),
+                       'docvaluepay': Decimal('0')}
+        self.branchesales = [{'paymentsno': 501, 'paymenttype': '10',
+                              'paymentvalue': self.header['docvalue']}]
+        self.persondebit = Decimal('5000')     # personsdata (HQ) of the contract client C1
+        self.state = {}                        # receipt state overrides (receipt_guards)
         self.motalba = ([{'motalbano': '77', 'docvaluerequired': self.header['docvalue'],
                           'docvalue_grandtotal': self.header['docvalue1']}] if name == 'HQ' else [])
         self.statements, self.committed, self.rolled_back = [], False, False
@@ -79,14 +83,30 @@ class FakeCursor:
             self.rowcount = self.node.write_rowcount
             return
         cols = [c.strip() for c in s[7:s.upper().index(' FROM ')].split(',')]
-        if 'itemsorigin' in s:
+        st = self.node.state
+        if s.upper().startswith('SELECT COUNT(*)'):
+            if 'retqty' in s:
+                self._rows = [(st.get('returned_lines', 0),)]
+            elif 'r_docnumber' in s:
+                self._rows = [(st.get('return_links', 0),)]
+            elif 'chequestrans' in s:
+                self._rows = [(st.get('cheque_links', 0),)]
+            else:
+                self._rows = [(len(self.node.lines),)]
+        elif 'einv_transm' in s:
+            self._rows = list(st.get('einv', []))
+        elif 'pos_negsales' in s:
+            self._rows = [(f,) for f in st.get('negsales_flags', ())]
+        elif 'personsdata' in s:
+            self._rows = [(self.node.persondebit,)]
+        elif 'itemsorigin' in s:
             code = params[0]
             self._rows = [CLASSIF.get(code, (None, None))]
         elif 'dbo.stktrans ' in s + ' ' and 'stktransm' not in s:
             cols = FULL_COLS if cols == ['*'] else cols
-            self._rows = [tuple(l[c] for c in cols) for l in self.node.lines]
+            self._rows = [tuple(l.get(c) for c in cols) for l in self.node.lines]
         elif 'stktransm' in s:
-            self._rows = [tuple(self.node.header[c] for c in cols)]
+            self._rows = [tuple(st.get(c, self.node.header.get(c)) for c in cols)]
         elif 'branchesales' in s:
             self._rows = [tuple(r[c] for c in cols) for r in self.node.branchesales]
         elif 'motalba' in s:
@@ -211,28 +231,22 @@ class LineApplyTests(TestCase):
         self.assertEqual(plan.status, m.SoftechWritePlan.STATUS_APPLIED)
 
     @override_settings(**ON)
-    def test_apply_omit_and_add_sql(self):
-        # omit the TEMPLATE line (A) too: the template copy must run before the delete
+    def test_apply_refuses_omit_and_add(self):
+        # audit INS-1: add (INSERT) and undo-omit (INSERT) would post stock through tr_stktrans
         ops = [{'op': 'omit', 'itemcode': 'A', 'dblitemflag': 1},
                {'op': 'add', 'itemcode': 'B', 'qty': '2', 'price': '30'}]
-        res = self._apply(self._plan(ops))
-        for node in (self.hq, self.br):
-            w = node.writes()
-            kinds = [s.split()[0] for s, p in w]
-            ins = kinds.index('INSERT')
-            dele = kinds.index('DELETE')
-            self.assertLess(ins, dele)
-            self.assertIn('SELECT docnumber, branchcode, doccode, docdate, itemcode', w[ins][0])
-            self.assertIn(' 999, storecode FROM', w[ins][0])          # staging dblitemflag
-            self.assertEqual(w[ins][1][-2:], ['A', 1])                  # copied from the template
-            self.assertEqual(w[dele][1][-2:], ['A', 1])
-            rekey = w[dele + 1]
-            self.assertTrue(rekey[0].startswith('UPDATE SOFTECHDB9.dbo.stktrans SET itemcode=?'))
-            self.assertEqual(rekey[1][:2], ['B', 1])
-            self.assertEqual(rekey[1][-2:], ['A', 999])
-        run = m.SoftechLineEditRun.objects.get(pk=res['run_id'])
-        self.assertEqual(run.before_image['deleted'], [['A', 1]])
-        self.assertEqual(run.before_image['added'], [['B', 1]])
+        with self.assertRaises(RepriceError):
+            self._apply(self._plan(ops))
+        self.assertFalse(self.hq.writes() or self.br.writes())
+        self.assertFalse(m.SoftechLineEditRun.objects.filter(status='applied').exists())
+
+    def test_line_writer_refuses_insert_or_delete(self):
+        # defence in depth below the guard: the node writer itself never INSERTs or DELETEs
+        for kw in ({'inserts': [{'itemcode': 'B'}], 'deletes': []},
+                   {'inserts': [], 'deletes': [('A', 1)]}):
+            with self.assertRaises(RepriceError):
+                les._write_line_node(mock.Mock(), DOCNO, BRANCH, '115', ['itemcode', 'dblitemflag'],
+                                     kw['deletes'], [], kw['inserts'], ('A', 1), {})
 
     @override_settings(**ON)
     def test_null_flag_line_matches_op_flag_zero(self):
@@ -308,8 +322,7 @@ class LineApplyTests(TestCase):
 
     @override_settings(**ON)
     def test_apply_never_touches_stkbal(self):
-        ops = [{'op': 'omit', 'itemcode': 'X', 'dblitemflag': 1},
-               {'op': 'add', 'itemcode': 'B', 'qty': '2', 'price': '30'},
+        ops = [{'op': 'replace', 'from': 'X', 'dblitemflag': 1, 'to': 'B', 'qty': '2', 'price': '30'},
                {'op': 'replace', 'from': 'A', 'to': 'A', 'qty': '3', 'price': '100'}]
         self._apply(self._plan(ops))
         for node in (self.hq, self.br):
@@ -381,19 +394,6 @@ class LineApplyTests(TestCase):
         self.assertTrue(self.hq.rolled_back and self.br.rolled_back)
         self.assertFalse(self.hq.committed or self.br.committed)
         self.assertEqual(m.SoftechLineEditRun.objects.get().status, 'failed')
-
-    @override_settings(**ON)
-    def test_omit_then_add_same_code_is_allowed(self):
-        ops = [{'op': 'omit', 'itemcode': 'X', 'dblitemflag': 1},
-               {'op': 'add', 'itemcode': 'X', 'qty': '1', 'price': '55'}]
-        MASTER['X'] = {'name': 'X', 'packing': Decimal('1'), 'vat_rate': Decimal('0'), 'cost': Decimal('5')}
-        try:
-            res = self._apply(self._plan(ops))
-        finally:
-            MASTER.pop('X')
-        run = m.SoftechLineEditRun.objects.get(pk=res['run_id'])
-        self.assertEqual(run.status, 'applied')
-        self.assertEqual(run.before_image['added'], [['X', 1]])
 
     @override_settings(**ON)
     def test_added_key_collision_on_branch_refused(self):

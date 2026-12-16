@@ -23,6 +23,7 @@ from apps.pos_orders import live_checks, writer
 from apps.pos_orders.models import PosLiveCheckGap as Gap, SoftechSalesOrder as S, SoftechSalesOrderLine
 from apps.pos_orders.offer_uses import consume_after_post
 from apps.users.models import RoleModuleAccess
+from config.writers import writer_allowed as _real_writer_allowed     # captured before the class mock
 from core.middleware import module_access
 from .factories import make_branch, make_item, make_user
 
@@ -144,9 +145,41 @@ class PointsRecreditTests(TestCase):
         adj.assert_called_once()
         self.assertEqual(adj.call_args.args[:2], ('PIC9', 37))
         self.assertEqual(adj.call_args.kwargs['reason'], live_checks.credit_tag(self.order.pk))
+        self.assertEqual((adj.call_args.kwargs['branchcode'], adj.call_args.kwargs['doccode']),
+                         ('100', '0'))                     # CUS-1: codes passed; used only with the switch
         self.gap.refresh_from_db()
         self.assertEqual(self.gap.status, Gap.STATUS_CREDITED)
         self.assertEqual(self.gap.points_credited, 37)
+
+    def _recredit_real_row(self):
+        """Drive the real adjust_softech_points (fake SOFTECH) and return the INSERT sent."""
+        from apps.loyalty import pic_bridge
+        sent = []
+        cur = mock.Mock()
+        cur.execute.side_effect = lambda sql, params=None: sent.append((' '.join(sql.split()), list(params or [])))
+        conn = mock.Mock()
+        conn.cursor.return_value = cur
+        with mock.patch('apps.pos_orders.live_checks._tag_in_softech', return_value=False), \
+             mock.patch.object(pic_bridge, 'writer_allowed', new=_real_writer_allowed), \
+             mock.patch.object(pic_bridge, 'get_sybase_connection', return_value=conn), \
+             mock.patch.object(pic_bridge, 'read_softech_points', side_effect=[100, 137]):
+            live_checks.credit_missing_points(self.gap, actor=self.user, commit=True)
+        return [s for s in sent if s[0].startswith('INSERT')][0]
+
+    @override_settings(WRITER_INSTANCE=True, LOYALTY_SOFTECH_WRITE_ENABLED=True,
+                       LOYALTY_PICPOINTS_NATIVE_ROW_ENABLED=False)
+    def test_recredit_keeps_legacy_row_with_switch_off(self, *_):
+        sql, params = self._recredit_real_row()            # fix round 1: codes never force native
+        self.assertNotIn('getdate()', sql)
+        self.assertNotEqual(params[3], '100')
+        self.assertEqual(params[4], 'ADJ')
+
+    @override_settings(WRITER_INSTANCE=True, LOYALTY_SOFTECH_WRITE_ENABLED=True,
+                       LOYALTY_PICPOINTS_NATIVE_ROW_ENABLED=True)
+    def test_recredit_writes_native_row_with_switch_on(self, *_):
+        sql, params = self._recredit_real_row()
+        self.assertIn('getdate()', sql)
+        self.assertEqual(params[:4], ['PIC9', 37, '100', '0'])
 
     def test_lost_reply_then_retry_finds_tag_and_writes_nothing(self, *_):
         with mock.patch('apps.pos_orders.live_checks._tag_in_softech', side_effect=[False, True]), \

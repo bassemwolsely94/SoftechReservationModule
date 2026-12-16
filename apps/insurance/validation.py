@@ -75,6 +75,17 @@ def validate_claim_readiness(claim: InsuranceClaim) -> dict:
     else:
         checks.append(_check('zero_value_rx', 'لا توجد روشتات صفرية', 'ok'))
 
+    # 2b) FRD-16: receipts SOFTECH no longer shows as open (settled '90', no header, …).
+    #     Kept in the claim and only flagged — staff decide (exclude, or keep and explain).
+    not_open = [rx for rx in active_rx if rx.softech_not_open]
+    if not_open:
+        checks.append(_check(
+            'softech_not_open', 'روشتات ليست مفتوحة فى سوفتك', 'warning', len(not_open),
+            'حالة الفاتورة فى سوفتك ليست «مفتوحة» (15) — مثلاً مُسدَّدة (90). راجعها قبل الإصدار.',
+            items=[{'docnumber': rx.softech_docnumber, 'branch': rx.softech_branchcode,
+                    'status': rx.softech_status} for rx in not_open[:50]],
+        ))
+
     # 3) Missing patient names ────────────────────────────────────────────────
     no_name = [rx for rx in active_rx if not (rx.patient_name or '').strip()]
     if no_name:

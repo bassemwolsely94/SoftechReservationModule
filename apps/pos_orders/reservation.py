@@ -34,6 +34,9 @@ from .writer import (
 
 # The placeholder expiry a حجز line carries before the real batch is known (observed
 # 2012-12-11 on native reservations). Overridable for installs that use a different sentinel.
+# POS-10 (audit 2026-12-16): the pending sale's reservation slice (writer.RESERVATION_PLACEHOLDER_DATE)
+# stamps the observed '2012-12-12'. Each keeps its own observed native value; unifying them waits for a
+# native capture (NEEDS NATIVE CAPTURE in the Task-3 report).
 PLACEHOLDER_EXPIRY = getattr(settings, 'POS_RESERVATION_PLACEHOLDER_EXPIRY', '2012-12-11')
 RESERVATION_DOCCODE = '80'
 RESERVATION_COUNTER = 'lastdocnumberin'     # branch row (ver_branch=1)

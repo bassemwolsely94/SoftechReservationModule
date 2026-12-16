@@ -95,6 +95,10 @@ def _base_pl(plan, window, grids, problems):
     if missing:
         problems.append(_problem('blocks_all', 'base_month_missing',
                                  'لا توجد أرقام فعلية لأشهر الأساس: ' + '، '.join(missing)))
+    nocost = [(y, m) for (y, m) in window if m in set(grids.get(y, {}).get('cost_missing_months') or [])]
+    if nocost:   # FRD-1: the base cost of sales is 0 there, so the base margin is overstated
+        problems.append(_problem('warn', 'base_cost_missing',
+                                 'تكلفة المبيعات من سوفتيك لم تُزامن بعد لأشهر الأساس: ' + _fmt_months(nocost)))
     out = {'company': company}
     for bid in sorted(branch_sums):
         out[str(bid)] = {code: [_s(v) for v in branch_sums[bid].get(code, [ZERO] * 12)] for code in lines}

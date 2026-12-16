@@ -16,6 +16,7 @@ SOFTECH write safety — missing locks / idempotency on real writes (Batch 2, P-
 A lock "held elsewhere" is held from a SECOND real PostgreSQL session (advisory locks are
 re-entrant inside one session — exactly what another worker process looks like).
 """
+import datetime
 import io
 from contextlib import contextmanager
 from decimal import Decimal
@@ -104,6 +105,8 @@ class _Hq:
         hq = self
 
         class C:
+            rowcount = 1                      # every write must hit exactly one row (INS-3)
+
             def execute(self, sql, params=None, timeout=None):
                 hq.log.append(sql.split()[0].upper())
 
@@ -163,7 +166,7 @@ class RebalanceTests(TestCase):
         def at_commit():
             seen['rebalanced'] = self.R.objects.get(pk=self.run.pk).rebalanced
             seen['edits'] = self.run.edits.count()
-        hq = _Hq(on_commit=at_commit, rows=[('130', 7, '115', 20)])
+        hq = _Hq(on_commit=at_commit, rows=[('130', 7, '115', 20, datetime.datetime(2026, 11, 1))])   # + docdate (INS-9)
         with mock.patch.object(self.rs, '_hq_conn', return_value=hq), \
                 mock.patch.object(self.rs, '_edit_balance', return_value=Decimal('10')), \
                 mock.patch.object(self.rs, 'verify_running_balance', return_value=(True, 3)):

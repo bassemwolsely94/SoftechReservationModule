@@ -22,7 +22,7 @@ from typing import Any
 from django.db import connection
 from django.utils import timezone
 
-from config.sybase import get_branch_connection
+from config.sybase import get_branch_connection, node_identity_error
 from config.writers import writer_allowed
 from core.errors import public_error
 from core.softech_audit import audit_softech_write
@@ -52,6 +52,8 @@ MSG_FAILED = 'تعذّر الإدخال: {reason}'
 # M4: what the user sees when the batch came back «not committed» — the technical counts stay in the audit only
 MSG_NOT_SAVED = 'تعذّر الإدخال في سوفتك — لم يُحفظ شيء. أعد المحاولة أو حوّل إلى يدوي.'
 MSG_DUPLICATE = 'وُجد أكثر من إذن بنفس المفتاح — راجع سوفتك'
+# T125-4: the cost moved between building the document and inserting it — nothing was saved
+MSG_COST_CHANGED = 'تغيّرت تكلفة صنف في سوفتك أثناء الإدخال — لم يُحفظ شيء. أعد المحاولة.'
 MSG_UNREACHABLE = 'تعذّر الاتصال بخادم الفرع المصدر — أعد المحاولة'
 MSG_BUSY = 'جارٍ الإدخال بواسطة طلب آخر — انتظر لحظة'
 MSG_DONE = 'تم الإدخال بالفعل — رقم {n}'
@@ -152,28 +154,43 @@ def build_plan(conn, tr) -> Doc125Plan:
                       reference=write_key(tr))
 
 
+def _tracks_expiry(conn, code) -> bool:
+    """items.itemexpiry = '1'. tr_stktrans calls sp_expirytrans (the lot table) only then, and only for a
+    line with an expiry date (recovered decrypted/trigger_tr_stktrans.sql: `if @itemexpiry='1' and
+    @itemexpirydate is not null`) — audit T125-1."""
+    rows = S.select_rows(conn, 'SELECT itemexpiry FROM items WHERE itemcode = ?', [code])
+    return bool(rows) and str(rows[0].get('itemexpiry') or '').strip() == '1'
+
+
 def recheck(conn, tr) -> str:
-    """'' when the saved lots are still on the shelf of the sender's main store, else the first refusal."""
+    """'' when the saved lots are still on the shelf of the sender's main store, else the first refusal.
+
+    Lots are checked only where SOFTECH keeps them (T125-1): an item with items.itemexpiry = '1' and a lot
+    with an expiry date. Its lot is matched on store + item + expiry only, the stkbalexpiry key — batchno is
+    not part of it (T125-3, sp_expirytrans). Every item is also checked against stkbal.nowqty."""
     sender = _code(tr.supplying_branch)
     lots = _lots(tr)
     for _line, lot in lots:
         if str(lot.storecode).strip() != sender:
             return REFUSE_OTHER_STORE
-    by_lot, by_item, names = {}, {}, {}
+    by_lot, by_item, names, expiring = {}, {}, {}, {}
     for line, lot in lots:
         code = _item_code(line)
         names[code] = line.item.name
-        key = (code, lot.expiry, (lot.batch or '').strip())
-        by_lot[key] = by_lot.get(key, Decimal('0')) + _d(lot.packed_qty)
+        if code not in expiring:
+            expiring[code] = _tracks_expiry(conn, code)
         by_item[code] = by_item.get(code, Decimal('0')) + _d(lot.packed_qty)
+        if expiring[code] and lot.expiry is not None:
+            key = (code, lot.expiry)
+            by_lot[key] = by_lot.get(key, Decimal('0')) + _d(lot.packed_qty)
     live = {}
-    for code in by_item:
+    for code in dict.fromkeys(code for code, _e in by_lot):
         live[code] = S.select_rows(conn, 'SELECT itemexpirydate, itemqty, batchno FROM stkbalexpiry '
                                          'WHERE storecode = ? AND itemcode = ?', [sender, code])
-    for (code, expiry, batch), need in by_lot.items():
+    for (code, expiry), need in by_lot.items():
         have = sum((_d(r['itemqty']) for r in live[code]
-                    if r['itemexpirydate'] is not None and _as_date(r['itemexpirydate']) == expiry
-                    and str(r.get('batchno') or '').strip() == batch), Decimal('0'))
+                    if r['itemexpirydate'] is not None and _as_date(r['itemexpirydate']) == expiry),
+                   Decimal('0'))
         if have < need:
             return REFUSE_SHORT.format(name=names[code])
     for code, need in by_item.items():
@@ -182,6 +199,122 @@ def recheck(conn, tr) -> str:
         if not stk or _d(stk[0]['nowqty']) < need:
             return REFUSE_SHORT.format(name=names[code])
     return ''
+
+
+# ── T125-5: the same transfer keyed through the RPA robot AND the direct writer would post twice ─────────
+# The robot's documents (RPA-<id>, apps/rpa) carry no link to a TransferRequest, so both sides compare what
+# they would post: same sending branch, same receiving branch, same quantity per item. Reads PostgreSQL only.
+RPA_SCREEN_125 = 'issue_125'
+REFUSE_RPA_TWIN = 'نفس الإذن موجود في قائمة روبوت الإدخال ({ref}) — ألغه هناك أولاً، أو حوّل الطلب إلى إدخال يدوي'
+REFUSE_RPA_POSTED = ('نفس الإذن حفظه الروبوت بالفعل ({ref}) — تحقق في SOFTECH، ثم ألغِ الطلب أو حوّله إلى إدخال '
+                     'يدوي')
+RPA_TWIN_FOR_DIRECT = 'نفس الإذن أُرسل بالإدخال المباشر ({ref}) — لن يكتبه الروبوت مرة ثانية'
+RPA_TWIN_DIRECT_WAITING = ('إدخال مباشر لنفس الإذن ({ref}) ينتظر ولم يُرسل بعد — قرّر أي طريق يحفظه: ألغِ هذا '
+                           'المستند، أو ألغِ الطلب/حوّله إلى إدخال يدوي ثم أعد المحاولة هنا')
+# direct transfers that are, or may be, in SOFTECH: being written, failed/unclear, or written recently
+# (sent_to_erp, then completed once receipt is confirmed); `packed` has sent nothing yet
+_DIRECT_SENT = ('writing', 'write_failed')
+_DIRECT_DONE = ('sent_to_erp', 'completed')
+_DIRECT_LIVE = ('packed',) + _DIRECT_SENT
+DIRECT_TWIN_DAYS = 3                 # a direct 125 written this long before the robot job counts as its twin
+_RPA_OPEN = ('pending', 'approved', 'in_progress', 'dry_run_ok', 'posted', 'needs_person')
+_Q5 = Decimal('0.00001')
+
+
+def _per_item(pairs) -> dict:
+    out = {}
+    for code, qty in pairs:
+        code = str(code or '').strip()
+        if code:
+            out[code] = out.get(code, Decimal('0')) + _d(qty)
+    return {c: q.quantize(_Q5) for c, q in out.items() if q > 0}
+
+
+def _transfer_items(tr) -> dict:
+    return _per_item((_item_code(line), lot.packed_qty) for line, lot in _lots(tr))
+
+
+def _rpa_items(doc) -> dict:
+    return _per_item((ln.itemcode, ln.qty) for ln in doc.lines.filter(status='matched'))
+
+
+def rpa_twin_doc(tr):
+    """None or the live (not dry-run, not cancelled) robot document that would post this same transfer: same
+    sender → receiver, same quantity per item, its job made after the transfer — or, when the robot already
+    typed it (in_progress / posted), made up to DIRECT_TWIN_DAYS before it. A document the robot parked in
+    needs_person BECAUSE of this transfer (its reason names it) is not a twin: the robot will not type it,
+    and counting it would block both sides."""
+    from django.db.models import Q
+    from apps.rpa.models import RpaDocument
+    wanted = _transfer_items(tr)
+    if not wanted:
+        return None
+    typed_since = tr.created_at - timedelta(days=DIRECT_TWIN_DAYS)
+    docs = (RpaDocument.objects
+            .filter(job__screen__key=RPA_SCREEN_125, job__branch_id=tr.supplying_branch_id,
+                    job__target_branch_id=tr.requesting_branch_id, job__dry_run=False, status__in=_RPA_OPEN)
+            .filter(Q(job__created_at__gte=tr.created_at)
+                    | Q(status__in=('in_progress', 'posted'), job__created_at__gte=typed_since))
+            .exclude(job__status='cancelled')
+            .exclude(status='needs_person', needs_person_reason__contains=f'({tr.request_number})')
+            .order_by('pk'))
+    for doc in docs:
+        if _rpa_items(doc) == wanted:
+            return doc
+    return None
+
+
+def rpa_twin(tr) -> str:
+    """'' or the RPA-<id> reference of rpa_twin_doc(tr)."""
+    doc = rpa_twin_doc(tr)
+    return doc.reference if doc is not None else ''
+
+
+def rpa_twin_refusal(tr) -> str:
+    """'' or the direct writer's refusal: the robot already posted it, or it is in the robot's queue."""
+    doc = rpa_twin_doc(tr)
+    if doc is None:
+        return ''
+    return (REFUSE_RPA_POSTED if doc.status == 'posted' else REFUSE_RPA_TWIN).format(ref=doc.reference)
+
+
+def _direct_twin(doc):
+    """None or the direct (vehicle direct) transfer that holds, may hold, or is waiting to write the same doc
+    125 as this robot document: same sender → receiver, same quantity per item. A sent one stays a twin
+    after receipt is confirmed (completed)."""
+    from django.db.models import Q
+    from apps.transfers.models import TransferRequest
+    job = doc.job
+    if not job.target_branch_id:
+        return None
+    wanted = _rpa_items(doc)
+    if not wanted:
+        return None
+    since = job.created_at - timedelta(days=DIRECT_TWIN_DAYS)
+    qs = (TransferRequest.objects
+          .filter(vehicle='direct', supplying_branch_id=job.branch_id, requesting_branch_id=job.target_branch_id)
+          .filter(Q(status__in=_DIRECT_LIVE) | Q(status__in=_DIRECT_DONE, sent_to_erp_at__gte=since))
+          .order_by('pk'))
+    for t in qs:
+        if _transfer_items(t) == wanted:
+            return t
+    return None
+
+
+def direct_twin_for_rpa(doc) -> str:
+    """'' or the request number of _direct_twin(doc)."""
+    t = _direct_twin(doc)
+    return t.request_number if t is not None else ''
+
+
+def direct_twin_reason(doc) -> str:
+    """'' or the robot's needs_person reason: «already sent directly» only when the direct write was sent (or
+    may have been); a packed one has sent nothing — a person decides which route posts it."""
+    t = _direct_twin(doc)
+    if t is None:
+        return ''
+    msg = RPA_TWIN_DIRECT_WAITING if t.status == 'packed' else RPA_TWIN_FOR_DIRECT
+    return msg.format(ref=t.request_number)
 
 
 def lookup_stamp(conn, branchcode: str, key: str) -> list[int]:
@@ -279,6 +412,8 @@ def _classify(res: dict) -> tuple:
         return 'unclear', None, 'رقم المستند الموجود غير معروف'
     if count > 1:
         return 'failed', None, MSG_DUPLICATE
+    if int(res.get('cost_drift') or 0) > 0:
+        return 'failed', None, MSG_COST_CHANGED
     return 'failed', None, MSG_NOT_SAVED
 
 
@@ -289,6 +424,12 @@ def _technical(res: dict) -> str:
 
 def _attempt_on(conn, tr, profile, key) -> tuple:
     """Lookup → re-check → plan → ONE guarded batch. Returns (kind, docnumber, reason, exc). Postgres untouched."""
+    try:                                          # audit T125-2: the server must BE the sender's own database
+        wrong_node = node_identity_error(conn, _code(tr.supplying_branch))
+    except Exception as exc:
+        return 'unclear', None, '', exc
+    if wrong_node:
+        return 'refused', None, wrong_node, None
     try:
         hits = lookup_stamp(conn, _code(tr.supplying_branch), key)
     except Exception as exc:
@@ -423,6 +564,9 @@ def write_transfer(tr, profile, request=None) -> WriteOutcome:
     refusal = direct_refusal(tr, tr.reviewed_by)
     if refusal:
         return WriteOutcome('blocked', None, refusal, _reread(tr))
+    twin = rpa_twin_refusal(tr)                # T125-5: never posted by the robot and directly both
+    if twin:
+        return WriteOutcome('blocked', None, twin, _reread(tr))
     if not _try_lock(tr.pk):
         return WriteOutcome('blocked', None, MSG_BUSY, _reread(tr))
     try:
@@ -479,6 +623,8 @@ def resolve_case(t) -> str:
     if t.status != 'packed':
         return ''
     if not writer_allowed(WRITER_FLAG) or t.reviewed_by is None:
+        return RESOLVE_PACKED
+    if rpa_twin_doc(t) is not None:          # T125-5: the robot holds the same issue — manual / cancel only
         return RESOLVE_PACKED
     from apps.branches.models import HQNotConfigured
     try:                                    # the switch is on but the direct gate refuses: no other way out

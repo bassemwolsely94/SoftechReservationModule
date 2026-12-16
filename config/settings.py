@@ -587,6 +587,14 @@ PRICING_SOFTECH_WRITE_ENABLED   = config('PRICING_SOFTECH_WRITE_ENABLED', defaul
 REPLICATION_REPAIR_ENABLED      = config('REPLICATION_REPAIR_ENABLED', default=False, cast=bool)      # restamp/push items to branches (manual + scheduled)
 LOYALTY_SOFTECH_WRITE_ENABLED   = config('LOYALTY_SOFTECH_WRITE_ENABLED', default=False, cast=bool)   # manual purchase-points INSERT picpoints
 PERSONAL_COMMENT_WRITE_ENABLED  = config('PERSONAL_COMMENT_WRITE_ENABLED', default=False, cast=bool)  # stktransm.comments / cheques.chequenote
+# SOFTECH logic audit 2026-12-16 (Task 5): changed values inside existing writes. Each stays OFF until
+# the owner checks it on a test copy; with it OFF the write behaves exactly as before.
+PRICING_PRICE_3DP_ENABLED          = config('PRICING_PRICE_3DP_ENABLED', default=False, cast=bool)           # PRC-7 itemsaleprice/unitsaleprice rounded to 3 dp (decimal(10,3))
+PRICING_TIER_NATIVE_FORMAT_ENABLED = config('PRICING_TIER_NATIVE_FORMAT_ENABLED', default=False, cast=bool)  # PRC-5 new tier code zero-padded + Arabic label sent as cp1256
+OFFERS_ITEMBLOCK_ENABLED           = config('OFFERS_ITEMBLOCK_ENABLED', default=False, cast=bool)            # OFF-1 specialoffersitems.itemblock = 0 (NOT NULL column)
+OFFERS_PROMO_DATETIME_ENABLED      = config('OFFERS_PROMO_DATETIME_ENABLED', default=False, cast=bool)       # OFF-2 real start time, finish 23:59:59
+OFFERS_POSDISCP_REVERT_ENABLED     = config('OFFERS_POSDISCP_REVERT_ENABLED', default=False, cast=bool)      # OFF-4 restore the stored previous posdiscp
+LOYALTY_PICPOINTS_NATIVE_ROW_ENABLED = config('LOYALTY_PICPOINTS_NATIVE_ROW_ENABLED', default=False, cast=bool)  # CUS-1/2 picpoints branch '100', doccode '0', transdate getdate()
 # SOFTECH rehearsals and diagnostics (core/softech_switches.py): invoice «probe», coupon
 # «batch-probe», clone_purchase, every writer probe_* and every diagnostic command mode that
 # writes — real DML rolled back or restored; production triggers still fire, locks are held.
@@ -692,6 +700,25 @@ POS_WRITER_PROFILE = config('POS_WRITER_PROFILE', default='test')   # test|prod
 # «المبيعات غير المخزنة» activity log — NOT a transactional/financial table). OFF until the
 # owner signs off a dry-run. When False, write_pos_cancel_batch runs in dry-run only.
 POS_CANCEL_WRITE_ENABLED = config('POS_CANCEL_WRITE_ENABLED', default=False, cast=bool)
+# SOFTECH logic audit 2026-12-16 (Task 3). Each adds a statement / changes a value in the live POS write
+# batch, so each ships OFF until the owner checks it on a test copy.
+# POS-1: add stkbal.nowqtyout + qty per dispensed stock line when we save a pending order (native POS shape,
+# embedded_sql.txt:2858/3323) and release exactly that on our own cancel.
+POS_NOWQTYOUT_SYNC_ENABLED = config('POS_NOWQTYOUT_SYNC_ENABLED', default=False, cast=bool)
+# POS-6: the last FEFO slice of a line absorbs the 0.01 rounding so the slices add up to the line total
+# that the header and the payments already carry.
+POS_SLICE_REFOOT_ENABLED = config('POS_SLICE_REFOOT_ENABLED', default=False, cast=bool)
+# POS-7: a partial-quantity return recomputes the loose units (pharmacydiscp) for the returned qty. OFF =
+# a partial return whose copied loose units would not match is refused (whole lines still return).
+POS_RETURN_LOOSE_UNITS_ENABLED = config('POS_RETURN_LOOSE_UNITS_ENABLED', default=False, cast=bool)
+# POS-8: refuse a live push of a named-account or credit sale with no cust_branch_code (view AND push_order).
+# OFF = a logged, non-blocking warning only, and the POS-screen / return code is NOT stored (checkout exactly
+# as before Task 3). ON also stores the screen's personcode and copies the sale's code into returns, which
+# turns on: (1) the partial co-pay contract refund cash/credit split, (2) platform-account screen sales
+# refusing cash/card, (3) contract discounts/blocks under POS_LIVE_PRICING. Owner sign-off first.
+POS_REQUIRE_CUST_BRANCH_ENABLED = config('POS_REQUIRE_CUST_BRANCH_ENABLED', default=False, cast=bool)
+# POS-3: availability and FEFO subtract quantities held by pending (stktrans5) sales. OFF = today's reads.
+POS_PENDING_STOCK_SUBTRACT_ENABLED = config('POS_PENDING_STOCK_SUBTRACT_ENABLED', default=False, cast=bool)
 # Project 3 (docs/superpowers/specs/2026-11-03-missed-sales-and-missed-calls-design.md). Both ship
 # dark. Missed sales = OUR POS carts' unsold items for a known customer → reservation SUGGESTIONS a
 # person confirms; missed calls = automatic call-back in the existing queue (call-center pool).
@@ -863,6 +890,12 @@ INVOICE_WRITER_ENABLED  = config('INVOICE_WRITER_ENABLED', default=False, cast=b
 INVOICE_WRITER_PROFILE  = config('INVOICE_WRITER_PROFILE', default='test')   # test|prod
 INVOICE_DEFAULT_USERCODE = config('INVOICE_DEFAULT_USERCODE', default='')    # fallback buyer usercode
 INVOICE_WRITE_CHARSET   = config('INVOICE_WRITE_CHARSET', default='cp1256')
+# Audit 2026-12-16 PUR-2: numbers in the live purchase/return batch rounded half-up to the SOFTECH column
+# scale as fixed-point text (off = the pre-audit str(float) text). PUR-3: every statement's @@error counts
+# and any error rolls the document back (off = the pre-audit rule: last statement's @@error, row counts
+# decide). Both change the live batch — OFF until one probe_invoice purchase and return on the test copy.
+PURCHASE_FIXED_LITERALS_ENABLED     = config('PURCHASE_FIXED_LITERALS_ENABLED', default=False, cast=bool)
+PURCHASE_STRICT_BATCH_ERROR_ENABLED = config('PURCHASE_STRICT_BATCH_ERROR_ENABLED', default=False, cast=bool)
 
 # ── Gift-coupon stocking (apps/vouchers/coupons.py) ──────────────────────────
 # One coupon serial = one purchase line on EACH item from supplier 1268 into HQ.
@@ -936,6 +969,9 @@ INVOICE_RETURN_REASON_CODE = config('INVOICE_RETURN_REASON_CODE', default='4')  
 # Write confirmed vendor_item_code → SOFTECH itemssuppliers.suppitemcode (trigger-free
 # master data). Default off; enables first-invoice code→item resolution once seeded.
 INVOICE_SUPPLIER_ITEM_WRITE_ENABLED = config('INVOICE_SUPPLIER_ITEM_WRITE_ENABLED', default=False, cast=bool)
+# Audit PUR-8 (2026-12-16): a purchase also fills the NULL price columns of an existing itemssuppliers link
+# (one made by the code learner has none). A new UPDATE in the purchase batch — off until checked on a test copy.
+PURCHASE_ITEMSSUPPLIERS_FILL_ENABLED = config('PURCHASE_ITEMSSUPPLIERS_FILL_ENABLED', default=False, cast=bool)
 
 # Kill-switch for the insurance receipt re-price writeback (edits stktrans/stktransm/
 # branchesales on HQ + branch so a reprinted receipt matches a re-priced claim).
@@ -946,6 +982,13 @@ INSURANCE_SOFTECH_WRITE_ENABLED = config('INSURANCE_SOFTECH_WRITE_ENABLED', defa
 # Insurance receipt LINE edit (replace/omit/add an item) — its own switch, separate from the
 # re-price one; OFF until the office dry-run + owner go-live (spec 2026-12-01 §6).
 INSURANCE_SOFTECH_LINE_EDIT_ENABLED = config('INSURANCE_SOFTECH_LINE_EDIT_ENABLED', default=False, cast=bool)
+# Audit 2026-12-16 INS-2: an insurance edit that changes a receipt's net also moves the contract
+# client's personsdata.persondebit on HQ by the same delta (tr_stktransm set it from the original
+# docvalue at insert). New SOFTECH write — OFF until checked on a test copy.
+INSURANCE_PARTY_BALANCE_SYNC_ENABLED = config('INSURANCE_PARTY_BALANCE_SYNC_ENABLED', default=False, cast=bool)
+# Audit 2026-12-16 INS-5: a line-edit replace that changes a line's cost/qty also re-foots the
+# receipt's cost total stktransm.docvalue2 (native tr_pos_negsales rule). OFF until test-copy check.
+INSURANCE_COST_REFOOT_ENABLED = config('INSURANCE_COST_REFOOT_ENABLED', default=False, cast=bool)
 
 # ── Switches read from .env (same defaults as the code's getattr fallbacks) ─────
 # Gift-coupon POS guard (apps/vouchers/coupon_guard.py) — off until verified with the guard-test panel.
@@ -1010,6 +1053,9 @@ TAX_ETA_CLIENT_SECRET = config('TAX_ETA_CLIENT_SECRET', default='')
 TAX_SIGNER_CLASS = config('TAX_SIGNER_CLASS', default='apps.tax_invoicing.signing.NotConfiguredSigner')
 TAX_RECONCILE_WAIT_MINUTES = config('TAX_RECONCILE_WAIT_MINUTES', default=15, cast=int)
 TAX_ERECEIPT_SUBMIT_ENABLED = config('TAX_ERECEIPT_SUBMIT_ENABLED', default=False, cast=bool)
+# FRD-15: hold a receipt whose document SOFTECH already has in einv_transm (no second ETA report). Turn OFF if
+# SOFTECH turns out to write einv_transm for every document and this holds everything.
+TAX_SOFTECH_EINV_HOLD_ENABLED = config('TAX_SOFTECH_EINV_HOLD_ENABLED', default=True, cast=bool)
 TAX_ETA_CODING_ENABLED = config('TAX_ETA_CODING_ENABLED', default=False, cast=bool)
 TAX_ETA_PRODUCTION_ALLOWED = config('TAX_ETA_PRODUCTION_ALLOWED', default=False, cast=bool)
 # Item-code requests to ETA's production system (coding.production_gate), from any server whatever it sends
@@ -1062,6 +1108,9 @@ if _RUNNING_TESTS:
 # every 2 h replaces the last 3 docdate days; 03:15 catch-up replaces 7 days and prunes.
 STOCK_AUDIT_ENABLED     = config('STOCK_AUDIT_ENABLED', default=True, cast=bool)
 STOCK_AUDIT_WINDOW_DAYS = config('STOCK_AUDIT_WINDOW_DAYS', default=365, cast=int)
+# Audit 2026-12-16 RD-7 (final review I-4): the Sunday 02:50 45-day sales-history re-read that also DELETES
+# mirror invoices SOFTECH no longer returns (CASCADE to lines and offer matches). OFF = the job only logs.
+SALES_WIDE_RESYNC_ENABLED = config('SALES_WIDE_RESYNC_ENABLED', default=False, cast=bool)
 
 # Gamification (apps/gamification) — points / levels / badges / rankings, recognition only.
 # Scheduler scores today every 30 min and closes yesterday at 00:20. Reads our tables only.

@@ -90,6 +90,8 @@ class InsuranceClaimPrescriptionSerializer(serializers.ModelSerializer):
     # SOFTECH reference flag — net_after vs softech_net (Power-Query deviates by design)
     softech_net_diff  = serializers.SerializerMethodField()
     softech_mismatch  = serializers.SerializerMethodField()
+    # FRD-16: SOFTECH no longer shows the receipt as open (fatcurrentstatus <> '15') — flag only
+    softech_not_open  = serializers.BooleanField(read_only=True)
 
     class Meta:
         model  = InsuranceClaimPrescription
@@ -201,6 +203,7 @@ class InsuranceClaimPrescriptionListSerializer(InsuranceClaimPrescriptionSeriali
             'effective_local_before', 'effective_imported_before', 'effective_tarsia_before',
             'effective_net_after', 'is_excluded', 'is_adjusted',
             'softech_net_diff', 'softech_mismatch', 'lines',
+            'softech_status', 'softech_not_open',   # FRD-16 flag
         ]
 
 

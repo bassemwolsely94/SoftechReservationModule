@@ -199,6 +199,8 @@ SCREENS = [
             {'target': 'rpa-main-resolve', 'label': T('يحتاج مراجعة', 'Needs review'),
              'text': T('اكتب سبب الحسم هنا بعد فحص SOFTECH، ثم اختر: «إعادة المحاولة» أو «تم الحفظ في SOFTECH» أو «إلغاء المستند». السبب مطلوب.',
                        'Write the reason here after checking SOFTECH, then pick "Retry", "Saved in SOFTECH" or "Cancel document". The reason is required.'),
+             'more': T('من أسباب «يحتاج مراجعة»: نفس الإذن (نفس الفرعين ونفس الكميات) في الإدخال المباشر من شاشة التحويلات — رقم طلب التحويل في السبب. «أُرسل بالإدخال المباشر»: لا تُعِد المحاولة قبل التأكد أنه غير موجود في SOFTECH. «ينتظر ولم يُرسل بعد»: قرّر أي طريق يحفظه — ألغِ هذا المستند، أو ألغِ الطلب/حوّله إلى يدوي ثم أعد المحاولة هنا.',
+                       'One reason for "needs review": the same issue (same two branches, same quantities) is in direct entry on the transfers screen — the transfer request number is in the reason. "Sent by direct entry": do not retry before checking it is not in SOFTECH. "Waiting, not sent yet": decide which route saves it — cancel this document, or cancel the request / switch it to manual, then retry here.'),
              'open_hint': T('يظهر فقط في مستند حالته «يحتاج مراجعة».', 'Shows only in a document whose status is "needs review".')},
             {'target': 'rpa-main-upload', 'label': T('رفع ملف', 'Upload file'),
              'text': T('فرع المصدر والمستلم وملف Excel. الخادم يرفض المغلق والمكرر.',
@@ -215,6 +217,8 @@ SCREENS = [
                        'Screen switch here too.'),
              'open_hint': T('افتح تبويب «الوصفات» (للمدير).', 'Open the "Recipes" tab (admin).')},
         ],
-        'updated': '2026-11-19',
+        'updated': '2026-12-16',
+        'change_note': T('«يحتاج مراجعة» عندما يكون نفس الإذن قد أُرسل بالإدخال المباشر — الروبوت لا يكتبه مرة ثانية.',
+                         '"Needs review" when the same issue already went through direct entry — the robot never types it a second time.'),
     },
 ]

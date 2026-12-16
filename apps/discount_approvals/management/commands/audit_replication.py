@@ -19,6 +19,8 @@ class Command(BaseCommand):
                             help='Force re-replication for detected gaps')
         parser.add_argument('--mode', default='restamp',
                             choices=['restamp', 'push', 'both'])
+        parser.add_argument('--allow-push', action='store_true',
+                            help='PRC-3: a direct node push runs only with this flag (restamp is the native path)')
 
     def handle(self, *args, **opts):
         from apps.discount_approvals.replication import scan_recent, force_replication
@@ -44,7 +46,7 @@ class Command(BaseCommand):
             ))
             self.stdout.write(f'Repairing {len(codes)} items via mode={opts["mode"]} …')
             for code in codes:
-                out = force_replication(code, mode=opts['mode'])
+                out = force_replication(code, mode=opts['mode'], allow_push=opts['allow_push'])
                 self.stdout.write(f'  {code}: {out.get("restamped") and "restamped" or ""} {out.get("pushed", "")}')
             self.stdout.write(self.style.SUCCESS(
                 'Repair queued. Offline branches catch up on the next ~30-min cycle; '

@@ -29,7 +29,7 @@ def row(**kw):
         transprice=45.0, transprice_total=45.0, newcostprice=27.5488, itemsaleprice=45.0,
         itemsalestax=5.5263, itemsaleprice_tax=39.4737, pharmacydiscp=0.0, additionaldiscp=14.0,
         custdiscp=0.0, specialdiscp=0.0, r_doccode='0', r_docnumber=0.0,
-        r_docdate=_dt.datetime(1900, 1, 1), s_doccode=None, s_docnumber=None, s_docdate=None,
+        r_docdate=_dt.datetime(1900, 1, 1), s_doccode=None, s_docnumber=None, s_docdate=None, dblitemflag=1,
     )
     base.update(kw)
     return tuple(base[c] for c in COLUMNS)

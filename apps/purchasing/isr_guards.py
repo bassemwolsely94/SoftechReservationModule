@@ -421,6 +421,20 @@ ISR_STALE_DAYS = 3            # a draft older than this was built on old stock
 PUSH_REASON_MIN = 10
 
 
+def has_supplier(line) -> bool:
+    return bool(str(line.get('suppcode') or '').strip())
+
+
+def split_supplier_lines(lines):
+    """(kept, dropped): stockisr.suppcode / posuppcode are NOT NULL (schema_ddl.sql stockisr) and no
+    placeholder value is proven, so a line without a supplier code is never written (audit ISR-1) —
+    before, one such line rolled the whole ISR back."""
+    kept, dropped = [], []
+    for ln in lines or []:
+        (kept if has_supplier(ln) else dropped).append(ln)
+    return kept, dropped
+
+
 def _issue(level, code, message, itemcode=None):
     return {'level': level, 'code': code, 'message': message, 'itemcode': itemcode}
 
@@ -430,6 +444,7 @@ def review_push(p, conn) -> dict:
     the item master and stock as they are now, and the issues — block (never written)
     or warn (written only with a reason). The push runs this again just before writing."""
     lines = [l for l in (p.lines_snapshot or []) if _qty(l) > 0]
+    lines, no_supplier = split_supplier_lines(lines)       # ISR-1: never written — say so, with a reason
     codes = list(dict.fromkeys(str(l.get('itemcode', '')).strip() for l in lines if l.get('itemcode')))
     master, stock = {}, {}
     if codes:
@@ -445,7 +460,10 @@ def review_push(p, conn) -> dict:
                         [str(p.branchcode), *chunk])
             for r in cur.fetchall() or []:
                 stock[str(r[0]).strip()] = float(r[1] or 0)
-    issues = []
+    issues = [_issue('warn', 'no_supplier',
+                     f'الصنف بلا كود مورد — سيُحذف من الطلب ولن يُرحَّل: {l.get("item_name") or l.get("itemcode")}',
+                     str(l.get('itemcode', '')).strip() or None)
+              for l in no_supplier]
     total_qty = 0
     value = 0.0
     for l in lines:

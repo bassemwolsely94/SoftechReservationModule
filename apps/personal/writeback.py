@@ -20,6 +20,14 @@ For both:
 
 They write ONLY those two remarks columns, ONLY for a record the caller already
 owns. Everything else in apps/personal stays read-only.
+
+SOFTECH logic audit 2026-12-16:
+  PER-1  stktransm's key is (branchcode, doccode, docnumber, docdate). The ownership read now must
+         find EXACTLY ONE document for (branchcode, doccode, docnumber) — several (numbers reused
+         across years) are refused, never resolved by fetchone() — and the UPDATE / read-back are
+         keyed by that document's own docdate too. The cheque read likewise needs exactly one row.
+  PER-2  the branch server is Branch.effective_db_host / effective_db_port; a branch whose
+         effective host is the HQ server (no own db_host) is skipped — HQ is already written.
 """
 from __future__ import annotations
 
@@ -78,6 +86,25 @@ def _docnum_param(docnumber):
         return s
 
 
+def _dt_param(v) -> str:
+    """A datetime read from SOFTECH as the 'YYYY-MM-DD HH:MM:SS' string jConnect can bind."""
+    return v.strftime('%Y-%m-%d %H:%M:%S') if hasattr(v, 'strftime') else str(v)
+
+
+def _branch_target(branchcode):
+    """(host, port, dbname) of the record's own branch server, or None when it has none
+    distinct from HQ (PER-2: effective_db_host, and never HQ twice)."""
+    from apps.branches.models import Branch
+    from django.conf import settings
+    b = Branch.objects.filter(softech_branch_id=branchcode).first()
+    if b is None or str(branchcode).strip() == '100':
+        return None
+    host = (b.effective_db_host or '').strip()
+    if not host or host == str(getattr(settings, 'SYBASE_HOST', '') or '').strip():
+        return None
+    return host, b.effective_db_port, b.db_name or DB
+
+
 def _write_and_verify(conn, table, col, value, where_pairs) -> str:
     """
     UPDATE {table}.{col} (bytes passed through via _to_wire) then read it back and
@@ -115,7 +142,6 @@ def write_document_comment(*, branchcode, doccode, docnumber, comment=None,
     if not (branchcode and doccode and str(docnumber or '').strip() and epc):
         raise CommentWriteError('بيانات المستند غير مكتملة', 400)
     docnum = _docnum_param(docnumber)
-    _key = [('branchcode', branchcode), ('doccode', doccode), ('docnumber', docnum)]
     old_comment, final = '', ''
     if not writer_allowed('PERSONAL_COMMENT_WRITE_ENABLED'):
         raise CommentWriteError('معطّل حالياً من إعدادات النظام', 503)
@@ -128,18 +154,24 @@ def write_document_comment(*, branchcode, doccode, docnumber, comment=None,
     try:
         cur = hq.cursor()
         cur.execute(
-            "SELECT cust_branch_code, comments FROM stktransm "
+            "SELECT cust_branch_code, comments, docdate FROM stktransm "
             "WHERE branchcode = ? AND doccode = ? AND docnumber = ?",
             [branchcode, doccode, docnum],
         )
-        row = cur.fetchone()
+        rows = cur.fetchall()
         cur.close()
-        if row is None:
+        if not rows:
             raise CommentWriteError('المستند غير موجود', 404)
+        if len(rows) != 1:                                   # PER-1: never pick one of several
+            raise CommentWriteError(
+                f'يوجد {len(rows)} مستندات بنفس الرقم في SOFTECH (بتواريخ مختلفة) — لم يُكتب شيء.', 409)
+        row = rows[0]
         if str(row[0] or '').strip() != epc:
             raise CommentWriteError('هذا المستند ليس ضمن هويتك المعتمدة', 403)
         old_comment = row[1] or ''
         final = _validate_text(transform(old_comment) if transform else comment, MAX_LEN)
+        _key = [('branchcode', branchcode), ('doccode', doccode), ('docnumber', docnum),
+                ('docdate', _dt_param(row[2]))]
 
         # 2) HQ write + verify
         hq_result = _write_and_verify(hq, 'stktransm', 'comments', final, _key)
@@ -152,11 +184,10 @@ def write_document_comment(*, branchcode, doccode, docnumber, comment=None,
     # 3) Branch write + verify (only if the branch has its own server configured)
     branch_host, branch_result = '', 'skipped: no branch server'
     try:
-        from apps.branches.models import Branch
-        b = Branch.objects.filter(softech_branch_id=branchcode).first()
-        if b and (b.db_host or '').strip():
-            branch_host = b.db_host
-            bc = get_branch_connection(b.db_host, b.db_port or 5000, b.db_name or DB)
+        target = _branch_target(branchcode)
+        if target:
+            branch_host = target[0]
+            bc = get_branch_connection(*target)
             try:
                 branch_result = _write_and_verify(bc, 'stktransm', 'comments', final, _key)
             finally:
@@ -205,10 +236,13 @@ def write_cheque_note(*, branchcode, financialdoccode, cheqsno, note=None,
             "WHERE branchcode = ? AND financialdoccode = ? AND cheqsno = ?",
             [branchcode, fdc, sno],
         )
-        row = cur.fetchone()
+        rows = cur.fetchall()
         cur.close()
-        if row is None:
+        if not rows:
             raise CommentWriteError('الشيك غير موجود', 404)
+        if len(rows) != 1:                                   # PER-1: exactly one cheque
+            raise CommentWriteError(f'يوجد {len(rows)} شيكات بنفس الرقم — لم يُكتب شيء.', 409)
+        row = rows[0]
         if str(row[0] or '').strip() != epc:
             raise CommentWriteError('هذا الشيك ليس ضمن هويتك المعتمدة', 403)
         old_note = row[1] or ''
@@ -222,11 +256,10 @@ def write_cheque_note(*, branchcode, financialdoccode, cheqsno, note=None,
 
     branch_host, branch_result = '', 'skipped: no branch server'
     try:
-        from apps.branches.models import Branch
-        b = Branch.objects.filter(softech_branch_id=branchcode).first()
-        if b and (b.db_host or '').strip():
-            branch_host = b.db_host
-            bc = get_branch_connection(b.db_host, b.db_port or 5000, b.db_name or DB)
+        target = _branch_target(branchcode)
+        if target:
+            branch_host = target[0]
+            bc = get_branch_connection(*target)
             try:
                 branch_result = _write_and_verify(bc, 'cheques', 'chequenote', final, key)
             finally:

@@ -16,7 +16,7 @@ from decimal import Decimal
 from django.db.models import Sum
 
 from apps.bi import recon
-from apps.bi.actuals import with_totals
+from apps.bi.actuals import cost_missing_months, with_totals
 from apps.bi.allocation import ZERO
 from apps.bi.models import ActualMonth, BiLine
 
@@ -28,12 +28,13 @@ def _s(v):
     return None if v is None else str(Decimal(v).quantize(Decimal('0.01')))
 
 
-def _month_values(lines, sums: dict, has_rows: bool, branch) -> dict:
-    """{code: Decimal|None} for one month — the same rule as recon._system: no rows that month → None."""
+def _month_values(lines, sums: dict, has_rows: bool, branch, cost_missing: bool = False) -> dict:
+    """{code: Decimal|None} for one month — the same rule as recon._system: no rows that month → None;
+    a month without SOFTECH cost of sales has blank totals (actuals.with_totals)."""
     if not has_rows:
         return {ln.code: None for ln in lines}
     base = {ln.code: sums.get(ln.code, ZERO) for ln in lines if ln.kind == 'is' and not ln.is_total}
-    full = with_totals(base)
+    full = with_totals(base, cost_missing=cost_missing)
     out = {}
     for ln in lines:
         if ln.kind == 'driver':     # drivers are company-level only
@@ -46,7 +47,9 @@ def _month_values(lines, sums: dict, has_rows: bool, branch) -> dict:
 def year_grid(year: int, *, view: str = 'system', branch=None) -> dict:
     """{year, view, branch, months, lines: [{code, kind, label, label_en, is_total, values[12], total}],
     provisional_months, official_months (months shown from the official statements — a no-source year in the
-    official view), reconciliation (official view only): [{code, label, values[12], total}]}."""
+    official view), cost_missing_months (SOFTECH months with no SOFTECH cost of sales yet: their totals are
+    blank, and so is the year total of a total line), reconciliation (official view only):
+    [{code, label, values[12], total}]}."""
     lines = list(BiLine.objects.filter(kind__in=('is', 'driver')).order_by('order'))
     year_rows = ActualMonth.objects.filter(year=year)
     months_with_rows = set(year_rows.values_list('month', flat=True).distinct())
@@ -55,7 +58,8 @@ def year_grid(year: int, *, view: str = 'system', branch=None) -> dict:
     sums: dict[int, dict] = defaultdict(dict)
     for r in qs.values('month', 'line__code').annotate(t=Sum('amount')):
         sums[r['month']][r['line__code']] = Decimal(r['t'])
-    per_month = {m: _month_values(lines, sums[m], m in months_with_rows, branch) for m in MONTHS}
+    missing = cost_missing_months(year)
+    per_month = {m: _month_values(lines, sums[m], m in months_with_rows, branch, m in missing) for m in MONTHS}
     official_months: list[int] = []
     if view == 'official' and branch is None and not months_with_rows:
         # a year with no source data at all: the official statements spread over the months (recon.official_spread)
@@ -71,10 +75,13 @@ def year_grid(year: int, *, view: str = 'system', branch=None) -> dict:
         values = [per_month[m][ln.code] for m in MONTHS]
         present = [v for v in values if v is not None]
         total = sum(present, ZERO) if (present and ln.kind == 'is') else None
+        if ln.is_total and missing and not official_months:
+            total = None   # a year total over months with no cost would overstate the profit
         out_lines.append({'code': ln.code, 'kind': ln.kind, 'label': ln.label_ar, 'label_en': ln.label_en,
                           'is_total': ln.is_total, 'values': [_s(v) for v in values], 'total': _s(total)})
     out = {'year': year, 'view': view, 'branch': getattr(branch, 'pk', None), 'months': MONTHS,
-           'lines': out_lines, 'provisional_months': provisional, 'official_months': official_months}
+           'lines': out_lines, 'provisional_months': provisional, 'official_months': official_months,
+           'cost_missing_months': [] if official_months else sorted(missing)}
     if view == 'official':
         slices = recon.official_year_reconciliation(year, branch=branch)
         labels = {ln.code: ln.label_ar for ln in lines}
@@ -99,10 +106,11 @@ def branch_year_totals(year: int, branch=None) -> list[dict]:
     for r in qs.values('branch_id', 'line__code').annotate(t=Sum('amount')):
         sums[r['branch_id']][r['line__code']] = Decimal(r['t'])
     names = {b.pk: b for b in Branch.objects.filter(pk__in=[k for k in sums if k is not None])}
+    missing = bool(cost_missing_months(year))   # a year with a month lacking SOFTECH cost: totals blank
     rows = []
     for bid in sorted(sums, key=lambda k: (k is None, names[k].softech_branch_id if k in names else '')):
         base = {ln.code: sums[bid].get(ln.code, ZERO) for ln in lines if not ln.is_total}
-        full = with_totals(base)
+        full = with_totals(base, cost_missing=missing)
         b = names.get(bid)
         rows.append({'branch_code': b.softech_branch_id if b else '',
                      'branch_name': (b.name_ar or b.name) if b else 'على مستوى الشركة (بدون فرع)',
@@ -129,6 +137,9 @@ def export_xlsx(year: int, view: str, branch=None) -> bytes:
     prov = set(grid['provisional_months'])
     if prov:
         ws.append(['(مبدئي)'] + ['مبدئي' if m in prov else '' for m in MONTHS] + [''])
+    nocost = set(grid['cost_missing_months'])
+    if nocost:
+        ws.append(['(التكلفة لم تُزامن بعد)'] + ['بلا تكلفة' if m in nocost else '' for m in MONTHS] + [''])
     off = set(grid['official_months'])
     if off:
         ws.append(['(من القوائم الرسمية)'] + ['رسمي' if m in off else '' for m in MONTHS] + [''])

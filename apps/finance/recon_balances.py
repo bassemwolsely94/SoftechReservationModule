@@ -39,6 +39,44 @@ def _dec(v) -> Decimal:
         return Decimal('0')
 
 
+_NORMAL_DIRECTION = {'supplier': 'out', 'customer': 'in'}
+
+
+def settled(payment, party_type: str | None = None) -> Decimal:
+    """FRD-9: what one voucher takes off the party's balance — its amount when the money went the
+    party's normal way (supplier: paid out; customer: collected in), MINUS its amount when it went
+    the other way (a supplier's refund to us raises what we owe). Direction is the voucher's
+    cheqtype, read here at query time so rows mirrored before the FRD-9 ingest fix (which stored
+    the party's normal direction on every voucher) are signed correctly without a re-ingest."""
+    normal = _NORMAL_DIRECTION.get(party_type or payment.party_type, 'out')
+    amount = payment.amount or Decimal('0')
+    return amount if money_direction(payment) == normal else -amount
+
+
+_CHEQTYPE_DIRECTION = {'10': 'in', '20': 'out'}   # SOFTECH cheques.cheqtype: 10 receipt, 20 payment
+
+
+def money_direction(payment) -> str:
+    """'in' / 'out' from the voucher's SOFTECH cheqtype (10 receipt, 20 payment); the stored
+    ``direction`` only when cheqtype is blank or unknown."""
+    return _CHEQTYPE_DIRECTION.get((payment.cheqtype or '').strip(), payment.direction)
+
+
+def direction_q(direction: str, prefix: str = ''):
+    """ORM filter matching ``money_direction(p) == direction`` (cheqtype first, stored direction
+    as the fallback for a blank/unknown cheqtype). ``prefix`` reaches the Payment through a
+    relation, e.g. ``direction_q('out', 'payment__')`` on an Allocation query."""
+    from django.db.models import Q
+    code = '10' if direction == 'in' else '20'
+    return (Q(**{f'{prefix}cheqtype': code})
+            | (~Q(**{f'{prefix}cheqtype__in': ('10', '20')}) & Q(**{f'{prefix}direction': direction})))
+
+
+def normal_direction(party_type: str) -> str:
+    """The way a party's money normally moves: supplier 'out' (we pay), customer 'in' (we collect)."""
+    return _NORMAL_DIRECTION.get(party_type, 'out')
+
+
 def apply_balances(rows: list[dict]) -> dict:
     """
     rows = output of queries.sybase_reconciliation.get_party_balances():
@@ -120,7 +158,7 @@ def reconciliation_equation(party: ReconParty) -> dict:
     payments = party.payments.all()
     purchases = sum((i.doc_value for i in invoices if not i.is_return), start=Decimal('0'))
     returns   = sum((i.doc_value for i in invoices if i.is_return), start=Decimal('0'))
-    paid      = sum((p.amount for p in payments), start=Decimal('0'))
+    paid      = sum((settled(p, party.party_type) for p in payments), start=Decimal('0'))
     opening   = party.opening_balance or Decimal('0')
     expected  = opening + purchases - returns - paid
     softech   = party.softech_balance or Decimal('0')
@@ -144,7 +182,8 @@ def reconciliation_equation(party: ReconParty) -> dict:
 
 def ap_balance_as_of(party: ReconParty, as_of: datetime.date):
     """Owed balance on `as_of` (OWED convention, the terms of ``reconciliation_equation``):
-    Opening + Σ invoices (docdate ≤ as_of, not return) − Σ returns − Σ payments (voucher_date ≤ as_of).
+    Opening + Σ invoices (docdate ≤ as_of, not return) − Σ returns − Σ payments (voucher_date ≤ as_of;
+    signed by cheqtype direction, FRD-9: a refund the party pays us counts negative).
     None when the opening balance is dated after `as_of` (there is no figure to start from)."""
     if party.opening_balance_date and party.opening_balance_date > as_of:
         return None
@@ -155,7 +194,7 @@ def ap_balance_as_of(party: ReconParty, as_of: datetime.date):
         else:
             purchases += i.doc_value
     for p in party.payments.filter(voucher_date__lte=as_of):
-        paid += p.amount
+        paid += settled(p, party.party_type)
     return (party.opening_balance or Decimal('0')) + purchases - returns - paid
 
 
@@ -173,10 +212,13 @@ def ap_balances_as_of(parties, as_of: datetime.date) -> dict:
                         r=Sum('doc_value', filter=Q(is_return=True)))):
         bought[r['party_id']], returned[r['party_id']] = r['p'] or 0, r['r'] or 0
     for r in (Payment.objects.filter(party_id__in=ids, voucher_date__lte=as_of).values('party_id')
-              .annotate(a=Sum('amount'))):
-        paid[r['party_id']] = r['a'] or 0
+              .annotate(o=Sum('amount', filter=direction_q('out')),
+                        i=Sum('amount', filter=direction_q('in')))):
+        paid[r['party_id']] = (r['o'] or 0, r['i'] or 0)
     out = {}
     for p in parties:
+        o, i = paid.get(p.pk, (0, 0))
+        paid[p.pk] = (i - o) if _NORMAL_DIRECTION.get(p.party_type, 'out') == 'in' else (o - i)   # FRD-9
         if p.opening_balance_date and p.opening_balance_date > as_of:
             out[p.pk] = None
         else:
@@ -222,7 +264,7 @@ def build_ledger_timeline(party: ReconParty) -> dict:
             'user': L.user_label(p.usercode),
             'cheqsno': p.cheqsno,
             'note': p.note,
-            'delta': -(p.amount or Decimal('0')),
+            'delta': -settled(p, party.party_type),   # FRD-9: a refund to us adds
             'allocated': p.allocated_amount,
             'unallocated': p.unallocated_amount,
             'is_unallocated': p.is_unallocated,

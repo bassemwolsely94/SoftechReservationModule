@@ -1109,7 +1109,7 @@ STOCK_RECONCILE_MIN_ROWS = 1000
 
 def sync_stock(conn, sync_run, full=False):
     """
-    stkbal PK: storecode + itemcode + branchcode
+    stkbal PK: (storecode, itemcode) — branchcode is a column, not part of the key (RD-16)
     Quantity column: nowqty
 
     Optimisation: this is the largest table (~130k+ rows).
@@ -1553,7 +1553,7 @@ def sync_customers(conn, sync_run):
 
 # ── sync_sales ────────────────────────────────────────────────────────────────
 
-def sync_sales(conn, sync_run, full_history=False, query=None):
+def sync_sales(conn, sync_run, full_history=False, query=None, seen_ids=None):
     """
     Purchase history from stktrans lines.
     Groups lines into invoices by (personcode, branchcode, doccode, docnumber, docdate).
@@ -1568,6 +1568,9 @@ def sync_sales(conn, sync_run, full_history=False, query=None):
           4. bulk_create for the new lines
       • This replaces ~2 queries/invoice + ~2 queries/line with
         ~4 queries per batch of 1000 invoices.
+
+    `seen_ids` (optional set): filled with every softech_invoice_id the read returned, for the weekly
+    wide re-sync (RD-7) that removes invoices SOFTECH has since deleted.
     """
     INVOICE_BATCH = 1000
 
@@ -1623,6 +1626,16 @@ def sync_sales(conn, sync_run, full_history=False, query=None):
             row[4],                # docdate
         )
         invoices[key].append(row)
+        if seen_ids is not None:
+            # "seen" = SOFTECH returned it, whatever happens to it below (a skipped / unresolved invoice
+            # must never look deleted). Same id rule as inv_id further down.
+            _dd = row[4]
+            if isinstance(_dd, _dt.datetime):
+                _dd = timezone.localtime(_dd) if timezone.is_aware(_dd) else _dd
+                _ds = _dd.strftime('%Y%m%d')
+            else:
+                _ds = str(_dd)[:10].replace('-', '') if _dd else 'nodate'
+            seen_ids.add(f"{key[1]}-{key[2]}-{key[3]}-{_ds}")
 
     total_count = 0
     invoice_items = list(invoices.items())
@@ -1736,65 +1749,84 @@ def sync_sales(conn, sync_run, full_history=False, query=None):
         header_objs = list(header_by_invid.values())
         if not header_objs:
             continue
-
-        # ── 1. Bulk upsert invoice headers ────────────────────────────────────
-        PurchaseHistory.objects.bulk_create(
-            header_objs,
-            update_conflicts=True,
-            unique_fields=['softech_invoice_id'],
-            update_fields=[
-                'customer_id', 'branch_id', 'invoice_date', 'trans_time',
-                'total_amount', 'doc_code', 'docnumber', 'softech_user',
-                'sales_channel', 'sales_person_type',
-                'store_code', 'cust_branch_code',
-                'softech_phcode', 'softech_personcode',
-            ],
-            batch_size=500,
-        )
-
-        # ── 2. Reload PKs (bulk_create may not populate all PKs on upsert) ───
-        inv_ids = [obj.softech_invoice_id for obj in header_objs]
-        pk_map  = {
-            h.softech_invoice_id: h.id
-            for h in PurchaseHistory.objects.filter(
-                softech_invoice_id__in=inv_ids
-            ).only('id', 'softech_invoice_id')
-        }
-
-        # ── 3. Delete existing lines for these invoices ───────────────────────
-        PurchaseHistoryLine.objects.filter(
-            purchase_id__in=pk_map.values()
-        ).delete()
-
-        # ── 4. Bulk create fresh lines ────────────────────────────────────────
-        line_objs = []
-        for inv_id, line_tuples in lines_by_inv_id.items():
-            pk = pk_map.get(inv_id)
-            if not pk:
-                continue
-            for (l_item_id, qty, price, total, cost_at_sale,
-                 list_price, dp_pharm, dp_addl, dp_cust, dp_spec) in line_tuples:
-                line_objs.append(PurchaseHistoryLine(
-                    purchase_id=pk,
-                    item_id=l_item_id,
-                    quantity=qty,
-                    unit_price=price,
-                    line_total=total,
-                    cost_at_sale=cost_at_sale,  # stktrans.newcostprice — weighted-avg cost at time of transaction
-                    list_price=list_price,
-                    disc_pharmacy_pct=dp_pharm,
-                    disc_additional_pct=dp_addl,
-                    disc_customer_pct=dp_cust,
-                    disc_special_pct=dp_spec,
-                ))
-        if line_objs:
-            PurchaseHistoryLine.objects.bulk_create(line_objs, batch_size=2000)
-
+        _write_sales_batch(header_objs, lines_by_inv_id)
         total_count += len(header_objs)
 
     SyncLog.objects.create(sync_run=sync_run, table_name='stktrans', records_processed=total_count)
     logger.info(f"Sales invoices synced: {total_count}")
     return total_count
+
+
+# Two overlapping sync_sales runs over the same days (two schedulers on 9 Oct 2026, or today's fast lane
+# vs the 03:45 catch-up / a manual backfill) each deleted the lines and then each inserted them: every
+# document of 1–7 Oct 2026 ended with its lines twice (+2.07 M). One batch = one transaction holding this
+# lock, so a second writer waits, then deletes the first writer's lines and inserts its own — never both.
+SALES_LINES_LOCK_KEY = 7_402_115
+
+
+def _write_sales_batch(header_objs, lines_by_inv_id):
+    """Upsert headers, then replace their lines — atomically and serialised against every other sales writer."""
+    from django.db import connection, transaction
+    with transaction.atomic():
+        with connection.cursor() as cur:
+            cur.execute('SELECT pg_advisory_xact_lock(%s)', [SALES_LINES_LOCK_KEY])
+        _write_sales_batch_locked(header_objs, lines_by_inv_id)
+
+
+def _write_sales_batch_locked(header_objs, lines_by_inv_id):
+    """Steps 1–4 of a batch; the caller holds the transaction and SALES_LINES_LOCK_KEY."""
+    # ── 1. Bulk upsert invoice headers ────────────────────────────────────
+    PurchaseHistory.objects.bulk_create(
+        header_objs,
+        update_conflicts=True,
+        unique_fields=['softech_invoice_id'],
+        update_fields=[
+            'customer_id', 'branch_id', 'invoice_date', 'trans_time',
+            'total_amount', 'doc_code', 'docnumber', 'softech_user',
+            'sales_channel', 'sales_person_type',
+            'store_code', 'cust_branch_code',
+            'softech_phcode', 'softech_personcode',
+        ],
+        batch_size=500,
+    )
+
+    # ── 2. Reload PKs (bulk_create may not populate all PKs on upsert) ───
+    inv_ids = [obj.softech_invoice_id for obj in header_objs]
+    pk_map  = {
+        h.softech_invoice_id: h.id
+        for h in PurchaseHistory.objects.filter(
+            softech_invoice_id__in=inv_ids
+        ).only('id', 'softech_invoice_id')
+    }
+
+    # ── 3. Delete existing lines for these invoices ───────────────────────
+    PurchaseHistoryLine.objects.filter(
+        purchase_id__in=pk_map.values()
+    ).delete()
+
+    # ── 4. Bulk create fresh lines ────────────────────────────────────────
+    line_objs = []
+    for inv_id, line_tuples in lines_by_inv_id.items():
+        pk = pk_map.get(inv_id)
+        if not pk:
+            continue
+        for (l_item_id, qty, price, total, cost_at_sale,
+             list_price, dp_pharm, dp_addl, dp_cust, dp_spec) in line_tuples:
+            line_objs.append(PurchaseHistoryLine(
+                purchase_id=pk,
+                item_id=l_item_id,
+                quantity=qty,
+                unit_price=price,
+                line_total=total,
+                cost_at_sale=cost_at_sale,  # stktrans.newcostprice — weighted-avg cost at time of transaction
+                list_price=list_price,
+                disc_pharmacy_pct=dp_pharm,
+                disc_additional_pct=dp_addl,
+                disc_customer_pct=dp_cust,
+                disc_special_pct=dp_spec,
+            ))
+    if line_objs:
+        PurchaseHistoryLine.objects.bulk_create(line_objs, batch_size=2000)
 
 
 # ── sync_users ────────────────────────────────────────────────────────────────
@@ -3038,6 +3070,83 @@ def _run_attendance_health():
         check_attendance_health()
     except Exception as exc:
         logger.error('[APScheduler] attendance health check failed: %s', exc)
+
+
+# RD-7: a wide weekly re-read. The 2-day fast lane, the 7-day catch-up and the 3-day ledger window all
+# key on docdate, so a back-dated / late-posted / post-edited document, or one SOFTECH deleted afterwards,
+# was never corrected. This re-reads WIDE_RESYNC_DAYS and removes mirror invoices SOFTECH no longer has.
+WIDE_RESYNC_DAYS = 45
+# Refuse to delete when the read looks partial: more than this share of the window's local invoices.
+WIDE_RESYNC_MAX_DELETE_SHARE = 0.20
+
+
+def _run_sales_history_wide_resync(days=WIDE_RESYNC_DAYS):
+    """Weekly: re-sync the last `days` days of PurchaseHistory (same bounded window query and upsert as the
+    7-day catch-up) and delete local 115/30 invoices in that window that SOFTECH no longer returns.
+    The delete only runs after a clean full read that returned rows, and is refused (logged, nothing
+    removed) if it would remove more than WIDE_RESYNC_MAX_DELETE_SHARE of the window. READ-ONLY vs SOFTECH.
+    A logged no-op while SALES_WIDE_RESYNC_ENABLED is off (default; final review I-4: it deletes mirror rows)."""
+    from django.conf import settings as _s
+    if not getattr(_s, 'SALES_WIDE_RESYNC_ENABLED', False):
+        logger.info('[APScheduler] sales-history wide re-sync skipped: SALES_WIDE_RESYNC_ENABLED is off')
+        return
+    from .sybase_queries import QUERY_CUSTOMER_SALES_LINES_WINDOW
+    today = timezone.localdate()
+    start, end = today - _dt.timedelta(days=days), today + _dt.timedelta(days=1)
+    sync_run = SyncRun.objects.create(status='running', lane='wide_resync')
+    conn = None
+    try:
+        conn = get_sybase_connection()
+        seen = set()
+        n = sync_sales(conn, sync_run, query=QUERY_CUSTOMER_SALES_LINES_WINDOW.format(
+            start=start.strftime('%Y%m%d'), end=end.strftime('%Y%m%d')), seen_ids=seen)
+        removed = prune_deleted_invoices(seen, start, end)
+        sync_run.status, sync_run.records_synced = 'success', n
+        logger.info('[APScheduler] sales-history wide re-sync done: %s invoices, %s removed (%s → %s)',
+                    n, removed, start, end)
+    except Exception as exc:
+        sync_run.status, sync_run.error_message = 'failed', str(exc)[:500]
+        logger.error('[APScheduler] sales-history wide re-sync failed: %s', exc)
+    finally:
+        sync_run.completed_at = timezone.now()
+        sync_run.save()
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def prune_deleted_invoices(seen_ids, start, end):
+    """Delete mirror PurchaseHistory rows (doc 115/30, invoice_date in [start, end)) whose id SOFTECH did not
+    return in a full read of that window. Guards, per branch: a branch with no row at all in the read is
+    never pruned; a branch where more than WIDE_RESYNC_MAX_DELETE_SHARE of its local window would go is
+    refused. Returns how many were removed."""
+    if not seen_ids:
+        return 0                      # an empty read is "unknown", never "everything was deleted"
+    from django.db.models import Count
+    local = PurchaseHistory.objects.filter(doc_code__in=('115', '30'),
+                                           invoice_date__date__gte=start, invoice_date__date__lt=end)
+    seen_branches = {sid.split('-', 1)[0] for sid in seen_ids}
+    totals = dict(local.values_list('branch__softech_branch_id').annotate(n=Count('id')))
+    removed = 0
+    for bc, total in totals.items():
+        branch_rows = local.filter(branch__softech_branch_id=bc)
+        gone = branch_rows.exclude(softech_invoice_id__in=seen_ids)
+        n = gone.count()
+        if not n:
+            continue
+        if str(bc) not in seen_branches:
+            logger.error('[APScheduler] wide re-sync: branch %s has %s local invoices but none in the read - not pruned', bc, total)
+            continue
+        if n / total > WIDE_RESYNC_MAX_DELETE_SHARE:
+            logger.error('[APScheduler] wide re-sync refused to remove %s of %s invoices of branch %s (> %d%%) - read looks partial',
+                         n, total, bc, int(WIDE_RESYNC_MAX_DELETE_SHARE * 100))
+            continue
+        gone.delete()
+        removed += n
+        logger.info('[APScheduler] wide re-sync: branch %s removed %s of %s invoices', bc, n, total)
+    return removed
 
 
 def _run_sales_history_catchup(days=7):
@@ -4419,6 +4528,18 @@ def start_scheduler():
     _scheduler.add_job(
         _run_sales_history_catchup, 'cron', hour=3, minute=45, id='sales_history_catchup',
         replace_existing=True, max_instances=1, misfire_grace_time=3600,
+    )
+    # RD-7: weekly wide re-sync (Sunday 02:50, 45 days): re-reads back-dated / edited documents and removes
+    # invoices SOFTECH deleted; the stock ledger (replace-by-day) gets the same wide window. The sales half is
+    # a logged no-op until SALES_WIDE_RESYNC_ENABLED is on (it deletes mirror invoices).
+    _scheduler.add_job(
+        _run_sales_history_wide_resync, 'cron', day_of_week='sun', hour=2, minute=50,
+        id='sales_history_resync_weekly',
+        replace_existing=True, max_instances=1, misfire_grace_time=6 * 3600,
+    )
+    _scheduler.add_job(
+        _run_stock_ledger_sync, 'cron', day_of_week='sun', hour=2, minute=20, id='stock_ledger_resync_weekly',
+        kwargs={'days': WIDE_RESYNC_DAYS}, replace_existing=True, max_instances=1, misfire_grace_time=6 * 3600,
     )
     # Payment exception checks — 05:10 nightly; a no-op until payments.exception_checks_enabled is on.
     _scheduler.add_job(

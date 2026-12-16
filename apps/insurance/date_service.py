@@ -19,6 +19,7 @@ from django.utils import timezone
 from .models import InsuranceClaim, SoftechDateEditRun, SoftechWritePlan
 from .reprice_service import _hq_conn, _open_branch, RepriceError, write_enabled
 from . import softech_guard as guard
+from . import receipt_guards as rg
 
 _DOCCODE = '115'
 LOCK_DATE_EDIT = 7_301_008      # pg advisory lock: one receipt-date apply / revert at a time (P-15)
@@ -54,15 +55,60 @@ def _read_docdate(cur, docno, branch, doccode):
     return _to_date(r[0]) if r else None
 
 
-def _set_docdate(cur, docno, branch, doccode, yyyymmdd):
-    """Set docdate on the RECEIPT (header + every line) to `yyyymmdd` (a 'YYYYMMDD'
-    string).  Sybase ASE parses style 112 (yyyymmdd) reliably; docdate stored at 00:00.
-    This is what a revert restores."""
-    for table in ('stktransm', 'stktrans'):
+def _read_docdate_raw(cur, docno, branch, doccode):
+    """INS-9: the receipt's stored docdate (datetime), exactly one header or a refusal.  A date
+    with a time part is refused: the revert writes a whole day back and could not restore it."""
+    cur.execute("SELECT docdate FROM SOFTECHDB9.dbo.stktransm "
+                "WHERE docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=?",
+                [docno, branch, doccode])
+    rows = cur.fetchall() or []
+    if len(rows) != 1:
+        raise RepriceError(f'رقم الإيصال #{docno} فرع {branch} موجود {len(rows)} مرة فى سوفتك — '
+                           'لا يمكن تحديده بأمان.')
+    v = rows[0][0]
+    if isinstance(v, datetime) and (v.hour or v.minute or v.second or v.microsecond):
+        raise RepriceError(f'تاريخ الإيصال #{docno} يحمل وقتاً ({v}) — لا يمكن استرجاعه بدقة بعد التعديل.')
+    if _to_date(v) is None:
+        raise RepriceError(f'تاريخ الإيصال #{docno} غير معروف.')
+    return v
+
+
+# INS-9 receipt key incl. docdate — literal copy of rg.RECEIPT_WHERE (the SQL guard trusts module literals)
+_RECEIPT_WHERE = 'docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=? AND docdate=CONVERT(datetime,?)'
+
+def _line_count(cur, docno, branch, doccode, docdate_p):
+    cur.execute(f"SELECT COUNT(*) FROM SOFTECHDB9.dbo.stktrans WHERE {_RECEIPT_WHERE}",
+                [docno, branch, doccode, docdate_p])
+    r = cur.fetchone()
+    return int(r[0]) if r and r[0] is not None else 0
+
+
+def _set_docdate(cur, docno, branch, doccode, yyyymmdd, from_date=None):
+    """Set docdate on the RECEIPT (header + every line) from `from_date` (its current stored
+    date) to `yyyymmdd` (a 'YYYYMMDD' string).  Sybase ASE parses style 112 (yyyymmdd) reliably;
+    docdate stored at 00:00.  This is what a revert restores.
+    INS-9/INS-3: keyed by the full document key (current docdate included); the header must hit
+    exactly one row and the lines exactly as many rows as the receipt has."""
+    if from_date is None:
+        raise RepriceError('تاريخ الإيصال الحالى غير معروف — أُلغى التعديل.')
+    fp = rg.docdate_param(from_date)
+    key = [docno, branch, doccode, fp]
+    n_lines = _line_count(cur, docno, branch, doccode, fp)
+    for table, want in (('stktransm', 1), ('stktrans', n_lines)):
         cur.execute(
-            f"UPDATE SOFTECHDB9.dbo.{table} SET docdate=CONVERT(datetime,?,112) "
-            "WHERE docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=?",
-            [yyyymmdd, docno, branch, doccode])
+            f"UPDATE SOFTECHDB9.dbo.{table} SET docdate=CONVERT(datetime,?,112) WHERE {_RECEIPT_WHERE}",
+            [yyyymmdd] + key)
+        rc = getattr(cur, 'rowcount', None)
+        if not isinstance(rc, int) or rc != want or want < 1:
+            raise RepriceError(f'تعديل تاريخ {table} أصاب {rc} صفاً بدل {want} — أُلغى التعديل.')
+
+
+def _date_state_blocks(cur, docno, branch, doccode, docdate):
+    """INS-5/INS-7/INS-8: paid / returned / e-invoiced receipt, or rows linked to it by date."""
+    st, issues = rg.state_or_block(cur, docno, branch, doccode, docdate)
+    if st is not None:
+        issues = rg.edit_issues(st, docno) + rg.date_issues(st, docno)
+    return issues
 
 
 def _set_motalba_docdate(cur, docno, branch, doccode, yyyymmdd):
@@ -173,11 +219,27 @@ def _apply_locked(claim, docno, branch, nd, user, doccode, expected_old=None, re
                            else 'تحذيرات تتطلب كتابة سبب: ' + ' · '.join(warns))
 
     try:
+        old_raw = _read_docdate_raw(hcur, docno, branch, doccode)
+        blocks = [i['message'] for i in _date_state_blocks(hcur, docno, branch, doccode, old_raw)]
+        if blocks:
+            raise RepriceError('مرفوض: ' + ' · '.join(blocks))
+    except Exception:
+        hcur.close(); hq.close()
+        raise
+
+    try:
         bconn = _open_branch(branch, charset='cp1256')
     except Exception as e:
         hcur.close(); hq.close()
         raise RepriceError(f'عُقدة الفرع غير متاحة — التطبيق محظور: {str(e)[:80]}')
     bcur = bconn.cursor()
+    try:
+        br_raw = _read_docdate_raw(bcur, docno, branch, doccode)
+        if rg.docdate_param(br_raw) != rg.docdate_param(old_raw):
+            raise RepriceError(f'تاريخ إيصال الفرع #{docno} يختلف عن HQ — التطبيق محظور.')
+    except Exception:
+        hcur.close(); bcur.close(); hq.close(); bconn.close()
+        raise
 
     run = SoftechDateEditRun.objects.create(
         claim=claim, docnumber=str(docno), branchcode=str(branch), doccode=doccode,
@@ -188,8 +250,8 @@ def _apply_locked(claim, docno, branch, nd, user, doccode, expected_old=None, re
     motalba_rows = None
     try:
         hq.begin(); bconn.begin()
-        _set_docdate(hcur, docno, branch, doccode, nd_str)          # receipt (HQ)
-        _set_docdate(bcur, docno, branch, doccode, nd_str)          # receipt (branch)
+        _set_docdate(hcur, docno, branch, doccode, nd_str, old_raw)          # receipt (HQ)
+        _set_docdate(bcur, docno, branch, doccode, nd_str, br_raw)           # receipt (branch)
         motalba_rows, motalba_old = _set_motalba_docdate(hcur, docno, branch, doccode, nd_str)  # motalba (HQ) — stays on revert
         bconn.commit(); hq.commit()
         run.motalba_old_dates = motalba_old
@@ -322,8 +384,9 @@ def _revert_locked(run, user=None):
     restored = 0
     try:
         hq.begin(); bconn.begin()
-        _set_docdate(hcur, run.docnumber, run.branchcode, run.doccode, old_str)
-        _set_docdate(bcur, run.docnumber, run.branchcode, run.doccode, old_str)
+        # the receipt is found by the date apply wrote (run.new_date, 00:00) — INS-9
+        _set_docdate(hcur, run.docnumber, run.branchcode, run.doccode, old_str, run.new_date)
+        _set_docdate(bcur, run.docnumber, run.branchcode, run.doccode, old_str, run.new_date)
         # the motalba rows go back too, each to its own recorded date (owner 2026-11-05 — it used
         # to keep the corrected date). A run from before the dates were kept leaves them as is.
         for row in (run.motalba_old_dates or []):
@@ -367,6 +430,7 @@ def preview_date_plan(claim, docno, branch, new_date, user=None, doccode=_DOCCOD
                                    f'تاريخ هذا الإيصال مُعدَّل بالفعل (العملية #{open_run.pk}) — استرجعه أولاً.'))
     if not pv['branch_reachable']:
         issues.append(guard._issue('block', 'branch_down', f'عُقدة الفرع {branch} غير متاحة الآن.'))
+    issues += _preview_state(docno, branch, doccode)
     rx = claim.prescriptions.filter(softech_docnumber=docno, softech_branchcode=branch) \
         .values('patient_name', 'sequence').first() if claim else None
     summ = guard.summarize(issues)
@@ -377,6 +441,19 @@ def preview_date_plan(claim, docno, branch, new_date, user=None, doccode=_DOCCOD
                  'patient': (rx or {}).get('patient_name', ''), 'sequence': (rx or {}).get('sequence')},
         blocked=summ['blocked'], needs_reason=summ['needs_reason'], receipt_count=1,
         created_by=getattr(user, 'staff_profile', None) if user else None)
+
+
+def _preview_state(docno, branch, doccode):
+    """READ-ONLY (HQ): INS-5/7/8/9 blocks for the date preview."""
+    hq = _hq_conn(charset='cp1256'); cur = hq.cursor()
+    try:
+        try:
+            raw = _read_docdate_raw(cur, docno, branch, doccode)
+        except RepriceError as e:
+            return [guard._issue('block', 'date_key', str(e))]
+        return _date_state_blocks(cur, docno, branch, doccode, raw)
+    finally:
+        cur.close(); hq.close()
 
 
 def date_plan_payload(plan):

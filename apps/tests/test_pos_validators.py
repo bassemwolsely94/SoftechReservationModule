@@ -96,7 +96,7 @@ class ValidatorTests(TestCase):
         self.assertIn('claim', _err_keys(cm))
 
     def test_push_contract_with_claim_passes(self):
-        o = _order(channel='contract', softech_pic='130HD9668', doc_value=Decimal('10'),
+        o = _order(channel='contract', softech_pic='130HD9668', doc_value=Decimal('10'), cust_branch_code='4478',
                    source_companies_raw={'patientno': '500145123261', 'membershipno': 'dms'})
         _line(o, source_raw={'itemexpirydate': {'__dt__': '2028-02-01 00:00:00'}})
         SoftechSalesOrderPayment.objects.create(order=o, pay_type='credit', amount=Decimal('10'))

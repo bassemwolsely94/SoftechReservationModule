@@ -16,6 +16,7 @@ flagged as TODO and validated only at the safe/basic level (see module docstring
 writer.py and the runbook §7): batch availability, out-of-stock→reservation, and the
 POS-discount authority hierarchy (customer tier vs item line vs manager override).
 """
+import logging
 from decimal import Decimal
 
 from django.conf import settings
@@ -37,6 +38,30 @@ MAX_DISCOUNT = Decimal('100')
 # limits from SOFTECH "Sales Setup Options" (2026-07-29)
 MAX_FAKKA = Decimal('0.50')     # max L.C. for خصم فكة (change/rounding discount)
 MAX_QTY_LINE = Decimal('10000')  # max item sales quantity per POS line
+
+logger = logging.getLogger('elrezeiky.pos_orders')
+
+CUST_BRANCH_REQUIRED_MSG = ('كود حساب العميل (التعاقد/الشركة) مطلوب لهذا البيع — بدونه لا يُسجَّل '
+                            'المبلغ الآجل على حساب العميل عند التحصيل.')
+CUST_BRANCH_WARNING_MSG = ('تنبيه: لا يوجد كود حساب العميل على هذا البيع — قد لا يُسجَّل المبلغ الآجل على '
+                           'حساب العميل عند التحصيل. راجع الحساب في SOFTECH.')
+
+
+def missing_cust_branch_code(order):
+    """POS-8 (audit 2026-12-16): True when a named-account (claim channel) sale or ANY sale with a credit
+    tender carries no customer ACCOUNT code (stktransm5.cust_branch_code = the entity personcode).
+    SOFTECH's settlement trigger books the debt to that code; empty → the cashier settles with NO customer
+    debt (NULL fails the <> '1500'/'1510' test in tr_stktransm)."""
+    if (order.cust_branch_code or '').strip():
+        return False
+    has_credit = any(p.pay_type == 'credit' for p in order.payments.all()) if order.pk else False
+    return order.channel in CLAIM_CHANNELS or has_credit
+
+
+def cust_branch_required():
+    """POS_REQUIRE_CUST_BRANCH_ENABLED (default OFF): refuse instead of warn."""
+    from .writer import require_cust_branch_enabled
+    return require_cust_branch_enabled()
 
 
 def _d(v):
@@ -183,6 +208,19 @@ def validate_order(order, *, for_push=False):
             due = _d(order.doc_value) - _d(order.change_discount)
             if abs(total - due) > Decimal('0.01'):
                 errs['payments'] = f'مجموع طرق السداد ({total}) لا يساوي المطلوب ({due}).'
+        # POS-8 (audit 2026-12-16): no customer ACCOUNT code on a named-account / credit sale. Switch ON
+        # (POS_REQUIRE_CUST_BRANCH_ENABLED) → refuse before the write. OFF (default) → a logged,
+        # non-blocking warning (order._push_warnings, returned with the push result) — never a new block.
+        if missing_cust_branch_code(order):
+            if cust_branch_required():
+                errs['cust_branch_code'] = CUST_BRANCH_REQUIRED_MSG
+            else:
+                logger.warning('[pos_orders] order=%s pushed without cust_branch_code (channel=%s) — '
+                               'POS_REQUIRE_CUST_BRANCH_ENABLED is off, not refused', order.pk, order.channel)
+                warns = getattr(order, '_push_warnings', None) or []
+                if CUST_BRANCH_WARNING_MSG not in warns:
+                    warns.append(CUST_BRANCH_WARNING_MSG)
+                order._push_warnings = warns
         # platform sale: the writer emits the bare companiesitems row native «عميل دائم» sales carry
         if order.channel in CLAIM_CHANNELS and not platform_sale and not order.source_companies_raw:
             errs['claim'] = ('بيانات المريض/المطالبة مطلوبة لعميل التعاقد/التأمين '

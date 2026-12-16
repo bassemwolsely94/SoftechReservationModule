@@ -53,6 +53,13 @@ VERIFY_TOL    = 0.05                  # readback tolerance (half a decimal place
 _READ_CHUNK   = 400                   # itemcodes per IN() read
 _UPDATE_CHUNK = 150                   # monthlyqty UPDATEs per batch (ASE procedure-cache safe)
 
+# STK-2 (SOFTECH logic audit 2026-12-16): stkbal column limits (schema_ddl stkbal) — a value past them
+# is an arithmetic overflow that fails the whole batch. Such rows are refused (never written, never
+# silently clamped to a different number).
+RATE_MAX     = 999999.9               # monthlyqty       decimal(7,1)
+MAXQTY_MAX   = 999999.9               # maxnowqty        decimal(7,1)
+COVERAGE_MAX = 99.99                  # maxnowqtymonths  decimal(4,2)
+
 
 def _lit(v):
     """Minimal inline SQL literal (numbers bare, strings quoted). For the batched
@@ -112,6 +119,7 @@ def _refresh_maxqty_sql(bc_lit, st_lit, uc_lit, codes) -> str:
             f"ELSE 0 END, "
             f"usercode_xq={uc_lit}, trans_time_xq=getdate() "
             f"WHERE branchcode={bc_lit} AND storecode={st_lit} AND maxnowqtymonths > 0 "
+            f"AND monthlyqty * maxnowqtymonths <= {MAXQTY_MAX} "     # STK-2: no overflow
             f"AND itemcode IN ({inlist})")
 
 
@@ -545,6 +553,14 @@ def build_plan(*, run=None, branch_filter=None, item_filter=None, min_delta=0.00
                     'itemcode': code, 'item_name': name, 'old': old, 'old_hq': old_hq,
                     'new': new_rate, 'delta': None, 'eligible': False, 'base': base, 'factor': factor,
                     'reason': 'itemupdt_monthlyqty!=1 (SOFTECH excludes this item)'})
+                entry['skipped_count'] += 1
+                tot['skipped'] += 1
+                continue
+            if float(new_rate or 0) > RATE_MAX:                 # STK-2: monthlyqty decimal(7,1)
+                entry['changes'].append({
+                    'itemcode': code, 'item_name': name, 'old': old, 'old_hq': old_hq,
+                    'new': new_rate, 'delta': None, 'eligible': False, 'base': base, 'factor': factor,
+                    'reason': f'rate > {RATE_MAX} (stkbal.monthlyqty decimal(7,1))'})
                 entry['skipped_count'] += 1
                 tot['skipped'] += 1
                 continue

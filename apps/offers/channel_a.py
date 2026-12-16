@@ -12,6 +12,14 @@ mirror and returns the diff. The LIVE write (reuse `discount_approvals` items-UP
 → SSB9 replication) is a SEPARATE gated step (A2), guarded by
 POS_OFFERS_POSDISCP_WRITE_ENABLED + owner sign-off + a readback. Nothing here
 writes to SOFTECH.
+
+OFF-4 (SOFTECH logic audit 2026-12-16): posdiscp has no end date, so the offer's own revert matters.
+  • the write reads the LIVE posdiscp first and updates only while SOFTECH still holds it
+    (compare-and-set); that live value is stored as PosdiscpChange.previous_posdiscp;
+  • an item with an active native type-2 special offer (Channel B percent, specialoffers) is
+    skipped — the cashier would give both discounts;
+  • revert_posdiscp() puts the stored previous value back, only where SOFTECH still holds the value
+    we wrote, behind POS_OFFERS_POSDISCP_WRITE_ENABLED + OFFERS_POSDISCP_REVERT_ENABLED.
 """
 from decimal import Decimal
 
@@ -74,8 +82,23 @@ def plan_posdiscp(offer, *, branch_id=None):
     }
 
 
+def revert_enabled():
+    return write_enabled() and writer_allowed('OFFERS_POSDISCP_REVERT_ENABLED')
+
+
 def revert_plan(offer, *, restore_to=Decimal('0'), branch_id=None):
-    """Dry-run of restoring posdiscp (e.g. offer ended) back to `restore_to`."""
+    """Dry-run of restoring posdiscp (e.g. offer ended). When this offer has stored changes
+    (OFF-4) the plan restores each item's stored PREVIOUS value; otherwise (legacy, nothing stored)
+    it shows `restore_to` for every targeted item."""
+    from .models import PosdiscpChange
+    stored = list(PosdiscpChange.objects.filter(offer=offer, reverted_at__isnull=True)
+                  .order_by('applied_at'))
+    if stored:
+        changes = [{'change_id': c.id, 'item_id': c.item_id, 'softech_id': c.softech_id,
+                    'current_posdiscp': float(c.applied_posdiscp),
+                    'new_posdiscp': float(c.previous_posdiscp), 'source': 'stored_previous'}
+                   for c in stored]
+        return {'changes': changes, 'summary': {'to_change': len(changes)}, 'source': 'stored_previous'}
     items = resolve_offer_items(offer, branch_id=branch_id).only('id', 'softech_id', 'name', 'pos_discp')
     target = Decimal(str(restore_to)).quantize(Decimal('0.01'))
     changes = []
@@ -84,7 +107,7 @@ def revert_plan(offer, *, restore_to=Decimal('0'), branch_id=None):
         if cur != target:
             changes.append({'item_id': it.id, 'softech_id': it.softech_id, 'name': it.name,
                             'current_posdiscp': float(cur), 'new_posdiscp': float(target)})
-    return {'changes': changes, 'summary': {'to_change': len(changes)}}
+    return {'changes': changes, 'summary': {'to_change': len(changes)}, 'source': 'restore_to'}
 
 
 def _actor_usercode(actor):
@@ -121,6 +144,7 @@ def apply_posdiscp(offer, *, actor=None, commit=False, confirm=False):
     results = _write_posdiscp(plan['changes'], usercode)
     written = sum(1 for r in results if r.get('ok'))
     landed = {r['softech_id'] for r in results if r.get('ok')}
+    _record_changes(offer, plan['changes'], results, usercode, actor)
     if landed:                                             # who / old → new posdiscp (Batch 2, P-16)
         from core.softech_audit import audit_softech_write
         audit_softech_write('softech_posdiscp_written', actor=actor, obj=offer,
@@ -133,11 +157,55 @@ def apply_posdiscp(offer, *, actor=None, commit=False, confirm=False):
             'results': results[:500], 'offer_id': offer.id}
 
 
+def _record_changes(offer, changes, results, usercode, actor):
+    """OFF-4: keep SOFTECH's value from just before our write, per landed item (PG only). An item
+    this offer already holds (unreverted) keeps its FIRST previous value."""
+    from .models import PosdiscpChange
+    by_code = {c['softech_id']: c for c in changes}
+    for r in results:
+        if not r.get('ok') or r.get('previous') is None:
+            continue
+        c = by_code.get(r['softech_id'], {})
+        held = PosdiscpChange.objects.filter(offer=offer, softech_id=r['softech_id'],
+                                             reverted_at__isnull=True).first()
+        if held:
+            held.applied_posdiscp = Decimal(str(r['posdiscp'])).quantize(Decimal('0.01'))
+            held.save(update_fields=['applied_posdiscp'])
+            continue
+        PosdiscpChange.objects.create(
+            offer=offer, item_id=c.get('item_id'), softech_id=r['softech_id'],
+            previous_posdiscp=Decimal(str(r['previous'])).quantize(Decimal('0.01')),
+            applied_posdiscp=Decimal(str(r['posdiscp'])).quantize(Decimal('0.01')),
+            usercode=str(usercode), applied_by=actor if getattr(actor, 'pk', None) else None)
+
+
+_TOL = 0.005
+_CHUNK = 200
+
+
+def _channel_b_items(cur, codes):
+    """Item codes holding a native type-2 (special-discount %) offer that has not finished yet
+    (read-only). Such an item gets that discount at the cashier already (OFF-4)."""
+    found = set()
+    for i in range(0, len(codes), _CHUNK):
+        chunk = codes[i:i + _CHUNK]
+        marks = ','.join('?' for _ in chunk)
+        cur.execute('SELECT specialoffer_itemcode FROM SOFTECHDB9.dbo.specialoffers '
+                    'WHERE specialoffertype = 2 AND specialoffer_finishdate >= GETDATE() '
+                    f'AND specialoffer_itemcode IN ({marks})', chunk)
+        found.update(str(r[0] or '').strip() for r in cur.fetchall())
+    return found
+
+
 def _write_posdiscp(changes, usercode):
     """
     Live SOFTECH write of items.posdiscp (HQ → SSB9 replicates). Read-back verified;
     PG Item.pos_discp updated only when SOFTECH confirms. Called ONLY from
     apply_posdiscp after all four gates pass — never at import/eval time.
+
+    OFF-4: per item, the live posdiscp is read first and returned as 'previous'; the UPDATE only
+    lands while SOFTECH still holds that value (compare-and-set). Items with an active native
+    type-2 special offer are skipped ('in_channel_b').
     """
     from config.sybase import get_sybase_connection
     from apps.catalog.models import Item
@@ -146,23 +214,131 @@ def _write_posdiscp(changes, usercode):
     conn = get_sybase_connection()
     cur = conn.cursor()
     try:
+        in_b = _channel_b_items(cur, [c['softech_id'] for c in changes])
         for c in changes:
             code = c['softech_id']
             new = float(c['new_posdiscp'])
+            if code in in_b:
+                results.append({'softech_id': code, 'ok': False, 'error': 'in_channel_b'})
+                continue
             try:
+                cur.execute('SELECT posdiscp FROM SOFTECHDB9.dbo.items WHERE itemcode = ?', [code])
+                live = cur.fetchone()
+                if not live:
+                    results.append({'softech_id': code, 'ok': False, 'error': 'not_found'})
+                    continue
+                previous = float(live[0] or 0)
                 cur.execute(
                     'UPDATE SOFTECHDB9.dbo.items SET posdiscp = ?, usercode = ?, '
-                    'itemlastupdate = GETDATE() WHERE itemcode = ?',
-                    [new, str(usercode), code])
+                    'itemlastupdate = GETDATE() WHERE itemcode = ? AND ABS(ISNULL(posdiscp, 0) - ?) < 0.005',
+                    [new, str(usercode), code, previous])
                 cur.execute('SELECT posdiscp FROM SOFTECHDB9.dbo.items WHERE itemcode = ?', [code])
                 row = cur.fetchone()
-                ok = bool(row) and abs(float(row[0] or 0) - new) < 0.005
+                ok = bool(row) and abs(float(row[0] or 0) - new) < _TOL
                 if ok:
                     Item.objects.filter(id=c['item_id']).update(pos_discp=new)
-                results.append({'softech_id': code, 'ok': ok,
+                results.append({'softech_id': code, 'ok': ok, 'previous': previous,
                                 'posdiscp': new, **({} if ok else {'error': 'readback mismatch'})})
             except Exception as e:   # per-item isolation — one failure doesn't abort the batch
                 results.append({'softech_id': code, 'ok': False, 'error': str(e)[:200]})
+        conn.commit()
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+    return results
+
+
+def revert_posdiscp(offer, *, actor=None, commit=False, confirm=False):
+    """
+    OFF-4 real revert: put back each item's stored previous posdiscp. Gated like the apply —
+    POS_OFFERS_POSDISCP_WRITE_ENABLED and OFFERS_POSDISCP_REVERT_ENABLED, commit, confirm, a linked
+    SOFTECH usercode — otherwise only the dry-run plan is returned.
+    """
+    plan = revert_plan(offer)
+    if plan.get('source') != 'stored_previous':
+        return {'applied': False, 'plan': plan, 'error': 'nothing_stored',
+                'detail': 'لا توجد قيم posdiscp سابقة محفوظة لهذا العرض — لا شيء يُرجَع.'}
+    if not (commit and revert_enabled()):
+        return {'applied': False, 'enabled': revert_enabled(), 'plan': plan,
+                'detail': 'تخطيط فقط — إرجاع posdiscp إلى سوفتك مُقيَّد بمفتاح.'}
+    if not confirm:
+        return {'applied': False, 'requires_confirm': True, 'plan': plan}
+    usercode = _actor_usercode(actor)
+    if not usercode:
+        return {'applied': False, 'error': 'no_softech_user', 'plan': plan,
+                'detail': 'يجب ربط رقم المستخدم في سوفتك بحسابك أولاً.'}
+
+    from django.utils import timezone
+    from .models import PosdiscpChange
+    rows = list(PosdiscpChange.objects.filter(offer=offer, reverted_at__isnull=True))
+    results = _write_posdiscp_revert(rows, usercode)
+    done = {r['change_id']: r for r in results}
+    now = timezone.now()
+    for row in rows:
+        r = done.get(row.id, {})
+        row.revert_result = (('ok' if r.get('ok') else r.get('error') or 'failed'))[:60]
+        fields = ['revert_result']
+        if r.get('ok'):
+            row.reverted_at, row.reverted_by = now, actor if getattr(actor, 'pk', None) else None
+            fields += ['reverted_at', 'reverted_by']
+        row.save(update_fields=fields)
+    ok_rows = [row for row in rows if done.get(row.id, {}).get('ok')]
+    if ok_rows:
+        from core.softech_audit import audit_softech_write
+        audit_softech_write('softech_posdiscp_reverted', actor=actor, obj=offer,
+                            before={r.softech_id: float(r.applied_posdiscp) for r in ok_rows},
+                            after={r.softech_id: float(r.previous_posdiscp) for r in ok_rows},
+                            usercode=usercode, failed=len(rows) - len(ok_rows))
+    return {'applied': True, 'written': len(ok_rows), 'total': len(rows),
+            'results': results[:500], 'offer_id': offer.id}
+
+
+def _write_posdiscp_revert(rows, usercode):
+    """
+    Live SOFTECH write: items.posdiscp back to the stored previous value, ONLY where SOFTECH still
+    holds the value we wrote (compare-and-set) — a value changed since (native edit, another offer)
+    is left alone and reported 'changed_since'. Read-back verified; PG mirror updated on success.
+    Called ONLY from revert_posdiscp after every gate passed.
+    """
+    from config.sybase import get_sybase_connection
+    from apps.catalog.models import Item
+
+    results = []
+    conn = get_sybase_connection()
+    cur = conn.cursor()
+    try:
+        for row in rows:
+            code, prev, ours = row.softech_id, float(row.previous_posdiscp), float(row.applied_posdiscp)
+            try:
+                cur.execute('SELECT posdiscp FROM SOFTECHDB9.dbo.items WHERE itemcode = ?', [code])
+                live = cur.fetchone()
+                if not live:
+                    results.append({'change_id': row.id, 'softech_id': code, 'ok': False, 'error': 'not_found'})
+                    continue
+                now = float(live[0] or 0)
+                if abs(now - prev) < _TOL:                 # already back (a retry after a lost reply)
+                    results.append({'change_id': row.id, 'softech_id': code, 'ok': True,
+                                    'posdiscp': prev, 'already': True})
+                    continue
+                if abs(now - ours) >= _TOL:
+                    results.append({'change_id': row.id, 'softech_id': code, 'ok': False,
+                                    'error': 'changed_since', 'softech_now': now})
+                    continue
+                cur.execute(
+                    'UPDATE SOFTECHDB9.dbo.items SET posdiscp = ?, usercode = ?, '
+                    'itemlastupdate = GETDATE() WHERE itemcode = ? AND ABS(ISNULL(posdiscp, 0) - ?) < 0.005',
+                    [prev, str(usercode), code, ours])
+                cur.execute('SELECT posdiscp FROM SOFTECHDB9.dbo.items WHERE itemcode = ?', [code])
+                back = cur.fetchone()
+                ok = bool(back) and abs(float(back[0] or 0) - prev) < _TOL
+                if ok and row.item_id:
+                    Item.objects.filter(id=row.item_id).update(pos_discp=prev)
+                results.append({'change_id': row.id, 'softech_id': code, 'ok': ok, 'posdiscp': prev,
+                                **({} if ok else {'error': 'readback mismatch'})})
+            except Exception as e:   # per-item isolation
+                results.append({'change_id': row.id, 'softech_id': code, 'ok': False, 'error': str(e)[:200]})
         conn.commit()
     finally:
         try:

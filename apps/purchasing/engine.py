@@ -653,13 +653,14 @@ class DemandEngine:
         # PG ItemStock is loaded first as the fallback baseline.
         # ItemStock has one row per (item, branch, store_code); SUM them per branch.
         from collections import defaultdict
+        # RD-10: the catalog's unsellable rule (102/103/105, HQ 110, closed/pending branches) — one rule.
+        # RD-9: sum the SIGNED balances per branch, clamp the branch total at 0 afterwards.
+        from apps.catalog.models import exclude_unsellable
         pg_stock = defaultdict(float)
-        excluded_stores = QUARANTINE_STORE_CODES
-        for s in ItemStock.objects.values('item_id', 'branch_id',
-                                          'softech_store_code', 'quantity_on_hand'):
-            if s['softech_store_code'] not in excluded_stores:
-                pg_stock[(s['item_id'], s['branch_id'])] += float(s['quantity_on_hand'] or 0)
-        self._stock_map = dict(pg_stock)
+        for s in exclude_unsellable(ItemStock.objects.all()).values(
+                'item_id', 'branch_id', 'quantity_on_hand'):
+            pg_stock[(s['item_id'], s['branch_id'])] += float(s['quantity_on_hand'] or 0)
+        self._stock_map = {k: max(v, 0.0) for k, v in pg_stock.items()}
 
         # Try to override with live stkbal from SOFTECH
         stkbal_map = self._fetch_stkbal()
@@ -741,6 +742,10 @@ class DemandEngine:
             logger.info('[DemandEngine] stkbal fetch skipped (%s) — will use PG ItemStock', exc)
             return {}
 
+        from apps.branches.models import Branch
+        from apps.catalog.models import UNSELLABLE_BRANCH_KINDS
+        unsellable_branches = set(Branch.objects.filter(kind__in=UNSELLABLE_BRANCH_KINDS)
+                                  .values_list('id', flat=True))
         stock_map = {}
         skipped   = 0
         for row in rows:
@@ -754,9 +759,16 @@ class DemandEngine:
                 skipped += 1
                 continue
 
+            if branch_id in unsellable_branches:
+                skipped += 1
+                continue
+
             item_id = entry[0]
             key     = (item_id, branch_id)
             stock_map[key] = stock_map.get(key, 0.0) + nowqty
+
+        # RD-9: signed sum first (the query no longer drops negative balances), clamp after.
+        stock_map = {k: max(v, 0.0) for k, v in stock_map.items()}
 
         logger.info(
             '[DemandEngine] stkbal: %d rows → %d mapped pairs (%d skipped/unmatched)',

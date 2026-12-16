@@ -73,8 +73,12 @@ HEADER_SENTINELS = {
 
 
 # Placeholder expiry SOFTECH stamps on an OOS reservation line (no real batch yet); the real
-# batch is chosen later at dispense (تسليم حجز 180). Verified on native pending 7805.
-RESERVATION_PLACEHOLDER_EXPIRY = '2012-12-12 00:00:00'
+# batch is chosen later at dispense (تسليم حجز 180). Verified on native pending 7805 and goldens
+# 7873/7875. POS-10 (audit 2026-12-16): the ONE placeholder date for every reservation row we write —
+# the pending sale's reservation slice here AND the حجز (80) line in reservation.py import it, so the
+# two can never split into separate +/- stkbalexpiry rows.
+RESERVATION_PLACEHOLDER_DATE = '2012-12-12'
+RESERVATION_PLACEHOLDER_EXPIRY = f'{RESERVATION_PLACEHOLDER_DATE} 00:00:00'
 
 
 class WriterDisabled(RuntimeError):
@@ -83,6 +87,31 @@ class WriterDisabled(RuntimeError):
 
 def writer_enabled():
     return writer_allowed('POS_WRITER_ENABLED')
+
+
+def nowqtyout_sync_enabled():
+    """POS-1: add stkbal.nowqtyout for our pending order (and release it on our cancel). Default OFF."""
+    return writer_allowed('POS_NOWQTYOUT_SYNC_ENABLED')
+
+
+def slice_refoot_enabled():
+    """POS-6: the last FEFO slice of a line absorbs the rounding remainder. Default OFF."""
+    return writer_allowed('POS_SLICE_REFOOT_ENABLED')
+
+
+def return_loose_units_enabled():
+    """POS-7: recompute pharmacydiscp (loose units) for a partial-quantity return. Default OFF."""
+    return writer_allowed('POS_RETURN_LOOSE_UNITS_ENABLED')
+
+
+def require_cust_branch_enabled():
+    """POS-8: refuse (instead of warn) a named-account / credit push without cust_branch_code. Default OFF."""
+    return writer_allowed('POS_REQUIRE_CUST_BRANCH_ENABLED')
+
+
+def pending_stock_subtract_enabled():
+    """POS-3: subtract pending stktrans5 sale quantities from availability / FEFO. Default OFF."""
+    return writer_allowed('POS_PENDING_STOCK_SUBTRACT_ENABLED')
 
 
 def _write_charset():
@@ -305,12 +334,15 @@ def read_finalized_sale(branch, branchcode, invoice):
     inv = int(invoice)
     try:
         cur = conn.cursor()
-        cur.execute("SELECT docdate FROM stktransm WHERE branchcode=? AND doccode='115' AND docnumber=?",
-                    [branchcode, inv])
+        # POS-8: the sale's customer ACCOUNT code too (stktransm.cust_branch_code) — a credit return must
+        # book back to the same account; it is handed on per line as 'sale_cust_branch_code'.
+        cur.execute("SELECT docdate, cust_branch_code FROM stktransm WHERE branchcode=? AND doccode='115' "
+                    "AND docnumber=?", [branchcode, inv])
         h = cur.fetchone()
         if not h:
             raise ValueError(f'لم يتم العثور على الفاتورة {inv} في هذا الفرع للمرتجع.')
         sale_docdate = str(h[0])
+        sale_account = (str(h[1]).strip() if len(h) > 1 and h[1] is not None else '')
         cur.execute(f"SELECT {', '.join(_SALE_LINE_COLS)} FROM stktrans WHERE branchcode=? AND "
                     f"doccode='115' AND docnumber=? ORDER BY dblitemflag", [branchcode, inv])
         lines = []
@@ -321,6 +353,14 @@ def read_finalized_sale(branch, branchcode, invoice):
             lines.append(d)
         if not lines:
             raise ValueError(f'الفاتورة {inv} لا تحتوي أصنافاً للمرتجع.')
+        # POS-7: the item's units-per-pack (items.packqty) so a PARTIAL-qty return can recompute its loose
+        # units (pharmacydiscp) instead of copying the sale's. None when the item row is missing.
+        _codes = list(dict.fromkeys(str(d['itemcode']).strip() for d in lines))
+        _ph = ','.join('?' for _ in _codes)
+        cur.execute(f"SELECT itemcode, packqty FROM items WHERE itemcode IN ({_ph})", _codes)
+        _pack = {str(r[0]).strip(): (float(r[1]) if r[1] is not None else None) for r in cur.fetchall()}
+        for d in lines:
+            d['packqty'] = _pack.get(str(d['itemcode']).strip())
         # «مرتجع سابق» (previously-returned qty): SOFTECH does NOT decrement the sale line's retqty when a
         # return is posted (verified: sale 7052 kept retqty=transqty after returns 540+541), so the return
         # screen recomputes it by SUMMING prior return docs (doccode 30, r_docnumber=this invoice) per
@@ -348,6 +388,7 @@ def read_finalized_sale(branch, branchcode, invoice):
             prev = returned.get((str(d['itemcode']).strip(), d['is_reservation'], _d10(d.get('itemexpirydate'))), 0.0)
             d['returned_prev'] = round(prev, 5)
             d['returnable'] = 0.0 if d['blocked'] else round(float(d.get('transqty') or 0) - prev, 5)
+            d['sale_cust_branch_code'] = sale_account
         # the sale's OWN payment rows → mirrored as the refund tenders (a co-pay contract refunds BOTH
         # the company credit AND the patient cash — native return 537: type10 1318.8 + type30 500.75).
         cur.execute("SELECT paymenttype, paymentvalue FROM branchesales WHERE branchcode=? AND "
@@ -400,6 +441,28 @@ def read_contract_branch_blocked(order: SoftechSalesOrder) -> bool:
             pass
 
 
+def _partial_loose_units(d, ret_qty):
+    """POS-7 (audit 2026-12-16): a partial-quantity return line must carry the loose-unit count of the
+    RETURNED qty in pharmacydiscp — SOFTECH's Pkg+Unit return screen checks pharmacydiscp against the qty
+    («In-Consistency of Item Quantity as Pkg & Unit»), and the sale's own value belongs to the sold qty.
+    The value is loose_units_from_qty (the verified native calc, see _line_row).
+      switch ON  → write the recomputed value.
+      switch OFF → keep the old copy, but REFUSE a line whose copied value would be wrong.
+    Unknown packqty (item row missing) → refused either way: the right value cannot be computed."""
+    pack = d.get('packqty')
+    if pack in (None, ''):
+        raise ValueError(f'لا يمكن إرجاع كمية جزئية من الصنف {d.get("itemcode")} — عدد الوحدات في العبوة '
+                         'غير معروف. أرجع السطر بالكامل.')
+    expected = float(loose_units_from_qty(ret_qty, pack))
+    if return_loose_units_enabled():
+        d['pharmacydiscp'] = expected
+        return
+    copied = float(d.get('pharmacydiscp') or 0)
+    if abs(copied - expected) > 1e-9:
+        raise ValueError(f'الكمية المرتجعة من الصنف {d.get("itemcode")} لا تتوافق مع وحدات العبوة '
+                         '(عبوة + وحدات) — أرجع السطر بالكامل أو اطلب تفعيل إعادة حساب الوحدات.')
+
+
 def build_return_from_sale(order: SoftechSalesOrder, selection=None):
     """Populate a RETURN order (doc_kind='return', return_of_invoice set) by MIRRORING the original
     finalized sale: one SoftechSalesOrderLine per returned sale line carrying source_raw (reproduced
@@ -420,6 +483,14 @@ def build_return_from_sale(order: SoftechSalesOrder, selection=None):
     hdr = dict(order.source_header_raw or {})
     hdr['sale_docdate'] = sale_docdate
     order.source_header_raw = hdr
+    # POS-8: the return books back to the SALE's customer account (stktransm.cust_branch_code) when the
+    # return order carries none — a credit refund with no account would leave the customer debt untouched.
+    # Only with POS_REQUIRE_CUST_BRANCH_ENABLED (fix round 2): the code switches on the co-pay refund split,
+    # so OFF keeps the return exactly as before Task 3.
+    _acct = next((str(d.get('sale_cust_branch_code') or '').strip() for d in lines
+                  if str(d.get('sale_cust_branch_code') or '').strip()), '')
+    if _acct and require_cust_branch_enabled() and not (order.cust_branch_code or '').strip():
+        order.cust_branch_code = _acct
 
     # eligible = dispensed lines (reservations blocked) that still have returnable qty; `excluded` marks
     # that SOMETHING was left out (a blocked reservation or an already-returned line) → not a pristine mirror.
@@ -452,6 +523,7 @@ def build_return_from_sale(order: SoftechSalesOrder, selection=None):
                 d['transprice_total'] = round(float(d.get('transprice_total') or 0) * ratio, 2)
                 if d.get('vf4') not in (None, ''):
                     d['vf4'] = int(round(int(d['vf4']) * ratio))
+                _partial_loose_units(d, ret_qty)          # POS-7
             d['transqty'] = ret_qty
             chosen.append(d)
         if not chosen:
@@ -760,7 +832,9 @@ def build_payload(order: SoftechSalesOrder):
             'creditcardtype': p.card_brand, 'cheqdate': (str(p.cheque_date) if p.cheque_date else None),
         })
 
-    sql = _build_sql(branch, counter, len(lines), len(payments))
+    sql = _build_sql(branch, counter, len(lines), len(payments),
+                     claim=bool(order.source_companies_raw or order.channel in CLAIM_CHANNELS),
+                     nowqtyout=(nowqtyout_sync_enabled() and order.doc_kind == 'sale'))
     plan = {'header': header, 'lines': lines, 'payments': payments, 'sql': sql}
     # points: Σ floor(net × custdiscounts[rep, itemcode_alt3]/100), written to personnewbal, which
     # SOFTECH awards at the cashier's finalization (it copies personnewbal). Returns deduct.
@@ -786,22 +860,36 @@ def build_payload(order: SoftechSalesOrder):
     return plan
 
 
-def _build_sql(branch, counter, n_lines, n_pay):
-    """The exact statement sequence (documentation/preview — NOT executed here)."""
+def _build_sql(branch, counter, n_lines, n_pay, *, claim=False, nowqtyout=False):
+    """The statement sequence _execute_write runs (documentation/preview — NOT executed here).
+    POS-13 (audit 2026-12-16): matches the real write — the counter is READ under HOLDLOCK and +1 is
+    inserted (the INSERT triggers bump lastdocnumbers; we never UPDATE it), all reads come first (POS-4),
+    one stktrans5 row per FEFO slice (a line can become several), claim channels add companiesitems5 +
+    branchesalescc5, and the nowqtyout UPDATE appears only while POS_NOWQTYOUT_SYNC_ENABLED is ON."""
     stmts = [
         "BEGIN TRAN",
-        f"UPDATE lastdocnumbers SET {counter} = {counter} + 1 WHERE branchcode='000'",
-        f"SELECT @docnumber = {counter} FROM lastdocnumbers WHERE branchcode='000'",
-        "INSERT INTO stktransm5 (...header columns...) VALUES (...)",
+        "-- READS FIRST: points schedule, items (itemtrans/packqty/unitsaleprice), stkbalexpiry FEFO "
+        "batches minus pending stktrans5",
+        f"SELECT {counter} FROM lastdocnumbers HOLDLOCK WHERE branchcode='000'   -- @docnumber = value + 1",
+        "INSERT INTO stktransm5 (...header columns..., vf2='POS<pk>') VALUES (...)",
     ]
     for i in range(n_lines):
-        stmts.append(f"INSERT INTO stktrans5 (...line {i+1}...) VALUES (...)")
+        stmts.append(f"INSERT INTO stktrans5 (...line {i+1}, one row per FEFO batch / reservation slice...) "
+                     "VALUES (...)")
+    stmts.append("UPDATE stktrans5 SET item_partno = stkbalexpiry.batchno  -- dispensed batch slices only")
+    if nowqtyout:
+        stmts.append("UPDATE stkbal SET stkbal.nowqtyout = stkbal.nowqtyout + <qty> "
+                     "WHERE stkbal.storecode=<store> AND stkbal.itemcode=<item>  -- per dispensed item")
     for i in range(n_pay):
         stmts += [
-            "UPDATE lastdocnumbers SET paymentsno = paymentsno + 1 WHERE branchcode='000'",
+            "SELECT paymentsno FROM lastdocnumbers HOLDLOCK WHERE branchcode='000'   -- @paymentsno = value + 1",
             f"INSERT INTO branchesales5 (...tender {i+1}...) VALUES (..., paymentsno=@paymentsno, ...)",
         ]
-    stmts += ["-- VERIFY-READBACK: re-SELECT header+lines+payments and assert match", "COMMIT"]
+    if claim:
+        stmts += ["INSERT INTO companiesitems5 (...claim row...) VALUES (...)",
+                  "INSERT INTO branchesalescc5 (...credit/cost-center row...) VALUES (...)"]
+    stmts += ["-- VERIFY-READBACK: header (by vf2) + lines + payments + companions on the full key "
+              "(branchcode, doccode, docnumber, docdate)", "COMMIT"]
     return stmts
 
 
@@ -857,6 +945,21 @@ def push_order(order: SoftechSalesOrder, *, dry_run=True, live=False, confirmed_
         logger.warning('[pos_orders] order=%s REJECTED (item restriction): %s', order.pk, _restr)
         return {'mode': 'commit', 'wrote_to_softech': False, 'ok': False,
                 'order_id': order.pk, 'restriction_errors': _restr}
+
+    # ── POS-8 account-code guard (POS_REQUIRE_CUST_BRANCH_ENABLED, default OFF): a named-account / credit
+    # sale with no cust_branch_code settles with NO customer debt. The view refuses it too; this covers
+    # the flush job/command and replacement legs that call push_order directly. Refuse BEFORE any write.
+    from .validators import missing_cust_branch_code, CUST_BRANCH_REQUIRED_MSG
+    if missing_cust_branch_code(order):
+        if require_cust_branch_enabled():
+            order.status = SoftechSalesOrder.STATUS_PUSH_FAILED
+            order.erp_error = 'ACCOUNT — ' + CUST_BRANCH_REQUIRED_MSG
+            order.save(update_fields=['status', 'erp_error', 'updated_at'])
+            logger.warning('[pos_orders] order=%s REJECTED (no cust_branch_code)', order.pk)
+            return {'mode': 'commit', 'wrote_to_softech': False, 'ok': False, 'order_id': order.pk,
+                    'account_errors': [{'field': 'cust_branch_code', 'detail': CUST_BRANCH_REQUIRED_MSG}]}
+        logger.warning('[pos_orders] order=%s live push without cust_branch_code (channel=%s) — '
+                       'POS_REQUIRE_CUST_BRANCH_ENABLED is off, not refused', order.pk, order.channel)
 
     # ── OOS guard: refuse an order we can't finalize (we don't write حجز 80), matching native
     # منع الصرف (RAISERROR 21225 on reservation-disabled branches). Reject BEFORE any write.
@@ -1156,17 +1259,52 @@ def _fefo_batches(conn, store_code, itemcode):
     earliest-expiry first. SOFTECH keeps the per-batch detail in `stkbalexpiry`; for HQ the central
     store's rows are under branchcode='0' while stkbal aggregates under the branch — so we key on
     storecode (unique within the branch DB) and ignore branchcode, which returns the same batches the
-    native POS shows (verified: item 3476 store 100 → 0.4 @ 2028-10-10)."""
+    native POS shows (verified: item 3476 store 100 → 0.4 @ 2028-10-10).
+
+    POS-3 (audit 2026-12-16): stkbalexpiry only moves when a pending order is SETTLED, so every batch
+    quantity already promised to a pending sale (any terminal — native or ours) is subtracted first:
+    Σ stktrans5.transqty of pending SALE lines (doccode 115) on that store/item/expiry. Reservation slices
+    (s_doccode '100') hold no stock and pending returns are not counted back (conservative). Without this
+    two pending orders could draw the same batch → negative stkbalexpiry or RAISERROR 21225 at the cashier.
+    Behind POS_PENDING_STOCK_SUBTRACT_ENABLED (default OFF = the raw stkbalexpiry balances, as before),
+    because it changes which sales pass / get reserved at checkout."""
+    subtract = pending_stock_subtract_enabled()
     cur = conn.cursor()
-    cur.execute("SELECT itemexpirydate, itemqty, batchno FROM stkbalexpiry "
-                "WHERE storecode=? AND itemcode=? AND itemqty>0 ORDER BY itemexpirydate",
-                [str(store_code), str(itemcode)])
+    pending = {}
+    try:
+        cur.execute("SELECT itemexpirydate, itemqty, batchno FROM stkbalexpiry "
+                    "WHERE storecode=? AND itemcode=? AND itemqty>0 ORDER BY itemexpirydate",
+                    [str(store_code), str(itemcode)])
+        rows = cur.fetchall()
+        if subtract:
+            cur.execute("SELECT itemexpirydate, SUM(transqty) FROM stktrans5 "
+                        "WHERE storecode=? AND itemcode=? AND doccode='115' AND itemexpirydate IS NOT NULL "
+                        "AND isnull(s_doccode, '') <> '100' GROUP BY itemexpirydate",
+                        [str(store_code), str(itemcode)])
+            for r in cur.fetchall():
+                if r[0] is not None:
+                    k = str(r[0])[:10]
+                    pending[k] = pending.get(k, 0.0) + float(r[1] or 0)
+    finally:
+        cur.close()
     out = []
-    for r in cur.fetchall():
+    for r in rows:
         if r[0] is None:
             continue
+        exp = str(r[0])[:10]
+        qty = float(r[1] or 0)
+        if not subtract:                             # switch OFF: exactly the old tuple
+            bno = (str(r[2]).strip() if r[2] is not None else '')
+            out.append((exp, qty, (bno or None)))
+            continue
+        held = min(qty, pending.get(exp, 0.0))      # several rows on one expiry: earliest rows absorb first
+        if held > 0:
+            pending[exp] -= held
+            qty -= held
+        if qty <= 1e-9:
+            continue
         bno = (str(r[2]).strip() if r[2] is not None else '')
-        out.append((str(r[0])[:10], float(r[1] or 0), (bno or None)))
+        out.append((exp, round(qty, 5), (bno or None)))
     return out
 
 
@@ -1517,10 +1655,12 @@ def _execute_write(conn, order, seller):
     branchesales5 INSERTs → verify-readback. Returns a result dict (docnumber, ok,
     readback fields). Used identically by probe_order (always rolls back) and the
     committed push path — so the rollback probe is a true rehearsal of the commit.
+
+    POS-4 (audit 2026-12-16): EVERY read (points schedule on its own connection, item master, FEFO
+    batches) happens FIRST; the HOLDLOCK on the lastdocnumbers counter is taken only right before the
+    INSERTs, so native saves on the same branch never wait on our reads.
     """
     counter = order.softech_counter_column
-    # NATIVE allocation: read current (HOLDLOCK) + insert current+1; INSERT triggers bump the counters.
-    docnumber = int(_q1(conn, f"SELECT {counter} FROM lastdocnumbers HOLDLOCK WHERE branchcode='000'")[0]) + 1
 
     # ── Loyalty-points rate per item (points% = custdiscounts[channel-rep, items.itemcode_alt3]).
     # Read once from the LIVE schedule (same one SOFTECH's POS uses); applied per SLICE below so the
@@ -1608,6 +1748,43 @@ def _execute_write(conn, order, seller):
             _header_points += (pts or 0)
             _plan.append((ln, alloc, pts, j == 0))
 
+    # ── POS-6 (audit 2026-12-16): each FEFO slice rounds its own transprice_total to 2 dp, while the
+    # header docvalue and the payments carry the LINE total rounded once → a split line can be 0.01 off.
+    # Switch ON: the line's last slice takes  line total − Σ earlier slices, so Σ slices == line total ==
+    # header == payments (the customer's money is unchanged). Switch OFF: values as before, the gap is
+    # only reported in the readback (slice_total_gaps).
+    _refoot = slice_refoot_enabled()
+    _slice_gaps = []
+    _by_line = {}
+    for ln, alloc, _pts, _first in _plan:
+        if alloc is not None:
+            _by_line.setdefault(ln.pk, (ln, []))[1].append(alloc)
+    for ln, allocs in _by_line.values():
+        line_total = Decimal(str(ln.trans_price_total or 0)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        unit = float(ln.trans_price or 0)
+        totals = [Decimal(str(round(float(a['qty']) * unit, 2))) for a in allocs]
+        gap = line_total - sum(totals, Decimal('0'))
+        if _refoot:
+            allocs[-1]['total'] = float(totals[-1] + gap)
+        elif gap != 0:
+            _slice_gaps.append({'itemcode': str(ln.softech_itemcode).strip(), 'gap': str(gap)})
+
+    # ── POS-1 (audit 2026-12-16): what native POS reserves on save — stkbal.nowqtyout + qty for every
+    # DISPENSED slice of a stock-tracked item on a SALE. Reservation slices (stock not there) and returns
+    # wait for a native capture. Collected here; the UPDATE runs after the INSERTs, same transaction.
+    _nowqtyout = {}
+    if nowqtyout_sync_enabled() and order.doc_kind == 'sale':
+        for ln, alloc, _pts, _first in _plan:
+            code = str(ln.softech_itemcode).strip()
+            if alloc is None or alloc.get('reservation') or not _tracked.get(code, True):
+                continue
+            if Decimal(str(alloc['qty'])) > 0:
+                _nowqtyout[code] = _nowqtyout.get(code, Decimal('0')) + Decimal(str(alloc['qty']))
+
+    # ── POS-4: reads done — only NOW lock the counter. NATIVE allocation: read current (HOLDLOCK) +
+    # insert current+1; the INSERT triggers bump the counters.
+    docnumber = int(_q1(conn, f"SELECT {counter} FROM lastdocnumbers HOLDLOCK WHERE branchcode='000'")[0]) + 1
+
     _exec_insert(conn, 'stktransm5',
                  _header_row(order, docnumber, seller, earns_points=_pic_earns,
                              personnewbal=(float(_header_points) if _pic_earns else None)))
@@ -1624,6 +1801,8 @@ def _execute_write(conn, order, seller):
             row = _line_row(order, ln, docnumber, seller, alloc,
                             line_points=pts, first=first, dblflag=_dblflag,
                             packqty=_packqty.get(_code, 0.0), unitprice=_unitprice.get(_code, 0.0))
+            if 'total' in alloc:                          # POS-6 re-footed slice (switch ON only)
+                row['transprice_total'] = alloc['total']
         _exec_insert(conn, 'stktrans5', row)
         _expected_lines += 1
         # Copy the dispensed batch's label (stkbalexpiry.batchno, e.g. 'تحت التصريف') into item_partno
@@ -1636,6 +1815,12 @@ def _execute_write(conn, order, seller):
                   f"AND itemexpirydate=convert(datetime,'{alloc['expiry']} 00:00:00')) "
                   f"WHERE branchcode='{order.softech_branchcode}' AND doccode='{order.softech_doccode}' "
                   f"AND docnumber={int(docnumber)} AND dblitemflag={int(_dblflag)}")
+    # POS-1 (switch POS_NOWQTYOUT_SYNC_ENABLED, default OFF): the native POS statement, verbatim shape
+    # (embedded_sql.txt:2858/3323 — keyed on storecode + itemcode only, like native), one per item.
+    for _code, _q in sorted(_nowqtyout.items()):
+        _exec(conn, f"UPDATE stkbal SET stkbal.nowqtyout = stkbal.nowqtyout + {_q.quantize(_Q5)} "
+                    f"WHERE stkbal.storecode = {_sql_literal(order.store_code)} "
+                    f"AND stkbal.itemcode = {_sql_literal(_code)}")
     pnos = []
     tender_pnos = []   # (pay_type, paymentsno) — used to link branchesalescc5 to the credit tender
     for p in order.payments.all():
@@ -1674,23 +1859,28 @@ def _execute_write(conn, order, seller):
         })
         _wrote_cc = 1
 
+    # Verify-readback. POS-12 (audit 2026-12-16): every count uses the FULL document key — branchcode,
+    # doccode, docnumber AND docdate. The docdate is the one OUR header carries (found by our vf2 tag), so
+    # a same-number row of another day or another doccode can never be counted as ours.
+    _key = [order.softech_branchcode, order.softech_doccode, docnumber]
+    _ours = _key + [softech_token(order)]
+    _dd = ("AND docdate = (SELECT docdate FROM stktransm5 "
+           "WHERE branchcode=? AND doccode=? AND docnumber=? AND vf2=?)")
     hdr = _q1(conn, "SELECT branchcode, doccode, docnumber, docvalue, docvaluepay, "
                     "ptclassifcode, trans_time FROM stktransm5 "
-                    "WHERE branchcode=? AND doccode=? AND docnumber=?",
-              [order.softech_branchcode, order.softech_doccode, docnumber])
-    nlines = int(_q1(conn, "SELECT COUNT(*) FROM stktrans5 WHERE branchcode=? AND doccode=? AND docnumber=?",
-                     [order.softech_branchcode, order.softech_doccode, docnumber])[0])
-    npay = int(_q1(conn, "SELECT COUNT(*) FROM branchesales5 WHERE branchcode=? AND doccode=? AND docnumber=?",
-                   [order.softech_branchcode, order.softech_doccode, docnumber])[0])
+                    "WHERE branchcode=? AND doccode=? AND docnumber=? AND vf2=?", _ours)
+    nlines = int(_q1(conn, "SELECT COUNT(*) FROM stktrans5 WHERE branchcode=? AND doccode=? AND docnumber=? "
+                           + _dd, _key + _ours)[0])
+    npay = int(_q1(conn, "SELECT COUNT(*) FROM branchesales5 WHERE branchcode=? AND doccode=? AND docnumber=? "
+                         + _dd, _key + _ours)[0])
     # dispensed + reservation slices carry an expiry; service/no-batch slices are NULL by design.
     lines_exp = int(_q1(conn, "SELECT COUNT(*) FROM stktrans5 WHERE branchcode=? AND doccode=? "
-                              "AND docnumber=? AND itemexpirydate IS NOT NULL",
-                        [order.softech_branchcode, order.softech_doccode, docnumber])[0])
+                              "AND docnumber=? AND itemexpirydate IS NOT NULL " + _dd, _key + _ours)[0])
     # contract companions — verify against what we actually wrote (cloned OR freshly built)
-    ncomp = int(_q1(conn, "SELECT COUNT(*) FROM companiesitems5 WHERE branchcode=? AND docnumber=?",
-                    [order.softech_branchcode, docnumber])[0]) if _wrote_companies else 0
-    ncc = int(_q1(conn, "SELECT COUNT(*) FROM branchesalescc5 WHERE branchcode=? AND doccode=? AND docnumber=?",
-                  [order.softech_branchcode, order.softech_doccode, docnumber])[0]) if _wrote_cc else 0
+    ncomp = int(_q1(conn, "SELECT COUNT(*) FROM companiesitems5 WHERE branchcode=? AND doccode=? "
+                          "AND docnumber=? " + _dd, _key + _ours)[0]) if _wrote_companies else 0
+    ncc = int(_q1(conn, "SELECT COUNT(*) FROM branchesalescc5 WHERE branchcode=? AND doccode=? "
+                        "AND docnumber=? " + _dd, _key + _ours)[0]) if _wrote_cc else 0
     companions_ok = (ncomp == _wrote_companies and ncc == _wrote_cc)
     ok = bool(hdr is not None and nlines == _expected_lines
               and npay == order.payments.count() and companions_ok)
@@ -1703,6 +1893,9 @@ def _execute_write(conn, order, seller):
         'header': [str(x) for x in hdr] if hdr else None,
         'trans_time_stamped': bool(hdr and hdr[6] is not None),
         'points_rate_unread': _points_unread,                 # D-11 (not a readback check)
+        # POS-1: exactly what this push added to stkbal.nowqtyout ({itemcode: qty}); cancel releases it.
+        'nowqtyout_added': {k: str(v.quantize(_Q5)) for k, v in _nowqtyout.items()},
+        'slice_total_gaps': _slice_gaps,                      # POS-6 (switch OFF: reported only)
     }
 
 
@@ -1760,16 +1953,64 @@ def probe_order(order: SoftechSalesOrder, *, confirm=False, live=True):
 
 
 # ── 4. CANCEL / cleanup (mirrors the cashier Delete — spec §6k) ──────────────────
+def _norm_docdate(v):
+    """A docdate read back from SOFTECH → 'YYYY-MM-DD HH:MM:SS' (fraction dropped), or None."""
+    if v is None:
+        return None
+    if isinstance(v, datetime):
+        return v.strftime('%Y-%m-%d %H:%M:%S')
+    if isinstance(v, date):
+        return f'{v:%Y-%m-%d} 00:00:00'
+    t = str(v).strip()[:19]
+    return t + ' 00:00:00' if len(t) == 10 else t
+
+
+def _pending_docdates(conn, order):
+    """Every docdate stktransm5 holds for this order's (branchcode, doccode, docnumber)."""
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT docdate FROM stktransm5 WHERE branchcode=? AND doccode=? AND docnumber=?",
+                    [order.softech_branchcode, order.softech_doccode, int(order.softech_docnumber)])
+        return [_norm_docdate(r[0]) for r in cur.fetchall()]
+    finally:
+        cur.close()
+
+
+def _choose_pending_docdate(order, dates):
+    """POS-11: the docdate of OUR pending header. The date recorded at push wins; with no recorded date
+    (an adopted / found-by-tag order) the header must be the only one with that number. Else refuse."""
+    if not dates:
+        raise ValueError('الأمر لم يعد معلّقاً في SOFTECH (تم تحصيله أو حذفه) — شغّل التسوية.')
+    if order.softech_docdate:
+        want = f'{order.softech_docdate:%Y-%m-%d}'
+        match = [d for d in dates if d and d[:10] == want]
+        if len(match) == 1:
+            return match[0]
+        if not match:
+            raise ValueError('المستند المعلّق بهذا الرقم في SOFTECH بتاريخ غير تاريخ الإرسال — '
+                             'لم يُحذف شيء، راجع الكاشير.')
+    elif len(dates) == 1 and dates[0]:
+        return dates[0]
+    raise ValueError('يوجد أكثر من مستند معلّق بنفس الرقم في SOFTECH — لم يُحذف شيء، راجع الكاشير.')
+
+
 def _delete_pending_from_softech(order):
     """
-    DELETE the pending rows (branchesales5 → stktrans5 → stktransm5) by
-    (branchcode, doccode, docnumber) — the same operation as the cashier's Delete
-    button. No triggers fire on delete and there is no archive (§6k), so it is
-    side-effect-free. Inline literals (param DML is unreliable on this ASE).
+    DELETE the pending rows (branchesalescc5 → companiesitems5 → branchesales5 → stktrans5 →
+    stktransm5) — the same operation as the cashier's Delete button. No triggers fire on delete and
+    there is no archive (§6k), so it is side-effect-free. Inline literals (param DML is unreliable
+    on this ASE).
 
-    Guards: the header must STILL be present in stktransm5 (else it was settled or
-    already deleted — we must not relabel a settled order as cancelled); and all
-    three tables must be empty after, or we rollback. Commits on success.
+    POS-11 (audit 2026-12-16): the key is the FULL document key — branchcode, doccode, docnumber AND
+    docdate (the date our header carries; see _choose_pending_docdate) — so a same-number pending of
+    another day can never be deleted with ours.
+    POS-1: if this push added stkbal.nowqtyout (readback 'nowqtyout_added', only when
+    POS_NOWQTYOUT_SYNC_ENABLED was ON at push), exactly that is released in the SAME transaction —
+    what the cashier's own Delete does for a native pending. Nothing recorded → nothing released.
+
+    Guards: the header must STILL be present in stktransm5 (else it was settled or already deleted —
+    we must not relabel a settled order as cancelled, and the cashier already released nowqtyout);
+    after the deletes our header must be gone, or we rollback. Commits on success.
     """
     if not order.branch or not order.branch.effective_db_host:
         raise ValueError('Order branch has no db_host.')
@@ -1778,25 +2019,37 @@ def _delete_pending_from_softech(order):
     bcl  = _sql_literal(order.softech_branchcode)
     dcl  = _sql_literal(order.softech_doccode)
     docn = int(order.softech_docnumber)
-    where = f"WHERE branchcode={bcl} AND doccode={dcl} AND docnumber={docn}"
+    release = {}
+    for code, q in ((order.erp_readback or {}).get('nowqtyout_added') or {}).items():
+        qd = Decimal(str(q or 0)).quantize(_Q5)
+        if qd > 0:
+            release[str(code).strip()] = qd
 
     conn = get_branch_connection(order.branch.effective_db_host, order.branch.effective_db_port,
                                  order.branch.db_name or 'SOFTECHDB9', charset=_write_charset())
     try:
         conn.begin()
-        present = int(_q1(conn, f"SELECT COUNT(*) FROM stktransm5 {where}")[0])
-        if present == 0:
+        try:
+            docdate = _choose_pending_docdate(order, _pending_docdates(conn, order))
+        except ValueError:
             conn.rollback()
-            raise ValueError('الأمر لم يعد معلّقاً في SOFTECH (تم تحصيله أو حذفه) — شغّل التسوية.')
+            raise
+        where = (f"WHERE branchcode={bcl} AND doccode={dcl} AND docnumber={docn} "
+                 f"AND docdate={_dt_literal(docdate).sql}")
         # Delete EVERY companion the pending can carry — a contract/insurance order also has
         # branchesalescc5 (cost-center/credit) and companiesitems5 (claim); missing them orphans rows
         # (observed once on 7818). Children first, then the header.
         for tbl in ('branchesalescc5', 'companiesitems5', 'branchesales5', 'stktrans5', 'stktransm5'):
             _exec(conn, f"DELETE FROM {tbl} {where}")
-        remain = int(_q1(conn, f"SELECT COUNT(*) FROM stktransm5 {where}")[0])
-        if remain != 0:
+        # verify on the number alone, so a fraction-of-a-second docdate we could not match shows up as
+        # "still present" (rollback) instead of a silent no-op
+        if docdate in _pending_docdates(conn, order):
             conn.rollback()
             raise RuntimeError('فشل حذف الأمر المعلّق من SOFTECH (still present after delete).')
+        for code, qd in sorted(release.items()):
+            _exec(conn, f"UPDATE stkbal SET stkbal.nowqtyout = stkbal.nowqtyout - {qd} "
+                        f"WHERE stkbal.storecode = {_sql_literal(order.store_code)} "
+                        f"AND stkbal.itemcode = {_sql_literal(code)}")
         conn.commit()
     except Exception:
         try:

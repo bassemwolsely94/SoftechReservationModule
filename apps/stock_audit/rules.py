@@ -522,6 +522,8 @@ def check_adjustment_after_count(lines, p, ctx):
 
 # ── 9. Entries outside branch working hours ───────────────────────────────────
 
+# RD-12: 80 (حجز) is an IN movement in SOFTECH (115 out -> 80 back -> 180 out on delivery), not a sale;
+# 170/70 are expense issues (صرف أصناف مصروفات), not a sales channel.
 _DOC_AR = {'115': 'بيع', '30': 'مرتجع', '10': 'شراء', '120': 'مرتجع لمورد', '50': 'فائض جرد', '150': 'عجز جرد',
            '160': 'هالك', '125': 'صرف لفرع', '25': 'استلام من فرع', '110': 'صرف للفرع', '15': 'استلام من الرئيسي',
            '80': 'حجز', '180': 'تسليم حجز', '181': 'إلغاء حجز', '170': 'صرف مصروفات'}

@@ -25,20 +25,27 @@ class DateGuardTests(TestCase):
         return g.check_date(old=old, new=new, today=TODAY, **kw)
 
     def test_normal_backdate_is_clean(self):
-        self.assertEqual(self.chk(date(2026, 10, 30), date(2026, 10, 24),
+        self.assertEqual(self.chk(date(2026, 10, 30), date(2026, 10, 27),
                                   period_from=date(2026, 10, 1), period_to=date(2026, 10, 31)), [])
 
     def test_blocks(self):
         self.assertIn('date_future', _codes(self.chk(date(2026, 10, 30), TODAY + timedelta(days=1)), 'block'))
         self.assertIn('date_same', _codes(self.chk(date(2026, 10, 30), date(2026, 10, 30)), 'block'))
-        self.assertIn('date_far', _codes(self.chk(date(2026, 10, 30), date(2026, 8, 20)), 'block'))
+        self.assertIn('date_back_limit', _codes(self.chk(date(2026, 10, 30), date(2026, 8, 20)), 'block'))
+        self.assertIn('date_far', _codes(self.chk(date(2026, 8, 20), date(2026, 10, 30)), 'block'))
         self.assertIn('date_invalid', _codes(self.chk(date(2026, 10, 30), None), 'block'))
 
+    def test_back_limit_three_days(self):
+        # INS-6 (audit 2026-12-16): more than 3 days back is refused; 3 days is allowed
+        self.assertNotIn('date_back_limit', _codes(self.chk(date(2026, 10, 30), date(2026, 10, 27)), 'block'))
+        self.assertIn('date_back_limit', _codes(self.chk(date(2026, 10, 30), date(2026, 10, 26)), 'block'))
+        self.assertIn('date_back_limit', _codes(self.chk(date(2026, 10, 30), date(2026, 10, 10)), 'block'))
+
     def test_warnings(self):
-        self.assertIn('date_shift', _codes(self.chk(date(2026, 10, 30), date(2026, 10, 10)), 'warn'))
+        self.assertIn('date_shift', _codes(self.chk(date(2026, 10, 10), date(2026, 10, 30)), 'warn'))
         self.assertIn('date_later', _codes(self.chk(date(2026, 10, 20), date(2026, 10, 25)), 'warn'))
         self.assertIn('date_outside_period', _codes(self.chk(
-            date(2026, 10, 3), date(2026, 9, 28), period_from=date(2026, 10, 1), period_to=date(2026, 10, 31)), 'warn'))
+            date(2026, 10, 2), date(2026, 9, 30), period_from=date(2026, 10, 1), period_to=date(2026, 10, 31)), 'warn'))
 
 
 @override_settings(INSURANCE_SOFTECH_WRITE_ENABLED=True, WRITER_INSTANCE=True)
@@ -58,10 +65,11 @@ class DatePlanTests(TestCase):
             'docnumber': d, 'branch': b, 'doccode': k, 'current_date': '2026-10-30',
             'new_date': nd.isoformat() if nd else '', 'branch_reachable': True, 'write_enabled': True})
         self.today = mock.patch.object(timezone, 'localdate', return_value=TODAY)
-        self.pv.start(); self.today.start()
-        self.addCleanup(self.pv.stop); self.addCleanup(self.today.stop)
+        self.state = mock.patch.object(ds, '_preview_state', return_value=[])
+        self.pv.start(); self.today.start(); self.state.start()
+        self.addCleanup(self.pv.stop); self.addCleanup(self.today.stop); self.addCleanup(self.state.stop)
 
-    def _plan(self, new='2026-10-24', user=None):
+    def _plan(self, new='2026-10-28', user=None):
         return ds.preview_date_plan(self.claim, '936034', '160', new, user=user or self.user)
 
     def test_preview_carries_sequence_and_is_clean(self):
@@ -91,7 +99,7 @@ class DatePlanTests(TestCase):
         ap.assert_not_called()
 
     def test_warning_needs_reason(self):
-        plan = self._plan('2026-10-10')          # 20 days back → warn
+        plan = self._plan('2026-10-31')          # a later date → warn (back > 3 days is a block now)
         self.assertTrue(plan.needs_reason and not plan.blocked)
         with mock.patch.object(ds, 'apply_date_edit', return_value={'run_id': 1, 'old_date': 'a', 'new_date': 'b'}) as ap:
             with self.assertRaises(ds.RepriceError):

@@ -262,9 +262,10 @@ def credit_missing_points(gap, *, actor=None, commit=False) -> dict:
         if pts <= 0:
             _finish(gap, order, actor_staff, points=0, tag='', wrote=False)
             return {'points': 0, 'wrote_to_softech': False}
-        from apps.loyalty.pic_bridge import adjust_softech_points
+        from apps.loyalty.pic_bridge import adjust_softech_points, POINTS_BRANCH, POINTS_DOCCODE
         op = str(getattr(actor, 'username', '') or 'pos-d11')
-        new_balance = adjust_softech_points(pic, pts, reason=tag, operator=op)
+        new_balance = adjust_softech_points(pic, pts, reason=tag, operator=op,   # CUS-1: '100'/'0' used only with
+                                            branchcode=POINTS_BRANCH, doccode=POINTS_DOCCODE)   # LOYALTY_PICPOINTS_NATIVE_ROW_ENABLED
     except CreditRefused:
         _release(gap)
         raise
