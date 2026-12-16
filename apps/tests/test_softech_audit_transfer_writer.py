@@ -190,3 +190,74 @@ class RpaCrossCheckTests(_World, TestCase):
         doc = self.make_doc(dry_run=True)
         claim = dispatch.claim_next(dev)
         self.assertEqual(claim.document.pk, doc.pk)
+
+    # fix round 1 (review 2026-12-16): no mutual block, truthful robot reason, manual reachable, completed seen
+    def _packed(self):
+        TransferRequest.objects.filter(pk=self.tr.pk).update(status='packed')
+        self.tr.refresh_from_db()
+
+    def _write(self):
+        with mock.patch('apps.transfers.writer.writer_allowed', return_value=True), \
+                mock.patch('apps.transfers.writer.direct_refusal', return_value=''), \
+                mock.patch('apps.transfers.writer._try_lock', return_value=False):
+            return W.write_transfer(self.tr, self.staff)
+
+    def test_packed_with_robot_twin_messages_manual_and_no_deadlock(self):
+        self._packed()
+        doc = self.make_doc(dry_run=False)
+        out = self._write()
+        self.assertEqual(out.detail, W.REFUSE_RPA_TWIN.format(ref=doc.reference))
+        with mock.patch('apps.transfers.writer.writer_allowed', return_value=True), \
+                mock.patch('apps.transfers.writer.direct_refusal', return_value=''):
+            self.assertEqual(W.resolve_case(self.tr), W.RESOLVE_PACKED)     # «حوّل إلى إدخال يدوي» reachable
+            self.assertFalse(W.retry_case(self.tr))
+        dev, _ = self.device()
+        self.assertIsNone(dispatch.claim_next(dev))
+        doc.refresh_from_db()
+        self.assertEqual(doc.status, 'needs_person')
+        self.assertEqual(doc.needs_person_reason, W.RPA_TWIN_DIRECT_WAITING.format(ref=self.tr.request_number))
+        self.assertNotIn('لن يكتبه', doc.needs_person_reason)            # nothing was sent: never «already sent»
+        # the document the robot parked for this transfer no longer blocks the direct side
+        self.assertEqual(W.rpa_twin(self.tr), '')
+        self.assertEqual(self._write().detail, W.MSG_BUSY)                # went past the twin check to the lock
+        with mock.patch('apps.transfers.writer.writer_allowed', return_value=True), \
+                mock.patch('apps.transfers.writer.direct_refusal', return_value=''):
+            self.assertEqual(W.resolve_case(self.tr), '')
+
+    def test_parked_for_another_transfer_still_counts(self):
+        self._packed()
+        doc = self.make_doc(dry_run=False, status='needs_person')
+        RpaDocument.objects.filter(pk=doc.pk).update(needs_person_reason='نفس الإذن (TR999999) ...')
+        self.assertEqual(W.rpa_twin(self.tr), doc.reference)
+
+    def test_posted_robot_twin_says_check_softech(self):
+        self._packed()
+        doc = self.make_doc(dry_run=False, status='posted')
+        self.assertEqual(self._write().detail, W.REFUSE_RPA_POSTED.format(ref=doc.reference))
+
+    def test_robot_posted_shortly_before_an_older_transfer_is_seen(self):
+        self._packed()
+        doc = self.make_doc(dry_run=False, status='posted')
+        RpaJob.objects.filter(pk=doc.job_id).update(created_at=self.tr.created_at - datetime.timedelta(days=1))
+        self.assertEqual(W.rpa_twin(self.tr), doc.reference)
+        RpaJob.objects.filter(pk=doc.job_id).update(created_at=self.tr.created_at - datetime.timedelta(days=10))
+        self.assertEqual(W.rpa_twin(self.tr), '')
+        pending = self.make_doc(dry_run=False)                        # not typed yet: only after the transfer
+        RpaJob.objects.filter(pk=pending.job_id).update(created_at=self.tr.created_at - datetime.timedelta(days=1))
+        self.assertEqual(W.rpa_twin(self.tr), '')
+
+    def test_writing_direct_twin_says_already_sent(self):
+        doc = self.make_doc(dry_run=False)                            # setUp transfer is `writing`
+        self.assertEqual(W.direct_twin_reason(doc), W.RPA_TWIN_FOR_DIRECT.format(ref=self.tr.request_number))
+
+    def test_completed_direct_transfer_refuses_the_robot(self):
+        TransferRequest.objects.filter(pk=self.tr.pk).update(status='completed', sent_to_erp_at=timezone.now())
+        dev, _ = self.device()
+        doc = self.make_doc(dry_run=False)
+        self.assertIsNone(dispatch.claim_next(dev))
+        doc.refresh_from_db()
+        self.assertEqual(doc.status, 'needs_person')
+        self.assertEqual(doc.needs_person_reason, W.RPA_TWIN_FOR_DIRECT.format(ref=self.tr.request_number))
+        self.find.assert_not_called()
+        TransferRequest.objects.filter(pk=self.tr.pk).update(sent_to_erp_at=timezone.now() - datetime.timedelta(days=30))
+        self.assertEqual(W.direct_twin_for_rpa(doc), '')

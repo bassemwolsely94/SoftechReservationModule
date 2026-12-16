@@ -316,7 +316,8 @@ WRITE_SITES = {
     # lastdocnumbers is written by the hidden tr_stktransm, or by this batch only in the rollback probe's
     # counter_mode 'before' / 'after'. T125-4: an in-batch read of stkbal.nowcostprice refuses (no insert) when
     # the cost moved since the plan. The robot path (apps/rpa, RPA-<id>) and this one cross-check each other
-    # in PostgreSQL before writing (transfers.writer.rpa_twin / direct_twin_for_rpa).
+    # in PostgreSQL before writing (transfers.writer.rpa_twin_doc / direct_twin_reason; a completed direct 125
+    # still counts, a robot document parked for that transfer does not).
     'apps/transfers/writer_125.py::batch_sql': WriteSite(
         tables=('stktransm', 'stktrans'), flag='TRANSFER_125_WRITER_ENABLED', dry_run_default=False,
         idempotency='S0: rollback only (commit=False ends in rollback tran; _safety_rollback after every batch). '

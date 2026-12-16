@@ -170,10 +170,10 @@ def _claim_loop(device):
             if not job.dry_run and job.screen.key == 'issue_125':
                 # audit T125-5: the same transfer already went (or is going) through the direct 125 writer.
                 # Read-only (PostgreSQL); a person decides — the robot never types it.
-                from apps.transfers.writer import RPA_TWIN_FOR_DIRECT, direct_twin_for_rpa
-                twin = direct_twin_for_rpa(doc)
+                from apps.transfers.writer import direct_twin_reason
+                twin = direct_twin_reason(doc)
                 if twin:
-                    _needs_person(doc, RPA_TWIN_FOR_DIRECT.format(ref=twin), user=job.created_by)
+                    _needs_person(doc, twin, user=job.created_by)
                     continue
             try:
                 found = find_issue_document(doc)

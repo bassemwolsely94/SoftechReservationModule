@@ -205,10 +205,17 @@ def recheck(conn, tr) -> str:
 # The robot's documents (RPA-<id>, apps/rpa) carry no link to a TransferRequest, so both sides compare what
 # they would post: same sending branch, same receiving branch, same quantity per item. Reads PostgreSQL only.
 RPA_SCREEN_125 = 'issue_125'
-REFUSE_RPA_TWIN = 'نفس الإذن موجود في قائمة روبوت الإدخال ({ref}) — ألغه هناك أولاً، أو أدخله يدوياً'
+REFUSE_RPA_TWIN = 'نفس الإذن موجود في قائمة روبوت الإدخال ({ref}) — ألغه هناك أولاً، أو حوّل الطلب إلى إدخال يدوي'
+REFUSE_RPA_POSTED = ('نفس الإذن حفظه الروبوت بالفعل ({ref}) — تحقق في SOFTECH، ثم ألغِ الطلب أو حوّله إلى إدخال '
+                     'يدوي')
 RPA_TWIN_FOR_DIRECT = 'نفس الإذن أُرسل بالإدخال المباشر ({ref}) — لن يكتبه الروبوت مرة ثانية'
+RPA_TWIN_DIRECT_WAITING = ('إدخال مباشر لنفس الإذن ({ref}) ينتظر ولم يُرسل بعد — قرّر أي طريق يحفظه: ألغِ هذا '
+                           'المستند، أو ألغِ الطلب/حوّله إلى إدخال يدوي ثم أعد المحاولة هنا')
 # direct transfers that are, or may be, in SOFTECH: being written, failed/unclear, or written recently
-_DIRECT_LIVE = ('packed', 'writing', 'write_failed')
+# (sent_to_erp, then completed once receipt is confirmed); `packed` has sent nothing yet
+_DIRECT_SENT = ('writing', 'write_failed')
+_DIRECT_DONE = ('sent_to_erp', 'completed')
+_DIRECT_LIVE = ('packed',) + _DIRECT_SENT
 DIRECT_TWIN_DAYS = 3                 # a direct 125 written this long before the robot job counts as its twin
 _RPA_OPEN = ('pending', 'approved', 'in_progress', 'dry_run_ok', 'posted', 'needs_person')
 _Q5 = Decimal('0.00001')
@@ -231,44 +238,83 @@ def _rpa_items(doc) -> dict:
     return _per_item((ln.itemcode, ln.qty) for ln in doc.lines.filter(status='matched'))
 
 
-def rpa_twin(tr) -> str:
-    """'' or the RPA-<id> reference of a live (not dry-run, not cancelled) robot document that would post this
-    same transfer: same sender → receiver, same quantity per item, its job made after the transfer."""
+def rpa_twin_doc(tr):
+    """None or the live (not dry-run, not cancelled) robot document that would post this same transfer: same
+    sender → receiver, same quantity per item, its job made after the transfer — or, when the robot already
+    typed it (in_progress / posted), made up to DIRECT_TWIN_DAYS before it. A document the robot parked in
+    needs_person BECAUSE of this transfer (its reason names it) is not a twin: the robot will not type it,
+    and counting it would block both sides."""
+    from django.db.models import Q
     from apps.rpa.models import RpaDocument
     wanted = _transfer_items(tr)
     if not wanted:
-        return ''
+        return None
+    typed_since = tr.created_at - timedelta(days=DIRECT_TWIN_DAYS)
     docs = (RpaDocument.objects
             .filter(job__screen__key=RPA_SCREEN_125, job__branch_id=tr.supplying_branch_id,
-                    job__target_branch_id=tr.requesting_branch_id, job__dry_run=False,
-                    job__created_at__gte=tr.created_at, status__in=_RPA_OPEN)
-            .exclude(job__status='cancelled').order_by('pk'))
+                    job__target_branch_id=tr.requesting_branch_id, job__dry_run=False, status__in=_RPA_OPEN)
+            .filter(Q(job__created_at__gte=tr.created_at)
+                    | Q(status__in=('in_progress', 'posted'), job__created_at__gte=typed_since))
+            .exclude(job__status='cancelled')
+            .exclude(status='needs_person', needs_person_reason__contains=f'({tr.request_number})')
+            .order_by('pk'))
     for doc in docs:
         if _rpa_items(doc) == wanted:
-            return doc.reference
-    return ''
+            return doc
+    return None
 
 
-def direct_twin_for_rpa(doc) -> str:
-    """'' or the request number of a direct (vehicle direct) transfer that holds, or may hold, the same doc 125
-    as this robot document: same sender → receiver, same quantity per item."""
+def rpa_twin(tr) -> str:
+    """'' or the RPA-<id> reference of rpa_twin_doc(tr)."""
+    doc = rpa_twin_doc(tr)
+    return doc.reference if doc is not None else ''
+
+
+def rpa_twin_refusal(tr) -> str:
+    """'' or the direct writer's refusal: the robot already posted it, or it is in the robot's queue."""
+    doc = rpa_twin_doc(tr)
+    if doc is None:
+        return ''
+    return (REFUSE_RPA_POSTED if doc.status == 'posted' else REFUSE_RPA_TWIN).format(ref=doc.reference)
+
+
+def _direct_twin(doc):
+    """None or the direct (vehicle direct) transfer that holds, may hold, or is waiting to write the same doc
+    125 as this robot document: same sender → receiver, same quantity per item. A sent one stays a twin
+    after receipt is confirmed (completed)."""
+    from django.db.models import Q
     from apps.transfers.models import TransferRequest
     job = doc.job
     if not job.target_branch_id:
-        return ''
+        return None
     wanted = _rpa_items(doc)
     if not wanted:
-        return ''
+        return None
     since = job.created_at - timedelta(days=DIRECT_TWIN_DAYS)
-    from django.db.models import Q
     qs = (TransferRequest.objects
           .filter(vehicle='direct', supplying_branch_id=job.branch_id, requesting_branch_id=job.target_branch_id)
-          .filter(Q(status__in=_DIRECT_LIVE) | Q(status='sent_to_erp', sent_to_erp_at__gte=since))
+          .filter(Q(status__in=_DIRECT_LIVE) | Q(status__in=_DIRECT_DONE, sent_to_erp_at__gte=since))
           .order_by('pk'))
     for t in qs:
         if _transfer_items(t) == wanted:
-            return t.request_number
-    return ''
+            return t
+    return None
+
+
+def direct_twin_for_rpa(doc) -> str:
+    """'' or the request number of _direct_twin(doc)."""
+    t = _direct_twin(doc)
+    return t.request_number if t is not None else ''
+
+
+def direct_twin_reason(doc) -> str:
+    """'' or the robot's needs_person reason: «already sent directly» only when the direct write was sent (or
+    may have been); a packed one has sent nothing — a person decides which route posts it."""
+    t = _direct_twin(doc)
+    if t is None:
+        return ''
+    msg = RPA_TWIN_DIRECT_WAITING if t.status == 'packed' else RPA_TWIN_FOR_DIRECT
+    return msg.format(ref=t.request_number)
 
 
 def lookup_stamp(conn, branchcode: str, key: str) -> list[int]:
@@ -518,9 +564,9 @@ def write_transfer(tr, profile, request=None) -> WriteOutcome:
     refusal = direct_refusal(tr, tr.reviewed_by)
     if refusal:
         return WriteOutcome('blocked', None, refusal, _reread(tr))
-    twin = rpa_twin(tr)                        # T125-5: never posted by the robot and directly both
+    twin = rpa_twin_refusal(tr)                # T125-5: never posted by the robot and directly both
     if twin:
-        return WriteOutcome('blocked', None, REFUSE_RPA_TWIN.format(ref=twin), _reread(tr))
+        return WriteOutcome('blocked', None, twin, _reread(tr))
     if not _try_lock(tr.pk):
         return WriteOutcome('blocked', None, MSG_BUSY, _reread(tr))
     try:
@@ -577,6 +623,8 @@ def resolve_case(t) -> str:
     if t.status != 'packed':
         return ''
     if not writer_allowed(WRITER_FLAG) or t.reviewed_by is None:
+        return RESOLVE_PACKED
+    if rpa_twin_doc(t) is not None:          # T125-5: the robot holds the same issue — manual / cancel only
         return RESOLVE_PACKED
     from apps.branches.models import HQNotConfigured
     try:                                    # the switch is on but the direct gate refuses: no other way out
