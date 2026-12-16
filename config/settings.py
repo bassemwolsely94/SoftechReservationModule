@@ -562,6 +562,9 @@ SOFTECH_READ_ONLY = config('SOFTECH_READ_ONLY', default=not WRITER_INSTANCE, cas
 # Staging: send every branch-server connection to this host ('host' or 'host:port')
 # instead of the production addresses stored in Branch.db_host.
 SOFTECH_BRANCH_HOST_OVERRIDE = config('SOFTECH_BRANCH_HOST_OVERRIDE', default='')
+# Exact @@servername of the SOFTECH TEST server. Capture/golden tooling refuses to run unless the
+# connected server matches this name (config/sybase.py test_server_error). Empty = refuse everything.
+SOFTECH_TEST_SERVER_NAME = config('SOFTECH_TEST_SERVER_NAME', default='')
 # SOFTECH's HQ branch code. Used ONCE: on a fresh database the branch sync creates this branch as
 # kind 'hq' (when no hq row exists yet) instead of 'pending'. After that Branch.kind is the authority.
 SOFTECH_HQ_BRANCH_CODE = config('SOFTECH_HQ_BRANCH_CODE', default='100')
