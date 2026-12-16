@@ -66,6 +66,8 @@ WRITER_FLAGS = {
     'REPLACEMENT_POSTING_ENABLED':         {'protects': 'مستندات بدل الروشتة'},
     'INSURANCE_SOFTECH_WRITE_ENABLED':     {'protects': 'إعادة تسعير مطالبات التأمين'},
     'INSURANCE_SOFTECH_LINE_EDIT_ENABLED': {'protects': 'تعديل بنود إيصالات التأمين (استبدال/حذف/إضافة صنف)'},
+    'INSURANCE_PARTY_BALANCE_SYNC_ENABLED': {'protects': 'رصيد جهة التأمين personsdata.persondebit عند تعديل صافى إيصال (الرئيسي)'},
+    'INSURANCE_COST_REFOOT_ENABLED':       {'protects': 'إجمالى تكلفة إيصال التأمين stktransm.docvalue2 عند استبدال صنف'},
     'CUSTOMER_MERGE_WRITE_ENABLED':        {'protects': 'دمج أكواد العملاء المكررة'},
     'RPA_SOFTECH_ENTRY_ENABLED':           {'protects': 'روبوت إدخال SOFTECH (إذن صرف، جرد، مشتريات، مرتجع)'},
     'RPA_SUPPLIER_PORTAL_ENABLED':         {'protects': 'روبوت مواقع الموردين (طلبيات ومرتجع صلاحية)'},

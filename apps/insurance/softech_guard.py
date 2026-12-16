@@ -120,6 +120,10 @@ def reason_ok(reason):
 # ── receipt-date edit (📅 temporary printed date) ─────────────────────────────
 DATE_MAX_SHIFT_DAYS  = 60   # beyond this the "temporary reprint date" story does not hold → block
 DATE_WARN_SHIFT_DAYS = 14   # a normal re-entry gap is days, not weeks → reason
+# Audit 2026-12-16 INS-6: SOFTECH's sp_storebaldate_ws writes each (date, store) balance snapshot
+# once; a receipt moved onto an already-snapshotted day leaves that day's snapshot wrong, and the
+# date edit keeps trans_time.  Owner decision: never move a receipt more than 3 days back.
+DATE_MAX_BACK_DAYS = 3
 
 
 def check_date(*, old, new, today, period_from=None, period_to=None):
@@ -134,7 +138,11 @@ def check_date(*, old, new, today, period_from=None, period_to=None):
         issues.append(_issue('block', 'date_future', f'التاريخ {new} فى المستقبل.'))
     if shift == 0:
         issues.append(_issue('block', 'date_same', 'التاريخ الجديد يساوى التاريخ الحالى — لا يوجد تغيير.'))
-    if abs(shift) > DATE_MAX_SHIFT_DAYS:
+    if shift < -DATE_MAX_BACK_DAYS:
+        issues.append(_issue('block', 'date_back_limit',
+                             f'نقل الإيصال {abs(shift)} يوم للخلف يتجاوز الحد ({DATE_MAX_BACK_DAYS} أيام) — '
+                             'لقطة رصيد المخزن لذلك اليوم تكون قد سُجّلت.'))
+    elif abs(shift) > DATE_MAX_SHIFT_DAYS:
         issues.append(_issue('block', 'date_far',
                              f'فرق {abs(shift)} يوم يتجاوز الحد ({DATE_MAX_SHIFT_DAYS} يوماً) لتعديل مؤقت للطباعة.'))
     elif abs(shift) > DATE_WARN_SHIFT_DAYS:

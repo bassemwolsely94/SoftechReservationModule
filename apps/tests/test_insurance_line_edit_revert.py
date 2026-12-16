@@ -96,6 +96,11 @@ class StatefulCursor(base.FakeCursor):
             hit = keymatch(n.lines, p[-2], p[-1])
             n.lines = [r for r in n.lines if r not in hit]
             return len(hit)
+        pd = re.match(r'UPDATE SOFTECHDB9\.dbo\.personsdata SET persondebit=persondebit([+-])\? '
+                      r'WHERE personcode=\?$', s)
+        if pd:                                   # INS-2 in-place shift (HQ)
+            n.persondebit += Decimal(str(p[0])) * (1 if pd.group(1) == '+' else -1)
+            return 1
         m_ = re.match(r'UPDATE SOFTECHDB9\.dbo\.(\w+) SET (.*) WHERE (.*)$', s)
         assert m_, s
         table, sets, where = m_.groups()
@@ -103,8 +108,15 @@ class StatefulCursor(base.FakeCursor):
         for a in _split_top(sets):
             col, expr = a.split('=', 1)
             assigns.append((col.strip(), _eval(expr.strip(), p)))
+        if table == 'branchesales' and where.startswith('branchcode=? AND paymentsno=?'):
+            rows = [r for r in n.branchesales if r['paymentsno'] == p[1]]       # INS-4: by its PK
+            for r in rows:
+                for c, v in assigns:
+                    r[c] = Decimal(str(v)) if isinstance(v, float) else v
+            return len(rows)
         assert where.startswith(rec), where
-        rest = p[3:]
+        dated = where.startswith(rec + ' AND docdate=CONVERT(datetime,?)')   # INS-9 full key
+        rest = p[4:] if dated else p[3:]
         if table == 'stktrans':
             rows = keymatch(n.lines, rest[0], rest[1])
         elif table == 'stktransm':
@@ -130,7 +142,7 @@ def _state(node):
     key = lambda r: (str(r['itemcode']), int(r['dblitemflag'] or 0))   # noqa: E731 (local sort key)
     return {'lines': sorted((copy.deepcopy(r) for r in node.lines), key=key),
             'header': dict(node.header), 'branchesales': copy.deepcopy(node.branchesales),
-            'motalba': copy.deepcopy(node.motalba)}
+            'motalba': copy.deepcopy(node.motalba), 'persondebit': node.persondebit}
 
 
 class LineRevertTests(base.LineApplyTests):

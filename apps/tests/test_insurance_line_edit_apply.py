@@ -46,8 +46,12 @@ class FakeNode:
                        'docvalue2': Decimal('9'),
                        'docvalue3': sum(l['itemsalestax'] * l['transqty'] for l in lines),
                        'cust_branch_code': 'C1', 'trans_time': datetime(2026, 10, 2, 10, 0),
-                       'personnewbal': personnewbal}
-        self.branchesales = [{'paymentvalue': self.header['docvalue']}]
+                       'personnewbal': personnewbal, 'docdate': datetime(2026, 10, 2),
+                       'docvaluepay': Decimal('0')}
+        self.branchesales = [{'paymentsno': 501, 'paymenttype': '10',
+                              'paymentvalue': self.header['docvalue']}]
+        self.persondebit = Decimal('5000')     # personsdata (HQ) of the contract client C1
+        self.state = {}                        # receipt state overrides (receipt_guards)
         self.motalba = ([{'motalbano': '77', 'docvaluerequired': self.header['docvalue'],
                           'docvalue_grandtotal': self.header['docvalue1']}] if name == 'HQ' else [])
         self.statements, self.committed, self.rolled_back = [], False, False
@@ -79,14 +83,30 @@ class FakeCursor:
             self.rowcount = self.node.write_rowcount
             return
         cols = [c.strip() for c in s[7:s.upper().index(' FROM ')].split(',')]
-        if 'itemsorigin' in s:
+        st = self.node.state
+        if s.upper().startswith('SELECT COUNT(*)'):
+            if 'retqty' in s:
+                self._rows = [(st.get('returned_lines', 0),)]
+            elif 'r_docnumber' in s:
+                self._rows = [(st.get('return_links', 0),)]
+            elif 'chequestrans' in s:
+                self._rows = [(st.get('cheque_links', 0),)]
+            else:
+                self._rows = [(len(self.node.lines),)]
+        elif 'einv_transm' in s:
+            self._rows = list(st.get('einv', []))
+        elif 'pos_negsales' in s:
+            self._rows = [(f,) for f in st.get('negsales_flags', ())]
+        elif 'personsdata' in s:
+            self._rows = [(self.node.persondebit,)]
+        elif 'itemsorigin' in s:
             code = params[0]
             self._rows = [CLASSIF.get(code, (None, None))]
         elif 'dbo.stktrans ' in s + ' ' and 'stktransm' not in s:
             cols = FULL_COLS if cols == ['*'] else cols
-            self._rows = [tuple(l[c] for c in cols) for l in self.node.lines]
+            self._rows = [tuple(l.get(c) for c in cols) for l in self.node.lines]
         elif 'stktransm' in s:
-            self._rows = [tuple(self.node.header[c] for c in cols)]
+            self._rows = [tuple(st.get(c, self.node.header.get(c)) for c in cols)]
         elif 'branchesales' in s:
             self._rows = [tuple(r[c] for c in cols) for r in self.node.branchesales]
         elif 'motalba' in s:
