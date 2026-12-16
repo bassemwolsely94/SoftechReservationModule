@@ -52,6 +52,7 @@ from apps.finance.models import (
     FinancialSnapshot,
     JournalEntry,
     JournalLine,
+    SNAPSHOT_COGS_SOURCE,
     TreasuryMovement,
 )
 from apps.finance.queries.sybase_finance import (
@@ -69,7 +70,7 @@ D = decimal.Decimal
 
 # FRD-1: marks a snapshot whose cogs is SOFTECH's cost of sales (GLBranchCost, stktransm.docvalue2)
 # and not the old net-purchases figure; apps.bi.actuals only trusts snapshot cogs carrying it.
-COGS_SOURCE = "stktransm.docvalue2"
+COGS_SOURCE = SNAPSHOT_COGS_SOURCE
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────

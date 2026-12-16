@@ -46,10 +46,28 @@ def settled(payment, party_type: str | None = None) -> Decimal:
     """FRD-9: what one voucher takes off the party's balance — its amount when the money went the
     party's normal way (supplier: paid out; customer: collected in), MINUS its amount when it went
     the other way (a supplier's refund to us raises what we owe). Direction is the voucher's
-    cheqtype (recon_ingest)."""
+    cheqtype, read here at query time so rows mirrored before the FRD-9 ingest fix (which stored
+    the party's normal direction on every voucher) are signed correctly without a re-ingest."""
     normal = _NORMAL_DIRECTION.get(party_type or payment.party_type, 'out')
     amount = payment.amount or Decimal('0')
-    return amount if payment.direction == normal else -amount
+    return amount if money_direction(payment) == normal else -amount
+
+
+_CHEQTYPE_DIRECTION = {'10': 'in', '20': 'out'}   # SOFTECH cheques.cheqtype: 10 receipt, 20 payment
+
+
+def money_direction(payment) -> str:
+    """'in' / 'out' from the voucher's SOFTECH cheqtype (10 receipt, 20 payment); the stored
+    ``direction`` only when cheqtype is blank or unknown."""
+    return _CHEQTYPE_DIRECTION.get((payment.cheqtype or '').strip(), payment.direction)
+
+
+def direction_q(direction: str):
+    """ORM filter matching ``money_direction(p) == direction`` (cheqtype first, stored direction
+    as the fallback for a blank/unknown cheqtype)."""
+    from django.db.models import Q
+    code = '10' if direction == 'in' else '20'
+    return Q(cheqtype=code) | (~Q(cheqtype__in=('10', '20')) & Q(direction=direction))
 
 
 def apply_balances(rows: list[dict]) -> dict:
@@ -187,8 +205,8 @@ def ap_balances_as_of(parties, as_of: datetime.date) -> dict:
                         r=Sum('doc_value', filter=Q(is_return=True)))):
         bought[r['party_id']], returned[r['party_id']] = r['p'] or 0, r['r'] or 0
     for r in (Payment.objects.filter(party_id__in=ids, voucher_date__lte=as_of).values('party_id')
-              .annotate(o=Sum('amount', filter=Q(direction='out')),
-                        i=Sum('amount', filter=Q(direction='in')))):
+              .annotate(o=Sum('amount', filter=direction_q('out')),
+                        i=Sum('amount', filter=direction_q('in')))):
         paid[r['party_id']] = (r['o'] or 0, r['i'] or 0)
     out = {}
     for p in parties:

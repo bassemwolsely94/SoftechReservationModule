@@ -52,14 +52,30 @@ def _sum(values: dict, terms) -> Decimal | None:
     return sum((Decimal(v) * s for v, s in present), Decimal(0))
 
 
-def with_totals(values: dict[str, Decimal | None]) -> dict[str, Decimal | None]:
+def with_totals(values: dict[str, Decimal | None], *, cost_missing: bool = False) -> dict[str, Decimal | None]:
     """A copy of `values` (line code → amount) with gross_profit and net_profit filled from their
     components. A missing component counts 0; a total whose components are all missing is None.
-    Expenses are positive."""
+    Expenses are positive. `cost_missing` (a SOFTECH month with no SOFTECH cost of sales yet,
+    ``cost_missing_months``): both totals are None — never gross profit = net sales."""
     out = dict(values)
+    if cost_missing:
+        out['gross_profit'] = out['net_profit'] = None
+        return out
     out['gross_profit'] = _sum(values, GROSS_PROFIT)
     out['net_profit'] = _sum(values, NET_PROFIT)
     return out
+
+
+def cost_missing_months(year: int) -> set[int]:
+    """FRD-1: months of `year` built from SOFTECH snapshots that stored no SOFTECH cost of sales (no
+    GLBranchCost row for the month when it was built — ``_softech_values``). Their gross / net profit
+    are shown blank with «التكلفة لم تُزامن بعد» until gl_sync_branch_cost fills the month and the
+    month is rebuilt. A cost_of_sales top-up is not SOFTECH's cost and does not clear the flag."""
+    rows = ActualMonth.objects.filter(year=year, source='softech')
+    built = set(rows.values_list('month', flat=True).distinct())
+    if not built:
+        return set()
+    return built - set(rows.filter(line__code='cost_of_sales').values_list('month', flat=True).distinct())
 
 
 def _first(year: int, month: int) -> date:

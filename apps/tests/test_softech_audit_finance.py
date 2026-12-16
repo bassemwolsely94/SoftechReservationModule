@@ -337,3 +337,159 @@ class ApDirectionTests(TestCase):
         self.assertIn('p.ptcode = ?', sql)
         self.assertNotIn('p.ptcode <> ?', sql)
         self.assertIn('10', params)
+
+
+# ── Fix round 1 (review I1 / I3) ───────────────────────────────────────────────────────────────────
+
+class WithTotalsCostMissingTests(SimpleTestCase):
+
+    def test_cost_missing_blanks_both_totals_never_profit_equals_sales(self):
+        v = {'net_sales': D('1000'), 'general_expenses': D('100')}
+        self.assertEqual(actuals.with_totals(v)['gross_profit'], D('1000'))   # the old trap
+        out = actuals.with_totals(v, cost_missing=True)
+        self.assertIsNone(out['gross_profit'])
+        self.assertIsNone(out['net_profit'])
+        self.assertEqual(out['net_sales'], D('1000'))
+
+
+class BiCostMissingGridTests(TestCase):
+    """I1: a SOFTECH month rebuilt before its GLBranchCost exists shows blank profit and a label."""
+
+    def setUp(self):
+        from apps.bi.models import BranchHistory
+        self.a = make_branch(softech_id='130')
+        BranchHistory.objects.create(branch=self.a, opened=date(2020, 1, 1), source='manual')
+        FinancialSnapshot.objects.create(period=month_period(date(2025, 5, 1)), branch=self.a,
+                                         net_revenue=D('1000'), cogs=D('9999'), data_sources=['stktrans'])
+
+    def _line(self, grid, code):
+        return next(ln for ln in grid['lines'] if ln['code'] == code)
+
+    def test_month_without_cost_is_flagged_and_profit_blank_until_cost_synced(self):
+        from apps.bi import grid
+        actuals.build_month(2025, 5)
+        self.assertEqual(actuals.cost_missing_months(2025), {5})
+        g = grid.year_grid(2025)
+        self.assertEqual(g['cost_missing_months'], [5])
+        self.assertEqual(self._line(g, 'net_sales')['values'][4], '1000.00')
+        self.assertIsNone(self._line(g, 'gross_profit')['values'][4])
+        self.assertIsNone(self._line(g, 'gross_profit')['total'])
+        self.assertIsNone(self._line(g, 'net_profit')['values'][4])
+        rows = {r['branch_code']: r for r in grid.branch_year_totals(2025)}
+        self.assertIsNone(rows['130']['values']['gross_profit'])
+
+        _cost(2025, 5, '130', D('700'))
+        actuals.build_month(2025, 5)
+        self.assertEqual(actuals.cost_missing_months(2025), set())
+        g = grid.year_grid(2025)
+        self.assertEqual(g['cost_missing_months'], [])
+        self.assertEqual(self._line(g, 'gross_profit')['values'][4], '300.00')
+        self.assertEqual(self._line(g, 'gross_profit')['total'], '300.00')
+
+    def test_export_marks_the_month(self):
+        import io
+        import openpyxl
+        from apps.bi import grid
+        actuals.build_month(2025, 5)
+        ws = openpyxl.load_workbook(io.BytesIO(grid.export_xlsx(2025, 'system'))).active
+        marks = [r for r in ws.iter_rows(values_only=True) if r[0] == '(التكلفة لم تُزامن بعد)']
+        self.assertEqual(len(marks), 1)
+        self.assertEqual(marks[0][5], 'بلا تكلفة')
+
+
+class FinanceCostBasisApiTests(TestCase):
+    """I1: a snapshot whose cost is not SOFTECH's is never complete and shows no profit figure."""
+
+    def setUp(self):
+        from .factories import make_admin
+        _, _, self.client = make_admin('fin_cost_basis')
+        self.p3 = month_period(date(2026, 3, 1))
+        self.p4 = month_period(date(2026, 4, 1))
+
+    def _snap(self, period, **kw):
+        base = dict(period=period, branch=None, gross_revenue=D('1200'), returns_value=D('100'),
+                    net_revenue=D('1000'), cogs=D('600'), gross_profit=D('400'),
+                    gross_margin_pct=D('40'), net_profit=D('300'), net_margin_pct=D('30'),
+                    operating_profit=D('300'), is_complete=True)
+        base.update(kw)
+        return FinancialSnapshot.objects.create(**base)
+
+    def test_legacy_snapshot_is_labelled_and_profit_blank(self):
+        s = self._snap(self.p3, data_sources=['stktrans', 'dailyexpenses'])   # written before FRD-1
+        self.assertEqual(s.cost_basis, 'legacy')
+        self.assertFalse(s.complete)
+        r = self.client.get('/api/finance/pnl/', {'year': 2026, 'month': 3})
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(r.data['is_complete'])
+        self.assertEqual(r.data['cost_basis'], 'legacy')
+        self.assertTrue(r.data['cost_basis_label'])
+        self.assertIsNone(r.data['gross_profit'])
+        self.assertIsNone(r.data['net_profit'])
+        self.assertIsNone(r.data['cogs']['cogs'])
+        self.assertEqual(r.data['cogs']['net_purchases'], s.net_purchases)   # memo line stays
+
+    def test_missing_cost_snapshot(self):
+        s = self._snap(self.p3, cogs=D('0'), gross_profit=D('0'), is_complete=False, data_sources=['stktrans'])
+        self.assertEqual(s.cost_basis, 'missing')
+        r = self.client.get('/api/finance/dashboard/', {'year': 2026, 'month': 3})
+        self.assertEqual(r.data['cost_basis'], 'missing')
+        self.assertIsNone(r.data['gross_profit'])
+        self.assertIsNone(r.data['gross_margin_pct'])
+
+    def test_softech_snapshot_complete_and_trend_flags_mixed_basis(self):
+        self._snap(self.p3, data_sources=['stktrans'])                               # legacy month
+        self._snap(self.p4, data_sources=['stktrans', COGS_SOURCE])                  # re-synced month
+        r = self.client.get('/api/finance/pnl/', {'year': 2026, 'month': 4})
+        self.assertTrue(r.data['is_complete'])
+        self.assertEqual(r.data['cost_basis'], 'softech')
+        self.assertEqual(r.data['cogs']['cogs'], D('600'))
+        self.assertEqual(r.data['gross_profit'], D('400'))
+        d = self.client.get('/api/finance/dashboard/', {'year': 2026, 'month': 4}).data
+        self.assertTrue(d['trend_mixed_basis'])
+        by_month = {t['period__month']: t for t in d['monthly_trend']}
+        self.assertEqual(by_month[3]['cost_basis'], 'legacy')
+        self.assertIsNone(by_month[3]['gross_profit'])
+        self.assertEqual(by_month[4]['gross_profit'], D('400'))
+
+    def test_snapshot_list_serializer_blanks_cost_fields(self):
+        self._snap(self.p3, data_sources=['stktrans'])
+        r = self.client.get('/api/finance/snapshots/', {'year': 2026})
+        row = (r.data.get('results', r.data))[0]
+        self.assertFalse(row['is_complete'])
+        self.assertIsNone(row['gross_profit'])
+        self.assertEqual(row['cost_basis'], 'legacy')
+
+
+class ApDirectionPreExistingRowTests(TestCase):
+    """I3: rows mirrored before the FRD-9 ingest fix carry the party's normal direction; the sign is
+    read from cheqtype at query time, so they need no re-ingest."""
+
+    def test_old_row_with_party_direction_signed_by_cheqtype(self):
+        from apps.finance import recon_ingest
+        from apps.finance.models import Payment, ReconParty
+        from apps.finance.recon_balances import (ap_balance_as_of, ap_balances_as_of,
+                                                 build_ledger_timeline, reconciliation_equation, settled)
+        recon_ingest.ingest(vouchers=[_vou(cheqsno='1', cheqvalue='100'),
+                                      _vou(cheqsno='2', cheqvalue='30', cheqtype='10')],
+                            party_type='supplier')
+        Payment.objects.filter(cheqsno=2).update(direction='out')   # the pre-fix stored direction
+        party = ReconParty.objects.get(softech_personcode='4471')
+        party.opening_balance = D('500')
+        party.save()
+        refund = Payment.objects.get(cheqsno=2)
+        self.assertEqual(settled(refund, 'supplier'), D('-30'))
+        self.assertEqual(reconciliation_equation(party)['payments'], D('70'))
+        self.assertEqual(ap_balance_as_of(party, date(2026, 12, 31)), D('430'))
+        self.assertEqual(ap_balances_as_of([party], date(2026, 12, 31))[party.pk], D('430'))
+        self.assertTrue(build_ledger_timeline(party))
+
+    def test_blank_cheqtype_falls_back_to_stored_direction(self):
+        from apps.finance import recon_ingest
+        from apps.finance.models import Payment, ReconParty
+        from apps.finance.recon_balances import ap_balances_as_of, settled
+        recon_ingest.ingest(vouchers=[_vou(cheqsno='7', cheqvalue='40')], party_type='supplier')
+        Payment.objects.filter(cheqsno=7).update(cheqtype='')
+        party = ReconParty.objects.get(softech_personcode='4471')
+        self.assertEqual(settled(Payment.objects.get(cheqsno=7), 'supplier'), D('40'))
+        self.assertEqual(ap_balances_as_of([party], date(2026, 12, 31))[party.pk],
+                         (party.opening_balance or D('0')) - D('40'))

@@ -300,7 +300,7 @@ SCREENS = [
         'tips': [
             T('إجمالي الربح وهامشه من تكلفة سوفتيك للمباع (مش المشتريات). التدفق النقدي: الداخل = المبيعات النقدي والبطاقات ناقص المرتجعات (الآجل وخصم الفكة ورصيد العميل مش فلوس)، والسندات حسب نوعها: قبض = داخل، صرف = خارج، من غير قيود التسوية والتحويلات بين الخزن وتحصيلات الكاشير.',
               "Gross profit and margin use SOFTECH's cost of goods sold (not purchases). Cash flow: money in = cash and card sales minus refunds (credit, change discount and store credit are not money), and vouchers by their type: receipt = in, payment = out, without settlement entries, box-to-box transfers and cashier takings."),
-            T('الشريط فوق تبويبات المالية بيقول البيانات اتحدّثت إمتى: الأرباح والخسائر مع كل مزامنة، والقيود والمصروفات كل ليلة ٢:١٥ لآخر ٣ شهور. لو أصفر يبقى قديمة — المدير يقدر يضغط «🔄 تحديث الآن» يحدّث الشهر الحالي.', 'The bar above the finance tabs says when the data was refreshed: P&L with every sync, journal and expenses every night at 02:15 for the last 3 months. Amber means old — an admin can press "🔄 Refresh now" to update the current month.'),_SYNC, T('«بيانات غير مكتملة» تعني أن بعض المصادر لم تُزامن بعد لهذه الفترة.', '"Incomplete data" means some sources are not synced yet for this period.')],
+            T('الشريط فوق تبويبات المالية بيقول البيانات اتحدّثت إمتى: الأرباح والخسائر مع كل مزامنة، والقيود والمصروفات كل ليلة ٢:١٥ لآخر ٣ شهور. لو أصفر يبقى قديمة — المدير يقدر يضغط «🔄 تحديث الآن» يحدّث الشهر الحالي.', 'The bar above the finance tabs says when the data was refreshed: P&L with every sync, journal and expenses every night at 02:15 for the last 3 months. Amber means old — an admin can press "🔄 Refresh now" to update the current month.'),_SYNC, T('«بيانات غير مكتملة» تعني أن بعض المصادر لم تُزامن بعد لهذه الفترة. لو مكتوب جنبها «التكلفة لم تُزامن بعد» أو «أساس قديم» يبقى إجمالي الربح وصافي الربح فاضيين (—) لحد ما الشهر يتزامن على تكلفة سوفتيك، وتحت الاتجاه الشهري بتتكتب الأشهر اللي لسه على الأساس القديم.', '"Incomplete data" means some sources are not synced yet for this period. If "Cost not synced yet" or "Old basis" shows next to it, gross and net profit are blank (—) until the month is synced on SOFTECH cost, and the months still on the old basis are listed under the monthly trend.')],
         'related': ['finance.pnl', 'finance.cash'],
         'tour': [
             {'target': 'finance-freshness', 'label': T('عمر البيانات المالية', 'Finance data age'),
@@ -359,6 +359,11 @@ SCREENS = [
                        'One bar per synced month of the same year, for all branches together.\n'
                        '• It shows seasonality and the months with a drop so you can ask why.'),
          },
+            {'target': 'finance-dashboard-trend-basis',
+             'label': T('أشهر لم تُعد مزامنتها', 'Months not re-synced'),
+             'text': T('أشهر محسوبة بالطريقة القديمة أو من غير تكلفة سوفتيك — متقارنهاش بباقي الأشهر.',
+                       'Months computed the old way or without SOFTECH cost — do not compare them with the other months.'),
+             'open_hint': T('يظهر تحت الاتجاه الشهري لما يكون فيه شهر من دول.', 'Shown under the monthly trend when there is such a month.')},
             {'target': 'finance-dashboard-branches',
              'label': T('تفصيل الفروع', 'Branch breakdown'),
              'text': T('إيرادات وربح وهامش كل فرع. الهامش: أخضر ≥ 20%، أصفر ≥ 10%، أحمر أقل.',
@@ -383,8 +388,8 @@ SCREENS = [
              'open_hint': T('للمدير ومسؤول النظام بس.', 'Admins and system staff only.')},
         ],
         'updated': '2026-12-16',
-        'change_note': T('إجمالي الربح بتكلفة سوفتيك، والتدفق النقدي بيطرح المرتجعات ويقرا السندات قبض/صرف',
-                         "Gross profit on SOFTECH's cost; cash flow subtracts refunds and reads vouchers as receipt/payment"),
+        'change_note': T('إجمالي الربح بتكلفة سوفتيك (فاضي لشهر تكلفته ما اتزامنتش)، والتدفق النقدي بيطرح المرتجعات ويقرا السندات قبض/صرف',
+                         "Gross profit on SOFTECH's cost (blank for a month whose cost is not synced); cash flow subtracts refunds and reads vouchers as receipt/payment"),
     },
     {
         'key': 'finance.pnl',
@@ -394,8 +399,8 @@ SCREENS = [
                      'Revenue (sales − returns) → cost of sales (the SOFTECH cost of goods sold − returned) → gross profit → operating expenses (salaries, rent, utilities, other) → operating and net profit, consolidated or per branch.'),
         'audience': T('الإدارة والمالية.', 'Management and finance.'),
         'tips': [
-            T('تكلفة المبيعات هنا هي تكلفة سوفتيك نفسها: الكمية × سعر التكلفة وقت البيع، مبيعات ناقص مرتجعات (نفس أرقام «أرباح الفروع») — مش المشتريات، لأن الفروع بتاخد بضاعتها تحويل من المركز. وصافي المبيعات والمرتجعات من غير ضريبة بطريقة سوفتيك. شهر مالوش تكلفة سوفتيك بيظهر «غير مكتمل» وإجمالي الربح فيه صفر لحد ما يتزامن.',
-              'Cost of sales here is SOFTECH\'s own: quantity × cost price at the time of sale, sales minus returns (the same figures as "Branch P&L") — not purchases, because branches are stocked by transfer from head office. Net sales and returns are VAT-exclusive the way SOFTECH computes it. A month with no SOFTECH cost shows as incomplete with gross profit 0 until it is synced.'),
+            T('تكلفة المبيعات هنا هي تكلفة سوفتيك نفسها: الكمية × سعر التكلفة وقت البيع، مبيعات ناقص مرتجعات (نفس أرقام «أرباح الفروع») — مش المشتريات، لأن الفروع بتاخد بضاعتها تحويل من المركز. وصافي المبيعات والمرتجعات من غير ضريبة بطريقة سوفتيك. شهر مالوش تكلفة سوفتيك (أو اتحسب بالطريقة القديمة ولسه ما اتزامنش تاني) بيظهر «غير مكتمل»، وإجمالي الربح وصافي الربح فاضيين ومكتوب مكانهم «التكلفة لم تُزامن بعد» أو «أساس قديم» — مش صفر ومش الإيرادات كلها ربح. المشتريات بقت سطر «للعلم» تحت القائمة.',
+              'Cost of sales here is SOFTECH\'s own: quantity × cost price at the time of sale, sales minus returns (the same figures as "Branch P&L") — not purchases, because branches are stocked by transfer from head office. Net sales and returns are VAT-exclusive the way SOFTECH computes it. A month with no SOFTECH cost (or computed the old way and not re-synced) shows as incomplete, and gross and net profit are blank with "Cost not synced yet" or "Old basis" in their place — never 0 and never all revenue as profit. Purchases are now a "for information" memo under the statement.'),
             T('الشريط فوق تبويبات المالية بيقول البيانات اتحدّثت إمتى: الأرباح والخسائر مع كل مزامنة، والقيود والمصروفات كل ليلة ٢:١٥ لآخر ٣ شهور. لو أصفر يبقى قديمة — المدير يقدر يضغط «🔄 تحديث الآن» يحدّث الشهر الحالي.', 'The bar above the finance tabs says when the data was refreshed: P&L with every sync, journal and expenses every night at 02:15 for the last 3 months. Amber means old — an admin can press "🔄 Refresh now" to update the current month.'),_SYNC,
             T('أرقام الشركة كلها وأرباح كل الفروع للإدارة ومدير الجودة والمركز الرئيسي. موظف الفرع بيشوف أرقام فرعه بس.',
               'Company-wide figures and the P&L of every branch are for management, the quality manager and HQ. A branch user sees the figures of their own branch only.')],
@@ -427,15 +432,24 @@ SCREENS = [
              'text': T('الإيرادات ← تكلفة البضاعة ← إجمالي الربح ← المصروفات ← الربح التشغيلي وEBITDA ← صافي الربح.',
                        'Revenue → cost of goods → gross profit → expenses → operating profit and EBITDA → net profit.'),
              'when': T('الأرقام بين أقواس تُطرح. الأحمر = خسارة.', 'Figures in brackets are deducted. Red = a loss.'),
-             'more': T('• الإيرادات: إجمالي المبيعات − المرتجعات = صافي الإيرادات.\n'
-                       '• التكلفة: المشتريات − مرتجعات المشتريات.\n'
+             'more': T('• الإيرادات: إجمالي المبيعات والمرتجعات شاملين الضريبة، وصافي الإيرادات من غير ضريبة بطريقة سوفتيك — عشان كده الطرح مش بيدي نفس الرقم بالظبط.\n'
+                       '• تكلفة المبيعات (سوفتيك): الكمية × سعر التكلفة للمباع ناقص المرتجع. إجمالي الربح = صافي الإيرادات − تكلفة المبيعات.\n'
                        '• المصروفات: رواتب، إيجارات، مرافق، أخرى.\n'
+                       '• تحت القائمة: المشتريات ومرتجعاتها «للعلم» بس — مش تكلفة.\n'
                        'الأرقام بين قوسين بتتخصم، وكلها محسوبة في المزامنة.',
-                       '• Revenue: gross sales − returns = net revenue.\n'
-                       '• Cost: purchases − purchase returns.\n'
+                       '• Revenue: gross sales and returns include VAT; net revenue is VAT-exclusive the SOFTECH way — so the subtraction does not give exactly the same figure.\n'
+                       '• Cost of sales (SOFTECH): quantity × cost price of what was sold minus returned. Gross profit = net revenue − cost of sales.\n'
                        '• Expenses: salaries, rent, utilities, other.\n'
+                       '• Under the statement: purchases and their returns "for information" only — not a cost.\n'
                        'Figures in brackets are deducted, and all are computed by the sync.'),
          },
+            {'target': 'finance-pnl-cost-basis',
+             'label': T('التكلفة لم تُزامن بعد / أساس قديم', 'Cost not synced yet / Old basis'),
+             'text': T('تكلفة سوفتيك للشهر ده لسه مش موجودة، فإجمالي الربح وصافي الربح فاضيين.',
+                       "This month's SOFTECH cost is not there yet, so gross and net profit are blank."),
+             'when': T('اطلب من المدير مزامنة تكلفة الفروع للشهر ثم المزامنة المالية.',
+                       "Ask the admin to sync the branch cost for the month, then run the finance sync."),
+             'open_hint': T('يظهر أسفل القائمة لما تكلفة الشهر مش متزامنة.', "Shown under the statement when the month's cost is not synced.")},
             {'target': 'finance-pnl-incomplete',
              'label': T('⚠ بيانات جزئية', '⚠ Partial data'),
              'text': T('بعض المصادر لم تُزامن بعد.', 'Some sources are not synced yet.'),
@@ -455,8 +469,8 @@ SCREENS = [
              'open_hint': T('للمدير ومسؤول النظام بس.', 'Admins and system staff only.')},
         ],
         'updated': '2026-12-16',
-        'change_note': T('تكلفة المبيعات بقت تكلفة سوفتيك (مش المشتريات)، والمبيعات والمرتجعات من غير ضريبة بطريقة سوفتيك',
-                         "Cost of sales is now SOFTECH's cost (not purchases); sales and returns VAT-exclusive the SOFTECH way"),
+        'change_note': T('سطر «تكلفة المبيعات (سوفتيك)» في القائمة والمشتريات للعلم؛ شهر من غير تكلفة سوفتيك ربحه فاضي بعلامة',
+                         'A "Cost of sales (SOFTECH)" row and purchases as a memo; a month without SOFTECH cost shows its profit blank with a label'),
     },
     {
         'key': 'finance.expenses',
@@ -1461,8 +1475,8 @@ SCREENS = [
         ],
         'related': ['invoices.main', 'replacement.cases'],
         'tips': [
-            T('اتجاه السند من نوعه في سوفتيك: صرف (20) = دفعنا للمورد وبيقلل اللي علينا، قبض (10) = المورد رجّع لنا فلوس وبيزوّد اللي علينا — في معادلة الحصر وكشف الحساب. والعملاء هم كود نوع الطرف 10 بس (موظفين وشركاء وغيرهم مش داخلين).',
-              "A voucher's direction is its SOFTECH type: payment (20) = we paid the supplier and it lowers what we owe; receipt (10) = the supplier refunded us and it raises what we owe — in the ledger equation and the statement. Customers are party type 10 only (employees, partners and others are left out)."),
+            T('اتجاه السند من نوعه في سوفتيك: صرف (20) = دفعنا للمورد وبيقلل اللي علينا، قبض (10) = المورد رجّع لنا فلوس وبيزوّد اللي علينا — في معادلة الحصر وكشف الحساب، وفي السندات القديمة كمان (بيتقرا من النوع وقت العرض). والعملاء هم كود نوع الطرف 10 بس (موظفين وشركاء وغيرهم مش داخلين).',
+              "A voucher's direction is its SOFTECH type: payment (20) = we paid the supplier and it lowers what we owe; receipt (10) = the supplier refunded us and it raises what we owe — in the ledger equation and the statement, old vouchers included (it is read from the type when shown). Customers are party type 10 only (employees, partners and others are left out)."),
             T('جانب العملاء (التعاقدات) بيتقرا لحسابات التعاقد المتابَعة بس، ومقترحات الربط مش بتشتغل له — المستحقات في «المالية» ← «مستحقات التعاقدات».',
               'The customer (contract) side is read for the tracked contract accounts only, and link proposals are not run for it — receivables are in «Finance» → «Contract receivables».'),
             T('الشريط فوق بيقول آخر تشغيل للتسوية إمتى (بيشتغل كل يوم الصبح بعد سحب السداد من SOFTECH). لو أصفر يبقى المقترحات ممكن تكون قديمة.', 'The bar at the top says when reconciliation last ran (every morning after the payments are pulled from SOFTECH). Amber means the proposals may be out of date.'),
