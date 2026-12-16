@@ -37,9 +37,10 @@ SCHEDULER_JOB_GUARDS = {
         'stock/sales mirror is bulk upsert; _manual_run_in_flight only skips when a MANUAL run is live, not a 2nd scheduled one; post-hooks (reservation stock alerts, notify_stock_available) send web push with the 5-min unread dedup (racy)'),
     'softech_sync_slow': ('idempotent_upsert', 'apps.sync.tasks.sync_items', 'update_conflicts=True',
         'items/customers/users mirror is bulk upsert; master hooks only refresh snapshots/balances'),
-    'sales_history_catchup': ('idempotent_upsert', 'apps.sync.tasks.sync_sales', 'update_conflicts=True',
-        '7-day PurchaseHistory re-read, same bulk upsert as the fast lane'),
-    'sales_history_resync_weekly': ('idempotent_upsert', 'apps.sync.tasks.sync_sales', 'update_conflicts=True',
+    'sales_history_catchup': ('advisory_lock', 'apps.sync.tasks._write_sales_batch', 'pg_advisory_xact_lock(%s)',
+        '7-day PurchaseHistory re-read; each batch upserts headers and replaces lines in one transaction under '
+        'SALES_LINES_LOCK_KEY, so it cannot double lines with the fast lane (9 Oct 2026: 1-7 Oct lines doubled)'),
+    'sales_history_resync_weekly': ('advisory_lock', 'apps.sync.tasks._write_sales_batch', 'pg_advisory_xact_lock(%s)',
         'RD-7: 45-day PurchaseHistory re-read, same bulk upsert; afterwards deletes only mirror invoices SOFTECH no longer returns, refused above 20% of the window'),
     'stock_ledger_resync_weekly': ('idempotent_upsert', 'apps.stock_audit.ledger.sync_ledger', 'StockLedgerLine.objects.filter(docdate__gte=d1, docdate__lt=d2).delete()',
         'RD-7: same function as stock_ledger_sync with a 45-day window'),

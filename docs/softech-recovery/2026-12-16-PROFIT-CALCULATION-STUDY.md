@@ -346,6 +346,20 @@ Every report built on `PurchaseHistoryLine` overstates October sales and profit.
 `margin.py`, crew KPIs and insights. The cause looks like a re-sync that did not delete before insert. A clean re-sync
 of October is needed (§6.3).
 
+**Root cause and fix (2026-12-16, same branch).**
+- **Cause:** every document dated **1–7 Oct 2026** has exactly twice its lines; no other day is affected. Sync
+  runs 5111 and 5112 started in the same second (00:31:17 on 9 Oct). Both were the 7-day sales catch-up, both
+  read 6,274 invoices, and they came from two scheduler processes (before the one-scheduler lock of 5 Nov).
+  Each run deleted the week's lines and then inserted them, so the lines were inserted twice.
+- **Fix:** `sync_sales` now writes each batch (header upsert + line replace) in one transaction under
+  `SALES_LINES_LOCK_KEY` (`apps/sync/tasks.py::_write_sales_batch`). A second writer waits, then replaces the
+  first writer's lines instead of adding to them. This also covers the fast lane against the catch-up and manual
+  backfills.
+- **Check and repair:** `python manage.py sales_lines_check --start 2026-10 --end 2026-10 --repair` (dry run)
+  plans removing 13,844 second-copy lines from 5,272 documents, worth 2,071,223.81, which matches the +2.07 M.
+  The plan has 0 unprovable documents. Add `--apply` to remove them; the removal is one transaction plus one
+  AuditLog row. Run it monthly without `--repair` as a check.
+
 ---
 
 ## 5. Which is accurate to factual (economic) profit, and why

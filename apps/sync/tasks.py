@@ -1749,65 +1749,84 @@ def sync_sales(conn, sync_run, full_history=False, query=None, seen_ids=None):
         header_objs = list(header_by_invid.values())
         if not header_objs:
             continue
-
-        # ── 1. Bulk upsert invoice headers ────────────────────────────────────
-        PurchaseHistory.objects.bulk_create(
-            header_objs,
-            update_conflicts=True,
-            unique_fields=['softech_invoice_id'],
-            update_fields=[
-                'customer_id', 'branch_id', 'invoice_date', 'trans_time',
-                'total_amount', 'doc_code', 'docnumber', 'softech_user',
-                'sales_channel', 'sales_person_type',
-                'store_code', 'cust_branch_code',
-                'softech_phcode', 'softech_personcode',
-            ],
-            batch_size=500,
-        )
-
-        # ── 2. Reload PKs (bulk_create may not populate all PKs on upsert) ───
-        inv_ids = [obj.softech_invoice_id for obj in header_objs]
-        pk_map  = {
-            h.softech_invoice_id: h.id
-            for h in PurchaseHistory.objects.filter(
-                softech_invoice_id__in=inv_ids
-            ).only('id', 'softech_invoice_id')
-        }
-
-        # ── 3. Delete existing lines for these invoices ───────────────────────
-        PurchaseHistoryLine.objects.filter(
-            purchase_id__in=pk_map.values()
-        ).delete()
-
-        # ── 4. Bulk create fresh lines ────────────────────────────────────────
-        line_objs = []
-        for inv_id, line_tuples in lines_by_inv_id.items():
-            pk = pk_map.get(inv_id)
-            if not pk:
-                continue
-            for (l_item_id, qty, price, total, cost_at_sale,
-                 list_price, dp_pharm, dp_addl, dp_cust, dp_spec) in line_tuples:
-                line_objs.append(PurchaseHistoryLine(
-                    purchase_id=pk,
-                    item_id=l_item_id,
-                    quantity=qty,
-                    unit_price=price,
-                    line_total=total,
-                    cost_at_sale=cost_at_sale,  # stktrans.newcostprice — weighted-avg cost at time of transaction
-                    list_price=list_price,
-                    disc_pharmacy_pct=dp_pharm,
-                    disc_additional_pct=dp_addl,
-                    disc_customer_pct=dp_cust,
-                    disc_special_pct=dp_spec,
-                ))
-        if line_objs:
-            PurchaseHistoryLine.objects.bulk_create(line_objs, batch_size=2000)
-
+        _write_sales_batch(header_objs, lines_by_inv_id)
         total_count += len(header_objs)
 
     SyncLog.objects.create(sync_run=sync_run, table_name='stktrans', records_processed=total_count)
     logger.info(f"Sales invoices synced: {total_count}")
     return total_count
+
+
+# Two overlapping sync_sales runs over the same days (two schedulers on 9 Oct 2026, or today's fast lane
+# vs the 03:45 catch-up / a manual backfill) each deleted the lines and then each inserted them: every
+# document of 1–7 Oct 2026 ended with its lines twice (+2.07 M). One batch = one transaction holding this
+# lock, so a second writer waits, then deletes the first writer's lines and inserts its own — never both.
+SALES_LINES_LOCK_KEY = 7_402_115
+
+
+def _write_sales_batch(header_objs, lines_by_inv_id):
+    """Upsert headers, then replace their lines — atomically and serialised against every other sales writer."""
+    from django.db import connection, transaction
+    with transaction.atomic():
+        with connection.cursor() as cur:
+            cur.execute('SELECT pg_advisory_xact_lock(%s)', [SALES_LINES_LOCK_KEY])
+        _write_sales_batch_locked(header_objs, lines_by_inv_id)
+
+
+def _write_sales_batch_locked(header_objs, lines_by_inv_id):
+    """Steps 1–4 of a batch; the caller holds the transaction and SALES_LINES_LOCK_KEY."""
+    # ── 1. Bulk upsert invoice headers ────────────────────────────────────
+    PurchaseHistory.objects.bulk_create(
+        header_objs,
+        update_conflicts=True,
+        unique_fields=['softech_invoice_id'],
+        update_fields=[
+            'customer_id', 'branch_id', 'invoice_date', 'trans_time',
+            'total_amount', 'doc_code', 'docnumber', 'softech_user',
+            'sales_channel', 'sales_person_type',
+            'store_code', 'cust_branch_code',
+            'softech_phcode', 'softech_personcode',
+        ],
+        batch_size=500,
+    )
+
+    # ── 2. Reload PKs (bulk_create may not populate all PKs on upsert) ───
+    inv_ids = [obj.softech_invoice_id for obj in header_objs]
+    pk_map  = {
+        h.softech_invoice_id: h.id
+        for h in PurchaseHistory.objects.filter(
+            softech_invoice_id__in=inv_ids
+        ).only('id', 'softech_invoice_id')
+    }
+
+    # ── 3. Delete existing lines for these invoices ───────────────────────
+    PurchaseHistoryLine.objects.filter(
+        purchase_id__in=pk_map.values()
+    ).delete()
+
+    # ── 4. Bulk create fresh lines ────────────────────────────────────────
+    line_objs = []
+    for inv_id, line_tuples in lines_by_inv_id.items():
+        pk = pk_map.get(inv_id)
+        if not pk:
+            continue
+        for (l_item_id, qty, price, total, cost_at_sale,
+             list_price, dp_pharm, dp_addl, dp_cust, dp_spec) in line_tuples:
+            line_objs.append(PurchaseHistoryLine(
+                purchase_id=pk,
+                item_id=l_item_id,
+                quantity=qty,
+                unit_price=price,
+                line_total=total,
+                cost_at_sale=cost_at_sale,  # stktrans.newcostprice — weighted-avg cost at time of transaction
+                list_price=list_price,
+                disc_pharmacy_pct=dp_pharm,
+                disc_additional_pct=dp_addl,
+                disc_customer_pct=dp_cust,
+                disc_special_pct=dp_spec,
+            ))
+    if line_objs:
+        PurchaseHistoryLine.objects.bulk_create(line_objs, batch_size=2000)
 
 
 # ── sync_users ────────────────────────────────────────────────────────────────
