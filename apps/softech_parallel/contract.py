@@ -4,6 +4,7 @@ wrap_batch: one T-SQL batch that commits all or nothing.
 classify_write_error: 'definite' (the write did not happen) vs 'unknown' (it may
 have committed -- NEVER retry blindly, a retry could double-post).
 """
+import re
 from typing import Literal
 
 from config.sybase import is_timeout_error
@@ -13,18 +14,30 @@ DUPLICATE_KEY_CODES = (2601, 2627)
 
 # A dropped link after the batch was sent may have committed (audit S-4).
 CONNECTION_LOSS_MARKERS = (
-    'JZ006', 'JZ0C0', 'IOException', 'ConnectionDead',
-    'Connection is already closed', 'socket',
+    'JZ006', 'JZ0C0', 'JZ0C1', 'IOException', 'ConnectionDead',
+    'Connection is already closed', 'socket', 'connection reset', 'broken pipe',
+    'eofexception', 'connection refused', 'forcibly closed',
 )
-_MAX_CHAIN = 8
+_MAX_CHAIN = 32
+_TXN_CONTROL = re.compile(r'\b(begin|commit|rollback|save)\s+tran(saction)?\b', re.I)
+_GO_LINE = re.compile(r'^\s*go\s*$', re.I | re.M)
 
 
 def wrap_batch(statements: list[str]) -> str:
     """One all-or-nothing batch. Statements arrive already parameter-bound."""
+    if not statements:
+        raise ValueError("wrap_batch needs at least one statement")
+    for stmt in statements:
+        if _TXN_CONTROL.search(stmt):
+            raise ValueError("statements must not control the transaction")
+        if _GO_LINE.search(stmt):
+            raise ValueError("statements must not contain a go batch separator")
     parts = ["declare @err int select @err = 0", "begin tran"]
     for stmt in statements:
         parts.append(stmt)
         parts.append("select @err = @err + abs(@@error)")
+    # A trigger may have rolled the transaction back: never report that as success.
+    parts.append("if @@trancount = 0 and @err = 0 select @err = -1")
     parts.append("if @err = 0 and @@trancount > 0 commit tran else rollback tran")
     parts.append("select @err")
     return "\n".join(parts)
@@ -42,49 +55,72 @@ def _safe_call(obj, name):
         return None
 
 
-def _walk(exc):
-    """Yield the exception, its getNextException() chain and __cause__/__context__; capped."""
+def _walk(exc, with_context):
+    """Return (nodes, truncated). Follows getNextException, __cause__, getCause
+    (and __context__ when with_context). Cycle-safe, capped at _MAX_CHAIN."""
     seen, queue = [], [exc]
-    while queue and len(seen) < _MAX_CHAIN:
+    while queue:
         cur = queue.pop(0)
         if cur is None or any(cur is s for s in seen):
             continue
+        if len(seen) >= _MAX_CHAIN:
+            return seen, True
         seen.append(cur)
         queue.append(_safe_call(cur, 'getNextException'))
+        queue.append(_safe_call(cur, 'getCause'))
         queue.append(getattr(cur, '__cause__', None))
-        queue.append(getattr(cur, '__context__', None))
-    return seen
+        if with_context:
+            queue.append(getattr(cur, '__context__', None))
+    return seen, False
 
 
-def _codes(exc):
+def _codes(nodes):
     codes = []
-    for e in _walk(exc):
-        for val in (_safe_call(e, 'getErrorCode'),
-                    getattr(e, 'errno', None), getattr(e, 'error_code', None)):
-            if isinstance(val, int) and not isinstance(val, bool):
-                codes.append(val)
+    for e in nodes:
+        vals = [_safe_call(e, 'getErrorCode'), getattr(e, 'error_code', None)]
+        if not isinstance(e, OSError):  # OS errno values are not SQL codes
+            vals.append(getattr(e, 'errno', None))
+        codes.extend(v for v in vals if isinstance(v, int) and not isinstance(v, bool))
     return codes
 
 
-def _messages(exc):
-    msgs = []
-    for e in _walk(exc):
-        for text in (_safe_call(e, 'getMessage'), str(e)):
+def _java_class_name(e):
+    try:
+        return str(e.getClass().getName())
+    except Exception:
+        return ''
+
+
+def _marker_text(nodes):
+    parts = []
+    for e in nodes:
+        parts.append(type(e).__name__)
+        parts.append(_java_class_name(e))
+        for text in (_safe_call(e, 'getMessage'), str(e), _safe_call(e, 'getSQLState')):
             if text:
-                msgs.append(str(text))
-    return msgs
+                parts.append(str(text))
+    return '\n'.join(parts).lower()
 
 
 def classify_write_error(exc) -> Literal['definite', 'unknown']:
     """'definite' = the write did not happen; 'unknown' = it may have committed."""
-    if any(in_refusal_range(c) or c in DUPLICATE_KEY_CODES for c in _codes(exc)):
+    # Step 1: codes only from the exception, its SQL/Java chain and causes
+    # (never __context__, which may hold a stale unrelated refusal).
+    code_nodes, code_trunc = _walk(exc, with_context=False)
+    if any(in_refusal_range(c) or c in DUPLICATE_KEY_CODES for c in _codes(code_nodes)):
         return 'definite'
+    all_nodes, all_trunc = _walk(exc, with_context=True)
+    if code_trunc or all_trunc:
+        return 'unknown'  # unseen part of the chain might hold the truth
+    # Step 2: connection problems.
+    if any(isinstance(e, OSError) for e in all_nodes):
+        return 'unknown'
     try:
         if is_timeout_error(exc):
             return 'unknown'
     except Exception:
         pass
-    low = [m.lower() for m in _messages(exc)]
-    if any(mk.lower() in m for mk in CONNECTION_LOSS_MARKERS for m in low):
+    text = _marker_text(all_nodes)
+    if any(mk.lower() in text for mk in CONNECTION_LOSS_MARKERS):
         return 'unknown'
     return 'definite'
