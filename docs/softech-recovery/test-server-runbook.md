@@ -120,10 +120,15 @@ Writers run on branch nodes and the trigger path differs by `ver_branch` (spec Â
    which in the private file).
 2. Find that branch's own backup file the same way as B1, copy it to the test server.
 3. Restore it as `SOFTECHDB9` on a **separate instance or port** (`<test-branch-port>`, not 5000) with
-   its own server name `<test-branch-server-name>`. Do not give it the same name as the HQ test server
-   unless one name is intended for both (the guard checks a single name).
+   its own server name `<test-branch-server-name>`.
 4. You should see: `select @@servername` returns the branch test name and the node answers
    `select 1`.
+5. **One session = one node.** The guard compares the connected server's name with the single
+   `SOFTECH_TEST_SERVER_NAME`. So for a branch session the `.env` sets `SOFTECH_TEST_SERVER_NAME` to
+   `<test-branch-server-name>` (the branch node's exact `@@servername`) and
+   `SOFTECH_BRANCH_HOST_OVERRIDE` to the branch test node; for an HQ session set
+   `SOFTECH_TEST_SERVER_NAME` back to `<test-server-name>`. A `--branch` capture with the HQ name
+   in place is refused every time, by design.
 
 Note: for captures with `--branch <id>` our command resolves the branch's address from the `Branch`
 record's `db_host` / `db_port`. On the test `.env` set `SOFTECH_BRANCH_HOST_OVERRIDE` to the branch
