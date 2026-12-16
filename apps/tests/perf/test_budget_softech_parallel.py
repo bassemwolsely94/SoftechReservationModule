@@ -23,6 +23,7 @@ class SoftechParallelBudget(TestCase):
                                   is_active=True)
 
     def _gates(self, n=12):
+        # more live branches (synthetic rows) and real gate rows with a changed_by, both
         self._branches(n)
         for b in Branch.objects.filter(softech_branch_id__startswith='P'):
             WriterBranchGate.objects.get_or_create(flag=self.flags[0], branch=b,
@@ -40,7 +41,7 @@ class SoftechParallelBudget(TestCase):
     def test_gates_list_budget(self):
         self._gates(2)
         assert_budget(self, 'softech_parallel_gates', self.client_, '/api/softech-parallel/gates/',
-                      grow=self._gates, min_rows=12, rows_of=lambda r: len(r.data['results']))
+                      grow=self._gates, min_rows=100, rows_of=lambda r: len(r.data['results']))
 
     def test_parity_list_budget(self):
         self._cases(2)

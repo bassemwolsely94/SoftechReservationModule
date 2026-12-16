@@ -1,13 +1,13 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { syncApi } from '../api/client'
+import useHelpTab from '../help/useHelpTab'
+import WriterGatesTab from './sync/WriterGatesTab'
 import useRoles from '../hooks/useRoles'
 import { format } from 'date-fns'
 import { ar } from 'date-fns/locale'
 
 const toLatinDigits = s => s ? s.replace(/[٠-٩]/g, d => String.fromCharCode(d.charCodeAt(0) - 0x660)) : s
-import useHelpTab from '../help/useHelpTab'
-import WriterGatesTab from './sync/WriterGatesTab'
 import { SkeletonCard, EmptyState, PageHeader, SectionTitle, Spinner } from '../components/ui'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'

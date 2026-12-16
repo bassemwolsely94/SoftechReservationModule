@@ -115,8 +115,8 @@ function GatesTable({ isAdmin }) {
         {isLoading ? <SkeletonCard lines={3} /> : error ? (
           <div className="text-sm text-red-600">{errText(error)}</div>
         ) : !rows.length ? (
-          <EmptyState icon={<span className="text-4xl">🚪</span>} title="لا توجد بوابات مسجّلة بعد"
-            sub="تظهر هنا البوابات التي أُنشئت لكل فرع" />
+          <EmptyState icon={<span className="text-4xl">🚪</span>} title="لا توجد فروع فعّالة"
+            sub="تظهر هنا بوابة لكل مفتاح كتابة وفرع فعّال، مغلقة حتى يشغّلها المدير" />
         ) : (
           <table className="w-full text-sm">
             <thead>
@@ -132,7 +132,7 @@ function GatesTable({ isAdmin }) {
             <tbody>{rows.map(g => <GateRow key={`${g.flag}|${g.branch_code}`} g={g} isAdmin={isAdmin} />)}</tbody>
           </table>
         )}
-        {data?.next && <div className="text-xs text-gray-400 mt-2">هناك المزيد من البوابات — صفّ النتائج بالتصفية.</div>}
+        {data?.next && <div className="text-xs text-gray-400 mt-2">هناك المزيد من البوابات (أول ١٠٠ معروضة).</div>}
       </div>
     </div>
   )

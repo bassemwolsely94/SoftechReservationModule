@@ -21,7 +21,7 @@ class GateSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = WriterBranchGate
-        fields = ['flag', 'protects', 'branch_code', 'branch_name', 'is_on', 'global_on',
+        fields = ['id', 'flag', 'protects', 'branch_code', 'branch_name', 'is_on', 'global_on',
                   'signed_off_at', 'changed_by', 'reason', 'changed_at']
 
     def get_protects(self, obj):

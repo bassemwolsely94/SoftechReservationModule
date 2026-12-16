@@ -1,6 +1,7 @@
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
+from apps.branches.models import Branch
 from apps.softech_parallel.models import ParityCase, WriterBranchGate
 from apps.users.models import RoleModuleAccess
 from core.middleware import module_access
@@ -33,18 +34,52 @@ class GatesListTests(ApiBase):
         self.assertEqual(self.sales_c.get(GATES).status_code, 403)
         resp = self.admin_c.get(GATES)
         self.assertEqual(resp.status_code, 200)
-        row = resp.data['results'][0]
+        row = next(r for r in resp.data['results'] if r['flag'] == F)
         self.assertEqual(row['flag'], F)
         self.assertEqual(row['branch_code'], '130')
         self.assertFalse(row['is_on'])
         self.assertIn('protects', row)
         with override_settings(WRITER_INSTANCE=True, INVOICE_WRITER_ENABLED=True):
-            self.assertTrue(self.admin_c.get(GATES).data['results'][0]['global_on'])
-        self.assertFalse(self.admin_c.get(GATES).data['results'][0]['global_on'])
+            self.assertTrue(next(r for r in self.admin_c.get(GATES).data['results'] if r['flag'] == F)['global_on'])
+        self.assertFalse(next(r for r in self.admin_c.get(GATES).data['results'] if r['flag'] == F)['global_on'])
 
-    def test_only_registered_flags_with_rows(self):
+    def test_unregistered_flag_rows_are_not_listed(self):
+        from config.writers import WRITER_FLAGS
         WriterBranchGate.objects.create(flag='NOT_A_FLAG', branch=self.branch)
-        self.assertEqual(self.admin_c.get(GATES).data['results'], [])
+        rows = self.admin_c.get(GATES).data['results']
+        self.assertNotIn('NOT_A_FLAG', [r['flag'] for r in rows])
+        self.assertTrue(all(r['flag'] in WRITER_FLAGS for r in rows))
+
+    def test_empty_table_lists_synthetic_rows_and_first_switch_on_works(self):
+        from config.writers import WRITER_FLAGS
+        self.assertEqual(WriterBranchGate.objects.count(), 0)
+        resp = self.admin_c.get(GATES)
+        rows = resp.data['results']
+        self.assertEqual(len(rows), min(100, len(WRITER_FLAGS) * Branch.objects.live().count()))
+        r = rows[0]
+        self.assertEqual((r['flag'], r['branch_code']), (sorted(WRITER_FLAGS)[0], '130'))
+        self.assertFalse(r['is_on'])
+        self.assertIsNone(r['id'])
+        self.assertIsNone(r['signed_off_at'])
+        self.assertEqual(r['changed_by'], '')
+        out = self.admin_c.post(SWITCH, {'flag': r['flag'], 'branch_code': r['branch_code'], 'on': True,
+                                         'reason': 'أول تشغيل', 'owner_signed_off': True}, format='json')
+        self.assertEqual(out.status_code, 200, out.data)
+        after = self.admin_c.get(GATES).data['results'][0]
+        self.assertTrue(after['is_on'])
+        self.assertIsNotNone(after['id'])
+
+    def test_pagination_is_stable_and_complete(self):
+        from config.writers import WRITER_FLAGS
+        import config.writers as w
+        seen, url = [], GATES
+        while url:
+            d = self.admin_c.get(url).data
+            seen += [(x['flag'], x['branch_code']) for x in d['results']]
+            url = d['next']
+        self.assertEqual(len(seen), len(set(seen)))
+        self.assertEqual(len(seen), len(WRITER_FLAGS) * Branch.objects.live().count())
+        self.assertEqual(seen, sorted(seen))
 
 
 class SwitchTests(ApiBase):
@@ -77,6 +112,13 @@ class SwitchTests(ApiBase):
                                         'reason': 'إيقاف'}, format='json')
         self.assertEqual(resp.status_code, 200, resp.data)
         self.assertFalse(WriterBranchGate.objects.get(flag=F, branch=self.branch).is_on)
+
+    def test_switch_off_needs_reason(self):
+        self.admin_c.post(SWITCH, self._body(), format='json')
+        resp = self.admin_c.post(SWITCH, {'flag': F, 'branch_code': '130', 'on': False, 'reason': ' '}, format='json')
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn('سبب', resp.data['detail'])
+        self.assertTrue(WriterBranchGate.objects.get(flag=F, branch=self.branch).is_on)
 
     def test_switch_off_denied_without_sync_edit(self):
         resp = self.sales_c.post(SWITCH, {'flag': F, 'branch_code': '130', 'on': False,

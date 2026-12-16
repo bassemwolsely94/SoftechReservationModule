@@ -18,11 +18,6 @@ SYNC_VIEW = matrix_permission('sync')                       # GET view
 SYNC_SWITCH = matrix_permission('sync', post=('edit',))     # POST: switch-off = sync/edit; switch-on re-checked as admin below
 
 
-class _GateCursor(CursorPagination):
-    page_size = 100
-    ordering = ('flag', 'branch_id', 'id')
-
-
 class _ParityCursor(CursorPagination):
     page_size = 100
     ordering = ('-last_checked_at', '-id')
@@ -32,16 +27,35 @@ def _who(request):
     return getattr(request.user, 'staff_profile', None)
 
 
+GATE_PAGE = 100
+
+
 @api_view(['GET'])
 @permission_classes([IsAuthenticated, SYNC_VIEW])
 def gate_list(request):
-    qs = (WriterBranchGate.objects
-          .filter(flag__in=list(WRITER_FLAGS), branch__in=Branch.objects.live())
-          .select_related('branch', 'changed_by__user'))
-    pager = _GateCursor()
-    page = pager.paginate_queryset(qs, request)
-    data = GateSerializer(page, many=True, context={}).data
-    return pager.get_paginated_response(data)
+    """Every (registered flag x live branch): the real gate row, or a closed synthetic one (id null).
+    Two queries (gates, branches), ordered by (flag, branch code); the cursor is the last row's key."""
+    branches = sorted(Branch.objects.live(), key=lambda b: (b.softech_branch_id or '', b.id))
+    real = {(g.flag, g.branch_id): g for g in
+            WriterBranchGate.objects.filter(flag__in=list(WRITER_FLAGS), branch__in=[b.id for b in branches])
+            .select_related('changed_by__user')}
+    keys = [(f, b) for f in sorted(WRITER_FLAGS) for b in branches]
+    cursor = request.query_params.get('cursor') or ''
+    if cursor:
+        cf, _, cb = cursor.partition('|')
+        keys = [k for k in keys if (k[0], k[1].softech_branch_id or '') > (cf, cb)]
+    page, rest = keys[:GATE_PAGE], keys[GATE_PAGE:]
+    rows = []
+    for f, b in page:
+        g = real.get((f, b.id)) or WriterBranchGate(flag=f, branch=b, is_on=False)
+        g.branch = b
+        rows.append(g)
+    nxt = None
+    if rest:
+        last = page[-1]
+        nxt = request.build_absolute_uri(f"{request.path}?cursor={last[0]}|{last[1].softech_branch_id}")
+    return Response({'next': nxt, 'previous': None,
+                     'results': GateSerializer(rows, many=True, context={}).data})
 
 
 @api_view(['POST'])
@@ -53,6 +67,8 @@ def gate_switch(request):
                         status=status.HTTP_400_BAD_REQUEST)
     d = s.validated_data
     profile = _who(request)
+    if not d['on'] and not (d['reason'] or '').strip():
+        return Response({'code': 'invalid', 'detail': 'سبب الإيقاف مطلوب.'}, status=status.HTTP_400_BAD_REQUEST)
     try:
         if d['on']:
             gate = gates.switch_on(d['flag'], d['branch_code'], by=profile, reason=d['reason'],
