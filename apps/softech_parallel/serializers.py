@@ -48,7 +48,7 @@ class ParityCaseSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ParityCase
-        fields = ['id', 'workflow', 'flag', 'branch_code', 'stamp', 'status', 'differences_count',
+        fields = ['id', 'workflow', 'flag', 'branch_code', 'stamp', 'status', 'last_result', 'differences_count',
                   'differences', 'checks', 'first_checked_at', 'last_checked_at']
 
     def get_differences_count(self, obj):

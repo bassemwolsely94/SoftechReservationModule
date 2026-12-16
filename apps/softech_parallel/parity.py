@@ -14,6 +14,7 @@ from django.utils import timezone
 from config.sybase import SoftechNodeUnavailable, get_branch_connection
 
 from .capture import normalise_value
+from .contract import is_connection_loss
 from .gates import switch_off
 from .golden import compare
 from .models import ParityCase, WriterBranchGate
@@ -73,12 +74,11 @@ def _gate_is_on(flag, branch_code):
 
 def _is_connection_problem(exc, *, connecting):
     """Connect failures of any kind mean 'cannot read' (offline branch, access gate, driver error).
-    After connecting, only connection-loss errors do; anything else is a bug and propagates."""
+    After connecting, only a real connection loss does (contract.is_connection_loss); anything else,
+    such as a bad column, is a bug and propagates."""
     if connecting:
         return True
-    if isinstance(exc, (SoftechNodeUnavailable, OSError)):
-        return True
-    return type(exc).__module__.split('.')[0] in ('java', 'jpype', 'com')
+    return isinstance(exc, SoftechNodeUnavailable) or is_connection_loss(exc)
 
 
 def check_document(workflow, branch_code, doc_key, stamp):
@@ -111,12 +111,21 @@ def check_document(workflow, branch_code, doc_key, stamp):
             workflow=workflow, branch=branch, stamp=stamp,
             defaults={'flag': wf.flag or '', 'doc_key': doc_key})
         case.doc_key = doc_key
-        case.status = status
-        case.differences = diffs if status == 'different' else []
+        case.last_result = status
+        if case.status == 'different' and status != 'different':
+            # Sticky: the gate stays closed until an admin acts; keep the recorded differences.
+            kept_different = True
+        else:
+            kept_different = False
+            case.status = status
+            case.differences = diffs if status == 'different' else []
         case.checks += 1
         case.first_checked_at = case.first_checked_at or now
         case.last_checked_at = now
         case.save()
+    if kept_different:
+        logger.info('[softech_parity] %s branch %s doc %s: latest check %s; case stays different',
+                    workflow, branch_code, _doc_text(doc_key), status)
     if status == 'different':
         logger.error('[softech_parity] %s branch %s doc %s: %d difference(s)',
                      workflow, branch_code, _doc_text(doc_key), len(diffs))

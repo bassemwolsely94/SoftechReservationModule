@@ -33,6 +33,9 @@ class ParityCase(models.Model):
     stamp = models.CharField(max_length=128)
     status = models.CharField(max_length=12, choices=STATUS, default='unchecked')
     differences = models.JSONField(default=list, blank=True)
+    # Outcome of the latest check. `status` is sticky: once 'different' it stays so (and keeps its
+    # differences) until an admin acts; last_result shows what the most recent read said.
+    last_result = models.CharField(max_length=12, choices=STATUS, blank=True, default='')
     checks = models.PositiveIntegerField(default=0)
     first_checked_at = models.DateTimeField(null=True, blank=True)
     last_checked_at = models.DateTimeField(null=True, blank=True)

@@ -83,7 +83,7 @@ These are owner decisions not yet made. Do not start a capture session until bot
 
 ### B2. Restore HQ twice: reference and scratch
 
-Two databases on the **same** test server, from the same HQ dump:
+Two copies of the same HQ dump, by default on **two ASE instances** (see below):
 
 | Database | Purpose | Lifetime |
 |---|---|---|
@@ -109,7 +109,7 @@ Our tooling always opens the database named `SOFTECHDB9` (built into the connect
    `<test-server-name>`, and the listener is on `<test-port>`, not 5000.
 4. Sanity check row counts of a few big tables against the live HQ numbers (read-only on live).
    You should see counts equal to the dump time (live will have moved on).
-5. Repeat for the second database. Take an ASE `dump database` of the freshly restored scratch copy
+5. Repeat steps 1 to 4 on the second instance for the reference copy. Take an ASE `dump database` of the freshly restored scratch copy
    to `<scratch-baseline-dump>`. This is what makes "restore scratch" fast and repeatable.
 
 ### B3. Restore one branch node dump
@@ -184,7 +184,9 @@ Notes, checked against the code:
   (`config/writers.py` `writer_allowed`). The app refuses to start with `WRITER_INSTANCE=True` and
   `SOFTECH_READ_ONLY=True` together, so the two change together. **Never set `WRITER_INSTANCE=True`
   on a live box.** Edit the existing line rather than appending a second one: a duplicated key in
-  `.env` also makes the app refuse to start.
+  `.env` also makes the app refuse to start. Both refusals hold for the **web server and the
+  scheduler only, not for `manage.py` commands**: before any `manage.py` session, check the `.env`
+  by eye for duplicated keys and for `WRITER_INSTANCE=True` together with `SOFTECH_READ_ONLY=True`.
 - Use one node per session: `SOFTECH_TEST_SERVER_NAME` must be the `@@servername` of the node the
   session talks to (HQ test or branch test; see B3 step 5).
 - `SOFTECH_TEST_SERVER_NAME` empty means every capture refuses. `SOFTECH_CAPTURE_DIR` empty means

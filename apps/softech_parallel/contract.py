@@ -102,8 +102,29 @@ def _marker_text(nodes):
     return '\n'.join(parts).lower()
 
 
+def is_connection_loss(exc) -> bool:
+    """True when the exception (or anything in its chain) is a lost/refused/timed-out link, judged by
+    the same OSError / timeout / CONNECTION_LOSS_MARKERS rules the write classifier uses. A plain SQL
+    error (bad column, syntax) is False."""
+    nodes, truncated = _walk(exc, with_context=True)
+    if truncated or any(isinstance(e, OSError) for e in nodes):
+        return True
+    try:
+        if is_timeout_error(exc):
+            return True
+    except Exception:
+        pass
+    text = _marker_text(nodes)
+    return any(mk.lower() in text for mk in CONNECTION_LOSS_MARKERS)
+
+
 def classify_write_error(exc) -> Literal['definite', 'unknown']:
-    """'definite' = the write did not happen; 'unknown' = it may have committed."""
+    """'definite' = THIS attempt did not write; 'unknown' = it may have committed.
+
+    Caution: for the duplicate-key codes 2601/2627, 'definite' means only that this attempt did not
+    write. An EARLIER attempt may have committed (that is often why the key already exists), so
+    callers must do the stamp lookup (spec 5.3 step 3) before treating it as a failure.
+    """
     # Step 1: codes only from the exception, its SQL/Java chain and causes
     # (never __context__, which may hold a stale unrelated refusal).
     code_nodes, code_trunc = _walk(exc, with_context=False)
@@ -113,14 +134,6 @@ def classify_write_error(exc) -> Literal['definite', 'unknown']:
     if code_trunc or all_trunc:
         return 'unknown'  # unseen part of the chain might hold the truth
     # Step 2: connection problems.
-    if any(isinstance(e, OSError) for e in all_nodes):
-        return 'unknown'
-    try:
-        if is_timeout_error(exc):
-            return 'unknown'
-    except Exception:
-        pass
-    text = _marker_text(all_nodes)
-    if any(mk.lower() in text for mk in CONNECTION_LOSS_MARKERS):
+    if is_connection_loss(exc):
         return 'unknown'
     return 'definite'

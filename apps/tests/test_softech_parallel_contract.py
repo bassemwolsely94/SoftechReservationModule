@@ -173,3 +173,11 @@ class ClassifyWriteErrorTests(SimpleTestCase):
         self.assertEqual(classify_write_error(_FakeSqlException(21100)), 'definite')
         self.assertEqual(classify_write_error(_FakeSqlException(22160)), 'definite')
         self.assertEqual(classify_write_error(_FakeSqlException(21099, 'plain')), 'definite')
+
+
+class IsConnectionLossTests(SimpleTestCase):
+    def test_classification(self):
+        from apps.softech_parallel.contract import is_connection_loss
+        self.assertTrue(is_connection_loss(ConnectionResetError('x')))
+        self.assertTrue(is_connection_loss(RuntimeError('JZ006: Caught IOException')))
+        self.assertFalse(is_connection_loss(RuntimeError('column nosuch not found')))

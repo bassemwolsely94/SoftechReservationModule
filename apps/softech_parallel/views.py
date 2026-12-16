@@ -14,6 +14,9 @@ from . import gates
 from .models import ParityCase, WriterBranchGate
 from .serializers import GateSerializer, ParityCaseSerializer, SwitchSerializer
 
+# Company-level, admin-only lists (module 'sync'): gates and parity cases are not branch data owned by
+# a branch's staff, so there is deliberately no core/branch_scope filtering here (CLAUDE.md security
+# DoD item 2). Branch filters below are optional narrowing for the admin, not authorization.
 SYNC_VIEW = matrix_permission('sync')                       # GET view
 SYNC_SWITCH = matrix_permission('sync', post=('edit',))     # POST: switch-off = sync/edit; switch-on re-checked as admin below
 

@@ -89,6 +89,47 @@ class ParityTests(_Base):
         self.assertEqual(c.status, 'unchecked')
         self.assertTrue(branch_writer_allowed(F, '130'))
 
+    def test_plain_sql_error_after_connect_propagates(self):
+        self.read_exc = RuntimeError('column nosuch not found')
+        with self.assertRaises(RuntimeError):
+            self.check()
+        self.assertFalse(ParityCase.objects.exists())
+
+    def test_connection_loss_marker_after_connect_is_unchecked(self):
+        self.read_exc = RuntimeError('JZ006: Caught IOException: connection reset')
+        self.assertEqual(self.check().status, 'unchecked')
+
+    def test_oserror_after_connect_is_unchecked(self):
+        self.read_exc = ConnectionResetError('reset')
+        self.assertEqual(self.check().status, 'unchecked')
+
+    def test_different_then_unreachable_stays_different(self):
+        self.read_rows = {'t1': [{'a': '1', 'b': '9'}]}
+        first = self.check()
+        diffs = list(first.differences)
+        self.assertTrue(diffs)
+        self.read_exc = SoftechNodeUnavailable('down')
+        again = self.check()
+        self.assertEqual((again.status, again.checks), ('different', 2))
+        self.assertEqual(again.differences, diffs)
+        self.assertEqual(again.last_result, 'unchecked')
+        self.assertGreater(again.last_checked_at, first.last_checked_at)
+
+    def test_different_then_ok_stays_different_with_last_result_ok(self):
+        self.read_rows = {'t1': [{'a': '1', 'b': '9'}]}
+        first = self.check()
+        diffs = list(first.differences)
+        self.read_rows = {'t1': [{'a': '1', 'b': '2.5'}]}
+        again = self.check()
+        self.assertEqual(again.status, 'different')
+        self.assertEqual(again.differences, diffs)
+        self.assertEqual(again.last_result, 'ok')
+        self.assertEqual(again.checks, 2)
+        self.assertFalse(branch_writer_allowed(F, '130'))
+
+    def test_last_result_tracks_first_outcome(self):
+        self.assertEqual(self.check().last_result, 'ok')
+
     def test_non_connection_bug_in_read_propagates(self):
         self.read_exc = ValueError('bug')
         with self.assertRaises(ValueError):
@@ -192,6 +233,21 @@ class GenericDocTests(_Base):
     def test_generic_doc_ok(self):
         self._wf('100', ['60', '40'])
         c = parity.check_document('generic_doc', '130', dict(DOC), 'g1')
+        self.assertEqual(c.status, 'ok')
+
+    def test_generic_doc_ok_when_read_side_returns_floats(self):
+        self._wf('100', ['60', '40'])
+        real = parity._select
+
+        def floaty(conn, sql, args):
+            rows = real(conn, sql, args)
+            for r in rows:
+                for k, v in r.items():
+                    if isinstance(v, Decimal):
+                        r[k] = float(v)
+            return rows
+        with mock.patch('apps.softech_parallel.parity._select', side_effect=floaty):
+            c = parity.check_document('generic_doc', '130', dict(DOC), 'g3')
         self.assertEqual(c.status, 'ok')
 
     def test_generic_doc_mismatch_never_touches_a_gate(self):
