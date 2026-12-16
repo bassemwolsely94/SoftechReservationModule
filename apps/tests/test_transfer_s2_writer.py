@@ -221,6 +221,7 @@ class WriteTransferTests(wf.WorkflowBase):
         audit_mock = mock.MagicMock()
         for target, kw in (
                 ('apps.transfers.writer.connect_sender', connect or {'return_value': self.conn}),
+                ('apps.transfers.writer.node_identity_error', {'return_value': ''}),
                 ('apps.transfers.writer.lookup_stamp',
                  {'side_effect': lookup_seq} if lookup_seq is not None else {'return_value': list(lookup)}),
                 ('apps.transfers.writer.recheck', {'return_value': recheck}),
@@ -237,6 +238,14 @@ class WriteTransferTests(wf.WorkflowBase):
 
     def write(self):
         return W.write_transfer(self.tr, self.mgr)
+
+    def test_wrong_database_refused_before_any_write(self):
+        # audit T125-2: a sender host that is not the 170 database is refused before lookup and batch
+        run, _audit = self.patches()
+        with mock.patch('apps.transfers.writer.node_identity_error', return_value='wrong node'):
+            kind, docnumber, reason, exc = W._attempt_on(self.conn, self.tr, self.mgr, W.write_key(self.tr))
+        self.assertEqual((kind, docnumber, reason, exc), ('refused', None, 'wrong node', None))
+        run.assert_not_called()
 
     def reload(self):
         self.tr.refresh_from_db()

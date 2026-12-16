@@ -1287,6 +1287,15 @@ def push_final(invoice: SupplierInvoice, *, dry_run=True, force=False, usercode=
     try:
         conn = get_branch_connection(host, invoice.branch.db_port or 5000,
                                      invoice.branch.db_name or 'SOFTECHDB9', charset=_write_charset())
+        # Audit PUR-1: the connected server must BE this branch's own database. On another one (e.g. HQ via
+        # the blank-db_host fallback) SOFTECH's triggers credit the supplier themselves (double with ours)
+        # and skip the expiry lots.
+        from config.sybase import node_identity_error
+        wrong_node = node_identity_error(conn, branch)
+        if wrong_node:
+            _release_claim(invoice, wrong_node)
+            return {'mode': 'wrong_node', 'wrote_to_softech': False, 'ok': False, 'blocked': True,
+                    'invoice_id': invoice.pk, 'detail': wrong_node}
         # Idempotency = SofTech's own dup guard: same supplier + doccode + printed invoice no.
         # Only meaningful for PURCHASES (docnumber2 = supplier invoice no). Returns write
         # docnumber2 = reason code (not unique), so they rely on PG-status idempotency (the

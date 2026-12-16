@@ -264,15 +264,16 @@ class LineRevertTests(base.LineApplyTests):
         self.assertIsNone(run.softech_reverted_by)
 
     @override_settings(**ON)
-    def test_revert_refuses_changed_added_line_price(self):
-        run = self._applied([{'op': 'add', 'itemcode': 'B', 'qty': '2', 'price': '30'}])
-        self.assertTrue(run.before_image['written_lines'])
-        for n in (self.hq, self.br):
-            ln = next(l for l in n.lines if l['itemcode'] == 'B')
-            ln['itemsaleprice'] = Decimal('31')            # docvalue unchanged
+    def test_revert_refuses_legacy_omit(self):
+        # audit INS-1: undoing an omit re-INSERTs the line, which SOFTECH posts as a sale
+        run = self._applied()
+        img = dict(run.before_image)
+        img['deleted'] = [['Q', 1]]
+        run.before_image = img
+        run.save(update_fields=['before_image'])
         with self.assertRaises(RepriceError):
-            les.revert_line_edit(run)
-        self.assertFalse(self.hq.writes() or self.br.writes())
+            les.revert_line_edit(run, target='both')
+        self.assertFalse([s for s, p in self.hq.writes() + self.br.writes() if s.startswith('INSERT')])
         run.refresh_from_db()
         self.assertEqual(run.status, 'applied')
 
@@ -289,8 +290,7 @@ class LineRevertTests(base.LineApplyTests):
             n.branchesales[0]['paymentvalue'] = n.header['docvalue']
         before = (_state(self.hq), _state(self.br))
         ops = [{'op': 'replace', 'from': 'X', 'dblitemflag': 1, 'to': 'B', 'qty': '2', 'price': '60'},
-               {'op': 'omit', 'itemcode': 'A', 'dblitemflag': 1},
-               {'op': 'add', 'itemcode': 'Z', 'qty': '3', 'price': '25'}]
+               {'op': 'replace', 'from': 'Z', 'dblitemflag': 1, 'to': 'Z', 'qty': '3', 'price': '25'}]
         try:
             run = self._applied(ops)
             self.assertNotEqual(_state(self.hq), before[0])
@@ -383,8 +383,7 @@ class LineRevertTests(base.LineApplyTests):
 
     @override_settings(**ON)
     def test_revert_never_touches_stkbal(self):
-        ops = [{'op': 'omit', 'itemcode': 'X', 'dblitemflag': 1},
-               {'op': 'add', 'itemcode': 'B', 'qty': '2', 'price': '30'},
+        ops = [{'op': 'replace', 'from': 'X', 'dblitemflag': 1, 'to': 'B', 'qty': '2', 'price': '30'},
                {'op': 'replace', 'from': 'A', 'to': 'A', 'qty': '3', 'price': '100'}]
         run = self._applied(ops)
         les.revert_line_edit(run)

@@ -190,6 +190,18 @@ def _op_code(op):
     return str(op.get('to' if op.get('op') == 'replace' else 'itemcode', '')).strip()
 
 
+# Audit INS-1 (docs/softech-recovery/2026-12-16-SOFTECH-LOGIC-AUDIT.md): SOFTECH's tr_stktrans is
+# FOR INSERT and posts every inserted stktrans row as a sale (stkbal, stkbalexpiry, and on a branch
+# node the r3stktrans replication queue).  "add" needs an INSERT, and undoing an "omit" (a DELETE,
+# no trigger) needs an INSERT, so both would move real stock.  Owner decision 2026-12-16: both are
+# refused; replace and qty/price changes are UPDATE-only and stay allowed.
+_BLOCKED_OPS = frozenset({'add', 'omit'})
+_BLOCKED_OP_MSG = {
+    'add': 'إضافة بند متوقفة: سوفتك يسجّل أى بند جديد كبيع ويخصمه من المخزون. استخدم الاستبدال أو تعديل الكمية/السعر.',
+    'omit': 'حذف بند متوقف: استرجاعه يحتاج إعادة إدخال البند، وسوفتك يسجّله كبيع جديد ويخصمه من المخزون.',
+}
+
+
 def _structural_issues(lines, ops, unknown):
     """Deterministic structural guards: refuse edits that can never be a valid receipt.
     `unknown` = item codes the SOFTECH item master does not have."""
@@ -207,6 +219,10 @@ def _structural_issues(lines, ops, unknown):
         kind = op.get('op')
         if kind not in ('add', 'replace', 'omit'):
             issues.append(guard._issue('block', 'unknown_op', f'عملية غير معروفة: {kind}'))
+            continue
+        if kind in _BLOCKED_OPS:
+            issues.append(guard._issue('block', 'op_posts_stock', _BLOCKED_OP_MSG[kind],
+                                       _op_code(op) if kind == 'add' else str(op.get('itemcode', '')).strip()))
             continue
         if kind in ('add', 'replace'):
             code = _op_code(op)
@@ -557,6 +573,8 @@ def _write_line_node(cur, docno, branch, doccode, cols, deletes, updates, insert
         if not isinstance(rc, int) or rc != 1:
             raise RepriceError(f'تعديل البنود أصاب {rc} صفاً بدل صف واحد — أُلغى التطبيق.')
 
+    if inserts or deletes:          # INS-1: an INSERT posts stock; a DELETE can only be undone by one
+        raise RepriceError('إضافة/حذف البنود متوقفة (تحرّك المخزون فى سوفتك) — أُلغى التطبيق.')
     key_where = _LINE_KEY_WHERE
     sets = ', '.join(f'{c}=?' for c in _LINE_WRITE_COLS)
     staged = []
@@ -1001,6 +1019,9 @@ def _revert_write_node(cur, run, img, node, hq=False):
                                'لا يمكن الاسترجاع.')
         return dict(zip(cols, rows[0]))
 
+    if img['deleted']:              # INS-1: undo-omit would INSERT, which tr_stktrans posts as a sale
+        raise RepriceError('استرجاع بند محذوف يعيد إدخاله، وسوفتك يسجّله كبيع ويخصمه من المخزون — '
+                           'الاسترجاع محظور. أعد إدخال البند يدوياً فى سوفتك.')
     key_where = _LINE_KEY_WHERE
     for code, flag in img['added']:                                  # undo add
         ex(f"DELETE FROM SOFTECHDB9.dbo.stktrans {key_where}", p + [code, int(flag)])

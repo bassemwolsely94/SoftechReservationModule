@@ -22,7 +22,7 @@ from typing import Any
 from django.db import connection
 from django.utils import timezone
 
-from config.sybase import get_branch_connection
+from config.sybase import get_branch_connection, node_identity_error
 from config.writers import writer_allowed
 from core.errors import public_error
 from core.softech_audit import audit_softech_write
@@ -289,6 +289,12 @@ def _technical(res: dict) -> str:
 
 def _attempt_on(conn, tr, profile, key) -> tuple:
     """Lookup → re-check → plan → ONE guarded batch. Returns (kind, docnumber, reason, exc). Postgres untouched."""
+    try:                                          # audit T125-2: the server must BE the sender's own database
+        wrong_node = node_identity_error(conn, _code(tr.supplying_branch))
+    except Exception as exc:
+        return 'unclear', None, '', exc
+    if wrong_node:
+        return 'refused', None, wrong_node, None
     try:
         hits = lookup_stamp(conn, _code(tr.supplying_branch), key)
     except Exception as exc:

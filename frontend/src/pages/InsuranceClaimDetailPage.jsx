@@ -3727,7 +3727,7 @@ function SoftechDateEditCard({ claimId, claim, inp }) {
   )
 }
 
-// ── Temporary SOFTECH receipt line-edit (replace / omit / add — print, then revert) ──
+// ── Temporary SOFTECH receipt line-edit (replace / qty / price — print, then revert; add+omit refused, audit INS-1) ──
 // The backend computes every total and runs every guard; this card only collects the
 // ops, displays the read-only preview and the typed confirmation.
 const LINE_EDIT_CHANGED = 'insurance-lineedit-changed'
@@ -3938,8 +3938,6 @@ function SoftechLineEditCard({ claimId, claim, inp }) {
                     <span className="mr-auto flex gap-1">
                       <button data-tour="insurance-claim-lineedit-replace" onClick={() => setPicking(i)}
                         className={`px-2 py-0.5 rounded border ${e?.op === 'replace' ? 'bg-purple-600 text-white border-purple-600' : 'border-purple-300 text-purple-700 hover:bg-purple-50'}`}>استبدال</button>
-                      <button data-tour="insurance-claim-lineedit-omit" onClick={() => setEdit(i, e?.op === 'omit' ? null : { op: 'omit' })}
-                        className={`px-2 py-0.5 rounded border ${e?.op === 'omit' ? 'bg-red-600 text-white border-red-600' : 'border-red-300 text-red-600 hover:bg-red-50'}`}>حذف</button>
                       {e && <button onClick={() => setEdit(i, null)} className="px-2 py-0.5 text-gray-500 hover:underline">تراجع</button>}
                     </span>
                   </div>
@@ -3970,8 +3968,7 @@ function SoftechLineEditCard({ claimId, claim, inp }) {
               </div>
             ))}
             <div className="p-2 flex items-center gap-2">
-              <button data-tour="insurance-claim-lineedit-add" onClick={() => setPicking('add')}
-                className="text-xs px-2 py-0.5 rounded border border-green-300 text-green-700 hover:bg-green-50">+ إضافة صنف</button>
+              <span className="text-xs text-gray-500">الحذف والإضافة متوقفان: سوفتك يسجّل أى بند يُدخل كبيع ويخصمه من المخزون.</span>
               <button onClick={preview} disabled={!ops.length} data-tour="insurance-claim-lineedit-preview"
                 className="mr-auto px-3 py-1.5 bg-gray-800 text-white text-sm rounded disabled:opacity-50">معاينة — قراءة فقط ({ops.length})</button>
             </div>

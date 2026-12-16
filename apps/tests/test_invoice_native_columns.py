@@ -92,6 +92,7 @@ class BigSupplierNumberTests(SimpleTestCase):
              mock.patch.object(IW, 'branch_host', return_value='h'), \
              mock.patch.object(IW, 'compute', return_value=([], {})), \
              mock.patch('config.sybase.get_branch_connection', return_value=mock.Mock()), \
+             mock.patch('config.sybase.node_identity_error', return_value=''), \
              mock.patch.object(IW, '_q1', side_effect=q1):
             res = IW.push_final(inv, dry_run=False)
         self.assertEqual(res['mode'], 'idempotent')
