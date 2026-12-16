@@ -26,7 +26,8 @@ Evidence paths are relative to `Softech-Copycat/`. The branch-side triggers (`sa
   `lastdocnumbers` row with `ver_branch='1'`: if the serial is lower than `accdocnumbers.accsno` where
   `acckey = 1` the trigger stops; otherwise, unless `whogeneratedit = 3`, it sets
   `accdocnumbers.accsno` to the serial. Rows made by another branch, or with `whogeneratedit = 3`,
-  leave the counter alone. What `whogeneratedit` 3 means is not recovered.
+  leave the counter alone. What `whogeneratedit` 3 means is not recovered. G: with a NULL `whogeneratedit` the `<>` test is
+  unknown and the outcome depends on the server's `ansinull` setting (native-capture case).
 - Worked example (made-up): `accsno` counter 4512. A row with serial 4513 from this branch sets 4513.
   A row with serial 4000 changes nothing. A row with serial 4600 and `whogeneratedit` 3 changes nothing.
 - Tables and columns: `sacctrans.accsno`, `bybranchcode`, `whogeneratedit`;

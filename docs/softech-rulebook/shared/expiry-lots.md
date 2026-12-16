@@ -143,7 +143,7 @@ explained in [../README.md](../README.md). Evidence paths are relative to `Softe
   of 6.0000 on the chosen date with `doccode '50'`.
 - Tables and columns: `stkbalexpiry`, `stkbal.nowqty`, `items.itemexpiry`.
 - Trigger, proc or screen: `sp_stkbalexpiry_from_stkbal` (native utility; what calls it was not recovered).
-- Evidence: `recovered/db_procs/proc_sp_stkbalexpiry_from_stkbal.sql:21` (delete), `:56-57`
+- Evidence: `recovered/decrypted/proc_sp_stkbalexpiry_from_stkbal.sql:21` (delete), `:56-57`
   (insert, `doccode '50'`); `audit:166` (RD-5, placeholder rows), `audit:70` (POS-10, the two
   placeholder dates in our code; the native choice is a gap).
 - Confidence: V

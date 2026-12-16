@@ -31,7 +31,9 @@ How SOFTECH numbers documents and payments. Marks and evidence roots are explain
 - Statement: `lastdocnumbers` counters are set by `tr_stktransm` from the header being inserted, to
   the document's own number (not number plus one). A writer that bumps the counter itself before the
   header insert makes the trigger's own update fail the strict-increase guard (NUM-4) and the whole
-  insert is rolled back.
+  insert is rolled back. This error signal exists only for `lastdocnumberin` and `lastdocnumberout`
+  on the `ver_branch='1'` row. A pre-bump of `lastdocnumberin_supp` or `lastdocnumberout_supp`, or of
+  a branch-row `_cust` counter, passes silently, so the purchase writer gets no error signal.
 - Worked example (made-up): counter `lastdocnumberout` is 811. Writer sets it to 812, then inserts the
   125 header number 812. The trigger tries to set 812 over 812 and the guard raises 21193.
   Correct: leave the counter at 811, insert the header with number 812, the trigger sets 812.
@@ -98,8 +100,10 @@ How SOFTECH numbers documents and payments. Marks and evidence roots are explain
 
 > **SOFTECH defect:** the guard for the customer counters and `paymentsno` is effectively off for
 > normal branches, and the supplier counters are unguarded. Duplicate or out-of-order purchase numbers
-> (doccode 10 and 120) would not be refused by SOFTECH, so the purchase and purchase-return writers
-> must check for a free, greater number before inserting.
+> (doccode 10 and 120) may not be refused by SOFTECH, because the counters do not refuse them. Whether
+> a unique key on (`branchcode`, `doccode`, `docnumber`, `docdate`) refuses a duplicate is unknown (G,
+> check on the test server). The purchase and purchase-return writers must check for a free, greater
+> number before inserting.
 
 ### NUM-6  A header numbered 0 is refused
 
@@ -128,13 +132,12 @@ How SOFTECH numbers documents and payments. Marks and evidence roots are explain
 - Confidence: V
 - Parity test: `parity:transfer-receive:NUM-7` (planned)
 
-### NUM-8  Payment serials are set by the `branchesales` insert trigger
+### NUM-8a  Payment serials are set by the `branchesales` insert trigger
 
 - Statement: inserting a `branchesales` payment row sets `lastdocnumbers.paymentsno` to the row's
   `paymentsno` for that branch. For a doccode 30 row with `paymenttype '25'` it also sets
   `localpayment_sno`. The staging table `branchesales5` does the same for `paymentsno` on row
-  `'000'`. As with NUM-2, the serial is set by the trigger from the row; the writer reads the counter
-  plus one and inserts that value.
+  `'000'`. As with NUM-2, the serial is set by the trigger from the row.
 - Worked example (made-up): branch 130 `paymentsno` is 20450. A refund payment row inserted with
   `paymentsno` 20451 sets the counter to 20451.
 - Tables and columns: `branchesales.paymentsno`, `localpayment_sno`, `paymenttype`, `doccode`;
@@ -142,9 +145,20 @@ How SOFTECH numbers documents and payments. Marks and evidence roots are explain
 - Trigger, proc or screen: `tr_branchesales_insert`, `tr_branchesales5_insert`.
 - Evidence: `recovered/decrypted/trigger_tr_branchesales_insert.sql:1` (`if @doccode = '30' and
   @paymenttype = '25'`); `recovered/decrypted/trigger_tr_branchesales5_insert.sql:1`
-  (`where lastdocnumbers.branchcode = '000'`); `SQLHANDLE-MINED-POSTING.md:35` (read pattern).
+  (`where lastdocnumbers.branchcode = '000'`).
 - Confidence: V
-- Parity test: `parity:customer-return:NUM-8` (planned)
+- Parity test: `parity:customer-return:NUM-8a` (planned)
+
+### NUM-8b  The writer picks the payment serial as the counter plus one
+
+- Statement: the native screens read `paymentsno + 1` (and `localpayment_sno + 1`) from
+  `lastdocnumbers` and use it for the new payment row; nothing in the trigger assigns it.
+- Worked example (made-up): `paymentsno` 20450 -> the next payment row carries 20451.
+- Tables and columns: `lastdocnumbers.paymentsno`, `localpayment_sno`; `branchesales.paymentsno`.
+- Trigger, proc or screen: PowerScript save routines (not a trigger).
+- Evidence: `SQLHANDLE-MINED-POSTING.md:35-36` (decrypted embedded SQL read pattern).
+- Confidence: I
+- Parity test: `parity:customer-return:NUM-8b` (planned)
 
 ### NUM-9  Some auxiliary entities are numbered by scanning for the maximum plus one
 

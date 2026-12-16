@@ -33,28 +33,39 @@ evidence roots are explained in [../README.md](../README.md). Evidence paths are
 - Confidence: V
 - Parity test: `parity:purchase:BAL-2` (planned)
 
-### BAL-3  On the document's own node the trigger computes the new balance but stores nothing
+### BAL-3a  On the document's own node the trigger computes the new balance but stores nothing
 
 - Statement: when the header's branch is the node's own, the trigger computes `personnewbal` (block
   `/* 710 */` for doccode 10 and 30: old balance minus `(docvalue - docvaluepay)`; block `/* 720 */`
   for doccode 120 and 115: old balance plus `(docvalue - docvaluepay)`) but never writes it: the
   update of `personsdata` and `stktransm.personnewbal` sits in the `/* 90 */` block, which only runs
-  for other branches, and the old own-node variant (`/* 95 */`) is commented out. On the own node the
-  party balance update and the header's `personnewbal` come from the native screen's own statements.
+  for other branches, and the old own-node variant (`/* 95 */`) is commented out.
 - Worked example (made-up): supplier 8800, balance -4000.00, purchase 10 with `docvalue` 2000.00 and
-  `docvaluepay` 500.00 -> the value the trigger computes is -5500.00, but it is not stored at the
-  own node. The screen sets `personsdata.personcredit` and the header `personnewbal`.
+  `docvaluepay` 500.00 -> the value the trigger computes is -5500.00, but the trigger does not store
+  it at the own node.
 - Tables and columns: `personsdata.persondebit`, `personcredit`, `personfdate`;
   `stktransm.docvalue`, `docvaluepay`, `personnewbal`.
-- Trigger, proc or screen: `tr_stktransm` blocks `/* 710 */`, `/* 720 */`, `/* 90 */`; the
-  PowerScript save routines (`w_purchase`, `w_purchase_ret`) for the own-node write.
+- Trigger, proc or screen: `tr_stktransm` blocks `/* 710 */`, `/* 720 */`, `/* 90 */`, `/* 95 */`.
 - Evidence: `recovered/decrypted/trigger_tr_stktransm.sql:1` (`/* 710 */`, `/* 720 */`, `/* 90 */`,
-  commented `/* 95 */`); `POWERSCRIPT-POSTING-DECOMPILED.md:103-104` (supplier
-  `personcredit = personcredit + ?`), `:147` (purchase return lowers supplier credit);
-  `audit:225-226` (party balance formula checked correct for our writers). Which amount the screen
-  adds (full `docvalue` or only the unpaid part) was not recovered from the screen.
+  commented `/* 95 */`).
 - Confidence: V
-- Parity test: `parity:purchase:BAL-3` (planned), `parity:purchase-return:BAL-3` (planned)
+- Parity test: `parity:purchase:BAL-3a` (planned), `parity:purchase-return:BAL-3a` (planned)
+
+### BAL-3b  On the own node the screen writes the supplier balance and the header's `personnewbal`
+
+- Statement: because the trigger stores nothing (BAL-3a), the native purchase and purchase-return
+  screens update `personsdata.personcredit` themselves (purchase adds, return lowers) and supply the
+  header's `personnewbal`. Which amount is added (full `docvalue` or only the unpaid part) and how
+  `personnewbal` is filled were not recovered from the screen.
+- Worked example (made-up): supplier 8800, credit 5000.00; purchase `docvalue` 2000.00 -> the screen
+  raises `personcredit` (the exact increment is the open question).
+- Tables and columns: `personsdata.personcredit`; `stktransm.personnewbal`.
+- Trigger, proc or screen: PowerScript save routines (`w_purchase`, `w_purchase_ret`).
+- Evidence: `POWERSCRIPT-POSTING-DECOMPILED.md:103-104` (supplier `personcredit = personcredit + ?`),
+  `:147` (purchase return lowers supplier credit); `audit:225-226` (party balance formula checked
+  correct for our writers). A native capture settles the increment.
+- Confidence: I
+- Parity test: `parity:purchase:BAL-3b` (planned), `parity:purchase-return:BAL-3b` (planned)
 
 ### BAL-4  On the HQ-replica path the trigger writes the balance itself
 
@@ -115,7 +126,9 @@ evidence roots are explained in [../README.md](../README.md). Evidence paths are
 - Statement: on insert of a `branchesales` row (own node only: `@ver_branchcode = @branch`), the
   trigger looks up `branchesintervals` for the current hour of the day and sets `trans_time`,
   `hour_of_day`, `samedayhours`, `intervalcode` and `intervaldocdate` on the row. `intervaldocdate`
-  is the document date when `samedayhours = '1'`, otherwise the document date minus one day. The
+  is the document date when `samedayhours = '1'`, otherwise the document date minus one day. When no
+  `branchesintervals` row exists for the hour, `samedayhours` is NULL, so `intervaldocdate` is the
+  document date minus one day and `intervalcode` is NULL. The
   staging table `branchesales5` is stamped the same way without a branch test.
 - Worked example (made-up): a refund payment inserted at 01:30 for document date 2026-12-16 with
   `samedayhours '0'` for hour 1 -> `intervaldocdate` 2026-12-15.
@@ -137,7 +150,7 @@ evidence roots are explained in [../README.md](../README.md). Evidence paths are
 - Statement: inserting a payment row of doccode 115 with `paymenttype '25'` subtracts its
   `paymentvalue` from `localpayment_remain` of the `branchesales` row of doccode 30 on the same branch
   with the same `localpayment_sno`. A doccode 30 row with `paymenttype '25'` is the voucher issued
-  by a return; its `localpayment_sno` is the number the trigger writes to `lastdocnumbers` (NUM-8).
+  by a return; its `localpayment_sno` is the number the trigger writes to `lastdocnumbers` (NUM-8a).
   There is no check that the remaining value stays at or above zero.
 - Worked example (made-up): return voucher with `localpayment_sno` 7001 and `localpayment_remain`
   100.00. A sale paid 40.00 by type 25 against 7001 -> remain 60.00. Another 80.00 -> -20.00.

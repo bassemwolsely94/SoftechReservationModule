@@ -133,7 +133,10 @@ comments. The decrypted text is the HQ copy (node `100`); see REP-1.
   `newqty` is refused with 21225 unless `branches.negbal = 1` for the document's branch. A negative
   cost is replaced by 0. The refusal rolls back the whole insert.
 - Worked example (made-up): balance 2, OUT 3, `branches.negbal` 0 -> 21225, nothing saved. With
-  `negbal` 1 the balance becomes -1 and the document posts.
+  `negbal` 1 the balance becomes -1 and the document posts. G: when `branches.negbal` is NULL or the
+  branch has no row, `@allow_negbal <> 1` is unknown or the variable keeps its value, and the result
+  depends on the server's `ansinull` setting. Native-capture case: negative balance with no `branches`
+  row or a NULL `negbal`.
 - Tables and columns: `branches.negbal`, `stkbal.nowqty`, `stkbal.nowcostprice`.
 - Trigger, proc or screen: `tr_stktrans` (after block `/* 4.3 */`).
 - Evidence: `recovered/decrypted/trigger_tr_stktrans.sql:3` (`raiserror 21220`, `raiserror 21225`);
@@ -156,17 +159,20 @@ comments. The decrypted text is the HQ copy (node `100`); see REP-1.
 - Confidence: V
 - Parity test: `parity:purchase:STK-8` (planned)
 
-### STK-9  The HQ-replica path updates only the balance
+### STK-9  The HQ-replica path updates the balance and two linked rows
 
 - Statement: when the line's `branchcode` is not the node's own branch (HQ receiving a branch's
   line), the trigger recomputes `newqty` from HQ's own `stkbal`, updates `stkbal.nowqty` (and
   `nowcostprice` unless the reserve rule in STK-5 or STK-6 applies; errors 21200 and 21210) and
   returns. It does not refuse negative balances, does not rewrite the `stktrans` row, does not call
-  the lot procedure (LOT-8) and does not copy to `r3stktrans`.
+  the lot procedure (LOT-8) and does not copy to `r3stktrans`. Blocks `/* 4.1.5.1 */` (doccode 30:
+  `docvaluereturn` on the 115 header, STK-11) and `/* 4.1.6 */` (doccode 25 at node 100: `bonusqty` on
+  the 125 line, STK-10) run before the `/* 4.3 */` return, so they also apply on this path.
 - Worked example (made-up): branch 130 posts a purchase of 10 on its own node. HQ later receives the
   line and raises HQ's `stkbal.nowqty` for that store by 10.
-- Tables and columns: `stkbal.nowqty`, `stkbal.nowcostprice`.
-- Trigger, proc or screen: `tr_stktrans` block `/* 4.3 */`.
+- Tables and columns: `stkbal.nowqty`, `stkbal.nowcostprice`, `stktransm.docvaluereturn`,
+  `stktrans.bonusqty`.
+- Trigger, proc or screen: `tr_stktrans` blocks `/* 4.3 */`, `/* 4.1.5.1 */`, `/* 4.1.6 */`.
 - Evidence: `recovered/decrypted/trigger_tr_stktrans.sql:3` (`/* 4.3 */`, `raiserror 21200`,
   `raiserror 21210`); `audit:35-38` (HQ copy and replica path); `audit:165` (RD-4).
 - Confidence: V
@@ -210,7 +216,8 @@ comments. The decrypted text is the HQ copy (node `100`); see REP-1.
   inserted row. Every posting INSERT into `stktrans` and `stktransm` must therefore be a single-row
   statement.
 - Worked example (made-up): an `INSERT ... SELECT` of 5 lines into `stktrans`: `stkbal` moves for one
-  line's quantity only while all 5 lines get that line's `newqty`.
+  line's quantity only, and every inserted item's `stkbal.nowqty` is set to that single computed value
+  (and all 5 lines get that line's `newqty`).
 - Tables and columns: `stktrans`, `stktransm`, `stkbal`.
 - Trigger, proc or screen: `tr_stktrans`, `tr_stktransm`.
 - Evidence: `recovered/decrypted/trigger_tr_stktrans.sql:1` (first `select ... from inserted`);
@@ -222,21 +229,32 @@ comments. The decrypted text is the HQ copy (node `100`); see REP-1.
 > **SOFTECH defect:** multi-row inserts silently corrupt balances. Our writers insert one line per
 > statement inside one transaction.
 
-### STK-13  `tr_stkbal_update` only stamps `modif_lastupdate`
+### STK-13a  `tr_stkbal_update` only stamps `modif_lastupdate`
 
 - Statement: an UPDATE of `stkbal.nowqty` or `stkbal.nowqtyout` sets `modif_lastupdate = getdate()`
   for one (`storecode`, `itemcode`) row (the first row of `inserted`). It does not change quantities.
-  `nowqtyout` is not maintained by `tr_stktrans`; the native POS adds to it when it saves a pending
-  order and subtracts on settle or delete.
+  `tr_stktrans` does not maintain `nowqtyout`.
 - Worked example (made-up): `stkbal.nowqty` updated from 20 to 25 for store 101, item 5001 ->
   `modif_lastupdate` set to now for that row only.
 - Tables and columns: `stkbal.nowqty`, `nowqtyout`, `modif_lastupdate`.
-- Trigger, proc or screen: `tr_stkbal_update`; native POS (`nowqtyout`).
+- Trigger, proc or screen: `tr_stkbal_update`.
 - Evidence: `recovered/decrypted/trigger_tr_stkbal_update.sql:1`; `audit:164` (RD-3, one row per
-  statement), `audit:61` (POS-1, `nowqtyout` by native POS).
+  statement).
 - Confidence: V
-- Parity test: `parity:stock-count:STK-13` (planned)
+- Parity test: `parity:stock-count:STK-13a` (planned)
 
 > **SOFTECH defect:** a set-based bulk update stamps only one row, so our stock delta read misses the
 > rest until the full read. Stock-count posting (stage 4) must not rely on `modif_lastupdate` for
 > change detection.
+
+### STK-13b  The native POS keeps `nowqtyout` for pending orders
+
+- Statement: the native POS adds the quantity to `stkbal.nowqtyout` when it saves a pending order and
+  subtracts it on settle or delete. This is application SQL, not a trigger.
+- Worked example (made-up): pending order of 3 units -> `nowqtyout` +3; settled -> -3.
+- Tables and columns: `stkbal.nowqtyout`.
+- Trigger, proc or screen: native POS screens.
+- Evidence: `SQLHANDLE-MINED-POSTING.md:70-71` (embedded SQL `nowqtyout = nowqtyout +/- ?`);
+  `audit:61` (POS-1).
+- Confidence: I
+- Parity test: `parity:stock-count:STK-13b` (planned)
