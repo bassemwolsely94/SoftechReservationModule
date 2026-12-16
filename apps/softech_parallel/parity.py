@@ -39,7 +39,7 @@ class Workflow:
 REGISTRY: dict[str, Workflow] = {}
 
 
-def register(workflow, *, flag, expected, read):
+def register(workflow, *, flag, expected, read):  # flag None: records + alerts, never switches a gate
     REGISTRY[workflow] = Workflow(flag=flag, expected=expected, read=read)
 
 
@@ -62,7 +62,8 @@ def _notify_admins(case, n_diff):
     for staff in StaffProfile.objects.filter(is_active=True).select_related('user'):
         if staff.is_admin:
             Notification.send_to_user(staff, 'softech_parity_difference', title, body,
-                                      dedup_key=f'parity:{case.pk}:{case.checks}')
+                                      dedup_key=f'parity:{case.pk}:{case.checks}',
+                                      bypass_role_gate=True)
 
 
 def _gate_is_on(flag, branch_code):
@@ -70,9 +71,19 @@ def _gate_is_on(flag, branch_code):
         flag=flag, branch__softech_branch_id=branch_code, is_on=True).exists()
 
 
+def _is_connection_problem(exc, *, connecting):
+    """Connect failures of any kind mean 'cannot read' (offline branch, access gate, driver error).
+    After connecting, only connection-loss errors do; anything else is a bug and propagates."""
+    if connecting:
+        return True
+    if isinstance(exc, (SoftechNodeUnavailable, OSError)):
+        return True
+    return type(exc).__module__.split('.')[0] in ('java', 'jpype', 'com')
+
+
 def check_document(workflow, branch_code, doc_key, stamp):
     from apps.branches.models import Branch
-    wf = REGISTRY[workflow]  # KeyError when unknown
+    wf = REGISTRY[workflow]  # KeyError when unknown; wf.flag None = never touches a gate
     branch = Branch.objects.get(softech_branch_id=branch_code)
     conn = None
     status, diffs = 'unchecked', []
@@ -83,9 +94,11 @@ def check_document(workflow, branch_code, doc_key, stamp):
         diffs = compare(_as_diff(expected.rows), _as_diff(read),
                         allowed_columns=ALLOWED, renumber={})
         status = 'different' if diffs else 'ok'
-    except SoftechNodeUnavailable:
-        logger.warning('[softech_parity] %s branch %s: node unavailable - left unchecked',
-                       workflow, branch_code)
+    except Exception as exc:
+        if not _is_connection_problem(exc, connecting=conn is None):
+            raise
+        logger.warning('[softech_parity] %s branch %s: node unreachable (%s) - left unchecked',
+                       workflow, branch_code, type(exc).__name__)
     finally:
         if conn is not None:
             try:
@@ -96,7 +109,7 @@ def check_document(workflow, branch_code, doc_key, stamp):
     with transaction.atomic():
         case, _ = ParityCase.objects.select_for_update().get_or_create(
             workflow=workflow, branch=branch, stamp=stamp,
-            defaults={'flag': wf.flag, 'doc_key': doc_key})
+            defaults={'flag': wf.flag or '', 'doc_key': doc_key})
         case.doc_key = doc_key
         case.status = status
         case.differences = diffs if status == 'different' else []
@@ -107,7 +120,7 @@ def check_document(workflow, branch_code, doc_key, stamp):
     if status == 'different':
         logger.error('[softech_parity] %s branch %s doc %s: %d difference(s)',
                      workflow, branch_code, _doc_text(doc_key), len(diffs))
-        if _gate_is_on(wf.flag, branch_code):
+        if wf.flag and _gate_is_on(wf.flag, branch_code):
             switch_off(wf.flag, branch_code, reason=f'parity {workflow} {doc_key}')
         _notify_admins(case, len(diffs))
     return case
@@ -135,17 +148,28 @@ def _select(conn, sql, args):
             pass
 
 
+def _day(v):
+    """A date, datetime or 'YYYY-MM-DD...' string -> 'YYYY-MM-DD' (both sides compare as a day)."""
+    if hasattr(v, 'date') and callable(v.date):
+        v = v.date()
+    return v.isoformat() if hasattr(v, 'isoformat') else str(v)[:10]
+
+
 def _generic_read(conn, doc_key):
-    return {'stktransm': _select(
+    rows = _select(
         conn, f'select branchcode, doccode, docnumber, docdate, docvalue from stktransm where {_WHERE}',
-        _doc_args(doc_key))}
+        _doc_args(doc_key))
+    for r in rows:
+        r['docdate'] = _day(r['docdate'])
+    return {'stktransm': rows}
 
 
 def _generic_expected(conn, doc_key):
     lines = _select(conn, f'select transprice_total from stktrans where {_WHERE}', _doc_args(doc_key))
     total = sum((Decimal(str(r['transprice_total'])) for r in lines if r['transprice_total'] is not None),
                 Decimal('0'))
-    return ExpectedEffect(rows={'stktransm': [{**{k: doc_key[k] for k in KEY_COLS}, 'docvalue': total}]})
+    return ExpectedEffect(rows={'stktransm': [{**{k: doc_key[k] for k in KEY_COLS}, 'docdate': _day(doc_key['docdate']),
+                                         'docvalue': total}]})
 
 
-register('generic_doc', flag='INVOICE_WRITER_ENABLED', expected=_generic_expected, read=_generic_read)
+register('generic_doc', flag=None, expected=_generic_expected, read=_generic_read)

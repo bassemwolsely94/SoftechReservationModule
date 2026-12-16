@@ -82,6 +82,38 @@ class ParityTests(_Base):
         self.assertEqual(c.status, 'unchecked')
         self.assertTrue(branch_writer_allowed(F, '130'))
 
+    def test_plain_connect_error_is_unchecked(self):
+        with mock.patch('apps.softech_parallel.parity.get_branch_connection',
+                        side_effect=RuntimeError('driver boom')):
+            c = self.check()
+        self.assertEqual(c.status, 'unchecked')
+        self.assertTrue(branch_writer_allowed(F, '130'))
+
+    def test_non_connection_bug_in_read_propagates(self):
+        self.read_exc = ValueError('bug')
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_recheck_continues_after_a_failing_case(self):
+        now = timezone.now()
+        for stamp in ('a', 'b'):
+            ParityCase.objects.create(workflow=FAKE, flag=F, branch=self.branch, doc_key=DOC,
+                                      stamp=stamp, status='unchecked', checks=1,
+                                      first_checked_at=now, last_checked_at=now)
+        real = parity.check_document
+        calls = []
+
+        def flaky(wf, br, dk, stamp):
+            calls.append(stamp)
+            if len(calls) == 1:
+                raise ValueError('boom')
+            return real(wf, br, dk, stamp)
+        with mock.patch('apps.softech_parallel.parity.check_document', side_effect=flaky):
+            from apps.softech_parallel.management.commands.softech_parity_recheck import run
+            counts = run()
+        self.assertEqual(len(calls), 2)
+        self.assertEqual((counts['failed'], counts['ok']), (1, 1))
+
     def test_same_stamp_updates_one_case(self):
         self.read_exc = SoftechNodeUnavailable('down')
         first = self.check()
@@ -150,7 +182,7 @@ class GenericDocTests(_Base):
             def fetchall(self):
                 if 'stktransm' in self.sql:
                     return [(DOC['branchcode'], DOC['doccode'], DOC['docnumber'],
-                             DOC['docdate'], Decimal(header_value))]
+                             dt.datetime(2026, 12, 15), Decimal(header_value))]
                 return [(Decimal(x),) for x in lines]
 
             def close(self):
@@ -162,8 +194,11 @@ class GenericDocTests(_Base):
         c = parity.check_document('generic_doc', '130', dict(DOC), 'g1')
         self.assertEqual(c.status, 'ok')
 
-    def test_generic_doc_mismatch_on_docvalue(self):
+    def test_generic_doc_mismatch_never_touches_a_gate(self):
         self._wf('100', ['50', '40'])
         c = parity.check_document('generic_doc', '130', dict(DOC), 'g2')
         self.assertEqual(c.status, 'different')
-        self.assertFalse(branch_writer_allowed(F, '130'))
+        self.assertTrue(branch_writer_allowed(F, '130'))
+        self.assertFalse(AuditLog.objects.filter(action='writer_gate_off').exists())
+        self.assertTrue(Notification.objects.filter(
+            notification_type='softech_parity_difference').exists())
