@@ -75,7 +75,7 @@ def snapshot(conn, spec, params):
         tables, counts = {}, {}
         for t in spec.get('tables', []):
             name = _ident(t['name']).lower()
-            sql = f'select * from {name}'
+            sql = f'select * from {name}'  # nosec B608 - name passed _ident (identifier regex); where values are bound args
             args = []
             if t.get('where'):
                 w, args = translate_where(t['where'], params or {})
@@ -87,7 +87,7 @@ def snapshot(conn, spec, params):
             for n in names:
                 if not _IDENT.match(n):
                     continue
-                cur.execute(f'select count(*) from {n}')
+                cur.execute(f'select count(*) from {n}')  # nosec B608 - n is a sysobjects table name that matched _IDENT
                 counts[n.lower()] = int(cur.fetchone()[0])
         return {'tables': tables, 'counts': counts}
     finally:

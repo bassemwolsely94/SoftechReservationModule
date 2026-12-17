@@ -166,7 +166,7 @@ def _day(v):
 
 def _generic_read(conn, doc_key):
     rows = _select(
-        conn, f'select branchcode, doccode, docnumber, docdate, docvalue from stktransm where {_WHERE}',
+        conn, f'select branchcode, doccode, docnumber, docdate, docvalue from stktransm where {_WHERE}',  # nosec B608 - _WHERE is a module constant; values are bound args
         _doc_args(doc_key))
     for r in rows:
         r['docdate'] = _day(r['docdate'])
@@ -174,7 +174,7 @@ def _generic_read(conn, doc_key):
 
 
 def _generic_expected(conn, doc_key):
-    lines = _select(conn, f'select transprice_total from stktrans where {_WHERE}', _doc_args(doc_key))
+    lines = _select(conn, f'select transprice_total from stktrans where {_WHERE}', _doc_args(doc_key))  # nosec B608 - _WHERE is a module constant; values are bound args
     total = sum((Decimal(str(r['transprice_total'])) for r in lines if r['transprice_total'] is not None),
                 Decimal('0'))
     return ExpectedEffect(rows={'stktransm': [{**{k: doc_key[k] for k in KEY_COLS}, 'docdate': _day(doc_key['docdate']),

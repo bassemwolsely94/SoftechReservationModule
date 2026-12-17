@@ -13,6 +13,6 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='paritycase',
             name='last_result',
-            field=models.CharField(blank=True, choices=[('ok', 'ok'), ('different', 'different'), ('unchecked', 'unchecked')], default='', max_length=12),
+            field=models.CharField(blank=True, db_default='', choices=[('ok', 'ok'), ('different', 'different'), ('unchecked', 'unchecked')], default='', max_length=12),
         ),
     ]
