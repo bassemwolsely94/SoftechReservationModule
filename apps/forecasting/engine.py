@@ -26,6 +26,8 @@ variant that back-tested best on our ~2 years of history (point-in-time seasonal
 made 1–3-month-ahead WAPE worse for every metric but beauty; re-check after more
 history is loaded — BacktestRun.horizon_accuracy reports both).
 """
+from calendar import monthrange
+from datetime import date as date_cls
 from decimal import Decimal, ROUND_HALF_UP
 
 from django.db import transaction
@@ -90,8 +92,9 @@ PLAN_HORIZON = 6
 
 
 def current_ym():
-    from datetime import date
-    t = date.today()
+    """(year, month) of today on the Cairo calendar — the running month."""
+    from django.utils import timezone
+    t = timezone.localdate()
     return t.year, t.month
 
 
@@ -152,6 +155,8 @@ class ForecastEngine:
         self._cache = {}   # (branch_id, year, month, metric) -> Decimal
         self._proj = {}    # (member key, year, month, metric) -> projected Decimal
         self._lcd = {}     # (year, month) -> latest complete date (MTD projection)
+        self._thru = {}    # actual cache key -> last day that actual covers (rollup stamp)
+        self._cutoff = None  # kpi_board.last_full_day(), read once per engine
         self._season = {}  # (member key, metric) -> {month: Decimal} | None
         self._mode = seasonality_mode()
         self._refs = None
@@ -245,8 +250,28 @@ class ForecastEngine:
         """Actual for a signal month, projected to a FULL month when that month is the
         current in-progress month (so a forecast run mid-month isn't understated by the
         partial MTD value)."""
-        return self._project_full_month(self._member_actual_raw(member, year, month, metric),
-                                         year, month)
+        raw = self._member_actual_raw(member, year, month, metric)
+        return self._project_full_month(raw, year, month,
+                                        through=self._member_through(member, year, month, metric))
+
+    @staticmethod
+    def _actual_key(member, year, month, metric):
+        kw = member['kwargs']
+        if kw.get('crew_id'):
+            return (('crew', kw['crew_id']), year, month, metric)
+        bids = kw.get('branch_ids')
+        if bids and len(bids) == 1 and not kw.get('softech_user') and not kw.get('category_id'):
+            return (bids[0], year, month, metric)
+        return None
+
+    def _member_through(self, member, year, month, metric):
+        """Last day the member's actual for the month covers: its rollup row's data_through when
+        that row was stamped, else the month's last full day (live reads stop there too)."""
+        key = self._actual_key(member, year, month, metric)
+        stamp = self._thru.get(key) if key is not None else None
+        if stamp is not None:
+            return min(stamp, date_cls(year, month, monthrange(year, month)[1]))
+        return self._latest_complete_date(year, month)
 
     def _member_actual_raw(self, member, year, month, metric) -> Decimal:
         kw = member['kwargs']
@@ -259,6 +284,7 @@ class ForecastEngine:
                 row = KpiActualRollup.objects.filter(
                     crew_id=kw['crew_id'], year=year, month=month, metric=metric).first()
                 self._cache[key] = Decimal(row.value) if row is not None else Decimal('0')
+                self._thru[key] = row.data_through if row is not None else None
             return self._cache[key]
         bids = kw.get('branch_ids')
         # branch fast-path via KpiActualRollup
@@ -271,8 +297,13 @@ class ForecastEngine:
                 branch_id=bids[0], year=year, month=month, metric=metric).first()
             if row is not None:
                 self._cache[key] = Decimal(row.value)
+                self._thru[key] = row.data_through
                 return self._cache[key]
-        start, end = self.resolver.month_bounds(year, month)
+        # live read: stop at the month's last full day — never today's partial sales
+        start, _end = self.resolver.month_bounds(year, month)
+        end = self._latest_complete_date(year, month)
+        if end is None:
+            return Decimal('0')
         return self.resolver.resolve(metric, start=start, end=end, **kw)
 
     # ── signals: actual, running-month estimate, or projected future month ─────
@@ -293,7 +324,7 @@ class ForecastEngine:
         from datetime import date
         from calendar import monthrange
         scaled = self._member_actual(member, year, month, metric)
-        last = self._latest_complete_date(year, month)
+        last = self._member_through(member, year, month, metric)
         total = monthrange(year, month)[1]
         elapsed = (last - date(year, month, 1)).days + 1 if last else 0
         frac = Decimal(min(max(elapsed, 0), total)) / Decimal(total)
@@ -336,33 +367,24 @@ class ForecastEngine:
             self._lcd[(year, month)] = self._latest_complete_date_q(year, month)
         return self._lcd[(year, month)]
 
-    @staticmethod
-    def _latest_complete_date_q(year, month):
-        """Last day of the month with COMPLETE sales data (today excluded as partial)."""
-        from datetime import date
-        from calendar import monthrange
-        from django.db.models import Max
-        from apps.customers.models import PurchaseHistory
-        today = date.today()
-        mstart = date(year, month, 1)
-        mend = date(year, month, monthrange(year, month)[1])
-        if mend < today:
-            return mend
-        if mstart > today:
-            return None
-        return (PurchaseHistory.objects.filter(
-            invoice_date__date__gte=mstart, invoice_date__date__lt=today)
-            .aggregate(m=Max('invoice_date__date'))['m'])
+    def _latest_complete_date_q(self, year, month):
+        """Last FULL day of sales data inside the month — the same cut-off as the KPI board
+        (kpi_board.last_full_day: the day before the last sales sync, never later than
+        yesterday, Cairo dates). None when the month has no full day yet."""
+        from apps.forecasting import kpi_board
+        if self._cutoff is None:
+            self._cutoff = kpi_board.last_full_day()
+        return kpi_board.latest_complete_date(year, month, cutoff=self._cutoff)
 
-    def _project_full_month(self, value, year, month) -> Decimal:
-        """Scale a current-month MTD actual to a full-month run-rate estimate
-        (value × total_days ÷ elapsed_complete_days). Complete months pass through."""
+    def _project_full_month(self, value, year, month, through=None) -> Decimal:
+        """Scale a month's partial actual to a full-month run-rate estimate
+        (value × total_days ÷ days_covered). `through` = the last day the value covers
+        (default: the month's last full day). A complete month passes through."""
         from datetime import date
         from calendar import monthrange
-        today = date.today()
-        if (year, month) != (today.year, today.month) or not value:
+        if not value:
             return value
-        last = self._latest_complete_date(year, month)
+        last = through if through is not None else self._latest_complete_date(year, month)
         if not last:
             return value
         total = monthrange(year, month)[1]

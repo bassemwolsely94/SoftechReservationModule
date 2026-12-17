@@ -97,8 +97,8 @@ def _branch_seasonality(metric, chain_idx):
 
 def _complete(s):
     """Exclude the current, still-partial month."""
-    today = date.today()
-    cutoff = (today.year, today.month)
+    from apps.forecasting.engine import current_ym
+    cutoff = current_ym()   # Cairo calendar
     return {k: v for k, v in s.items() if k < cutoff}
 
 
@@ -125,7 +125,8 @@ def _seasonality(s):
 
 def _recent_yoy(s):
     """Average of the latest available full year's YoY (this year vs last)."""
-    today = date.today()
+    from django.utils import timezone
+    today = timezone.localdate()
     yoys = []
     for mo in range(1, 13):
         cur, prev = s.get((today.year, mo)), s.get((today.year - 1, mo))
