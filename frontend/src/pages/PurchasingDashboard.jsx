@@ -15,7 +15,7 @@
  *   • Admin trigger button to kick off a fresh engine run
  *   • Last-run status badge
  */
-import { useState, useCallback, useRef, useEffect } from 'react'
+import { Fragment, useState, useCallback, useRef, useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 import { purchasingApi, branchesApi, syncApi, exportJobsApi } from '../api/client'
 import useAuthStore from '../store/authStore'
@@ -33,25 +33,32 @@ import MultiSelectFilter from '../components/MultiSelectFilter'
 import BranchMultiSelect from '../components/BranchMultiSelect'
 import SavedViewsMenu from '../components/SavedViewsMenu'
 import Popover from '../components/Popover'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 import useSavedViews, { pickKnown } from '../hooks/useSavedViews'
 import { wildcardMatch } from '../utils/wildcard'
 
 // ── Column-resize hook ────────────────────────────────────────────────────────
-// useColWidths(defaults: number[]) → [widths, onResizeStart(e, colIndex)]
-function useColWidths(defaults) {
-  const [widths, setWidths] = useState(defaults)
+// useColWidths(columns: [{key, width}]) → [widths {key: px}, onResizeStart(e, key)]
+// Widths are keyed by column, so a width follows its column when the user moves it.
+function useColWidths(columns) {
+  const [resized, setResized] = useState({})   // only the widths the user dragged
   const dragRef = useRef(null)
+  const widths = {}
+  for (const c of columns) widths[c.key] = resized[c.key] ?? c.width
+  const widthsRef = useRef(widths)
+  widthsRef.current = widths
 
-  const onResizeStart = useCallback((e, ci) => {
+  const onResizeStart = useCallback((e, key) => {
     e.preventDefault()
     e.stopPropagation()
-    dragRef.current = { ci, startX: e.clientX, startW: widths[ci] }
+    dragRef.current = { key, startX: e.clientX, startW: widthsRef.current[key] || 60 }
 
     const onMove = ev => {
       if (!dragRef.current) return
-      const { ci: idx, startX, startW } = dragRef.current
+      const { key: k, startX, startW } = dragRef.current
       const newW = Math.max(60, startW + ev.clientX - startX)
-      setWidths(prev => { const next = [...prev]; next[idx] = newW; return next })
+      setResized(prev => ({ ...prev, [k]: newW }))
     }
     const onUp = () => {
       dragRef.current = null
@@ -60,7 +67,7 @@ function useColWidths(defaults) {
     }
     document.addEventListener('mousemove', onMove)
     document.addEventListener('mouseup', onUp)
-  }, [widths])
+  }, [])
 
   return [widths, onResizeStart]
 }
@@ -452,12 +459,89 @@ function SeasonalityBar({ onDone }) {
 
 // ── Aggregated (ABC) Tab ──────────────────────────────────────────────────────
 
-// Default widths: [item_name, code, ABC, avg/mo, stock, gap, val/mo, m%, n%, cum%, branches]
-const AGG_WIDTHS_DEFAULT = [260, 90, 70, 100, 100, 100, 140, 90, 90, 90, 100, 110, 280]
+// One header cell from a `columns` entry: sortable (has `field`) or plain, with its key-based
+// width, resize grip and column-move props (useColumnOrder).
+function ColHead({ c, ordering, onSort, widths, onResizeStart, co, stickyTop = 0 }) {
+  const common = {
+    align: c.align, title: c.title, stickyTop,
+    width: widths ? widths[c.key] : undefined,
+    onResizeStart: widths ? (e => onResizeStart(e, c.key)) : undefined,
+    colProps: co.colProps(c.key), dropTarget: co.dropTarget,
+  }
+  return c.field
+    ? <SortTh label={c.label} field={c.field} current={ordering} onSort={onSort} {...common} />
+    : <PlainTh {...common}>{c.label}</PlainTh>
+}
 
-function AggregatedTab({ abcFilter, search, ordering, onSort, runId, itemFilters = {} }) {
-  const [colW, onResizeStart] = useColWidths(AGG_WIDTHS_DEFAULT)
+// Network columns — default order «كود» then «الصنف» (RTL: code rightmost). Widths by key.
+function aggColumns(monthName) {
+  return [
+    { key: 'code', label: 'كود', field: 'item__softech_id', align: 'right', width: 90,
+      cell: row => <td className="px-3 py-2 text-gray-400 font-mono text-xs whitespace-nowrap">{row.item_code}</td> },
+    { key: 'name', label: 'الصنف', field: 'item__name', align: 'right', width: 260,
+      cell: row => <td className="px-3 py-2 font-medium text-gray-900 whitespace-nowrap" title={row.item_name}>{row.item_name}</td> },
+    { key: 'abc', label: 'ABC', field: 'abc_class', align: 'center', width: 70,
+      cell: row => <td className="px-3 py-2 text-center"><AbcBadge cls={row.abc_class} /></td> },
+    { key: 'avg', label: 'معدل/شهر', field: '-total_monthly_avg', align: 'center', width: 100,
+      cell: row => <td className="px-3 py-2 text-center font-semibold">{fmt(row.total_monthly_avg)}</td> },
+    { key: 'stock', label: 'مخزون', field: '-total_current_stock', align: 'center', width: 100,
+      cell: row => (
+        <td className={`px-3 py-2 text-center font-bold ${Number(row.total_gap) > 0 ? 'text-red-600' : 'text-green-600'}`}>
+          {fmt(row.total_current_stock)}
+          {row.network_cover?.warn && (
+            <div data-tour="purchasing-cover-warning"
+              className="mt-0.5 inline-block rounded bg-orange-100 px-1.5 text-[11px] font-semibold text-orange-800"
+              title={row.network_cover.label}>
+              ⚠ {row.network_cover.months != null ? `${fmt(row.network_cover.months, 1)} شهر` : 'بلا مبيعات'}
+            </div>
+          )}
+        </td>
+      ) },
+    { key: 'gap', label: 'فجوة', field: '-total_gap', align: 'center', width: 100,
+      cell: row => (
+        <td className={`px-3 py-2 text-center font-bold ${Number(row.total_gap) > 0 ? 'text-red-600' : 'text-gray-400'}`}>
+          {Number(row.total_gap) > 0 ? `+${fmt(row.total_gap)}` : '—'}
+        </td>
+      ) },
+    { key: 'value', label: 'قيمة/شهر (ج.م)', field: '-total_monthly_value', align: 'center', width: 140,
+      cell: row => <td className="px-3 py-2 text-center text-emerald-700 font-semibold">{fmt(row.total_monthly_value, 0)}</td> },
+    { key: 'gross_margin', label: 'هامش م%', align: 'center', width: 90,
+      title: 'هامش الربح الإجمالي = (سعر البيع − سعر الشراء) / سعر البيع',
+      cell: row => (
+        <td className="px-3 py-2 text-center">
+          <MarginCell pct={row.std_gross_margin_pct}
+            title={`هامش إجمالي قياسي | سعر الشراء: ${Number(row.cost_price||0).toFixed(3)} ج.م`} />
+        </td>
+      ) },
+    { key: 'net_margin', label: 'هامش ص%', align: 'center', width: 90,
+      title: 'هامش الربح الصافي = (متوسط سعر البيع الفعلي − سعر الشراء) / سعر البيع القياسي',
+      cell: row => (
+        <td className="px-3 py-2 text-center">
+          <MarginCell pct={row.net_margin_pct}
+            title={`هامش صافي بعد الخصم | إيرادات فعلية: ${fmt(row.total_net_sales_revenue,0)} ج.م`} />
+        </td>
+      ) },
+    { key: 'cum', label: 'تراكمي%', field: 'cumulative_pct', align: 'center', width: 90,
+      cell: row => <td className="px-3 py-2 text-center text-gray-500 text-xs">{fmtP(row.cumulative_pct)}</td> },
+    { key: 'branches', label: 'فروع', align: 'center', width: 100,
+      cell: row => (
+        <td className="px-3 py-2 text-center text-gray-400 text-xs">
+          {row.branches_with_sales}
+          {row.branches_with_gap > 0 && (
+            <span className="text-red-400 font-medium"> ({row.branches_with_gap} ناقص)</span>
+          )}
+        </td>
+      ) },
+    { key: 'season', label: `موسمية ${monthName}`, field: '-season_sort', align: 'center', width: 110,
+      title: 'مؤشر الموسمية للشهر الحالي: ×1.00 = شهر عادي، ×1.25 = أعلى من المتوسط 25% (⚠ = السنوات غير متسقة)',
+      cell: row => <td className="px-3 py-2 text-center"><SeasonCell row={row} /></td> },
+    { key: 'season_note', label: 'ملاحظات الموسمية', align: 'center', width: 280,
+      title: 'ملاحظات وتحفظات: عدد السنوات، اتساقها، المبيعات الكبيرة المستبعدة، والشهر التالي',
+      cell: row => <td className="px-3 py-2"><SeasonNote row={row} /></td> },
+  ]
+}
 
+export function AggregatedTab({ abcFilter, search, ordering, onSort, runId, itemFilters = {} }) {
   const advParams = buildAdvParams(itemFilters)
 
   const { data, isLoading, isFetching } = useQuery({
@@ -474,15 +558,22 @@ function AggregatedTab({ abcFilter, search, ordering, onSort, runId, itemFilters
     enabled: !!runId,
   })
 
+  const rows = data || []
+  const monthName = rows[0]?.season_month || ''
+  const columns = aggColumns(monthName)
+  const co = useColumnOrder('purchasing.network', columns)
+  const [colW, onResizeStart] = useColWidths(columns)
+
   if (isLoading) return <TableSkeleton />
 
-  const rows = data || []
-  const totalW = colW.reduce((a, b) => a + b, 0)
-  const monthName = rows[0]?.season_month || ''
+  const totalW = co.ordered.reduce((a, c) => a + colW[c.key], 0)
 
   return (
     <>
     <SeasonalityBar />
+    {co.isCustom && (
+      <div className="px-4 py-1 text-left"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>
+    )}
     <div className="overflow-x-auto overflow-y-auto" style={{ maxHeight: 'calc(100vh - 360px)', minHeight: '280px' }}>
       {isFetching && (
         <div className="text-xs text-gray-400 px-4 py-1 animate-pulse">جارٍ التحديث...</div>
@@ -490,68 +581,21 @@ function AggregatedTab({ abcFilter, search, ordering, onSort, runId, itemFilters
       <table style={{ tableLayout: 'fixed', width: totalW, borderCollapse: 'collapse' }} className="text-sm">
         <thead>
           <tr className="text-gray-500 text-xs font-bold">
-            <SortTh label="الصنف"           field="item__name"           current={ordering} onSort={onSort}              width={colW[0]}  onResizeStart={e => onResizeStart(e, 0)} />
-            <SortTh label="كود"             field="item__softech_id"     current={ordering} onSort={onSort}              width={colW[1]}  onResizeStart={e => onResizeStart(e, 1)} />
-            <SortTh label="ABC" field="abc_class" current={ordering} onSort={onSort} align="center" width={colW[2]}  onResizeStart={e => onResizeStart(e, 2)} />
-            <SortTh label="معدل/شهر"        field="-total_monthly_avg"   current={ordering} onSort={onSort} align="center" width={colW[3]}  onResizeStart={e => onResizeStart(e, 3)} />
-            <SortTh label="مخزون"           field="-total_current_stock" current={ordering} onSort={onSort} align="center" width={colW[4]}  onResizeStart={e => onResizeStart(e, 4)} />
-            <SortTh label="فجوة"            field="-total_gap"           current={ordering} onSort={onSort} align="center" width={colW[5]}  onResizeStart={e => onResizeStart(e, 5)} />
-            <SortTh label="قيمة/شهر (ج.م)" field="-total_monthly_value" current={ordering} onSort={onSort} align="center" width={colW[6]}  onResizeStart={e => onResizeStart(e, 6)} />
-            <PlainTh align="center" titleProp="هامش الربح الإجمالي = (سعر البيع − سعر الشراء) / سعر البيع"              width={colW[7]}  onResizeStart={e => onResizeStart(e, 7)}>هامش م%</PlainTh>
-            <PlainTh align="center" titleProp="هامش الربح الصافي = (متوسط سعر البيع الفعلي − سعر الشراء) / سعر البيع القياسي" width={colW[8]} onResizeStart={e => onResizeStart(e, 8)}>هامش ص%</PlainTh>
-            <SortTh label="تراكمي%" field="cumulative_pct" current={ordering} onSort={onSort} align="center" width={colW[9]}  onResizeStart={e => onResizeStart(e, 9)} />
-            <PlainTh align="center"                                                                                       width={colW[10]} onResizeStart={e => onResizeStart(e, 10)}>فروع</PlainTh>
-            <SortTh label={`موسمية ${monthName}`} field="-season_sort" current={ordering} onSort={onSort} align="center" width={colW[11]} onResizeStart={e => onResizeStart(e, 11)} title="مؤشر الموسمية للشهر الحالي: ×1.00 = شهر عادي، ×1.25 = أعلى من المتوسط 25% (⚠ = السنوات غير متسقة)" />
-            <PlainTh titleProp="ملاحظات وتحفظات: عدد السنوات، اتساقها، المبيعات الكبيرة المستبعدة، والشهر التالي" width={colW[12]} onResizeStart={e => onResizeStart(e, 12)}>ملاحظات الموسمية</PlainTh>
+            {co.ordered.map(c => (
+              <ColHead key={c.key} c={c} ordering={ordering} onSort={onSort}
+                       widths={colW} onResizeStart={onResizeStart} co={co} />
+            ))}
           </tr>
         </thead>
         <tbody className="divide-y divide-gray-100">
           {rows.length === 0 && (
             <tr>
-              <td colSpan={13} className="text-center py-12 text-gray-400">لا توجد بيانات — شغّل المحرك أولاً</td>
+              <td colSpan={co.ordered.length} className="text-center py-12 text-gray-400">لا توجد بيانات — شغّل المحرك أولاً</td>
             </tr>
           )}
           {rows.map(row => (
             <tr key={row.id} className="hover:bg-gray-50 transition-colors">
-              <td className="px-3 py-2 font-medium text-gray-900 whitespace-nowrap" title={row.item_name}>{row.item_name}</td>
-              <td className="px-3 py-2 text-gray-400 font-mono text-xs whitespace-nowrap">{row.item_code}</td>
-              <td className="px-3 py-2 text-center"><AbcBadge cls={row.abc_class} /></td>
-              <td className="px-3 py-2 text-center font-semibold">{fmt(row.total_monthly_avg)}</td>
-              <td className={`px-3 py-2 text-center font-bold ${Number(row.total_gap) > 0 ? 'text-red-600' : 'text-green-600'}`}>
-                {fmt(row.total_current_stock)}
-                {row.network_cover?.warn && (
-                  <div data-tour="purchasing-cover-warning"
-                    className="mt-0.5 inline-block rounded bg-orange-100 px-1.5 text-[11px] font-semibold text-orange-800"
-                    title={row.network_cover.label}>
-                    ⚠ {row.network_cover.months != null ? `${fmt(row.network_cover.months, 1)} شهر` : 'بلا مبيعات'}
-                  </div>
-                )}
-              </td>
-              <td className={`px-3 py-2 text-center font-bold ${Number(row.total_gap) > 0 ? 'text-red-600' : 'text-gray-400'}`}>
-                {Number(row.total_gap) > 0 ? `+${fmt(row.total_gap)}` : '—'}
-              </td>
-              <td className="px-3 py-2 text-center text-emerald-700 font-semibold">
-                {fmt(row.total_monthly_value, 0)}
-              </td>
-              <td className="px-3 py-2 text-center">
-                <MarginCell pct={row.std_gross_margin_pct}
-                  title={`هامش إجمالي قياسي | سعر الشراء: ${Number(row.cost_price||0).toFixed(3)} ج.م`} />
-              </td>
-              <td className="px-3 py-2 text-center">
-                <MarginCell pct={row.net_margin_pct}
-                  title={`هامش صافي بعد الخصم | إيرادات فعلية: ${fmt(row.total_net_sales_revenue,0)} ج.م`} />
-              </td>
-              <td className="px-3 py-2 text-center text-gray-500 text-xs">
-                {fmtP(row.cumulative_pct)}
-              </td>
-              <td className="px-3 py-2 text-center text-gray-400 text-xs">
-                {row.branches_with_sales}
-                {row.branches_with_gap > 0 && (
-                  <span className="text-red-400 font-medium"> ({row.branches_with_gap} ناقص)</span>
-                )}
-              </td>
-              <td className="px-3 py-2 text-center"><SeasonCell row={row} /></td>
-              <td className="px-3 py-2"><SeasonNote row={row} /></td>
+              {co.ordered.map(c => <Fragment key={c.key}>{c.cell(row)}</Fragment>)}
             </tr>
           ))}
         </tbody>
@@ -563,14 +607,92 @@ function AggregatedTab({ abcFilter, search, ordering, onSort, runId, itemFilters
 
 // ── Per-Branch Tab ────────────────────────────────────────────────────────────
 
-// Widths: [item, ABC, branch, 30d, 90d, 365d, avg/mo, safety, stock, in-transit, coverage, gap, priority, status, last_sale, m%, n%]
-const BRANCH_WIDTHS_DEFAULT = [260, 70, 120, 90, 90, 90, 110, 90, 100, 90, 90, 90, 90, 100, 100, 90, 90, 110, 280]
+// By-branch columns (this table has no code column). Widths by key.
+function branchColumns(monthName) {
+  return [
+    { key: 'name', label: 'الصنف', field: 'item__name', align: 'right', width: 260,
+      cell: row => <td className="px-3 py-2 font-medium text-gray-900 whitespace-nowrap" title={row.item_name}>{row.item_name}</td> },
+    { key: 'abc', label: 'ABC', field: 'abc_class', align: 'center', width: 70,
+      cell: row => <td className="px-3 py-2 text-center"><AbcBadge cls={row.abc_class} /></td> },
+    { key: 'branch', label: 'الفرع', field: 'branch__name_ar', align: 'center', width: 120,
+      cell: row => <td className="px-3 py-2 text-center text-xs text-gray-500">{row.branch_name}</td> },
+    { key: 'rate_30d', label: '30يوم', field: '-rate_30d', align: 'center', width: 90,
+      cell: row => <td className="px-3 py-2 text-center text-gray-600">{fmt(row.rate_30d)}</td> },
+    { key: 'rate_90d', label: '90يوم', field: '-rate_90d', align: 'center', width: 90,
+      cell: row => <td className="px-3 py-2 text-center text-gray-600">{fmt(row.rate_90d)}</td> },
+    { key: 'rate_365d', label: '365يوم', field: '-rate_365d', align: 'center', width: 90,
+      cell: row => <td className="px-3 py-2 text-center text-gray-600">{fmt(row.rate_365d)}</td> },
+    { key: 'avg', label: 'متوسط/شهر', field: '-monthly_avg', align: 'center', width: 110,
+      cell: row => <td className="px-3 py-2 text-center font-semibold text-gray-800">{fmt(row.monthly_avg)}</td> },
+    { key: 'safety', label: 'أمان', field: '-safety_stock', align: 'center', width: 90,
+      cell: row => <td className="px-3 py-2 text-center text-indigo-600">{fmt(row.safety_stock)}</td> },
+    { key: 'stock', label: 'مخزون', field: '-current_stock', align: 'center', width: 100,
+      cell: row => (
+        <td className={`px-3 py-2 text-center font-bold ${Number(row.gap) > 0 ? 'text-red-600' : 'text-green-600'}`}>
+          {fmt(row.current_stock)}
+        </td>
+      ) },
+    { key: 'in_transit', label: 'بالطريق', field: '-in_transit_qty', align: 'center', width: 90,
+      title: 'بضاعة في الطريق — مُرسلة للفرع ولم تُستلم بعد (تُخصم من الفجوة)',
+      cell: row => (
+        <td className="px-3 py-2 text-center text-xs"
+            title="بضاعة في الطريق — مُرسلة للفرع ولم تُستلم بعد">
+          {Number(row.in_transit_qty) > 0
+            ? <span className="font-semibold text-sky-600">🚚 {fmt(row.in_transit_qty)}</span>
+            : <span className="text-gray-300">—</span>}
+        </td>
+      ) },
+    { key: 'coverage', label: 'تغطية', field: 'coverage_months', align: 'center', width: 90,
+      cell: row => (
+        <td className="px-3 py-2 text-center text-gray-500 text-xs">
+          {row.coverage_months != null ? `${fmt(row.coverage_months)} شهر` : '—'}
+        </td>
+      ) },
+    { key: 'gap', label: 'فجوة', field: '-gap', align: 'center', width: 90,
+      cell: row => (
+        <td className={`px-3 py-2 text-center font-bold text-sm ${Number(row.gap) > 0 ? 'text-red-600' : 'text-gray-300'}`}>
+          {Number(row.gap) > 0 ? `▲${fmt(row.gap)}` : '—'}
+        </td>
+      ) },
+    { key: 'priority', label: 'أولوية', field: '-priority', align: 'center', width: 90,
+      cell: row => (
+        <td className="px-3 py-2 text-center">
+          {Number(row.priority) > 0
+            ? <span className="text-xs font-bold text-red-600">{fmt(row.priority, 2)}</span>
+            : <span className="text-gray-300 text-xs">—</span>
+          }
+        </td>
+      ) },
+    { key: 'status', label: 'الحالة', align: 'center', width: 100,
+      cell: row => <td className="px-3 py-2 text-center"><StockBadge status={row.stock_status} /></td> },
+    { key: 'last_sale', label: 'آخر بيع', align: 'center', width: 100,
+      cell: row => <td className="px-3 py-2 text-center text-xs text-gray-400">{row.last_sale_date || '—'}</td> },
+    { key: 'gross_margin', label: 'هامش م%', align: 'center', width: 90, title: 'هامش الربح الإجمالي القياسي',
+      cell: row => (
+        <td className="px-3 py-2 text-center">
+          <MarginCell pct={row.std_gross_margin_pct}
+            title={`هامش إجمالي | سعر الشراء: ${Number(row.cost_price||0).toFixed(3)} ج.م`} />
+        </td>
+      ) },
+    { key: 'net_margin', label: 'هامش ص%', align: 'center', width: 90, title: 'هامش الربح الصافي بعد الخصم',
+      cell: row => (
+        <td className="px-3 py-2 text-center">
+          <MarginCell pct={row.net_margin_pct}
+            title={`هامش صافي | إيرادات فعلية: ${fmt(row.net_sales_revenue||0,0)} ج.م`} />
+        </td>
+      ) },
+    { key: 'season', label: `موسمية ${monthName}`, field: '-season_sort', align: 'center', width: 110,
+      title: 'مؤشر الموسمية للصنف على الشبكة للشهر الحالي (⚠ = السنوات غير متسقة)',
+      cell: row => <td className="px-3 py-2 text-center"><SeasonCell row={row} /></td> },
+    { key: 'season_note', label: 'ملاحظات الموسمية', align: 'center', width: 280, title: 'ملاحظات وتحفظات الموسمية',
+      cell: row => <td className="px-3 py-2"><SeasonNote row={row} /></td> },
+  ]
+}
 
 function BranchTab({ abcFilter, search, ordering, onSort, branches: baseBranches, runId, itemFilters = {} }) {
   const { branches, showClosed, toggle: closedToggle } = useClosedBranches(baseBranches)
   const [selectedBranch, setSelectedBranch] = useState([])   // multi-select branch ids (none = all)
   const [needsPurchase,  setNeedsPurchase]  = useState(false)
-  const [colW, onResizeStart] = useColWidths(BRANCH_WIDTHS_DEFAULT)
 
   const advParams = buildAdvParams(itemFilters)
 
@@ -593,6 +715,9 @@ function BranchTab({ abcFilter, search, ordering, onSort, branches: baseBranches
 
   const rows = data || []
   const monthName = rows[0]?.season_month || ''
+  const columns = branchColumns(monthName)
+  const co = useColumnOrder('purchasing.branch', columns)
+  const [colW, onResizeStart] = useColWidths(columns)
 
   return (
     <div>
@@ -615,87 +740,29 @@ function BranchTab({ abcFilter, search, ordering, onSort, branches: baseBranches
 
         {isFetching && <span className="text-xs text-gray-400 animate-pulse">جارٍ التحديث...</span>}
         <span className="text-xs text-gray-400 mr-auto">{rows.length} صنف</span>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       </div>
 
       {isLoading ? <TableSkeleton /> : (
         <div className="overflow-x-auto overflow-y-auto" style={{ maxHeight: 'calc(100vh - 410px)', minHeight: '280px' }}>
-          <table style={{ tableLayout: 'fixed', width: colW.reduce((a,b)=>a+b,0), borderCollapse:'collapse' }} className="text-sm">
+          <table style={{ tableLayout: 'fixed', width: co.ordered.reduce((a, c) => a + colW[c.key], 0), borderCollapse:'collapse' }} className="text-sm">
             <thead>
               <tr className="text-gray-500 text-xs font-bold">
-                <SortTh label="الصنف"      field="item__name"      current={ordering} onSort={onSort}              width={colW[0]}  onResizeStart={e => onResizeStart(e, 0)} />
-                <SortTh label="ABC" field="abc_class" current={ordering} onSort={onSort} align="center" width={colW[1]}  onResizeStart={e => onResizeStart(e, 1)} />
-                <SortTh label="الفرع" field="branch__name_ar" current={ordering} onSort={onSort} align="center" width={colW[2]}  onResizeStart={e => onResizeStart(e, 2)} />
-                <SortTh label="30يوم"      field="-rate_30d"       current={ordering} onSort={onSort} align="center" width={colW[3]}  onResizeStart={e => onResizeStart(e, 3)} />
-                <SortTh label="90يوم"      field="-rate_90d"       current={ordering} onSort={onSort} align="center" width={colW[4]}  onResizeStart={e => onResizeStart(e, 4)} />
-                <SortTh label="365يوم"     field="-rate_365d"      current={ordering} onSort={onSort} align="center" width={colW[5]}  onResizeStart={e => onResizeStart(e, 5)} />
-                <SortTh label="متوسط/شهر" field="-monthly_avg"    current={ordering} onSort={onSort} align="center" width={colW[6]}  onResizeStart={e => onResizeStart(e, 6)} />
-                <SortTh label="أمان"       field="-safety_stock"   current={ordering} onSort={onSort} align="center" width={colW[7]}  onResizeStart={e => onResizeStart(e, 7)} />
-                <SortTh label="مخزون"      field="-current_stock"  current={ordering} onSort={onSort} align="center" width={colW[8]}  onResizeStart={e => onResizeStart(e, 8)} />
-                <SortTh label="بالطريق"    field="-in_transit_qty" current={ordering} onSort={onSort} align="center" width={colW[9]}  onResizeStart={e => onResizeStart(e, 9)} title="بضاعة في الطريق — مُرسلة للفرع ولم تُستلم بعد (تُخصم من الفجوة)" />
-                <SortTh label="تغطية"      field="coverage_months" current={ordering} onSort={onSort} align="center" width={colW[10]} onResizeStart={e => onResizeStart(e, 10)} />
-                <SortTh label="فجوة"       field="-gap"            current={ordering} onSort={onSort} align="center" width={colW[11]} onResizeStart={e => onResizeStart(e, 11)} />
-                <SortTh label="أولوية"     field="-priority"       current={ordering} onSort={onSort} align="center" width={colW[12]} onResizeStart={e => onResizeStart(e, 12)} />
-                <PlainTh align="center"                                                                              width={colW[13]} onResizeStart={e => onResizeStart(e, 13)}>الحالة</PlainTh>
-                <PlainTh align="center"                                                                              width={colW[14]} onResizeStart={e => onResizeStart(e, 14)}>آخر بيع</PlainTh>
-                <PlainTh align="center" titleProp="هامش الربح الإجمالي القياسي"                                      width={colW[15]} onResizeStart={e => onResizeStart(e, 15)}>هامش م%</PlainTh>
-                <PlainTh align="center" titleProp="هامش الربح الصافي بعد الخصم"                                      width={colW[16]} onResizeStart={e => onResizeStart(e, 16)}>هامش ص%</PlainTh>
-                <SortTh label={`موسمية ${monthName}`} field="-season_sort" current={ordering} onSort={onSort} align="center" width={colW[17]} onResizeStart={e => onResizeStart(e, 17)} title="مؤشر الموسمية للصنف على الشبكة للشهر الحالي (⚠ = السنوات غير متسقة)" />
-                <PlainTh titleProp="ملاحظات وتحفظات الموسمية" width={colW[18]} onResizeStart={e => onResizeStart(e, 18)}>ملاحظات الموسمية</PlainTh>
+                {co.ordered.map(c => (
+                  <ColHead key={c.key} c={c} ordering={ordering} onSort={onSort}
+                           widths={colW} onResizeStart={onResizeStart} co={co} />
+                ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={19} className="text-center py-12 text-gray-400">لا توجد نتائج</td>
+                  <td colSpan={co.ordered.length} className="text-center py-12 text-gray-400">لا توجد نتائج</td>
                 </tr>
               )}
               {rows.map(row => (
                 <tr key={row.id} className="hover:bg-gray-50 transition-colors">
-                  <td className="px-3 py-2 font-medium text-gray-900 whitespace-nowrap" title={row.item_name}>{row.item_name}</td>
-                  <td className="px-3 py-2 text-center"><AbcBadge cls={row.abc_class} /></td>
-                  <td className="px-3 py-2 text-center text-xs text-gray-500">{row.branch_name}</td>
-                  <td className="px-3 py-2 text-center text-gray-600">{fmt(row.rate_30d)}</td>
-                  <td className="px-3 py-2 text-center text-gray-600">{fmt(row.rate_90d)}</td>
-                  <td className="px-3 py-2 text-center text-gray-600">{fmt(row.rate_365d)}</td>
-                  <td className="px-3 py-2 text-center font-semibold text-gray-800">{fmt(row.monthly_avg)}</td>
-                  <td className="px-3 py-2 text-center text-indigo-600">{fmt(row.safety_stock)}</td>
-                  <td className={`px-3 py-2 text-center font-bold ${Number(row.gap) > 0 ? 'text-red-600' : 'text-green-600'}`}>
-                    {fmt(row.current_stock)}
-                  </td>
-                  <td className="px-3 py-2 text-center text-xs"
-                      title="بضاعة في الطريق — مُرسلة للفرع ولم تُستلم بعد">
-                    {Number(row.in_transit_qty) > 0
-                      ? <span className="font-semibold text-sky-600">🚚 {fmt(row.in_transit_qty)}</span>
-                      : <span className="text-gray-300">—</span>}
-                  </td>
-                  <td className="px-3 py-2 text-center text-gray-500 text-xs">
-                    {row.coverage_months != null ? `${fmt(row.coverage_months)} شهر` : '—'}
-                  </td>
-                  <td className={`px-3 py-2 text-center font-bold text-sm ${Number(row.gap) > 0 ? 'text-red-600' : 'text-gray-300'}`}>
-                    {Number(row.gap) > 0 ? `▲${fmt(row.gap)}` : '—'}
-                  </td>
-                  <td className="px-3 py-2 text-center">
-                    {Number(row.priority) > 0
-                      ? <span className="text-xs font-bold text-red-600">{fmt(row.priority, 2)}</span>
-                      : <span className="text-gray-300 text-xs">—</span>
-                    }
-                  </td>
-                  <td className="px-3 py-2 text-center">
-                    <StockBadge status={row.stock_status} />
-                  </td>
-                  <td className="px-3 py-2 text-center text-xs text-gray-400">
-                    {row.last_sale_date || '—'}
-                  </td>
-                  <td className="px-3 py-2 text-center">
-                    <MarginCell pct={row.std_gross_margin_pct}
-                      title={`هامش إجمالي | سعر الشراء: ${Number(row.cost_price||0).toFixed(3)} ج.م`} />
-                  </td>
-                  <td className="px-3 py-2 text-center">
-                    <MarginCell pct={row.net_margin_pct}
-                      title={`هامش صافي | إيرادات فعلية: ${fmt(row.net_sales_revenue||0,0)} ج.م`} />
-                  </td>
-                  <td className="px-3 py-2 text-center"><SeasonCell row={row} /></td>
-                  <td className="px-3 py-2"><SeasonNote row={row} /></td>
+                  {co.ordered.map(c => <Fragment key={c.key}>{c.cell(row)}</Fragment>)}
                 </tr>
               ))}
             </tbody>
@@ -799,6 +866,95 @@ function TransferRecsTab({ canReview }) {   // purchasing approve: admin / purch
 
   const s = summary || {}
 
+  // Columns — default «كود» then «الصنف»; `group` drives the sticky group-header row.
+  const columns = [
+    { key: 'code', group: 'item', label: 'كود', field: 'item__softech_id', align: 'right',
+      cell: rec => <td className="px-3 py-2 text-gray-400 font-mono text-xs whitespace-nowrap">{rec.item_code || '—'}</td> },
+    { key: 'name', group: 'item', label: 'الصنف', field: 'item__name', align: 'right',
+      cell: rec => <td className="px-3 py-2 font-medium text-gray-900 min-w-[200px]" title={rec.item_name}>{rec.item_name}</td> },
+    { key: 'abc', group: 'item', label: 'ABC', field: 'abc_class', align: 'center',
+      cell: rec => <td className="px-3 py-2 text-center"><AbcBadge cls={rec.abc_class} /></td> },
+    // Source branch
+    { key: 'from_branch', group: 'from', label: 'من فرع', field: 'from_branch__name_ar', align: 'center',
+      cell: rec => <td className="px-3 py-2 text-center text-xs text-blue-700 font-semibold">{rec.from_branch_name}</td> },
+    { key: 'from_stock', group: 'from', label: 'رصيد', field: '-from_stock', align: 'center',
+      cell: rec => (
+        <td className="px-3 py-2 text-center text-xs text-blue-600">
+          <span title={`فائض: ${fmt(rec.from_surplus)}`}>{fmt(rec.from_stock)}</span>
+        </td>
+      ) },
+    { key: 'from_avg', group: 'from', label: 'معدل/شهر', field: '-from_monthly_avg', align: 'center',
+      cell: rec => <td className="px-3 py-2 text-center text-xs text-blue-500">{fmt(rec.from_monthly_avg, 1)}</td> },
+    // Destination branch
+    { key: 'to_branch', group: 'to', label: 'إلى فرع', field: 'to_branch__name_ar', align: 'center',
+      cell: rec => <td className="px-3 py-2 text-center text-xs text-indigo-700 font-semibold">{rec.to_branch_name}</td> },
+    { key: 'to_stock', group: 'to', label: 'رصيد', field: '-to_stock', align: 'center',
+      cell: rec => <td className="px-3 py-2 text-center text-xs text-indigo-600">{fmt(rec.to_stock)}</td> },
+    { key: 'to_avg', group: 'to', label: 'معدل/شهر', field: '-to_monthly_avg', align: 'center',
+      cell: rec => <td className="px-3 py-2 text-center text-xs text-indigo-500">{fmt(rec.to_monthly_avg, 1)}</td> },
+    // Transfer
+    { key: 'qty', group: 'xfer', label: 'كمية', field: '-quantity', align: 'center',
+      cell: rec => <td className="px-3 py-2 text-center font-bold text-gray-800">{fmt(rec.quantity)}</td> },
+    { key: 'value', group: 'xfer', label: 'قيمة (ج.م)', field: '-estimated_value', align: 'center',
+      cell: rec => <td className="px-3 py-2 text-center text-emerald-700 font-semibold">{fmt(rec.estimated_value, 0)}</td> },
+    { key: 'priority', group: 'xfer', label: 'أولوية', field: '-priority_score', align: 'center',
+      cell: rec => (
+        <td className="px-3 py-2 text-center">
+          <span className="text-xs font-bold text-red-600">{fmt(rec.priority_score, 2)}</span>
+        </td>
+      ) },
+    { key: 'gross_margin', group: 'xfer', label: 'هامش م%', align: 'center', title: 'هامش الربح الإجمالي القياسي',
+      cell: rec => (
+        <td className="px-3 py-2 text-center">
+          <MarginCell pct={rec.std_gross_margin_pct}
+            title={`هامش إجمالي | سعر الشراء: ${Number(rec.cost_price||0).toFixed(3)} ج.م`} />
+        </td>
+      ) },
+    { key: 'status', group: 'xfer', label: 'الحالة', field: 'status', align: 'center',
+      cell: rec => (
+        <td className="px-3 py-2 text-center">
+          <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ring-1 ${STATUS_COLORS[rec.status] || ''}`}>
+            {STATUS_LABELS[rec.status] || rec.status}
+          </span>
+        </td>
+      ) },
+    ...(canReview ? [{
+      key: 'action', group: 'xfer', label: 'إجراء', align: 'center', pinned: true,
+      cell: rec => (
+        <td className="px-3 py-2 text-center">
+          {rec.status === 'pending' && (
+            <div className="flex gap-1 justify-center">
+              <button data-tour="purchasing-engine-transfer-approve"
+                onClick={() => handleReview(rec.id, 'approved')}
+                disabled={reviewMutation.isLoading}
+                className="text-xs px-2 py-0.5 rounded bg-green-600 text-white hover:bg-green-700 disabled:opacity-50"
+              >
+                ✓ موافق
+              </button>
+              <button data-tour="purchasing-engine-transfer-reject"
+                onClick={() => handleReview(rec.id, 'rejected')}
+                disabled={reviewMutation.isLoading}
+                className="text-xs px-2 py-0.5 rounded bg-red-100 text-red-700 hover:bg-red-200 disabled:opacity-50"
+              >
+                ✕ رفض
+              </button>
+            </div>
+          )}
+          {rec.status === 'approved' && (
+            <button data-tour="purchasing-engine-transfer-executed"
+              onClick={() => handleReview(rec.id, 'executed')}
+              disabled={reviewMutation.isLoading}
+              className="text-xs px-2 py-0.5 rounded bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              ✓ منفّذ
+            </button>
+          )}
+        </td>
+      ),
+    }] : []),
+  ]
+  const co = useColumnOrder('purchasing.transfers', columns)
+
   return (
     <div dir="rtl">
 
@@ -858,6 +1014,7 @@ function TransferRecsTab({ canReview }) {   // purchasing approve: admin / purch
 
         {isFetching && <span className="text-xs text-gray-400 animate-pulse">جارٍ التحديث...</span>}
         <span className="text-xs text-gray-400 mr-auto">{rows.length} توصية</span>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       </div>
 
       {/* Advanced filter panel */}
@@ -875,117 +1032,34 @@ function TransferRecsTab({ canReview }) {   // purchasing approve: admin / purch
           {/* ROW 1 height ≈ 28px (py-1.5 × 2 = 12px + ~10px text ≈ 26-28px) → row 2 uses top: 28 */}
           <table className="w-full text-sm border-separate border-spacing-0">
             <thead>
-              {/* Group header row — sticky row 1 (top: 0)
-                  Columns: [الصنف + كود + ABC = 3] + [فرع المصدر × 3] + [فرع الهدف × 3] + [كمية+قيمة+أولوية+الحالة+إجراء = 4 or 5] */}
+              {/* Group header row — sticky row 1 (top: 0). Built from the columns' current order:
+                  adjacent columns of the same group share one cell (فرع المصدر / فرع الهدف). */}
               <tr className="text-gray-400 text-[10px] font-semibold">
-                <th colSpan={3}
-                    style={{ position: 'sticky', top: 0, zIndex: 21, backgroundColor: '#f3f4f6' }} />
-                <th colSpan={3} className="px-3 py-1.5 text-center text-blue-500 border-x border-gray-200"
-                    style={{ position: 'sticky', top: 0, zIndex: 21, backgroundColor: '#f3f4f6' }}>فرع المصدر</th>
-                <th colSpan={3} className="px-3 py-1.5 text-center text-indigo-500 border-x border-gray-200"
-                    style={{ position: 'sticky', top: 0, zIndex: 21, backgroundColor: '#f3f4f6' }}>فرع الهدف</th>
-                <th colSpan={canReview ? 7 : 6}
-                    style={{ position: 'sticky', top: 0, zIndex: 21, backgroundColor: '#f3f4f6' }} />
+                {groupRuns(co.ordered).map((g, i) => (
+                  <th key={i} colSpan={g.span} className={XFER_GROUPS[g.group]?.cls}
+                      style={{ position: 'sticky', top: 0, zIndex: 21, backgroundColor: '#f3f4f6' }}>
+                    {XFER_GROUPS[g.group]?.label}
+                  </th>
+                ))}
               </tr>
               {/* Column header row — sticky row 2 (top: 28px to clear row 1) */}
               <tr className="text-gray-500 text-xs font-bold">
-                <SortTh label="الصنف"          field="item__name"           current={ordering} onSort={setOrdering} stickyTop={28} />
-                <SortTh label="كود"            field="item__softech_id"     current={ordering} onSort={setOrdering} stickyTop={28} />
-                <SortTh label="ABC"            field="abc_class"            current={ordering} onSort={setOrdering} align="center" stickyTop={28} />
-                {/* Source branch columns */}
-                <SortTh label="من فرع"         field="from_branch__name_ar" current={ordering} onSort={setOrdering} align="center" stickyTop={28} />
-                <SortTh label="رصيد"           field="-from_stock"          current={ordering} onSort={setOrdering} align="center" stickyTop={28} />
-                <SortTh label="معدل/شهر"       field="-from_monthly_avg"    current={ordering} onSort={setOrdering} align="center" stickyTop={28} />
-                {/* Destination branch columns */}
-                <SortTh label="إلى فرع"        field="to_branch__name_ar"   current={ordering} onSort={setOrdering} align="center" stickyTop={28} />
-                <SortTh label="رصيد"           field="-to_stock"            current={ordering} onSort={setOrdering} align="center" stickyTop={28} />
-                <SortTh label="معدل/شهر"       field="-to_monthly_avg"      current={ordering} onSort={setOrdering} align="center" stickyTop={28} />
-                {/* Transfer columns */}
-                <SortTh label="كمية"           field="-quantity"            current={ordering} onSort={setOrdering} align="center" stickyTop={28} />
-                <SortTh label="قيمة (ج.م)"    field="-estimated_value"     current={ordering} onSort={setOrdering} align="center" stickyTop={28} />
-                <SortTh label="أولوية"         field="-priority_score"      current={ordering} onSort={setOrdering} align="center" stickyTop={28} />
-                <th className="px-3 py-2 text-center border-b border-gray-200 whitespace-nowrap"
-                    style={{ position: 'sticky', top: 28, zIndex: 20, backgroundColor: '#f9fafb' }}
-                    title="هامش الربح الإجمالي القياسي">هامش م%</th>
-                <SortTh label="الحالة"         field="status"               current={ordering} onSort={setOrdering} align="center" stickyTop={28} />
-                {canReview && (
-                  <th className="px-3 py-2 text-center border-b border-gray-200 whitespace-nowrap"
-                      style={{ position: 'sticky', top: 28, zIndex: 20, backgroundColor: '#f9fafb' }}>إجراء</th>
-                )}
+                {co.ordered.map(c => (
+                  <ColHead key={c.key} c={c} ordering={ordering} onSort={setOrdering} co={co} stickyTop={28} />
+                ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={canReview ? 16 : 15} className="text-center py-12 text-gray-400">
+                  <td colSpan={co.ordered.length} className="text-center py-12 text-gray-400">
                     لا توجد توصيات — شغّل المحرك لإنشاء توصيات التحويل
                   </td>
                 </tr>
               )}
               {rows.map(rec => (
                 <tr key={rec.id} className="hover:bg-gray-50 transition-colors">
-                  <td className="px-3 py-2 font-medium text-gray-900 min-w-[200px]" title={rec.item_name}>{rec.item_name}</td>
-                  <td className="px-3 py-2 text-gray-400 font-mono text-xs whitespace-nowrap">{rec.item_code || '—'}</td>
-                  <td className="px-3 py-2 text-center"><AbcBadge cls={rec.abc_class} /></td>
-
-                  {/* Source branch */}
-                  <td className="px-3 py-2 text-center text-xs text-blue-700 font-semibold">{rec.from_branch_name}</td>
-                  <td className="px-3 py-2 text-center text-xs text-blue-600">
-                    <span title={`فائض: ${fmt(rec.from_surplus)}`}>{fmt(rec.from_stock)}</span>
-                  </td>
-                  <td className="px-3 py-2 text-center text-xs text-blue-500">{fmt(rec.from_monthly_avg, 1)}</td>
-
-                  {/* Destination branch */}
-                  <td className="px-3 py-2 text-center text-xs text-indigo-700 font-semibold">{rec.to_branch_name}</td>
-                  <td className="px-3 py-2 text-center text-xs text-indigo-600">{fmt(rec.to_stock)}</td>
-                  <td className="px-3 py-2 text-center text-xs text-indigo-500">{fmt(rec.to_monthly_avg, 1)}</td>
-
-                  {/* Transfer */}
-                  <td className="px-3 py-2 text-center font-bold text-gray-800">{fmt(rec.quantity)}</td>
-                  <td className="px-3 py-2 text-center text-emerald-700 font-semibold">{fmt(rec.estimated_value, 0)}</td>
-                  <td className="px-3 py-2 text-center">
-                    <span className="text-xs font-bold text-red-600">{fmt(rec.priority_score, 2)}</span>
-                  </td>
-                  <td className="px-3 py-2 text-center">
-                    <MarginCell pct={rec.std_gross_margin_pct}
-                      title={`هامش إجمالي | سعر الشراء: ${Number(rec.cost_price||0).toFixed(3)} ج.م`} />
-                  </td>
-                  <td className="px-3 py-2 text-center">
-                    <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ring-1 ${STATUS_COLORS[rec.status] || ''}`}>
-                      {STATUS_LABELS[rec.status] || rec.status}
-                    </span>
-                  </td>
-                  {canReview && (
-                    <td className="px-3 py-2 text-center">
-                      {rec.status === 'pending' && (
-                        <div className="flex gap-1 justify-center">
-                          <button data-tour="purchasing-engine-transfer-approve"
-                            onClick={() => handleReview(rec.id, 'approved')}
-                            disabled={reviewMutation.isLoading}
-                            className="text-xs px-2 py-0.5 rounded bg-green-600 text-white hover:bg-green-700 disabled:opacity-50"
-                          >
-                            ✓ موافق
-                          </button>
-                          <button data-tour="purchasing-engine-transfer-reject"
-                            onClick={() => handleReview(rec.id, 'rejected')}
-                            disabled={reviewMutation.isLoading}
-                            className="text-xs px-2 py-0.5 rounded bg-red-100 text-red-700 hover:bg-red-200 disabled:opacity-50"
-                          >
-                            ✕ رفض
-                          </button>
-                        </div>
-                      )}
-                      {rec.status === 'approved' && (
-                        <button data-tour="purchasing-engine-transfer-executed"
-                          onClick={() => handleReview(rec.id, 'executed')}
-                          disabled={reviewMutation.isLoading}
-                          className="text-xs px-2 py-0.5 rounded bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50"
-                        >
-                          ✓ منفّذ
-                        </button>
-                      )}
-                    </td>
-                  )}
+                  {co.ordered.map(c => <Fragment key={c.key}>{c.cell(rec)}</Fragment>)}
                 </tr>
               ))}
             </tbody>
@@ -996,12 +1070,71 @@ function TransferRecsTab({ canReview }) {   // purchasing approve: admin / purch
   )
 }
 
+// Group header cells of the transfers grid (item / transfer groups have an empty cell)
+const XFER_GROUPS = {
+  from: { label: 'فرع المصدر', cls: 'px-3 py-1.5 text-center text-blue-500 border-x border-gray-200' },
+  to:   { label: 'فرع الهدف',  cls: 'px-3 py-1.5 text-center text-indigo-500 border-x border-gray-200' },
+}
+
+// [{group, span}] — runs of adjacent columns sharing a `group`
+function groupRuns(cols) {
+  const runs = []
+  for (const c of cols) {
+    const last = runs[runs.length - 1]
+    if (last && last.group === c.group) last.span += 1
+    else runs.push({ group: c.group, span: 1 })
+  }
+  return runs
+}
+
 // ── Sortable Table Header ─────────────────────────────────────────────────────
+
+// Column-move props from useColumnOrder (colProps / dropTarget), merged onto a header <th>:
+// grab cursor while movable, the shared brand drop marker on the target, and a guard so a
+// mousedown on the resize grip never starts a column drag.
+function orderThProps(colProps, dropTarget, className) {
+  if (!colProps) return { className }
+  const target = dropTarget != null && dropTarget === colProps['data-col']
+  const { onDragStart, ...rest } = colProps
+  return {
+    ...rest,
+    className: [className, colProps.draggable ? 'cursor-grab active:cursor-grabbing' : '',
+                target ? 'border-s-2 border-s-brand-600' : ''].filter(Boolean).join(' '),
+    ...(target ? { 'data-drop-target': 'true' } : {}),
+    onMouseDownCapture: e => {
+      e.currentTarget.dataset.resizing = e.target?.closest?.('[data-resize-handle]') ? '1' : ''
+    },
+    ...(onDragStart ? {
+      onDragStart: e => {
+        if (e.currentTarget?.dataset?.resizing === '1') { e.preventDefault(); return }
+        onDragStart(e)
+      },
+    } : {}),
+  }
+}
+
+function ResizeGrip({ onResizeStart }) {
+  return (
+    <span
+      data-resize-handle=""
+      draggable={false}
+      onMouseDown={e => onResizeStart(e)}
+      onClick={e => e.stopPropagation()}
+      style={{ position: 'absolute', right: 0, top: 0, bottom: 0, width: 5,
+               cursor: 'col-resize', zIndex: 1 }}
+      className="group"
+    >
+      <span className="absolute inset-0 rounded-sm opacity-0 group-hover:opacity-100 bg-brand-400 transition-opacity" />
+    </span>
+  )
+}
 
 // stickyTop: pixel offset from the top of the scroll container (default 0 for single-row headers;
 //            pass the first-row height in px for a second row in a 2-row header)
 // width / onResizeStart: optional column-resize support
-function SortTh({ label, field, current, onSort, align = 'right', stickyTop = 0, width, onResizeStart, title: titleProp }) {
+// colProps / dropTarget: optional column-move support (useColumnOrder)
+function SortTh({ label, field, current, onSort, align = 'right', stickyTop = 0, width, onResizeStart, title: titleProp,
+                  colProps, dropTarget }) {
   // `field` may carry a leading '-' = "first click sorts descending"; the ordering sent is always a valid DRF term
   const base = field.replace(/^-/, '')
   const firstDesc = field.startsWith('-')
@@ -1014,50 +1147,34 @@ function SortTh({ label, field, current, onSort, align = 'right', stickyTop = 0,
     <th
       title={titleProp}
       aria-sort={active ? (curDesc ? 'descending' : 'ascending') : 'none'}
-      className={`px-3 py-2 text-${align} hover:bg-gray-100 select-none whitespace-nowrap border-b border-gray-200`}
       style={{ position: 'sticky', top: stickyTop, zIndex: 20, backgroundColor: '#f9fafb',
                width: width || undefined, minWidth: 60, userSelect: 'none' }}
+      {...orderThProps(colProps, dropTarget,
+        `px-3 py-2 text-${align} hover:bg-gray-100 select-none whitespace-nowrap border-b border-gray-200`)}
     >
       <button type="button" onClick={() => onSort(next)}
+              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation() }}
               className="bg-transparent p-0 cursor-pointer [font:inherit] [color:inherit]">
         {label} <span className="text-xs"><SortIcon active={active} dir={curDesc ? 'desc' : 'asc'} /></span>
       </button>
-      {onResizeStart && (
-        <span
-          onMouseDown={e => onResizeStart(e)}
-          onClick={e => e.stopPropagation()}
-          style={{ position: 'absolute', right: 0, top: 0, bottom: 0, width: 5,
-                   cursor: 'col-resize', zIndex: 1 }}
-          className="group"
-        >
-          <span className="absolute inset-0 rounded-sm opacity-0 group-hover:opacity-100 bg-brand-400 transition-opacity" />
-        </span>
-      )}
+      {onResizeStart && <ResizeGrip onResizeStart={onResizeStart} />}
     </th>
   )
 }
 
 // Plain (non-sortable) th with optional resize handle
-function PlainTh({ children, align = 'center', stickyTop = 0, width, onResizeStart, title: titleProp }) {
+function PlainTh({ children, align = 'center', stickyTop = 0, width, onResizeStart, title: titleProp,
+                   colProps, dropTarget }) {
   return (
     <th
       title={titleProp}
-      className={`px-3 py-2 text-${align} border-b border-gray-200 whitespace-nowrap select-none`}
       style={{ position: 'sticky', top: stickyTop, zIndex: 20, backgroundColor: '#f9fafb',
                width: width || undefined, minWidth: 60, userSelect: 'none' }}
+      {...orderThProps(colProps, dropTarget,
+        `px-3 py-2 text-${align} border-b border-gray-200 whitespace-nowrap select-none`)}
     >
       {children}
-      {onResizeStart && (
-        <span
-          onMouseDown={e => onResizeStart(e)}
-          onClick={e => e.stopPropagation()}
-          style={{ position: 'absolute', right: 0, top: 0, bottom: 0, width: 5,
-                   cursor: 'col-resize', zIndex: 1 }}
-          className="group"
-        >
-          <span className="absolute inset-0 rounded-sm opacity-0 group-hover:opacity-100 bg-brand-400 transition-opacity" />
-        </span>
-      )}
+      {onResizeStart && <ResizeGrip onResizeStart={onResizeStart} />}
     </th>
   )
 }
@@ -1328,6 +1445,27 @@ function LostSalesTab() {
   })
   // the server's top-20 by lost revenue; the headers re-order those 20
   const { sorted: topItems, headerProps: lsH } = useSortableRows(summary?.top_items || [], {})
+  const fmtCur = v => Number(v || 0).toLocaleString('en-US', { maximumFractionDigits: 0 })
+  // Columns — default «كود» then «الصنف»
+  const lsColumns = [
+    { key: 'code', sortKey: 'item_code', type: 'text', label: 'كود',
+      cell: item => <td className="px-3 py-2 font-mono text-xs text-brand-600">{item.item_code}</td> },
+    { key: 'name', sortKey: 'item_name', type: 'text', label: 'الصنف',
+      cell: item => <td className="px-3 py-2 font-medium text-gray-800 max-w-xs break-words">{item.item_name}</td> },
+    { key: 'lost_revenue', sortKey: 'lost_revenue_30d', type: 'number', label: 'الإيراد الضائع',
+      cell: item => <td className="px-3 py-2 text-red-600 font-semibold">{fmtCur(item.lost_revenue_30d)} ج.م</td> },
+    { key: 'branches', sortKey: 'branches_affected', type: 'number', label: 'الفروع المتأثرة',
+      cell: item => (
+        <td className="px-3 py-2 text-center">
+          <span className="bg-gray-100 text-gray-600 text-xs px-2 py-0.5 rounded-full font-medium">
+            {item.branches_affected}
+          </span>
+        </td>
+      ) },
+    { key: 'root_cause', sortKey: 'root_cause', type: 'text', label: 'السبب',
+      cell: item => <td className="px-3 py-2"><RootCauseBadge cause={item.root_cause} /></td> },
+  ]
+  const co = useColumnOrder('purchasing.lost_sales', lsColumns)
 
   if (isLoading) return (
     <div className="flex items-center justify-center py-16 text-gray-400 text-sm animate-pulse">
@@ -1343,7 +1481,6 @@ function LostSalesTab() {
     </div>
   )
 
-  const fmtCur = v => Number(v || 0).toLocaleString('en-US', { maximumFractionDigits: 0 })
   const totalRev    = Number(summary.total_lost_revenue_30d || 0)
   const totalMargin = Number(summary.total_lost_margin_30d  || 0)
   const itemsCount  = summary.items_with_stockout || 0
@@ -1417,39 +1554,25 @@ function LostSalesTab() {
         <div className="bg-white border border-gray-100 rounded-2xl shadow-sm overflow-hidden">
           <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between">
             <h3 className="text-sm font-bold text-gray-700">📋 أعلى الأصناف خسارةً (30 يوم)</h3>
-            <span className="text-xs text-gray-400">أول 20 صنف بترتيب الإيراد الضائع — ترتيب العناوين على هذه الـ20 فقط</span>
+            <span className="flex items-center gap-3">
+              <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
+              <span className="text-xs text-gray-400">أول 20 صنف بترتيب الإيراد الضائع — ترتيب العناوين على هذه الـ20 فقط</span>
+            </span>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="bg-gray-50 text-gray-500 text-xs">
-                  <SharedSortTh {...lsH('item_name', 'text')} className="px-3 py-2 text-right font-semibold">الصنف</SharedSortTh>
-                  <SharedSortTh {...lsH('item_code', 'text')} className="px-3 py-2 text-right font-semibold">كود</SharedSortTh>
-                  <SharedSortTh {...lsH('lost_revenue_30d', 'number')} className="px-3 py-2 text-right font-semibold">الإيراد الضائع</SharedSortTh>
-                  <SharedSortTh {...lsH('branches_affected', 'number')} className="px-3 py-2 text-right font-semibold">الفروع المتأثرة</SharedSortTh>
-                  <SharedSortTh {...lsH('root_cause', 'text')} className="px-3 py-2 text-right font-semibold">السبب</SharedSortTh>
+                  {co.ordered.map(c => (
+                    <SharedSortTh key={c.key} {...lsH(c.sortKey, c.type)} className="px-3 py-2 text-right font-semibold"
+                                  colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SharedSortTh>
+                  ))}
                 </tr>
               </thead>
               <tbody>
                 {topItems.map((item, i) => (
                   <tr key={i} className="border-t border-gray-50 hover:bg-gray-50">
-                    <td className="px-3 py-2 font-medium text-gray-800 max-w-xs break-words">
-                      {item.item_name}
-                    </td>
-                    <td className="px-3 py-2 font-mono text-xs text-brand-600">
-                      {item.item_code}
-                    </td>
-                    <td className="px-3 py-2 text-red-600 font-semibold">
-                      {fmtCur(item.lost_revenue_30d)} ج.م
-                    </td>
-                    <td className="px-3 py-2 text-center">
-                      <span className="bg-gray-100 text-gray-600 text-xs px-2 py-0.5 rounded-full font-medium">
-                        {item.branches_affected}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2">
-                      <RootCauseBadge cause={item.root_cause} />
-                    </td>
+                    {co.ordered.map(c => <Fragment key={c.key}>{c.cell(item)}</Fragment>)}
                   </tr>
                 ))}
               </tbody>
