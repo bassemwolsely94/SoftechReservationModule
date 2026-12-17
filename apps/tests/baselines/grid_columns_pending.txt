@@ -1,51 +1,37 @@
 # Grids still without movable columns (waves 2-4, design docs/superpowers/specs/2026-12-17-grid-columns-and-popovers-design.md).
 # Only shrinks. Fixed tables keep a '# reason:' line above them.
-frontend/src/components/AdvancedItemSearchModal.jsx
-frontend/src/components/bi/AccessTab.jsx
+# reason: columns are months (data columns)
 frontend/src/components/bi/ActualsTab.jsx
-frontend/src/components/bi/BranchesTab.jsx
-frontend/src/components/bi/FacilityPanel.jsx
+# reason: year columns; official-figures entry editor
 frontend/src/components/bi/OfficialTab.jsx
+# reason: year columns; assumption-entry editor
 frontend/src/components/bi/PlanAssumptions.jsx
+# reason: columns are step values (data)
 frontend/src/components/bi/PlanGrid.jsx
+# reason: two-column label/amount lists, no header
 frontend/src/components/bi/PlanOpening.jsx
-frontend/src/components/bi/PlansTab.jsx
+# reason: columns are low/base/high scenarios (data)
 frontend/src/components/bi/PlanStress.jsx
-frontend/src/components/bi/PlanSweep.jsx
+# reason: monthly tables; columns are months
 frontend/src/components/bi/PlanTables.jsx
-frontend/src/components/bi/ReconTab.jsx
-frontend/src/components/bi/TopUpsTab.jsx
-frontend/src/components/followups/CallListsPanel.jsx
-frontend/src/components/HqExceptionsTab.jsx
-frontend/src/components/InTransitTab.jsx
+# reason: pivot; columns are branches (data)
 frontend/src/components/MarginBoard.jsx
 # reason: fixed — checkout customer picker mirroring the SOFTECH pop-up
 frontend/src/components/POSCustomerModal.jsx
-frontend/src/components/ReturnWindowTab.jsx
 # reason: fixed — mirrors the SOFTECH document 125 line layout
 frontend/src/components/transfers/Preview125.jsx
+# reason: loading skeleton, not a data grid
 frontend/src/components/ui.jsx
-frontend/src/pages/ApprovalsPage.jsx
-frontend/src/pages/AuditPage.jsx
 # reason: fixed — one column per week in date order + an input editor tab
 frontend/src/pages/CashViewPage.jsx
-frontend/src/pages/ChequePlanningPage.jsx
+# reason: SOFTECH code-mapping editor
 frontend/src/pages/CodeMapsPage.jsx
+# reason: allocation editor; columns are branches, cells are inputs
 frontend/src/pages/CommerceAllocationGrid.jsx
+# reason: document editor
 frontend/src/pages/CommerceDocumentEditorPage.jsx
-frontend/src/pages/CommerceDocumentsPage.jsx
-frontend/src/pages/CounsellingPage.jsx
+# reason: crew editor form
 frontend/src/pages/crews/CrewEditor.jsx
-frontend/src/pages/crews/CrewHistory.jsx
-frontend/src/pages/crews/CrewList.jsx
-frontend/src/pages/crews/CrewMembers.jsx
-frontend/src/pages/dataHealth/GrowthTab.jsx
-frontend/src/pages/dataHealth/HeldFilesTab.jsx
-frontend/src/pages/dataHealth/ProblemsTab.jsx
-frontend/src/pages/dataHealth/RulesTab.jsx
-frontend/src/pages/DevicesPage.jsx
-frontend/src/pages/ErpPermissionsPage.jsx
-frontend/src/pages/ExceptionCenterPage.jsx
 # reason: fixed — accounting statement (running balance layout)
 frontend/src/pages/finance/gl/AccountStatementPage.jsx
 # reason: fixed — journal entry editor
@@ -58,83 +44,53 @@ frontend/src/pages/finance/gl/SourceMapsPanel.jsx
 frontend/src/pages/finance/gl/StatementsPage.jsx
 # reason: fixed — accounting statement (opening/debit/credit/closing layout)
 frontend/src/pages/finance/gl/TrialBalancePage.jsx
-frontend/src/pages/FocAnalysisPage.jsx
-frontend/src/pages/ForecastingPage.jsx
-frontend/src/pages/ForecastScenarioPage.jsx
+# reason: small headerless standings inside a challenge card
 frontend/src/pages/gamification/ChallengesTab.jsx
-frontend/src/pages/GamificationPage.jsx
-frontend/src/pages/ImageEnrichmentPage.jsx
-frontend/src/pages/IncentivesPage.jsx
-frontend/src/pages/IngredientSearchPage.jsx
 # reason: fixed — print / template preview
 frontend/src/pages/InsurancePrintPage.jsx
 # reason: fixed — name editor list with no header row
 frontend/src/pages/InsuranceSeparationListsPage.jsx
+# reason: SOFTECH posting preview (doc 10/120 layout)
 frontend/src/pages/InvoicePage.jsx
+# reason: editable mirror of the SOFTECH purchase screen; arrow keys move by column index
 frontend/src/pages/invoices/SoftechGrid.jsx
+# reason: two-row metric header (columns are data) with inline target editing
 frontend/src/pages/KpiBoardPage.jsx
-frontend/src/pages/marketplace/ChannelsTab.jsx
-frontend/src/pages/marketplace/ListingsTab.jsx
+# reason: order-entry form lines
 frontend/src/pages/marketplace/ManualIntakeTab.jsx
-frontend/src/pages/marketplace/OrdersTab.jsx
-frontend/src/pages/marketplace/SettlementTab.jsx
+# reason: mobile touch page; day x morning/evening sheet
 frontend/src/pages/mobile/MobileFridgeLogPage.jsx
+# reason: mobile POS cart/receipt (checkout flow needs the owner)
 frontend/src/pages/mobile/MobilePOSOrderPage.jsx
-frontend/src/pages/MyDashboardPage.jsx
 # reason: fixed — live supervisor wallboard (display board)
 frontend/src/pages/OmniWallboardPage.jsx
-frontend/src/pages/PaymentAuditPage.jsx
+# reason: role editor; columns are permission actions (data)
 frontend/src/pages/PermissionsMatrixPage.jsx
-frontend/src/pages/PhoneAlertsPage.jsx
+# reason: POS cart, tender, receipt and batch-picker tables (checkout flow needs the owner)
 frontend/src/pages/POSOrderPage.jsx
-frontend/src/pages/pricing/InsightsPanel.jsx
-frontend/src/pages/pricing/ReplicationAuditPanel.jsx
-frontend/src/pages/pricing/SlaPanel.jsx
-frontend/src/pages/PricingApprovalsPage.jsx
 # reason: fixed — card/list views and a compare panel, the only <table> is not a data grid
 frontend/src/pages/ProductCatalogPage.jsx
+# reason: two-column financial statement
 frontend/src/pages/ProfitLossPage.jsx
-frontend/src/pages/PurchasingPage.jsx
-frontend/src/pages/ReconciliationPage.jsx
-frontend/src/pages/ReferralPage.jsx
-frontend/src/pages/ReferralStatsPage.jsx
-frontend/src/pages/RefillRemindersPage.jsx
-frontend/src/pages/replacement/WorkflowPanel.jsx
-frontend/src/pages/ReplacementCasesPage.jsx
+# reason: new-case form with tick boxes and quantity inputs
 frontend/src/pages/ReplacementNewCasePage.jsx
 # reason: fixed — mirrors the SOFTECH receipt document + print HTML
 frontend/src/pages/ReservationDetailPage.jsx
 # reason: fixed — kanban board; its list view routes to /reservations/list
 frontend/src/pages/ReservationsKanban.jsx
-frontend/src/pages/rpa/DevicesTab.jsx
-frontend/src/pages/rpa/DocumentDrawer.jsx
-frontend/src/pages/rpa/JobsTab.jsx
+# reason: portal settings and account rows are inline editors
 frontend/src/pages/rpa/portals/AccountsTab.jsx
-frontend/src/pages/rpa/portals/BasketsTab.jsx
-frontend/src/pages/rpa/portals/BuyListTab.jsx
-frontend/src/pages/rpa/portals/DiscoveryTab.jsx
-frontend/src/pages/rpa/portals/RemaindersTab.jsx
-frontend/src/pages/rpa/RecipesTab.jsx
 # reason: fixed — rep × metric matrix with grouped two-row headers (each metric spans 4 columns)
 frontend/src/pages/SalespersonBoardPage.jsx
-frontend/src/pages/SupplierCategoriesPage.jsx
-frontend/src/pages/SupplierPerformancePage.jsx
-frontend/src/pages/SupplierSegmentationPage.jsx
-frontend/src/pages/SupplierTermsPage.jsx
 # reason: fixed — rule settings editor, not a data grid
 frontend/src/pages/supply/AvailabilityControls.jsx
 # reason: fixed — import column-mapping editor, not a data grid
 frontend/src/pages/supply/ColumnMapper.jsx
 # reason: fixed — quantity/reason entry form, not a data grid
 frontend/src/pages/supply/OrderPanel.jsx
-frontend/src/pages/SyncPage.jsx
-frontend/src/pages/TaskSchedulesPage.jsx
-frontend/src/pages/TasksPage.jsx
 # reason: fixed — official ETA print layout
 frontend/src/pages/taxinvoicing/PrintTab.jsx
 # reason: fixed — 4-column branch-route settings editor
 frontend/src/pages/TransferRoutesPage.jsx
-frontend/src/pages/TrustedNetworksPage.jsx
-frontend/src/pages/UserManagementPage.jsx
-frontend/src/pages/UsersPage.jsx
+# reason: role x zone matrix; every cell is an editor
 frontend/src/pages/ZonePolicyPage.jsx
