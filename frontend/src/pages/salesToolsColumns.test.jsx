@@ -156,3 +156,34 @@ describe('sales tools / forecast / incentives grids — movable columns', () => 
     expect(gridLayoutApi.get).not.toHaveBeenCalled()
   })
 })
+
+describe('forecast scenario results header (wave-4 minor)', () => {
+  it('each header is a sort button the keyboard can reach; it sorts the branch rows', async () => {
+    const keep = { list: fx.list, get: fx.get, results: fx.results }
+    fx.list = [{ id: 7, name: 'سيناريو ديسمبر', status: 'generated', month: 12, year: 2026, scope_type: 'branch', model: 'a' }]
+    fx.get = { id: 7, name: 'سيناريو ديسمبر', status: 'generated', month: 12, year: 2026, scope_type: 'branch', model: 'a',
+               incentive_threshold: 1, benchmark_growth: 0, inflation: 0 }
+    fx.results = [
+      { metric: 'cash', metric_label: 'نقدى', scope_key: 'b1', scope_label: 'فرع ب', base_value: 10, target_value: 10 },
+      { metric: 'cash', metric_label: 'نقدى', scope_key: 'b2', scope_label: 'فرع أ', base_value: 30, target_value: 30 },
+      { metric: 'cash', metric_label: 'نقدى', scope_key: 'chain', scope_label: '', base_value: 40, target_value: 40 }]
+    try {
+      const { container } = show(<ForecastScenarioPage />)
+      fireEvent.click(await screen.findByText('سيناريو ديسمبر'))
+      const th = await waitFor(() => {
+        const el = container.querySelector('th[data-col="base_value"]')
+        expect(el).not.toBeNull()
+        return el
+      })
+      const btn = th.querySelector('button')
+      expect(btn).not.toBeNull() // a real button: Tab reaches it, Enter / Space sort
+      const firstBranch = () => th.closest('table').querySelector('tbody tr td[data-col], tbody tr').textContent
+      fireEvent.click(btn)
+      await waitFor(() => expect(th.getAttribute('aria-sort')).toBe('descending'))
+      expect(firstBranch()).toContain('فرع أ')
+      fireEvent.click(btn)
+      await waitFor(() => expect(th.getAttribute('aria-sort')).toBe('ascending'))
+      expect(firstBranch()).toContain('فرع ب')
+    } finally { Object.assign(fx, keep) }
+  })
+})

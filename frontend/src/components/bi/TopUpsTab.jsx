@@ -56,6 +56,9 @@ const COLUMNS = [
     </td>) },
 ]
 
+// an edited amount / rule / note keeps its row where it is under a sort (row keys = the server's id)
+const rowId = r => r.id
+
 export default function TopUpsTab() {
   const qc = useQueryClient()
   const [form, setForm] = useState(EMPTY)
@@ -80,7 +83,7 @@ export default function TopUpsTab() {
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
   const co = useColumnOrder('bi.topups', COLUMNS)
   const sortValue = (r, k) => (k === 'line' ? r.line_label || labelOf(r.line) : k === 'rule' ? ruleLabel(r.rule) : r[k])
-  const grid = useSortableRows(topups.data || [], { getValue: sortValue })
+  const grid = useSortableRows(topups.data || [], { getValue: sortValue, stableBy: rowId })
 
   const add = async () => {
     setErr('')
