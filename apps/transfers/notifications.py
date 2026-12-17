@@ -166,23 +166,27 @@ def notify_purchasing_rejection(transfer):
         logger.warning(f'notify_purchasing_rejection failed (non-fatal): {e}')
 
 
-def notify_unfulfilled_flag(transfer):
-    """Notify purchasing + admins when transferred stock has no sale after 14 days."""
+def notify_unfulfilled_flag(transfer, unsold_lines):
+    """Notify purchasing + admins that a completed transfer's items have not sold at the
+    requesting branch. Sent once per transfer per person: the dedup key is permanent."""
     try:
         Notification = _get_notification_model()
         if not Notification:
             return
 
         from django.utils import timezone
-        days = (timezone.now() - transfer.responded_at).days if transfer.responded_at else '?'
+        days = (timezone.now() - transfer.completed_at).days
+        branch = transfer.requesting_branch
+        branch_name = getattr(branch, 'name_ar', '') or str(branch)
+        number = transfer.request_number or f'#{transfer.id}'
+        names = '، '.join(ln.item.name for ln in unsold_lines[:5])
+        more = f' و{len(unsold_lines) - 5} أصناف أخرى' if len(unsold_lines) > 5 else ''
 
-        title = f'تحذير: مخزون محوَّل غير مُصرَّف — {transfer.item.name}'
+        title = f'تحذير: تحويل {number} لم يُصرَّف — {branch_name}'
         body = (
-            f'فرع {transfer.requesting_branch.name_ar} طلب '
-            f'{transfer.quantity_approved or transfer.quantity_needed} '
-            f'وحدة من {transfer.item.name} منذ {days} يوماً ولم يُسجَّل أي مبيعات.'
+            f'اكتمل التحويل منذ {days} يوماً ولم تُسجَّل مبيعات في فرع {branch_name} '
+            f'لهذه الأصناف: {names}{more}.'
         )
-        dedup = f'tr_flag_{transfer.id}'
 
         for staff in _global_staff(['admin', 'purchasing']):
             Notification.send_to_user(
@@ -191,10 +195,8 @@ def notify_unfulfilled_flag(transfer):
                 title=title,
                 body=body,
                 transfer_id=transfer.id,
-                dedup_key=f'{dedup}_{staff.pk}',
+                dedup_key=f'tr_nosale_{transfer.id}',
+                dedup_once=True,
             )
-
-        transfer.flagged_no_sale = True
-        transfer.save(update_fields=['flagged_no_sale'])
     except Exception as e:
         logger.warning(f'notify_unfulfilled_flag failed (non-fatal): {e}')
