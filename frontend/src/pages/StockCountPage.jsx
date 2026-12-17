@@ -4,6 +4,8 @@ import CanDo from '../components/CanDo';
 import useHelpTab from '../help/useHelpTab'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 import DailyCountTab from './stockcount/DailyCountTab'
 import useAuthStore from '../store/authStore'
 import DataFreshnessBar from '../components/DataFreshnessBar'
@@ -97,6 +99,59 @@ const td = {
 };
 
 // ── WorkflowProgress ─────────────────────────────────────────────────────────
+
+// ── movable columns (grid wave 2): headers + cells follow each user's saved order ──
+const orderedHeads = (co, hp) => co.ordered.map(c => (
+  <SortTh key={c.key} {...hp(c.key, c.type)} style={th} colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>));
+const orderedCells = (co, row) => co.ordered.map(c => <React.Fragment key={c.key}>{c.cell(row)}</React.Fragment>);
+
+const PREVIEW_COLS = [
+  { key: 'item_code', type: 'text', label: 'كود الصنف', cell: item => <td style={td}>{item.item_code}</td> },
+  { key: 'item_name', type: 'text', label: 'اسم الصنف', cell: item => <td style={td}>{item.item_name}</td> },
+  { key: 'category_name', type: 'text', label: 'التصنيف', cell: item => <td style={td}>{item.category_name || '—'}</td> },
+  { key: 'expected_qty', type: 'number', label: 'الكمية المتوقعة', cell: item => <td style={{ ...td, textAlign: 'center' }}>{fmtQty(item.expected_qty)}</td> },
+];
+
+const VARIANCE_COLS = [
+  { key: 'item_code', type: 'text', label: 'كود الصنف', cell: row => <td style={td}>{row.item_code}</td> },
+  { key: 'item_name', type: 'text', label: 'اسم الصنف', cell: row => <td style={td}>{row.item_name}</td> },
+  { key: 'expected_qty', type: 'number', label: 'الكمية المتوقعة', cell: row => <td style={{ ...td, textAlign: 'center' }}>{fmtQty(row.expected_qty)}</td> },
+  { key: 'counted_qty', type: 'number', label: 'الكمية المعدودة', cell: row => (
+    <td style={{ ...td, textAlign: 'center' }}>
+      {row.counted_qty !== null ? fmtQty(row.counted_qty) : <span style={{ color: '#9ca3af' }}>لم يُعَد</span>}
+    </td>) },
+  { key: 'difference', type: 'number', label: 'الفارق', cell: row => {
+    const diff = parseFloat(row.difference || 0);
+    return (
+      <td style={{ ...td, textAlign: 'center', fontWeight: 700,
+        color: diff > 0 ? '#15803d' : diff < 0 ? '#dc2626' : '#6b7280',
+      }}>
+        {diff !== 0 ? (diff > 0 ? '+' : '') + fmtQty(diff) : '—'}
+      </td>
+    );
+  } },
+  { key: 'variance_type', type: 'text', label: 'النوع', cell: row => (
+    <td style={{ ...td, textAlign: 'center' }}>
+      {row.variance_type === 'surplus' && <span style={{ color: '#d97706', fontWeight: 600 }}>زيادة ▲</span>}
+      {row.variance_type === 'deficit' && <span style={{ color: '#dc2626', fontWeight: 600 }}>نقص ▼</span>}
+      {row.variance_type === 'ok'      && <span style={{ color: '#059669', fontWeight: 600 }}>مطابق ✓</span>}
+      {!row.variance_type              && <span style={{ color: '#9ca3af' }}>—</span>}
+    </td>) },
+  { key: 'erp_doccode', type: 'text', label: 'كود ERP', cell: row => (
+    <td style={{ ...td, textAlign: 'center', fontWeight: 700, color: '#7c3aed' }}>
+      {row.erp_doccode || '—'}
+    </td>) },
+  { key: 'moved_qty', type: 'number', label: 'بيع بعد اللقطة', cell: row => <td style={{ ...td, textAlign: 'center' }}>{row.moved_qty ? fmtQty(row.moved_qty) : '—'}</td> },
+  { key: 'net_difference', type: 'number', label: 'الفارق الصافي', cell: row => (
+    <td style={{ ...td, textAlign: 'center', fontWeight: 600,
+      color: row.net_difference > 0 ? '#15803d' : row.net_difference < 0 ? '#dc2626' : '#6b7280' }}>
+      {row.net_difference == null ? '—' : (row.net_difference > 0 ? '+' : '') + fmtQty(row.net_difference)}
+    </td>) },
+  { key: 'net_value', type: 'number', label: 'القيمة الصافية (ج)', cell: row => (
+    <td style={{ ...td, textAlign: 'center', fontWeight: 600 }}>
+      {row.net_value == null ? '—' : fmtEgp(row.net_value)}
+    </td>) },
+];
 
 function WorkflowProgress({ status }) {
   const idx = STATUS_STEPS.indexOf(status);
@@ -418,6 +473,7 @@ function SnapshotTab({ session, onRefresh }) {
   const [msg, setMsg]           = useState('');
   // all previewed items are sorted, then the first 100 are shown
   const { sorted: previewSorted, headerProps: pvHp } = useSortableRows(preview?.items || []);
+  const pco = useColumnOrder('stock_count.snapshot_preview', PREVIEW_COLS);
 
   async function handlePreview() {
     setLoading(true); setMsg(''); setPreview(null);
@@ -484,29 +540,20 @@ function SnapshotTab({ session, onRefresh }) {
         <div data-tour="stockcount-snapshot-table">
           <div style={{ fontWeight: 600, marginBottom: 8, fontSize: 15 }}>
             معاينة: {preview.item_count} صنف من {preview.source}
+            <ColumnOrderReset isCustom={pco.isCustom} reset={pco.reset} className="ms-2" />
           </div>
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
               <thead>
-                <tr style={{ background: '#1e3a5f', color: '#fff' }}>
-                  <SortTh {...pvHp('item_code', 'text')} style={th}>كود الصنف</SortTh>
-                  <SortTh {...pvHp('item_name', 'text')} style={th}>اسم الصنف</SortTh>
-                  <SortTh {...pvHp('category_name', 'text')} style={th}>التصنيف</SortTh>
-                  <SortTh {...pvHp('expected_qty', 'number')} style={th}>الكمية المتوقعة</SortTh>
-                </tr>
+                <tr style={{ background: '#1e3a5f', color: '#fff' }}>{orderedHeads(pco, pvHp)}</tr>
               </thead>
               <tbody>
                 {previewSorted.slice(0, 100).map((item, i) => (
-                  <tr key={item.item_code} style={{ background: i % 2 === 0 ? '#fff' : '#f9fafb' }}>
-                    <td style={td}>{item.item_code}</td>
-                    <td style={td}>{item.item_name}</td>
-                    <td style={td}>{item.category_name || '—'}</td>
-                    <td style={{ ...td, textAlign: 'center' }}>{fmtQty(item.expected_qty)}</td>
-                  </tr>
+                  <tr key={item.item_code} style={{ background: i % 2 === 0 ? '#fff' : '#f9fafb' }}>{orderedCells(pco, item)}</tr>
                 ))}
                 {(preview.items || []).length > 100 && (
                   <tr>
-                    <td colSpan={4} style={{ ...td, textAlign: 'center', color: '#6b7280' }}>
+                    <td colSpan={pco.ordered.length} style={{ ...td, textAlign: 'center', color: '#6b7280' }}>
                       ... و {preview.items.length - 100} صنف آخر
                     </td>
                   </tr>
@@ -656,7 +703,7 @@ function CountTab({ session, onRefresh }) {
 
 // ── VarianceTab ───────────────────────────────────────────────────────────────
 
-function VarianceTab({ session, onRefresh }) {
+export function VarianceTab({ session, onRefresh }) {
   const [data, setData]       = useState(null);
   const [loading, setLoading] = useState(false);
   const [filter, setFilter]   = useState('');
@@ -666,6 +713,7 @@ function VarianceTab({ session, onRefresh }) {
   const { sorted: sortedItems, headerProps: vHp } = useSortableRows(data?.items || [], {
     getValue: (r, k) => (k === 'difference' ? parseFloat(r.difference || 0) : r[k]),
   });
+  const vco = useColumnOrder('stock_count.variance', VARIANCE_COLS);
 
   const load = useCallback(async () => {
     if (!['variance_ready', 'closed', 'uploaded'].includes(session.status)) return;
@@ -772,6 +820,7 @@ function VarianceTab({ session, onRefresh }) {
           type="number" min="0" step="0.001"
           style={{ border: '1px solid #d1d5db', borderRadius: 6, padding: '6px 10px', width: 140 }}
         />
+        <ColumnOrderReset isCustom={vco.isCustom} reset={vco.reset} />
         <div style={{ marginRight: 'auto', display: 'flex', gap: 8 }}>
           <button onClick={handleAdjExport} disabled={exporting} data-tour="stockcount-sessions-export" style={{
             padding: '8px 18px', borderRadius: 6, border: '1px solid #059669',
@@ -802,62 +851,21 @@ function VarianceTab({ session, onRefresh }) {
         <div style={{ overflowX: 'auto' }} data-tour="stockcount-variance-table">
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
             <thead>
-              <tr style={{ background: '#1e3a5f', color: '#fff' }}>
-                <SortTh {...vHp('item_code', 'text')} style={th}>كود الصنف</SortTh>
-                <SortTh {...vHp('item_name', 'text')} style={th}>اسم الصنف</SortTh>
-                <SortTh {...vHp('expected_qty', 'number')} style={th}>الكمية المتوقعة</SortTh>
-                <SortTh {...vHp('counted_qty', 'number')} style={th}>الكمية المعدودة</SortTh>
-                <SortTh {...vHp('difference', 'number')} style={th}>الفارق</SortTh>
-                <SortTh {...vHp('variance_type', 'text')} style={th}>النوع</SortTh>
-                <SortTh {...vHp('erp_doccode', 'text')} style={th}>كود ERP</SortTh>
-                <SortTh {...vHp('moved_qty', 'number')} style={th}>بيع بعد اللقطة</SortTh>
-                <SortTh {...vHp('net_difference', 'number')} style={th}>الفارق الصافي</SortTh>
-                <SortTh {...vHp('net_value', 'number')} style={th}>القيمة الصافية (ج)</SortTh>
-              </tr>
+              <tr style={{ background: '#1e3a5f', color: '#fff' }}>{orderedHeads(vco, vHp)}</tr>
             </thead>
             <tbody>
               {sortedItems.map((row, i) => {
-                const diff   = parseFloat(row.difference || 0);
                 const rowBg  = row.variance_type === 'surplus' ? '#fefce8'
                              : row.variance_type === 'deficit' ? '#fef2f2'
                              : row.variance_type === 'ok'      ? '#f0fdf4'
                              : '#fff';
                 return (
-                  <tr key={row.item_code} style={{ background: i % 2 === 0 ? rowBg : '#f9fafb' }}>
-                    <td style={td}>{row.item_code}</td>
-                    <td style={td}>{row.item_name}</td>
-                    <td style={{ ...td, textAlign: 'center' }}>{fmtQty(row.expected_qty)}</td>
-                    <td style={{ ...td, textAlign: 'center' }}>
-                      {row.counted_qty !== null ? fmtQty(row.counted_qty) : <span style={{ color: '#9ca3af' }}>لم يُعَد</span>}
-                    </td>
-                    <td style={{ ...td, textAlign: 'center', fontWeight: 700,
-                      color: diff > 0 ? '#15803d' : diff < 0 ? '#dc2626' : '#6b7280',
-                    }}>
-                      {diff !== 0 ? (diff > 0 ? '+' : '') + fmtQty(diff) : '—'}
-                    </td>
-                    <td style={{ ...td, textAlign: 'center' }}>
-                      {row.variance_type === 'surplus' && <span style={{ color: '#d97706', fontWeight: 600 }}>زيادة ▲</span>}
-                      {row.variance_type === 'deficit' && <span style={{ color: '#dc2626', fontWeight: 600 }}>نقص ▼</span>}
-                      {row.variance_type === 'ok'      && <span style={{ color: '#059669', fontWeight: 600 }}>مطابق ✓</span>}
-                      {!row.variance_type              && <span style={{ color: '#9ca3af' }}>—</span>}
-                    </td>
-                    <td style={{ ...td, textAlign: 'center', fontWeight: 700, color: '#7c3aed' }}>
-                      {row.erp_doccode || '—'}
-                    </td>
-                    <td style={{ ...td, textAlign: 'center' }}>{row.moved_qty ? fmtQty(row.moved_qty) : '—'}</td>
-                    <td style={{ ...td, textAlign: 'center', fontWeight: 600,
-                      color: row.net_difference > 0 ? '#15803d' : row.net_difference < 0 ? '#dc2626' : '#6b7280' }}>
-                      {row.net_difference == null ? '—' : (row.net_difference > 0 ? '+' : '') + fmtQty(row.net_difference)}
-                    </td>
-                    <td style={{ ...td, textAlign: 'center', fontWeight: 600 }}>
-                      {row.net_value == null ? '—' : fmtEgp(row.net_value)}
-                    </td>
-                  </tr>
+                  <tr key={row.item_code} style={{ background: i % 2 === 0 ? rowBg : '#f9fafb' }}>{orderedCells(vco, row)}</tr>
                 );
               })}
               {(!data.items || data.items.length === 0) && (
                 <tr>
-                  <td colSpan={7} style={{ ...td, textAlign: 'center', color: '#6b7280', padding: 32 }}>
+                  <td colSpan={vco.ordered.length} style={{ ...td, textAlign: 'center', color: '#6b7280', padding: 32 }}>
                     لا توجد بيانات
                   </td>
                 </tr>

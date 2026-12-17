@@ -6,7 +6,7 @@
  * return to the supplier (advisory), stop (موقوف). Buyers tick lines and exclude them (with a reason) or set a
  * strategic hold; both are audited server-side. Nothing here creates a transfer or writes to SOFTECH.
  */
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { purchasingApi } from '../../api/client'
 import DataFreshnessBar from '../../components/DataFreshnessBar'
@@ -14,6 +14,8 @@ import ProgressBar from '../../components/ProgressBar'
 import useGridKeyboard, { ACTIVE_ROW } from '../../hooks/useGridKeyboard'
 import useServerSort from '../../hooks/useServerSort'
 import SortTh from '../../components/SortTh'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
 import MultiSelectFilter from '../../components/MultiSelectFilter'
 import BranchMultiSelect from '../../components/BranchMultiSelect'
 import SavedViewsMenu from '../../components/SavedViewsMenu'
@@ -75,6 +77,39 @@ export default function DeadStockTab() {
     rows, getKey: r => r.id, onToggle: r => toggle(r.id), onOpen: r => setOpen(o => (o === r.id ? null : r.id)),
     onConfirm: r => setOpen(o => (o === r.id ? null : r.id)), onSelectAll: () => setTicked(new Set(rows.map(r => r.id))),
   })
+
+  const TH = 'text-right px-2 py-2'
+  // default order as before (the item cell carries «كود · اسم»); each user may drag their own (grid wave 2)
+  const columns = [
+    { key: 'sel', pinned: true, th: 'px-2 py-2', label: null,
+      cell: r => <td className="px-2 py-1.5"><input type="checkbox" checked={ticked.has(r.id)} onChange={() => toggle(r.id)} /></td> },
+    { key: 'name', sort: 'name', th: TH, label: 'الصنف',
+      cell: r => <td className="px-2 py-1.5">{r.itemcode} · {r.name}{r.strategic_hold && <span className="text-[10px] text-indigo-600"> احتفاظ</span>}</td> },
+    { key: 'branch_name', sort: 'branch_name', th: TH, label: 'الفرع', cell: r => <td className="px-2 py-1.5">{r.branch_name}</td> },
+    { key: 'qty', sort: 'qty', type: 'number', th: TH, label: 'الكمية', cell: r => <td className="px-2 py-1.5">{r.qty}</td> },
+    { key: 'value', sort: 'value', type: 'number', th: TH, label: 'القيمة', cell: r => <td className="px-2 py-1.5">{egp(r.value)}</td> },
+    { key: 'last_sale_date', sort: 'last_sale_date', type: 'date', th: TH, label: 'آخر بيع',
+      cell: r => <td className="px-2 py-1.5">{r.last_sale_date || 'لا بيع في سنة'}</td> },
+    { key: 'oldest_arrival_date', sort: 'oldest_arrival_date', type: 'date', th: TH, label: 'أقدم وارد',
+      cell: r => <td className="px-2 py-1.5">{r.oldest_arrival_date || 'أقدم من سنة'}</td> },
+    { key: 'network_rate', sort: 'network_rate', type: 'number', th: TH, label: 'معدل الشبكة',
+      cell: r => <td className="px-2 py-1.5">{r.network_rate ? r.network_rate.toFixed(1) : '—'}</td> },
+    { key: 'lane_label', sort: 'lane_label', th: TH, label: 'المسار',
+      cell: r => <td className="px-2 py-1.5"><span className={`px-1.5 py-0.5 rounded ${LANE_TONE[r.lane]}`}>{r.lane_label}</span>
+        <span className="text-[10px] text-gray-400"> {r.location_label}</span></td> },
+    { key: 'cause_label', sort: 'cause_label', th: TH, label: 'السبب', cell: r => <td className="px-2 py-1.5">{r.cause_label}</td> },
+    { key: 'details', th: TH, label: 'التفاصيل', cell: r => (
+      <td className="px-2 py-1.5">
+        {r.lane === 'move' && r.targets.map(t => `${t.branch_name}: ${t.qty}`).join('، ')}
+        {r.lane === 'return' && <span>{r.supplier_code} ({r.supplier_class}){r.window_label ? ` · ${r.window_label}` : ''}</span>}
+        {r.flags?.fridge && <span className="mr-1 text-sky-700">ثلاجة — لا يُنقل</span>}
+        {r.flags?.below_threshold && <span className="mr-1 text-amber-700">أقل من حد القيمة</span>}
+        {r.flags?.conflict && <span className="mr-1 text-rose-700">متعارض ({r.flags.conflict})</span>}
+        {r.soonest_expiry && <span className="mr-1 text-orange-700">ينتهي {r.soonest_expiry}</span>}
+        {r.decision && <span className="mr-1">مستبعد: {r.decision.reason} حتى {r.decision.until}</span>}
+      </td>) },
+  ]
+  const co = useColumnOrder('cash.dead_stock', columns)
 
   const decide = useMutation({
     mutationFn: async () => {
@@ -140,6 +175,7 @@ export default function DeadStockTab() {
         <input value={q} onChange={e => setQ(e.target.value)} placeholder="بحث بالصنف أو الكود" className="border rounded px-2 py-1" />
         <label className="flex items-center gap-1 text-xs text-gray-600"><input type="checkbox" checked={showDecided} onChange={e => setShowDecided(e.target.checked)} /> إظهار المستبعد</label>
         <SavedViewsMenu sv={sv} />
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         <span className="flex-1" />
         <div data-tour="purchasing-cash-dead-actions" className="flex items-center gap-2">
           <span className="text-xs text-gray-500">{ticked.size} محدد</span>
@@ -158,46 +194,20 @@ export default function DeadStockTab() {
         {lines.isLoading ? <div className="text-center py-10 text-gray-400">جارٍ التحميل…</div> : (
           <table className="w-full text-xs whitespace-nowrap">
             <thead className="bg-gray-50 text-gray-600"><tr>
-              <th className="px-2 py-2" />
-              <SortTh {...headerProps('name')} className="text-right px-2 py-2">الصنف</SortTh>
-              <SortTh {...headerProps('branch_name')} className="text-right px-2 py-2">الفرع</SortTh>
-              <SortTh {...headerProps('qty', 'number')} className="text-right px-2 py-2">الكمية</SortTh>
-              <SortTh {...headerProps('value', 'number')} className="text-right px-2 py-2">القيمة</SortTh>
-              <SortTh {...headerProps('last_sale_date', 'date')} className="text-right px-2 py-2">آخر بيع</SortTh>
-              <SortTh {...headerProps('oldest_arrival_date', 'date')} className="text-right px-2 py-2">أقدم وارد</SortTh>
-              <SortTh {...headerProps('network_rate', 'number')} className="text-right px-2 py-2">معدل الشبكة</SortTh>
-              <SortTh {...headerProps('lane_label')} className="text-right px-2 py-2">المسار</SortTh>
-              <SortTh {...headerProps('cause_label')} className="text-right px-2 py-2">السبب</SortTh>
-              <th className="text-right px-2 py-2">التفاصيل</th>
+              {co.ordered.map(c => (
+                <SortTh key={c.key} {...(c.sort ? headerProps(c.sort, c.type) : {})} className={c.th}
+                        colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+              ))}
             </tr></thead>
             <tbody>
               {rows.map(r => {
                 const rp = kb.rowProps(r)
                 return [
                   <tr key={r.id} {...rp} className={`border-t ${rp.className || ''} ${kb.active === r.id ? ACTIVE_ROW : ''} ${r.decision ? 'text-gray-400' : ''}`}>
-                    <td className="px-2 py-1.5"><input type="checkbox" checked={ticked.has(r.id)} onChange={() => toggle(r.id)} /></td>
-                    <td className="px-2 py-1.5">{r.itemcode} · {r.name}{r.strategic_hold && <span className="text-[10px] text-indigo-600"> احتفاظ</span>}</td>
-                    <td className="px-2 py-1.5">{r.branch_name}</td>
-                    <td className="px-2 py-1.5">{r.qty}</td>
-                    <td className="px-2 py-1.5">{egp(r.value)}</td>
-                    <td className="px-2 py-1.5">{r.last_sale_date || 'لا بيع في سنة'}</td>
-                    <td className="px-2 py-1.5">{r.oldest_arrival_date || 'أقدم من سنة'}</td>
-                    <td className="px-2 py-1.5">{r.network_rate ? r.network_rate.toFixed(1) : '—'}</td>
-                    <td className="px-2 py-1.5"><span className={`px-1.5 py-0.5 rounded ${LANE_TONE[r.lane]}`}>{r.lane_label}</span>
-                      <span className="text-[10px] text-gray-400"> {r.location_label}</span></td>
-                    <td className="px-2 py-1.5">{r.cause_label}</td>
-                    <td className="px-2 py-1.5">
-                      {r.lane === 'move' && r.targets.map(t => `${t.branch_name}: ${t.qty}`).join('، ')}
-                      {r.lane === 'return' && <span>{r.supplier_code} ({r.supplier_class}){r.window_label ? ` · ${r.window_label}` : ''}</span>}
-                      {r.flags?.fridge && <span className="mr-1 text-sky-700">ثلاجة — لا يُنقل</span>}
-                      {r.flags?.below_threshold && <span className="mr-1 text-amber-700">أقل من حد القيمة</span>}
-                      {r.flags?.conflict && <span className="mr-1 text-rose-700">متعارض ({r.flags.conflict})</span>}
-                      {r.soonest_expiry && <span className="mr-1 text-orange-700">ينتهي {r.soonest_expiry}</span>}
-                      {r.decision && <span className="mr-1">مستبعد: {r.decision.reason} حتى {r.decision.until}</span>}
-                    </td>
+                    {co.ordered.map(c => <Fragment key={c.key}>{c.cell(r)}</Fragment>)}
                   </tr>,
                   open === r.id && (
-                    <tr key={`${r.id}-o`} className="bg-gray-50"><td colSpan={11} className="px-6 py-2 text-xs text-gray-600">
+                    <tr key={`${r.id}-o`} className="bg-gray-50"><td colSpan={co.ordered.length} className="px-6 py-2 text-xs text-gray-600">
                       {r.targets.length ? r.targets.map(t => <div key={t.branch}>{t.branch_name}: {t.qty} عبوة · مساحة {t.room} · يبيع {t.rate.toFixed(1)}/شهر</div>)
                         : 'لا فروع مستهدفة.'}
                       {r.lane === 'move' && <div>قيمة النقل: {egp(r.move_value)} ج</div>}

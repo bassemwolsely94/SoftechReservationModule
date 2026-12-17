@@ -21,7 +21,7 @@
  *
  * Write access: admin + purchasing (read-only for other roles).
  */
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { pickZonesApi, branchesApi } from '../api/client'
 import ItemSearchWidget from '../components/ItemSearchWidget'
@@ -30,6 +30,8 @@ import useHelpTab from '../help/useHelpTab'
 import useSortableRows from '../hooks/useSortableRows'
 import useServerSort from '../hooks/useServerSort'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 import { fa } from '../utils/flowArrow'
 import { confirmBar } from '../components/ui'
 
@@ -618,7 +620,7 @@ function RulesTab({ zones, branchParam, purpose, canEdit, showToast }) {
 
 // ── Uncategorized tab ─────────────────────────────────────────────────────────
 
-function UncategorizedRow({ item, zones, branchParam, purpose, canEdit, showToast }) {
+function UncategorizedRow({ item, zones, branchParam, purpose, showToast, co }) {
   const qc = useQueryClient()
   const [zoneId, setZoneId] = useState('')
   const [tag, setTag] = useState('')
@@ -637,40 +639,70 @@ function UncategorizedRow({ item, zones, branchParam, purpose, canEdit, showToas
     onError: (e) => showToast(`❌ ${errMsg(e, 'خطأ في التخصيص')}`),
   })
 
-  return (
-    <tr className="border-b border-gray-50">
-      <td className="px-3 py-2 font-mono text-xs text-gray-500">{item.item_code}</td>
+  // cells by column key; the row follows the user's column order (grid wave 2)
+  const tds = {
+    item_code: <td className="px-3 py-2 font-mono text-xs text-gray-500">{item.item_code}</td>,
+    name: (
       <td className="px-3 py-2 text-sm">{item.item_name}
         {item.requires_fridge && <span className="mr-1" title="صنف ثلاجة">🧊</span>}
-      </td>
+      </td>),
+    price: (
       <td className="px-3 py-2 text-xs text-gray-500 tabular-nums">
         {item.price ? `${toLatin(item.price.toLocaleString())} ج.م` : '—'}
-      </td>
-      {canEdit && (
-        <>
-          <td className="px-3 py-2 w-44">
-            <select className="input-field text-sm w-full" value={zoneId}
-              onChange={e => setZoneId(e.target.value)}>
-              <option value="">اختر منطقة...</option>
-              {zones.map(z => <option key={z.id} value={z.id}>{z.name}</option>)}
-            </select>
-          </td>
-          <td className="px-3 py-2 w-36">
-            <input className="input-field text-sm w-full" placeholder="وسم/رف (اختياري)"
-              value={tag} onChange={e => setTag(e.target.value)} />
-          </td>
-          <td className="px-3 py-2 text-left w-24">
-            <button data-tour="transfers-pick-zones-uncat-assign" onClick={() => assign.mutate()}
-              disabled={!zoneId || assign.isPending}
-              className="text-xs bg-brand-600 hover:bg-brand-700 text-white font-bold px-3 py-1.5 rounded-lg disabled:opacity-40">
-              تخصيص
-            </button>
-          </td>
-        </>
-      )}
+      </td>),
+    zone: (
+      <td className="px-3 py-2 w-44">
+        <select className="input-field text-sm w-full" value={zoneId}
+          onChange={e => setZoneId(e.target.value)}>
+          <option value="">اختر منطقة...</option>
+          {zones.map(z => <option key={z.id} value={z.id}>{z.name}</option>)}
+        </select>
+      </td>),
+    tag: (
+      <td className="px-3 py-2 w-36">
+        <input className="input-field text-sm w-full" placeholder="وسم/رف (اختياري)"
+          value={tag} onChange={e => setTag(e.target.value)} />
+      </td>),
+    action: (
+      <td className="px-3 py-2 text-left w-24">
+        <button data-tour="transfers-pick-zones-uncat-assign" onClick={() => assign.mutate()}
+          disabled={!zoneId || assign.isPending}
+          className="text-xs bg-brand-600 hover:bg-brand-700 text-white font-bold px-3 py-1.5 rounded-lg disabled:opacity-40">
+          تخصيص
+        </button>
+      </td>),
+  }
+
+  return (
+    <tr className="border-b border-gray-50">
+      {co.ordered.map(c => <Fragment key={c.key}>{tds[c.key]}</Fragment>)}
     </tr>
   )
 }
+
+const PZ_TH = 'text-right px-3 py-2.5 text-xs font-semibold text-gray-500'
+const pzHeads = (co, hp) => co.ordered.map(c => (
+  <SortTh key={c.key} {...(c.sort ? hp(c.sort, c.type) : {})} className={c.th} title={c.title}
+          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>))
+// the zone / tag / assign columns only for editors (canEdit); «الكود» before the item name
+const uncatCols = canEdit => [
+  { key: 'item_code', sort: 'item_code', type: 'text', th: `${PZ_TH} w-24`, label: 'الكود' },
+  { key: 'name', sort: 'name', type: 'text', th: PZ_TH, label: 'اسم الصنف' },
+  { key: 'price', sort: 'price', type: 'number', th: `${PZ_TH} w-28`, label: 'سعر الجمهور' },
+  ...(canEdit ? [
+    { key: 'zone', th: `${PZ_TH} w-44`, label: 'المنطقة' },
+    { key: 'tag', th: `${PZ_TH} w-36`, label: 'وسم' },
+    { key: 'action', pinned: true, th: 'px-3 py-2.5 w-24', label: null },
+  ] : []),
+]
+const overrideCols = canEdit => [
+  { key: 'item_softech_id', sort: 'item_softech_id', type: 'text', th: `${PZ_TH} w-24`, label: 'الكود' },
+  { key: 'item_name', sort: 'item_name', type: 'text', th: PZ_TH, label: 'اسم الصنف' },
+  { key: 'zone', sort: 'zone', type: 'text', th: `${PZ_TH} w-44`, label: 'المنطقة' },
+  { key: 'tag', sort: 'tag', type: 'text', th: `${PZ_TH} w-40`, label: 'وسم/رف' },
+  { key: 'created_by_name', sort: 'created_by_name', type: 'text', th: `${PZ_TH} w-28`, label: 'بواسطة' },
+  ...(canEdit ? [{ key: 'action', pinned: true, th: 'px-3 py-2.5 w-16', label: null }] : []),
+]
 
 const UNCAT_SORT_KEYS = ['item_code', 'name', 'price']   // = the view's ordering whitelist
 
@@ -679,6 +711,7 @@ function UncategorizedTab({ zones, branchParam, purpose, canEdit, showToast }) {
   const [search, setSearch] = useState('')
   const [ordering, setOrdering] = useState('')   // server-side: decides which 150 unclassified items come back
   const { headerProps: uh } = useServerSort(ordering, setOrdering, { allowed: UNCAT_SORT_KEYS })
+  const co = useColumnOrder('pick_zones.uncategorized', uncatCols(canEdit))
 
   const { data, isFetching, refetch } = useQuery({
     queryKey: ['pick-uncategorized', branchParam, purpose, search, ordering],
@@ -707,36 +740,26 @@ function UncategorizedTab({ zones, branchParam, purpose, canEdit, showToast }) {
             {' '}— فُحص {toLatin(data.scanned?.toLocaleString?.() || data.scanned)} صنف
           </span>
         )}
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       </div>
       <div className="card p-0 overflow-hidden">
         <table className="w-full text-sm">
           <thead className="bg-gray-50 border-b border-gray-100">
-            <tr>
-              <SortTh {...uh('item_code', 'text')} className="text-right px-3 py-2.5 text-xs font-semibold text-gray-500 w-24">الكود</SortTh>
-              <SortTh {...uh('name', 'text')} className="text-right px-3 py-2.5 text-xs font-semibold text-gray-500">اسم الصنف</SortTh>
-              <SortTh {...uh('price', 'number')} className="text-right px-3 py-2.5 text-xs font-semibold text-gray-500 w-28">سعر الجمهور</SortTh>
-              {canEdit && (
-                <>
-                  <th className="text-right px-3 py-2.5 text-xs font-semibold text-gray-500 w-44">المنطقة</th>
-                  <th className="text-right px-3 py-2.5 text-xs font-semibold text-gray-500 w-36">وسم</th>
-                  <th className="px-3 py-2.5 w-24" />
-                </>
-              )}
-            </tr>
+            <tr>{pzHeads(co, uh)}</tr>
           </thead>
           <tbody>
             {isFetching && !data ? (
-              <tr><td colSpan={6} className="px-4 py-10 text-center text-gray-400 text-sm">
+              <tr><td colSpan={co.ordered.length} className="px-4 py-10 text-center text-gray-400 text-sm">
                 جارٍ فحص الكتالوج مقابل القواعد الحالية...
               </td></tr>
             ) : (data?.results || []).length === 0 ? (
-              <tr><td colSpan={6} className="px-4 py-10 text-center text-gray-400 text-sm">
+              <tr><td colSpan={co.ordered.length} className="px-4 py-10 text-center text-gray-400 text-sm">
                 🎉 لا توجد أصناف غير مصنفة{search && ' مطابقة للبحث'}
               </td></tr>
             ) : (
               data.results.map(it => (
                 <UncategorizedRow key={it.item_code} item={it} zones={zones}
-                  branchParam={branchParam} purpose={purpose} canEdit={canEdit} showToast={showToast} />
+                  branchParam={branchParam} purpose={purpose} showToast={showToast} co={co} />
               ))
             )}
           </tbody>
@@ -748,7 +771,7 @@ function UncategorizedTab({ zones, branchParam, purpose, canEdit, showToast }) {
 
 // ── Overrides tab ─────────────────────────────────────────────────────────────
 
-function OverrideRow({ ov, zones, canEdit, showToast }) {
+function OverrideRow({ ov, zones, canEdit, showToast, co }) {
   const qc = useQueryClient()
   const [tag, setTag] = useState(ov.tag || '')
 
@@ -768,17 +791,19 @@ function OverrideRow({ ov, zones, canEdit, showToast }) {
     onError: (e) => showToast(`❌ ${errMsg(e, 'خطأ في الحذف')}`),
   })
 
-  return (
-    <tr className="border-b border-gray-50">
-      <td className="px-3 py-2 font-mono text-xs text-gray-500">{ov.item_softech_id}</td>
-      <td className="px-3 py-2 text-sm">{ov.item_name}</td>
+  // cells by column key; the row follows the user's column order (grid wave 2)
+  const tds = {
+    item_softech_id: <td className="px-3 py-2 font-mono text-xs text-gray-500">{ov.item_softech_id}</td>,
+    item_name: <td className="px-3 py-2 text-sm">{ov.item_name}</td>,
+    zone: (
       <td className="px-3 py-2 w-44">
         <select className="input-field text-sm w-full" disabled={!canEdit}
           value={ov.zone}
           onChange={e => update.mutate({ zone: Number(e.target.value) })}>
           {zones.map(z => <option key={z.id} value={z.id}>{z.name}</option>)}
         </select>
-      </td>
+      </td>),
+    tag: (
       <td className="px-3 py-2 w-40">
         <div className="flex gap-1">
           <input className="input-field text-sm w-full" disabled={!canEdit}
@@ -789,14 +814,18 @@ function OverrideRow({ ov, zones, canEdit, showToast }) {
               className="text-xs bg-brand-600 text-white font-bold px-2 rounded-lg">✓</button>
           )}
         </div>
-      </td>
-      <td className="px-3 py-2 text-xs text-gray-400">{ov.created_by_name}</td>
-      {canEdit && (
-        <td className="px-3 py-2 text-left w-16">
-          <button data-tour="transfers-pick-zones-delete-override" onClick={async () => (await confirmBar(`إلغاء تخصيص "${ov.item_name}"؟`, { tone: 'danger', confirmLabel: 'تأكيد' })) && remove.mutate()}
-            className="text-xs text-red-500 hover:text-red-700 px-2 py-1">🗑️</button>
-        </td>
-      )}
+      </td>),
+    created_by_name: <td className="px-3 py-2 text-xs text-gray-400">{ov.created_by_name}</td>,
+    action: (
+      <td className="px-3 py-2 text-left w-16">
+        <button data-tour="transfers-pick-zones-delete-override" onClick={async () => (await confirmBar(`إلغاء تخصيص "${ov.item_name}"؟`, { tone: 'danger', confirmLabel: 'تأكيد' })) && remove.mutate()}
+          className="text-xs text-red-500 hover:text-red-700 px-2 py-1">🗑️</button>
+      </td>),
+  }
+
+  return (
+    <tr className="border-b border-gray-50">
+      {co.ordered.map(c => <Fragment key={c.key}>{tds[c.key]}</Fragment>)}
     </tr>
   )
 }
@@ -818,6 +847,7 @@ function OverridesTab({ zones, branchParam, purpose, canEdit, showToast }) {
   const { sorted: sortedOverrides, headerProps: oh } = useSortableRows(overrides, {
     getValue: (ov, k) => (k === 'zone' ? (zones.find(z => z.id === ov.zone)?.name || '') : ov[k]),
   })
+  const co = useColumnOrder('pick_zones.overrides', overrideCols(canEdit))
 
   const create = useMutation({
     mutationFn: () => pickZonesApi.createOverride({
@@ -874,28 +904,22 @@ function OverridesTab({ zones, branchParam, purpose, canEdit, showToast }) {
           onKeyDown={e => e.key === 'Enter' && setSearch(q.trim())} />
         <button onClick={() => setSearch(q.trim())} className="btn-secondary text-xs px-3 py-1.5">بحث</button>
         <span className="text-xs text-gray-400">{toLatin(overrides.length)} تخصيص في هذا الإعداد</span>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       </div>
 
       <div className="card p-0 overflow-hidden">
         <table className="w-full text-sm">
           <thead className="bg-gray-50 border-b border-gray-100">
-            <tr>
-              <SortTh {...oh('item_softech_id', 'text')} className="text-right px-3 py-2.5 text-xs font-semibold text-gray-500 w-24">الكود</SortTh>
-              <SortTh {...oh('item_name', 'text')} className="text-right px-3 py-2.5 text-xs font-semibold text-gray-500">اسم الصنف</SortTh>
-              <SortTh {...oh('zone', 'text')} className="text-right px-3 py-2.5 text-xs font-semibold text-gray-500 w-44">المنطقة</SortTh>
-              <SortTh {...oh('tag', 'text')} className="text-right px-3 py-2.5 text-xs font-semibold text-gray-500 w-40">وسم/رف</SortTh>
-              <SortTh {...oh('created_by_name', 'text')} className="text-right px-3 py-2.5 text-xs font-semibold text-gray-500 w-28">بواسطة</SortTh>
-              {canEdit && <th className="px-3 py-2.5 w-16" />}
-            </tr>
+            <tr>{pzHeads(co, oh)}</tr>
           </thead>
           <tbody>
             {overrides.length === 0 ? (
-              <tr><td colSpan={6} className="px-4 py-10 text-center text-gray-400 text-sm">
+              <tr><td colSpan={co.ordered.length} className="px-4 py-10 text-center text-gray-400 text-sm">
                 لا توجد تخصيصات{search && ' مطابقة للبحث'} في هذا الإعداد
               </td></tr>
             ) : sortedOverrides.map(ov => (
               <OverrideRow key={ov.id} ov={ov} zones={zones}
-                canEdit={canEdit} showToast={showToast} />
+                canEdit={canEdit} showToast={showToast} co={co} />
             ))}
           </tbody>
         </table>
