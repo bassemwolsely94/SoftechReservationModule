@@ -8,15 +8,16 @@ from rest_framework.response import Response
 
 from apps.branches.models import Branch
 from config.writers import WRITER_FLAGS
+from core import branch_scope
 from core.permissions import matrix_permission
 
 from . import gates
 from .models import ParityCase, WriterBranchGate
 from .serializers import GateSerializer, ParityCaseSerializer, SwitchSerializer
 
-# Company-level, admin-only lists (module 'sync'): gates and parity cases are not branch data owned by
-# a branch's staff, so there is deliberately no core/branch_scope filtering here (CLAUDE.md security
-# DoD item 2). Branch filters below are optional narrowing for the admin, not authorization.
+# Branch-scoped lists (module 'sync'): gates and parity cases go through core/branch_scope (CLAUDE.md
+# security DoD item 2). A user sees only their own branches' rows; admins and other all-branch users
+# see every branch. The branch filters below narrow within that scope, they are not authorization.
 SYNC_VIEW = matrix_permission('sync')                       # GET view
 SYNC_SWITCH = matrix_permission('sync', post=('edit',))     # POST: switch-off = sync/edit; switch-on re-checked as admin below
 
@@ -38,7 +39,8 @@ GATE_PAGE = 100
 def gate_list(request):
     """Every (registered flag x live branch): the real gate row, or a closed synthetic one (id null).
     Two queries (gates, branches), ordered by (flag, branch code); the cursor is the last row's key."""
-    branches = sorted(Branch.objects.live(), key=lambda b: (b.softech_branch_id or '', b.id))
+    live = branch_scope.scope(Branch.objects.live(), request.user, field='id')
+    branches = sorted(live, key=lambda b: (b.softech_branch_id or '', b.id))
     real = {(g.flag, g.branch_id): g for g in
             WriterBranchGate.objects.filter(flag__in=list(WRITER_FLAGS), branch__in=[b.id for b in branches])
             .select_related('changed_by__user')}
@@ -91,7 +93,7 @@ def gate_switch(request):
 @api_view(['GET'])
 @permission_classes([IsAuthenticated, SYNC_VIEW])
 def parity_case_list(request):
-    qs = ParityCase.objects.select_related('branch')
+    qs = branch_scope.scope(ParityCase.objects.select_related('branch'), request.user)
     p = request.query_params
     if p.get('status'):
         qs = qs.filter(status=p['status'])

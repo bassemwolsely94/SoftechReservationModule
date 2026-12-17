@@ -5,7 +5,7 @@ from apps.branches.models import Branch
 from apps.softech_parallel.models import ParityCase, WriterBranchGate
 from apps.users.models import RoleModuleAccess
 from core.middleware import module_access
-from apps.tests.factories import make_admin, make_branch, make_salesperson, make_supervisor
+from apps.tests.factories import make_admin, make_branch, make_branch2, make_salesperson, make_supervisor, make_user
 
 F = 'INVOICE_WRITER_ENABLED'
 GATES = '/api/softech-parallel/gates/'
@@ -154,3 +154,35 @@ class ParityTests(ApiBase):
         self.assertEqual(row['differences'], [{'table': 'stktransm', 'kind': 'value', 'column': 'netvalue'}])
         self.assertNotIn('SECRET', resp.content.decode('utf-8'))
         self.assertNotIn('doc_key', row)
+
+
+class BranchScopeTests(ApiBase):
+    """Parity cases and gates are branch-scoped (core/branch_scope): a branch-A user sees only branch A,
+    an all-branch admin sees both."""
+
+    def setUp(self):
+        super().setUp()
+        self.branch_b = make_branch2(softech_id='B02')
+        # a non-all-branch role with sync view: supervisor is an all-branch role, so it would see both
+        _, _, self.pharm_a_c = make_user('pharm_scope_a', role='pharmacist', branch=self.branch)
+        RoleModuleAccess.objects.update_or_create(
+            role='pharmacist', module='sync', action='view', defaults={'is_allowed': True})
+        module_access.clear_cache()
+        for branch in (self.branch, self.branch_b):
+            ParityCase.objects.create(workflow='purchase', flag=F, branch=branch, stamp='s-' + branch.softech_branch_id,
+                                      status='different', last_checked_at=timezone.now())
+            WriterBranchGate.objects.create(flag=F, branch=branch, is_on=False)
+
+    def test_parity_cases_scoped_to_user_branch(self):
+        rows = self.pharm_a_c.get(PARITY).data['results']
+        self.assertEqual([r['stamp'] for r in rows], ['s-130'])
+        self.assertEqual(self.admin_c.get(PARITY).status_code, 200)
+        self.assertEqual(sorted(r['stamp'] for r in self.admin_c.get(PARITY).data['results']), ['s-130', 's-B02'])
+
+    def test_gates_scoped_to_user_branch(self):
+        rows = self.pharm_a_c.get(GATES).data['results']
+        self.assertTrue(rows)
+        self.assertEqual({r['branch_code'] for r in rows}, {'130'})
+        admin_codes = {r['branch_code'] for r in self.admin_c.get(GATES).data['results']}
+        self.assertTrue({'130', 'B02'} <= admin_codes)   # admin also sees its own live home branch B01
+
