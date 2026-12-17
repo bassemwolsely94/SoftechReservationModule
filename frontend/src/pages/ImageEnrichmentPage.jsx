@@ -9,13 +9,15 @@
  *  4. Revise All    — re-run search for existing images to replace bad ones
  *  5. Job History   — full audit log
  */
-import { useState, useCallback, useEffect, createContext, useContext } from 'react'
+import { Fragment, useState, useCallback, useEffect, createContext, useContext } from 'react'
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 import { imageApi } from '../api/client'
 import useHelpTab from '../help/useHelpTab'
 import useServerSort from '../hooks/useServerSort'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 import MultiSelectFilter from '../components/MultiSelectFilter'
 import { wildcardMatch } from '../utils/wildcard'
 import { useToast } from '../components/ui'
@@ -52,6 +54,76 @@ const STATUS_COLOR = { pending:'#f59e0b', running:'#3b82f6', done:'#10b981', fai
 const score = n => (n * 100).toFixed(0) + '%'
 const wm_color = wm => wm > 0.6 ? '#dc2626' : wm > 0.3 ? '#f59e0b' : '#10b981'
 const wm_label = wm => wm > 0.6 ? 'علامة مائية واضحة' : wm > 0.3 ? 'علامة مائية محتملة' : 'نظيف'
+
+// movable-column grids (History + Insights): header style shared, one cell renderer per column
+const GRID_TH = {padding:'10px 12px',textAlign:'right',fontSize:12,color:'#64748b',fontWeight:600,borderBottom:'1px solid #f1f5f9'}
+
+const JOB_COLUMNS = [
+  { key:'id', sort:['id','number'], label:'#', cell: j => <td style={{padding:'8px 12px',fontSize:12,color:'#94a3b8'}}>#{j.id}</td> },
+  { key:'item__name', sort:['item__name','text'], label:'المنتج', cell: j => (
+    <td style={{padding:'8px 12px'}}>
+      <div style={{fontWeight:600,fontSize:13}}>{j.item_name}</div>
+      <div style={{fontSize:11,color:'#94a3b8'}}>{j.item_code}</div>
+    </td>) },
+  { key:'status', sort:['status','text'], label:'الحالة', cell: j => (
+    <td style={{padding:'8px 12px'}}>
+      {badge(STATUS_COLOR[j.status]||'#6b7280', j.status)}
+      {j.last_error && <div style={{fontSize:10,color:'#dc2626',marginTop:2,maxWidth:160,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{j.last_error}</div>}
+    </td>) },
+  { key:'candidates_scored', sort:['candidates_scored','number'], label:'مرشحين',
+    cell: j => <td style={{padding:'8px 12px',textAlign:'center',fontSize:13}}>{j.candidates_scored}</td> },
+  { key:'best_score', sort:['best_score','number'], label:'أفضل نقطة', cell: j => (
+    <td style={{padding:'8px 12px',textAlign:'center',fontWeight:600,fontSize:13,
+                color:j.best_score>=0.75?'#059669':j.best_score>=0.5?'#f59e0b':'#dc2626'}}>
+      {j.best_score ? score(j.best_score) : '—'}
+    </td>) },
+  { key:'duration', sort:['duration','number'], label:'وقت',
+    cell: j => <td style={{padding:'8px 12px',fontSize:12,color:'#64748b'}}>{j.duration_seconds!=null ? j.duration_seconds+'s' : '—'}</td> },
+  { key:'triggered_by__first_name', sort:['triggered_by__first_name','text'], label:'بواسطة',
+    cell: j => <td style={{padding:'8px 12px',fontSize:12,color:'#64748b'}}>{j.triggered_by_name}</td> },
+]
+
+const insightWeightColor = w => w >= 1.2 ? '#059669' : w <= 0.8 ? '#dc2626' : '#f59e0b'
+const INSIGHT_COLUMNS = [
+  { key:'brand', sort:['brand','text'], label:'الماركة', cell: r => <td style={{padding:'8px 12px', fontWeight:700, fontSize:13}}>{r.brand}</td> },
+  { key:'source_type', sort:['source_type','text'], label:'المصدر', cell: r => (
+    <td style={{padding:'8px 12px'}}>
+      {badge('#6b7280', r.source_type)}
+    </td>) },
+  { key:'approved', sort:['approved','number'], label:'موافق',
+    cell: r => <td style={{padding:'8px 12px', textAlign:'center', color:'#059669', fontWeight:600}}>{r.approved}</td> },
+  { key:'considered', sort:['considered','number'], label:'مرشح',
+    cell: r => <td style={{padding:'8px 12px', textAlign:'center', color:'#64748b'}}>{r.considered}</td> },
+  { key:'approval_rate', sort:['approval_rate','number'], label:'معدل الموافقة', cell: r => (
+    <td style={{padding:'8px 12px', textAlign:'center'}}>
+      <div style={{fontWeight:700, color: r.approval_rate>=60?'#059669':r.approval_rate>=30?'#f59e0b':'#dc2626'}}>
+        {r.approval_rate}%
+      </div>
+      <div style={{height:4, borderRadius:2, background:'#f1f5f9', marginTop:3, width:60}}>
+        <div style={{width:r.approval_rate+'%', maxWidth:'100%', height:'100%', borderRadius:2,
+                     background:r.approval_rate>=60?'#059669':r.approval_rate>=30?'#f59e0b':'#dc2626'}}/>
+      </div>
+    </td>) },
+  { key:'avg_quality_score', sort:['avg_quality_score','number'], label:'متوسط الجودة', cell: r => (
+    <td style={{padding:'8px 12px', textAlign:'center', fontSize:12, color:'#64748b'}}>
+      {r.avg_quality_score}%
+    </td>) },
+  { key:'weight', sort:['weight','number'], label:'الوزن (تعزيز/تقليل)', cell: r => (
+    <td style={{padding:'8px 12px', textAlign:'center'}}>
+      <span style={{fontWeight:700, fontSize:14, color:insightWeightColor(r.weight)}}>
+        {r.weight >= 1.0 ? '↑' : '↓'} {r.weight}
+      </span>
+    </td>) },
+]
+
+// headers + cells in the user's saved order (every cell renders its own <td>)
+function GridHeads({ co, headerProps }) {
+  return co.ordered.map(c => (
+    <SortTh key={c.key} {...headerProps(...c.sort)} style={GRID_TH}
+            colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+  ))
+}
+const gridCells = (co, row) => co.ordered.map(c => <Fragment key={c.key}>{c.cell(row)}</Fragment>)
 
 // ── CoverageBar ───────────────────────────────────────────────────────────────
 function CoverageBar({ pct: p, label }) {
@@ -528,16 +600,18 @@ function HistoryTab() {
     queryFn:()=>imageApi.jobs({status:sf||undefined,page_size:60,ordering:ordering||undefined}).then(r=>r.data),
     refetchInterval:10000,
   })
+  const co = useColumnOrder('catalog.images.history', JOB_COLUMNS)
 
   return (
     <div>
-      <div style={{display:'flex',gap:6,flexWrap:'wrap',marginBottom:14}}>
+      <div style={{display:'flex',gap:6,flexWrap:'wrap',marginBottom:14,alignItems:'center'}}>
         {['','pending','running','done','failed','skipped','cancelled'].map(s=>(
           <button data-tour="catalog-images-history-filter" key={s} onClick={()=>setSf(s)}
                   style={btn(STATUS_COLOR[s]||'#64748b', sf!==s, true)}>
             {s||'الكل'}
           </button>
         ))}
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       </div>
 
       {isLoading && <div style={{padding:24,textAlign:'center',color:'#64748b'}}>تحميل…</div>}
@@ -547,30 +621,13 @@ function HistoryTab() {
           <table style={{width:'100%',borderCollapse:'collapse'}}>
             <thead>
               <tr style={{background:'#f8fafc'}}>
-                {[['id','number','#'],['item__name','text','المنتج'],['status','text','الحالة'],['candidates_scored','number','مرشحين'],['best_score','number','أفضل نقطة'],['duration','number','وقت'],['triggered_by__first_name','text','بواسطة']].map(([k,t,h])=>(
-                  <SortTh key={k} {...headerProps(k,t)} style={{padding:'10px 12px',textAlign:'right',fontSize:12,color:'#64748b',fontWeight:600,borderBottom:'1px solid #f1f5f9'}}>{h}</SortTh>
-                ))}
+                <GridHeads co={co} headerProps={headerProps} />
               </tr>
             </thead>
             <tbody>
               {(jobs||[]).map(j=>(
                 <tr key={j.id} style={{borderBottom:'1px solid #f8fafc'}}>
-                  <td style={{padding:'8px 12px',fontSize:12,color:'#94a3b8'}}>#{j.id}</td>
-                  <td style={{padding:'8px 12px'}}>
-                    <div style={{fontWeight:600,fontSize:13}}>{j.item_name}</div>
-                    <div style={{fontSize:11,color:'#94a3b8'}}>{j.item_code}</div>
-                  </td>
-                  <td style={{padding:'8px 12px'}}>
-                    {badge(STATUS_COLOR[j.status]||'#6b7280', j.status)}
-                    {j.last_error && <div style={{fontSize:10,color:'#dc2626',marginTop:2,maxWidth:160,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{j.last_error}</div>}
-                  </td>
-                  <td style={{padding:'8px 12px',textAlign:'center',fontSize:13}}>{j.candidates_scored}</td>
-                  <td style={{padding:'8px 12px',textAlign:'center',fontWeight:600,fontSize:13,
-                              color:j.best_score>=0.75?'#059669':j.best_score>=0.5?'#f59e0b':'#dc2626'}}>
-                    {j.best_score ? score(j.best_score) : '—'}
-                  </td>
-                  <td style={{padding:'8px 12px',fontSize:12,color:'#64748b'}}>{j.duration_seconds!=null ? j.duration_seconds+'s' : '—'}</td>
-                  <td style={{padding:'8px 12px',fontSize:12,color:'#64748b'}}>{j.triggered_by_name}</td>
+                  {gridCells(co, j)}
                 </tr>
               ))}
             </tbody>
@@ -1177,9 +1234,8 @@ function InsightsTab() {
   )
 
   const { sorted: filtered, headerProps } = useSortableRows(filteredRaw)
+  const co = useColumnOrder('catalog.images.insights', INSIGHT_COLUMNS)
   const sourceTypes = [...new Set(top.map(r => r.source_type))].sort()
-
-  const weightColor = w => w >= 1.2 ? '#059669' : w <= 0.8 ? '#dc2626' : '#f59e0b'
 
   return (
     <div>
@@ -1221,6 +1277,7 @@ function InsightsTab() {
           <span style={{fontSize:13, color:'#64748b', marginRight:'auto'}}>
             {filtered.length} سجل · الترتيب يشمل أعلى 50 سجل فقط
           </span>
+          <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         </div>
       </div>
 
@@ -1231,40 +1288,13 @@ function InsightsTab() {
           <table style={{width:'100%', borderCollapse:'collapse'}}>
             <thead>
               <tr style={{background:'#f8fafc'}}>
-                {[['brand','text','الماركة'],['source_type','text','المصدر'],['approved','number','موافق'],['considered','number','مرشح'],['approval_rate','number','معدل الموافقة'],['avg_quality_score','number','متوسط الجودة'],['weight','number','الوزن (تعزيز/تقليل)']].map(([k,t,h]) => (
-                  <SortTh key={k} {...headerProps(k,t)} style={{padding:'10px 12px', textAlign:'right', fontSize:12,
-                                     color:'#64748b', fontWeight:600, borderBottom:'1px solid #f1f5f9'}}>
-                    {h}
-                  </SortTh>
-                ))}
+                <GridHeads co={co} headerProps={headerProps} />
               </tr>
             </thead>
             <tbody>
               {filtered.map((r, i) => (
                 <tr key={i} style={{borderBottom:'1px solid #f8fafc'}}>
-                  <td style={{padding:'8px 12px', fontWeight:700, fontSize:13}}>{r.brand}</td>
-                  <td style={{padding:'8px 12px'}}>
-                    {badge('#6b7280', r.source_type)}
-                  </td>
-                  <td style={{padding:'8px 12px', textAlign:'center', color:'#059669', fontWeight:600}}>{r.approved}</td>
-                  <td style={{padding:'8px 12px', textAlign:'center', color:'#64748b'}}>{r.considered}</td>
-                  <td style={{padding:'8px 12px', textAlign:'center'}}>
-                    <div style={{fontWeight:700, color: r.approval_rate>=60?'#059669':r.approval_rate>=30?'#f59e0b':'#dc2626'}}>
-                      {r.approval_rate}%
-                    </div>
-                    <div style={{height:4, borderRadius:2, background:'#f1f5f9', marginTop:3, width:60}}>
-                      <div style={{width:r.approval_rate+'%', maxWidth:'100%', height:'100%', borderRadius:2,
-                                   background:r.approval_rate>=60?'#059669':r.approval_rate>=30?'#f59e0b':'#dc2626'}}/>
-                    </div>
-                  </td>
-                  <td style={{padding:'8px 12px', textAlign:'center', fontSize:12, color:'#64748b'}}>
-                    {r.avg_quality_score}%
-                  </td>
-                  <td style={{padding:'8px 12px', textAlign:'center'}}>
-                    <span style={{fontWeight:700, fontSize:14, color:weightColor(r.weight)}}>
-                      {r.weight >= 1.0 ? '↑' : '↓'} {r.weight}
-                    </span>
-                  </td>
+                  {gridCells(co, r)}
                 </tr>
               ))}
             </tbody>
