@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 3 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 MODULE = {
     'key': 'tax_invoicing', 'group': 'finance', 'icon': '🧾',
     'brief': T('فواتير مصلحة الضرائب للمطالبات المقفلة وإيصالات مبيعات الفروع، بمراجعة كل بند قبل الاعتماد.',
@@ -253,7 +258,7 @@ SCREENS = [
             T('عندما تختفي الموانع، راجع المطابقة ثم اعتمد المستند.', 'When the blockers are gone, check the reconciliation and approve the document.'),
             T('عاين ما سيُرسل بزر «معاينة بدون إرسال». الإرسال الفعلي يحتاج صلاحيته وكتابة رقم المستند.', 'See what would go out with "Preview without sending". Live sending needs its permission and the typed document number.'),
         ],
-        'tips': [
+        'tips': [_COLUMN_DRAG_TIP,
             T('لا يوجد رفع جزئي: بند واحد محجوز يوقف المستند كله.', 'There is no partial upload: one held line blocks the whole document.'),
             T('طلب الاستبعاد يحتاج سبباً وأساساً موثقاً ومرجعاً، ويقبله شخص غير من طلبه.', 'An exclusion request needs a reason, a documented basis and a reference, and someone other than the requester accepts it.'),
             T('طريقة العرض سطر واحد تخص نسخة العميل. ما يذهب للمصلحة يظهر في «ما يذهب للمصلحة» بتفاصيل المستند.', 'The one-line presentation is for the customer’s copy. What ETA receives shows under "What goes to the Authority" in the document details.'),
@@ -528,8 +533,7 @@ SCREENS = [
                        'Production code requests from "code" decisions. Sending is off until the owner opens it, needs finalize and the typed count, and the first goes alone.'),
              'open_hint': T('تبويب «🧮 طابور الترميز»، فوق «ملف أكواد الإيصالات».', 'The "🧮 Coding queue" tab, above "Receipt codes file".')},
         ],
-        'updated': '2026-12-16',
-        'change_note': T('«🧾 الإيصالات»: «استيراد اليوم» بيقرأ كمان جدول الإبلاغ الإلكتروني في SOFTECH، واللي سجّله SOFTECH بنفسه بيتحجز بسبب «سجّل هذا المستند في einv_transm» ولا يصدر له إيصال ثانٍ (لا يوجد زر تحرير يدوي؛ لو حجز كل الإيصالات يوقف المالك المفتاح TAX_SOFTECH_EINV_HOLD_ENABLED فتُرفع الحجوزات عند الاستيراد التالي) · «🧮 طابور الترميز»: لوحة «طلبات الإنتاج» لطلب الأكواد من المصلحة الفعلية ومتابعتها، و«جرّب GS1» بعد رفض كود EGS؛ «ملف أكواد الإيصالات (المحصّل)»: «الجهاز المحلي» يقرأ ملف المحصّل على جهاز الختم ويكتبه (معاينة حتى يفتح المالك المفتاح)',
-                         '"🧾 Receipts": "Import day" now also reads SOFTECH’s own e-invoicing table, and a document SOFTECH already recorded is held with the reason "SOFTECH recorded this document in einv_transm" and gets no second receipt (no manual release button; if it holds every receipt the owner turns the TAX_SOFTECH_EINV_HOLD_ENABLED switch off and the holds lift on the next import) · "🧮 Coding queue": a "Production requests" panel to request codes from ETA production and follow them, and "Try GS1" after an EGS rejection; "Receipt codes file (Invoicer)": "Local device" reads and writes the Invoicer file on the seal PC (preview until the owner opens the switch)'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
 ]

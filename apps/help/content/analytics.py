@@ -420,6 +420,7 @@ SCREENS = [
     },
     {
         'key': 'analytics.reservations',
+        'tips': [_COLUMN_DRAG_TIP],
         'routes': ['/analytics/reservations'],
         'title': T('تحليلات الحجوزات', 'Reservation analytics'),
         'summary': T('إجمالي الحجوزات ومعدل التسليم ومتوسط وقت التسليم والطلب المفقود (ملغي/منتهي)، معدل التسليم بالفرع، أكثر 20 صنفاً محجوزاً، التحويل حسب القناة، والطلب المفقود حسب الصنف.',
@@ -476,8 +477,8 @@ SCREENS = [
             {'target': 'analytics-reservations-clear', 'label': T('مسح', 'Clear'),
              'text': T('يمسح التواريخ والفرع ويرجّع كل الحجوزات.', 'Clears the dates and branch and brings back all reservations.')},
         ],
-        'updated': '2026-11-13',
-        'change_note': T('خانة «إظهار الفروع المغلقة» بجانب فلتر الفرع تضيف الفروع المغلقة للقائمة (للمدير).', 'A "Show closed branches" box beside the branch filter adds closed branches to the list (admins).'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'analytics.transfers',

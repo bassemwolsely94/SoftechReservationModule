@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 3 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 CHANGE_NOTE = T('شرح أوضح لكل زر في جولة «اعرض لي»', 'Clearer explanation of every button in the "Show me" tour')
 
 MODULE = {
@@ -664,6 +669,7 @@ SCREENS = [
     },
     {
         'key': 'callcenter.analytics',
+        'tips': [_COLUMN_DRAG_TIP],
         'routes': ['/callcenter/analytics'],
         'title': T('جودة الاتصال (لوحة المشرف)', 'Call quality (supervisor board)'),
         'summary': T('لوحة المشرف والجودة للكول سنتر.', 'The supervisor and QA board for the call center.'),
@@ -735,9 +741,8 @@ SCREENS = [
                  '• الغرض: حجز، توصيل، شكوى، إلخ.\n• الحالة: تمت، لا رد، مشغول، بريد صوتي، معاودة.\n• الاتجاه: واردة، صادرة، واتساب.\nمثلاً: «شكوى» + «لا رد» يوريك شكاوى محتاجة رجوع.\n• علّم أكثر من اختيار في نفس الفلتر: «لا رد» + «مشغول» = كل المكالمات اللي ما وصلتش.',
                  '• Purpose: reservation, delivery, complaint, etc.\n• Status: answered, no answer, busy, voicemail, call back.\n• Direction: inbound, outbound, WhatsApp.\nE.g. "Complaint" + "No answer" shows complaints that need a callback.\n• Tick several in one filter: "No answer" + "Busy" = every call that did not get through.')},
         ],
-        'updated': '2026-11-18',
-        'change_note': T('طاقم «الكول سنتر» بقى مصدر أرقام الكول سنتر وأهدافه (لوحة المؤشرات والمستهدفات والتنبؤات)؛ قائمة «أداء المندوبين» هي نفس الطاقم',
-                         'The crew «الكول سنتر» is now the source of the call-center figures and targets (KPI board, targets, forecasts); the "Agent performance" list is that crew'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'callcenter.callbacks',
@@ -844,7 +849,7 @@ SCREENS = [
                        '"Compare and correct" shows Whisper and Gemini side by side; saving the correct text teaches Whisper drug names and words '
                        'it keeps getting wrong.')},
         ],
-        'tips': [T('نافذة المكالمة الواردة بتوصل لموظفي الكول سنتر والأرقام الداخلية المسجلة بس — مش لكل المستخدمين.', 'The incoming-call pop-up reaches call-center staff and registered extensions only — not every user.'),
+        'tips': [_COLUMN_DRAG_TIP, T('نافذة المكالمة الواردة بتوصل لموظفي الكول سنتر والأرقام الداخلية المسجلة بس — مش لكل المستخدمين.', 'The incoming-call pop-up reaches call-center staff and registered extensions only — not every user.'),
                  
             T('«السنترال: متصل» يعني أن السيرفر يستقبل أحداث المكالمات من Issabel. «التحديث اللحظي» يعني اتصال متصفحك بالسيرفر فقط.',
               '"PBX: connected" means the server is receiving call events from Issabel. "Live updates" is only your browser\'s link to the server.'),
@@ -908,7 +913,7 @@ SCREENS = [
                        'A call in progress and its duration. If the caller is a known customer, clicking opens the customer card.'),
              'open_hint': T('في «مكالمات نشطة» أثناء وجود مكالمة.', 'Under "Active calls" while a call is in progress.')},
         ],
-        'updated': '2026-11-20',
-        'change_note': T('تبويب إعدادات السنترال يتبع صلاحية «تعديل» في مركز الاتصال؛ كلمة سر SIP وربط الأرقام المعتمدة للمدير والمشرف', 'The PBX settings tab follows the Call center "edit" grant; the SIP password and re-mapping credentialed extensions stay with admin and supervisor'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
 ]

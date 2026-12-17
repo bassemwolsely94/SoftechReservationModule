@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 3 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 _FORM = T('اضغط «+ طلب إجازة جديد» يظهر النموذج.', 'Press "+ New leave request" to show the form.')
 _DECIDE = T('اضغط «اتخاذ قرار» على أي طلب في «بانتظار القرار».', 'Press "Decide" on any request under "Waiting for decision".')
 _SHEET = T('اضغط «اعتماد» أو «رفض» على أي كارت تظهر النافذة.', 'Press "Approve" or "Reject" on any card to open the sheet.')
@@ -322,7 +327,7 @@ SCREENS = [
             {'key': 'advances', 'title': T('💵 السلف', '💵 Advances'), 'body': T('طلب سلفة على الراتب: المبلغ وتاريخ السداد والسبب.', 'A salary advance: amount, repayment date and reason.')},
             {'key': 'expenses', 'title': T('🧾 المصروفات', '🧾 Expenses'), 'body': T('مطالبة مصروفات (مواصلات، وجبات، إقامة، قرطاسية، معدات، مأمورية…) ولو مأمورية: الوجهة والغرض والمغادرة والعودة والمسافة والبدل.', 'An expense claim (transport, meals, lodging, stationery, equipment, errand…) and for an errand: destination, purpose, departure, return, distance and allowance.')},
         ],
-        'tips': [T('الطلب «المسودة» لا يصل لأحد — قدّمه.', 'A "draft" request reaches nobody — submit it.'),
+        'tips': [_COLUMN_DRAG_TIP, T('الطلب «المسودة» لا يصل لأحد — قدّمه.', 'A "draft" request reaches nobody — submit it.'),
                  T('زرار الطلب الجديد بيظهر بس لو عندك صلاحية «إنشاء» في الموارد البشرية؛ اللي عنده «عرض» بس يشوف طلباته من غير ما يقدّم.',
                    'The new-request button shows only if you hold «create» on HR; with «view» only you see your requests but cannot file one.'),
                  T('لا يمكنك اختيار نفسك (ولا صاحب الطلب) ضمن الموافقين على الطلب.',
@@ -413,10 +418,9 @@ SCREENS = [
                        'Cancelling is instant with no confirmation — the request will not come back; you submit a new one.'),
              'open_hint': T('يظهر بس على الطلبات اللي لسه ما اتقررتش.', 'Shown only on requests not decided yet.')},
         ],
-        'updated': '2026-12-14',
+        'updated': '2026-12-17',
     
-        'change_note': T('«مدير الجودة» يقدر يقدّم طلباته (إجازة، إذن، إضافي، سلفة، مصروفات). تقديم أي طلب محتاج صلاحية «إنشاء» في الموارد البشرية — «المشاهد» يشوف بس.',
-                         'The quality manager can now file their own requests (leave, permit, overtime, advance, expense). Filing any request needs «create» on HR — the viewer can only look.'),
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'hr.approvals',
@@ -680,7 +684,7 @@ SCREENS = [
                 'The "Machine mapping" section (manage access) ties each Linked Gates machine to one of ours; every change is recorded. With the Linked Gates switch off the tab is empty and days come from our machines only.')},
             {'key': 'access', 'title': T('🔑 الصلاحيات (أدمن)', '🔑 Permissions (admin)'), 'body': T('الأدمن فقط: يعطي رئيس الموارد البشرية وفريقه مستوى (عرض ويشمل التصدير، أو إدارة) ويسحبه. الصلاحية لا تُمنح من أي مكان آخر.', 'Admin only: grants the HR head and team an access level (view, which includes export, or manage) and revokes it. Access cannot be granted anywhere else.')},
         ],
-        'tips': [
+        'tips': [_COLUMN_DRAG_TIP,
             T('البصمات تُجمع مرة كل ليلة (بين 2 و5 صباحاً) حتى لا تُشغل الماكينات وقت العمل؛ شريط «حداثة البيانات» أعلى الشاشة يوضح آخر تحديث، وزر «تجميع الآن» في «الماكينات» لقراءة فورية أثناء اليوم.',
               'Punches are collected once a night (between 2 and 5 am) so the machines are not busy during work hours; the freshness bar at the top shows the last update, and "Collect now" on "Machines" reads at once during the day.'),
             T('اليوم بدون بصمات ليس غياباً: قد يكون إجازة أو يوم راحة أو جهاز متوقف. راجع «مشاكل» و«الماكينات» قبل أي استنتاج.',
@@ -790,9 +794,8 @@ SCREENS = [
                        'Ties each Linked Gates machine to one of ours for the comparison. Pick one, then "Save" (or Enter); "Undo" drops it. Every change is recorded.'),
              'open_hint': T('تبويب «مقارنة لينكد جيتس» بصلاحية الإدارة.', '"Linked Gates comparison" tab with manage access.')},
         ],
-        'updated': '2026-11-21',
-        'change_note': T('جلسات العمل تظهر داخل اليوم في «الأيام»، والبصمات تُجمع ليلاً، وربط ماكينات لينكد جيتس بزر «حفظ». قبلها: تبويب جديد «مقارنة لينكد جيتس»، وعمودا ساعات (نظامنا ولينكد جيتس) في الشهر مع «المعتمد»، و«جلسات عمل» للموظف بلا بداية يوم.',
-                         'Work sessions now show inside the day on "Days", punches are collected at night, and Linked Gates machine mapping has a "Save" button. Before: new "Linked Gates comparison" tab, two hours columns (ours and Linked Gates) on the month with "Official", and "work sessions" for an employee with no day start.'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'hr.qa',

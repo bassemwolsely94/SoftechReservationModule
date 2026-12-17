@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 3 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 MODULE = {
     'key': 'chronic', 'group': 'inventory', 'icon': '🧬',
     'brief': T('الأدوية المزمنة والمواد الفعّالة: ابحث بالمادة الفعالة وصنّف الأصناف المزمنة.',
@@ -149,7 +154,7 @@ SCREENS = [
             {'key': 'enrichment', 'title': T('🤖 الإثراء الذكي', '🤖 AI enrichment'),
              'body': T('اقتراحات بالذكاء الاصطناعي للتصنيف والمواد الفعّالة تُراجع وتُعتمد يدوياً.', 'AI suggestions for classification and ingredients, reviewed and approved manually.')},
         ],
-        'tips': [T('الاسم العلمي في SOFTECH غالباً غير دقيق؛ اعتمد على المادة الفعّالة المعتمدة.', 'The SOFTECH scientific name is often inaccurate; rely on the approved active ingredient.')],
+        'tips': [_COLUMN_DRAG_TIP, T('الاسم العلمي في SOFTECH غالباً غير دقيق؛ اعتمد على المادة الفعّالة المعتمدة.', 'The SOFTECH scientific name is often inaccurate; rely on the approved active ingredient.')],
         'related': ['followups.tasks', 'chronic.composition'],
         'tour': [
             {'target': 'chronic-classifier-tabs', 'label': T('🔬 مصنّف الأصناف · 💊 المواد الفعّالة · …', 'Classifier · Ingredients · Tasks · AI'),
@@ -283,8 +288,8 @@ SCREENS = [
              'warn': T('مفيش تأكيد. لو رفضت غلط، «🔄» بيستخرج اقتراحات جديدة.', 'No confirmation. If you reject by mistake, "🔄" extracts fresh suggestions.'),
              'open_hint': T('على أي كارت اقتراح معلّق.', 'On any pending suggestion card.')},
         ],
-        'updated': '2026-11-20',
-        'change_note': T('الشاشة تفتح لكل دور يملك موديولها في «الصلاحيات»', 'The screen opens for every role that holds its module on Permissions'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'chronic.composition',

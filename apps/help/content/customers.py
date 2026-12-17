@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 3 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 MODULE = {
     'key': 'customers', 'group': 'customers', 'icon': '👥',
     'brief': T('ملف كامل لكل عميل: مشترياته وحجوزاته وأدويته المزمنة ونقاطه في مكان واحد.',
@@ -273,7 +278,7 @@ SCREENS = [
             T('صفِّ بخطر الانقطاع (حرج / مرتفع / متوسط / مستقر) لاستهداف من يحتاج تواصلاً.', 'Filter by churn risk (critical / high / medium / stable) to target who needs contact.'),
             T('اضغط العميل لفتح ملفه الكامل.', 'Click a customer to open their full profile.'),
         ],
-        'tips': [T('تعديل بيانات العميل وملفه الصحي وإضافة الملاحظات لمن يملك صلاحية «تعديل» العملاء فقط، والحذف للإدارة فقط.', 'Editing a customer, their health profile and adding notes need the customers «edit» permission; deleting a customer is for management only.'), T('«خطر الانقطاع» يُحسب يومياً من انتظام مشتريات العميل؛ «حرج» = غاب أطول بكثير من عادته.', '"Churn risk" is calculated daily from the customer\'s buying pattern; "critical" = absent much longer than usual.'),
+        'tips': [_COLUMN_DRAG_TIP, T('تعديل بيانات العميل وملفه الصحي وإضافة الملاحظات لمن يملك صلاحية «تعديل» العملاء فقط، والحذف للإدارة فقط.', 'Editing a customer, their health profile and adding notes need the customers «edit» permission; deleting a customer is for management only.'), T('«خطر الانقطاع» يُحسب يومياً من انتظام مشتريات العميل؛ «حرج» = غاب أطول بكثير من عادته.', '"Churn risk" is calculated daily from the customer\'s buying pattern; "critical" = absent much longer than usual.'),
                  T('القائمة وبحث الاسم بيعرضوا عملاء فرعك بس. تعديل بيانات عميل فرع تاني لفرعه أو لمركز الاتصال — والأرقام بتظهر مخفية عشان بيانات العملاء ما تتسرّبش.',
                    'The list and name search show your branch\'s customers only. Another branch\'s customer is edited by their branch or the call center — and their numbers show masked so customer data cannot leak.'),
                  T('مشتريات العميل = الفواتير اللي عليها الـPIC بتاعه. فواتير من غير PIC بتتسجّل على «حساب البيع» (زي Walk-In أو التعاقد) — '
@@ -345,8 +350,8 @@ SCREENS = [
              'text': T('يفضّي خانة البحث ويرجع القائمة كاملة.', 'Empties the search box and brings the full list back.'),
              'open_hint': T('يظهر لما البحث مايلاقيش أي عميل.', 'Shows when the search finds no customer.')},
         ],
-        'updated': '2026-11-05',
-        'change_note': T('شرح أوضح لكل زر في جولة «اعرض لي»', 'Clearer explanation of every button in the "Show me" tour'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'customers.detail',
@@ -723,7 +728,7 @@ SCREENS = [
              'body': T('للإدارة والمشرفين فقط. أرقام اتصلت أو اتصلنا بها وليس لها PIC: عدد المكالمات وارد/صادر، المُجاب، الفائت، أول وآخر مكالمة، آخر موظف تحدث معها. صنّف الرقم «ليس عميلاً» (موظف، مورد، فرع، طبيب، مزعج) فيختفي من القايمة، وبيتنقل لقسم «الأرقام المصنّفة» تحتها (الرقم، التصنيف، الملاحظة، مين صنّفه ومتى) وفيه «إلغاء التصنيف» بنقرة واحدة بيرجّع الرقم للقايمة (وللمكالمات الفائتة) ويتسجّل في سجل المراجعة. مؤشر التحويل بيتقسّم كمان حسب الموظف اللي كلّم الرقم وحسب الفرع اللي اشترى منه. لما يتسجل الرقم في SOFTECH كعميل، المكالمات القديمة بتلتصق بالـPIC الجديد تلقائياً، ويظهر في مؤشر التحويل. الأرقام معروضة مخفية جزئياً، و«اتصل» بيرنّ تليفونك أنت. مفيش زر بينشئ عميل في SOFTECH.',
                        'Management and supervisors only. Numbers that called, or we called, with no PIC: calls in/out, answered, missed, first and last call, the agent who last talked to it. Label a number "not a customer" (staff, supplier, branch, doctor, spam) and it leaves the list and moves to the "Labelled numbers" section below (number, label, note, who and when) where "Undo label" brings it back in one click (to the list and to missed calls) and is audited. The conversion KPI is also split by the agent who talked to the number and by the branch it bought from. When the number is registered in SOFTECH as a customer, its old calls attach to the new PIC automatically and it shows in the conversion KPI. Numbers are shown partly masked, and "Call" rings your own phone. There is no button that creates a customer in SOFTECH.')},
         ],
-        'tips': [
+        'tips': [_COLUMN_DRAG_TIP,
             T('الأرقام هنا محسوبة بكود الـPIC. فواتير بلا PIC أو على حسابات (زي Walk-In) مش بتتعد كعملاء، وبتظهر في سطر «بدون PIC» بس.',
               'Figures here are by PIC code. Invoices with no PIC or on accounts (like Walk-In) are not counted as customers and appear only in the "No PIC" line.'),
             T('مدير الفرع المُصرَّح له بيشوف فرعه فقط ومفيش تكلفة أو ربح عنده نهائياً — السيرفر هو اللي بيشيلهم مش الشاشة.',
@@ -833,7 +838,7 @@ SCREENS = [
              'text': T('الأدمن يمنح أو يلغي صلاحية مدير فرع بعينه. هو يرى فرعه فقط.', 'The admin grants or revokes a named branch manager. They see their own branch only.'),
              'open_hint': T('يظهر للأدمن فقط، أسفل الشاشة.', 'Shown to the admin only, at the bottom of the screen.')},
         ],
-        'updated': '2026-11-19',
-        'change_note': T('خانة «إظهار الفروع المغلقة» بجانب فلتر الفرع تضيف الفروع المغلقة للقائمة (للمدير).', 'A "Show closed branches" box beside the branch filter adds closed branches to the list (admins).'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
 ]
