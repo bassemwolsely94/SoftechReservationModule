@@ -6,12 +6,14 @@
  *   supplier categories (multi), numeric ranges (margin / effective cost / value),
  *   FOC / expiry / direction toggles — plus a totals bar over the full match set.
  */
-import { useState, useCallback, useMemo } from 'react'
+import { Fragment, useState, useCallback, useMemo } from 'react'
 import { useQuery, keepPreviousData } from '@tanstack/react-query'
 import { procurementIntelApi } from '../api/client'
 import { useProcurementFilters } from '../components/ProcurementFilters'
 import useServerSort from '../hooks/useServerSort'
 import SortTh from '../components/SortTh'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 
 const RETURN_TYPES = [
   { code: 'expiry', label: 'تالف / منتهي' },
@@ -19,15 +21,61 @@ const RETURN_TYPES = [
 ]
 
 // column header -> server `ordering` key (= apps.procurement.views._HIST_ORDER_FIELDS)
+// default order: item code, then the item name (owner 2026-12-17); each user may drag their own
 const COLS = [
+  ['كود الصنف', 'item_code', 'text'], ['الصنف', 'item_name', 'text'],
   ['التاريخ', 'doc_date', 'date'], ['رقم الفاتورة', 'doc_number', 'text'], ['الفرع', 'branch_code', 'text'],
-  ['المورد', 'supplier_code', 'text'], ['فئة المورد', 'supplier_category', 'text'], ['كود الصنف', 'item_code', 'text'],
-  ['الصنف', 'item_name', 'text'], ['اتجاه', 'is_return', 'number'], ['كمية', 'net_qty', 'number'],
+  ['المورد', 'supplier_code', 'text'], ['فئة المورد', 'supplier_category', 'text'],
+  ['اتجاه', 'is_return', 'number'], ['كمية', 'net_qty', 'number'],
   ['بونص', 'bonus_qty', 'number'], ['سعر الوحدة', 'unit_price', 'number'], ['التكلفة الفعلية', 'effective_cost', 'number'],
   ['القيمة الصافية', 'net_value', 'number'], ['الهامش%', 'margin_pct', 'number'], ['ضريبة', 'vat_value', 'number'],
   ['FOC', 'is_foc', 'number'], ['نوع المرتجع', 'return_type', 'text'],
 ]
 const SORT_KEYS = COLS.map(c => c[1])
+
+// one cell per server ordering key; the header row and the cells follow the user's column order
+const CELL = {
+  doc_date: row => <td className="px-3 py-2 text-gray-700 whitespace-nowrap">{row.doc_date}</td>,
+  doc_number: row => <td className="px-3 py-2 text-gray-500 font-mono text-xs">{row.doc_number}</td>,
+  branch_code: row => <td className="px-3 py-2 text-gray-600">{row.branch_name || row.branch_code}</td>,
+  supplier_code: row => <td className="px-3 py-2 font-medium text-gray-800">{row.supplier_code}</td>,
+  supplier_category: row => (
+    <td className="px-3 py-2">
+      <Badge value={row.supplier_category_display || '—'} className={CAT_TONES[row.supplier_category] ?? 'bg-gray-100 text-gray-500'} />
+    </td>),
+  item_code: row => <td className="px-3 py-2 font-mono text-xs text-gray-600">{row.item_code}</td>,
+  item_name: row => <td className="px-3 py-2 text-gray-700 max-w-[16rem] truncate" title={row.item_name}>{row.item_name || '—'}</td>,
+  is_return: row => (
+    <td className="px-3 py-2">
+      <Badge value={row.is_return ? 'مرتجع' : 'شراء'} className={row.is_return ? 'bg-red-100 text-red-700' : 'bg-blue-100 text-blue-700'} />
+    </td>),
+  net_qty: row => <td className="px-3 py-2 text-gray-700 text-left dir-ltr">{fmtQ(row.net_qty)}</td>,
+  bonus_qty: row => (
+    <td className="px-3 py-2 text-left dir-ltr">
+      {row.bonus_qty > 0 ? <span className="font-medium text-emerald-600">+{fmtQ(row.bonus_qty)}</span> : <span className="text-gray-300">—</span>}
+    </td>),
+  unit_price: row => <td className="px-3 py-2 text-gray-700 text-left dir-ltr">{fmt(row.unit_price, 4)}</td>,
+  effective_cost: row => (
+    <td className="px-3 py-2 text-left dir-ltr">
+      {row.effective_cost > 0
+        ? <span className={`font-medium ${row.effective_cost < row.unit_price ? 'text-emerald-600' : row.effective_cost > row.unit_price ? 'text-red-600' : 'text-gray-700'}`}>{fmt(row.effective_cost, 4)}</span>
+        : '—'}
+    </td>),
+  net_value: row => <td className="px-3 py-2 font-semibold text-gray-800 text-left dir-ltr">{fmt(row.net_value)}</td>,
+  margin_pct: row => (
+    <td className="px-3 py-2 text-left dir-ltr">
+      <span className={`font-medium ${row.margin_pct < 0 ? 'text-red-600' : row.margin_pct < 10 ? 'text-yellow-600' : 'text-green-600'}`}>{fmt(row.margin_pct, 1)}%</span>
+    </td>),
+  vat_value: row => <td className="px-3 py-2 text-left dir-ltr text-amber-700">{row.vat_value > 0 ? fmt(row.vat_value, 2) : '—'}</td>,
+  is_foc: row => <td className="px-3 py-2">{row.is_foc && <Badge value="FOC 🎁" className="bg-emerald-100 text-emerald-700" />}</td>,
+  return_type: row => (
+    <td className="px-3 py-2">
+      {row.is_return && row.return_type && (
+        <Badge value={row.return_type === 'expiry' ? '⚠️ تالف' : '↩️ عادي'} className={row.return_type === 'expiry' ? 'bg-red-100 text-red-700' : 'bg-gray-100 text-gray-600'} />
+      )}
+    </td>),
+}
+const COLUMNS = COLS.map(([label, key, type]) => ({ key, label, type, cell: CELL[key] }))
 
 const ORDERINGS = [
   { value: '-doc_date',       label: 'التاريخ (أحدث أولاً)' },
@@ -92,6 +140,7 @@ export default function ProcurementHistoryPage() {
     setFilters(f => ({ ...f, ordering })); setApplied(a => ({ ...a, ordering }))
   }, [])
   const { headerProps } = useServerSort(applied.ordering, setOrdering, { allowed: SORT_KEYS, defaultOrdering: '-doc_date' })
+  const co = useColumnOrder('procurement.history', COLUMNS)
 
   const handleSearch = useCallback(() => setApplied({ ...filters }), [filters])
   const handleReset  = useCallback(() => { setFilters(EMPTY); setApplied(EMPTY) }, [])
@@ -216,6 +265,7 @@ export default function ProcurementHistoryPage() {
           ))}
           <div className="flex-1" />
           <span className="text-xs text-gray-400">{activeCount > 0 ? `${activeCount} فلتر نشط` : ''}</span>
+          <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
           <button data-tour="purchasing-history-reset" onClick={handleReset} className="px-3 py-1 rounded-lg text-xs text-gray-500 border border-gray-300 hover:bg-gray-50">إعادة ضبط</button>
           <button data-tour="purchasing-history-search" onClick={handleSearch} className="px-4 py-1.5 rounded-lg text-sm font-medium bg-brand-600 text-white hover:bg-brand-700">بحث</button>
         </div>
@@ -236,47 +286,16 @@ export default function ProcurementHistoryPage() {
             <table className="w-full text-sm">
               <thead className="bg-gray-50 border-b border-gray-200">
                 <tr>
-                  {COLS.map(([h, k, t]) => (
-                    <SortTh key={h} {...headerProps(k, t)} className="px-3 py-2.5 text-right text-xs font-semibold text-gray-600 whitespace-nowrap">{h}</SortTh>
+                  {co.ordered.map(c => (
+                    <SortTh key={c.key} {...headerProps(c.key, c.type)} colProps={co.colProps(c.key)} dropTarget={co.dropTarget}
+                            className="px-3 py-2.5 text-right text-xs font-semibold text-gray-600 whitespace-nowrap">{c.label}</SortTh>
                   ))}
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {rows.map(row => (
                   <tr key={row.id} className={`hover:bg-gray-50 transition-colors ${row.is_return ? 'bg-red-50/40' : row.is_foc ? 'bg-emerald-50/40' : ''}`}>
-                    <td className="px-3 py-2 text-gray-700 whitespace-nowrap">{row.doc_date}</td>
-                    <td className="px-3 py-2 text-gray-500 font-mono text-xs">{row.doc_number}</td>
-                    <td className="px-3 py-2 text-gray-600">{row.branch_name || row.branch_code}</td>
-                    <td className="px-3 py-2 font-medium text-gray-800">{row.supplier_code}</td>
-                    <td className="px-3 py-2">
-                      <Badge value={row.supplier_category_display || '—'} className={CAT_TONES[row.supplier_category] ?? 'bg-gray-100 text-gray-500'} />
-                    </td>
-                    <td className="px-3 py-2 font-mono text-xs text-gray-600">{row.item_code}</td>
-                    <td className="px-3 py-2 text-gray-700 max-w-[16rem] truncate" title={row.item_name}>{row.item_name || '—'}</td>
-                    <td className="px-3 py-2">
-                      <Badge value={row.is_return ? 'مرتجع' : 'شراء'} className={row.is_return ? 'bg-red-100 text-red-700' : 'bg-blue-100 text-blue-700'} />
-                    </td>
-                    <td className="px-3 py-2 text-gray-700 text-left dir-ltr">{fmtQ(row.net_qty)}</td>
-                    <td className="px-3 py-2 text-left dir-ltr">
-                      {row.bonus_qty > 0 ? <span className="font-medium text-emerald-600">+{fmtQ(row.bonus_qty)}</span> : <span className="text-gray-300">—</span>}
-                    </td>
-                    <td className="px-3 py-2 text-gray-700 text-left dir-ltr">{fmt(row.unit_price, 4)}</td>
-                    <td className="px-3 py-2 text-left dir-ltr">
-                      {row.effective_cost > 0
-                        ? <span className={`font-medium ${row.effective_cost < row.unit_price ? 'text-emerald-600' : row.effective_cost > row.unit_price ? 'text-red-600' : 'text-gray-700'}`}>{fmt(row.effective_cost, 4)}</span>
-                        : '—'}
-                    </td>
-                    <td className="px-3 py-2 font-semibold text-gray-800 text-left dir-ltr">{fmt(row.net_value)}</td>
-                    <td className="px-3 py-2 text-left dir-ltr">
-                      <span className={`font-medium ${row.margin_pct < 0 ? 'text-red-600' : row.margin_pct < 10 ? 'text-yellow-600' : 'text-green-600'}`}>{fmt(row.margin_pct, 1)}%</span>
-                    </td>
-                    <td className="px-3 py-2 text-left dir-ltr text-amber-700">{row.vat_value > 0 ? fmt(row.vat_value, 2) : '—'}</td>
-                    <td className="px-3 py-2">{row.is_foc && <Badge value="FOC 🎁" className="bg-emerald-100 text-emerald-700" />}</td>
-                    <td className="px-3 py-2">
-                      {row.is_return && row.return_type && (
-                        <Badge value={row.return_type === 'expiry' ? '⚠️ تالف' : '↩️ عادي'} className={row.return_type === 'expiry' ? 'bg-red-100 text-red-700' : 'bg-gray-100 text-gray-600'} />
-                      )}
-                    </td>
+                    {co.ordered.map(c => <Fragment key={c.key}>{c.cell(row)}</Fragment>)}
                   </tr>
                 ))}
               </tbody>

@@ -4,6 +4,11 @@ _HUB_NOTE = T(
     'شريط الفلاتر أعلى «ذكاء المشتريات» مشترك بين كل تبويباته: الفترة (اليوم، الأسبوع، الشهر، الربع، السنة، الكل، مخصص)، الفروع، فئات الموردين، وخصائص الأصناف — غيّره مرة فيتغير كل تبويب.',
     'The filter bar at the top of "Procurement intelligence" is shared by all its tabs: period (today, week, month, quarter, year, all, custom), branches, supplier categories and item attributes — change it once and every tab follows.')
 
+# grid wave 1 (2026-12-17): movable columns on the /supply and procurement grids
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 MODULE = {
     'key': 'purchasing', 'group': 'purchasing', 'icon': '🛒',
     'brief': T('محرك الطلب بيحسب كام يحتاج كل فرع من كل صنف، ومنه التوريد والموردين.',
@@ -677,7 +682,7 @@ SCREENS = [
                        '"＋ Generate" makes one request per branch to HQ, one "ready now" request from HQ per branch, and one "after receipt" part per source branch — '
                        'that part (and any HQ forwarding leg of a transfer) is pushed only after HQ has received the branch\'s issue; its expiry starts at that receipt. The plan must be the latest and under 12 hours old. Nothing is written to SOFTECH from here.')},
         ],
-        'tips': [T('صندوق الإتاحة — «إضافة صنف آخر لهذا السطر»: Ctrl+مسافة يعلّم كذا صنف ثم Enter يضيفهم مرة واحدة؛ الصنف الموجود مايتكررش.', "Availability inbox — «add another item to this line»: Ctrl+Space ticks several items, then Enter adds them at once; an item already there isn't repeated."),
+        'tips': [_COLUMN_DRAG_TIP, T('صندوق الإتاحة — «إضافة صنف آخر لهذا السطر»: Ctrl+مسافة يعلّم كذا صنف ثم Enter يضيفهم مرة واحدة؛ الصنف الموجود مايتكررش.', "Availability inbox — «add another item to this line»: Ctrl+Space ticks several items, then Enter adds them at once; an item already there isn't repeated."),
                  T('دور «مشاهد» المرتبط بفرع بيشوف حالات فرعه والحالات العامة للشبكة بس.', 'A branch-bound "viewer" sees their own branch\'s cases and the network-wide cases only.'),
                  T('لا شيء في هذه الشاشة يكتب في SOFTECH بدون اعتماد صريح وبوابة مفعّلة.', 'Nothing on this screen writes to SOFTECH without explicit approval and an enabled gate.'),
                  T('كل ملفات Excel في هذه الشاشة فيها «بيانات الصنف» بعد الكود والاسم مباشرة: التصنيف العام، الشكل الصيدلي، الشكل والوحدة، تصنيف الخصم، موقوف التوريد، المورد الرئيسي، الشركة المنتجة، العائلة، سعر الجمهور وسعر التكلفة — من جدول الأصناف لحظة التصدير، فأي تحديث للصنف يظهر في التصدير التالي. «⬇ Excel» موجود كمان في «صندوق الإتاحة» (القائمة المفتوحة)، «متابعة النواقص» (الفئة المختارة كلها)، و«معدلات البيع» (الدفعة المفتوحة). '
@@ -1128,9 +1133,8 @@ SCREENS = [
              'text': T('يجهّز رسالة بالتفاصيل ويفتح واتساب — على رقم العميل لو معروف، وإلا تختار المحادثة.', "Builds a message with the details and opens WhatsApp — to the customer's number when known, else you pick the chat."),
              'when': T('الرسالة مش بتتبعت لوحدها: راجعها واضغط إرسال في واتساب.', 'Nothing is sent by itself: review it and press send in WhatsApp.')},
         ],
-        'updated': '2026-12-16',
-        'change_note': T('مراجعة ترحيل ISR: الصنف بلا كود مورد يُحذف من الطلب بتحذير ولا يُكتب · زر «إنشاء مقترحات للفروع المحتاجة» في بطاقة «احتياج الشبكة»: طلبات توريد مقترحة من الرئيسي وتحويلات مسودة من الفروع ذات الفائض، ولا يُرسل شيء قبل الاعتماد · وعمود «في ملفات الشراء» في كل تصدير للأصناف',
-                         'ISR push review: an item without a supplier code is removed with a warning and not written · A «إنشاء مقترحات للفروع المحتاجة» button on the «احتياج الشبكة» card: proposed supply requests from HQ and draft transfers from branches with excess; nothing is sent before approval; plus a «في ملفات الشراء» column on every item export'),
+        'updated': '2026-12-17',
+        'change_note': T('أعمدة الجداول تتسحب لمكان تاني وترتيبها بيتحفظ لكل مستخدم؛ «الكود» قبل اسم الصنف', 'Table columns can be dragged to a new place and the order is saved per user; «الكود» comes before the item name'),
     },
     {
         'key': 'purchasing.overview',
@@ -1140,7 +1144,7 @@ SCREENS = [
                      'Purchasing KPIs: net purchases, quantities, items, suppliers, invoices and average margin (30 and 365 days), top-3 supplier concentration, returns, the monthly trend, open alerts, and the best suppliers by score.'),
         'audience': T('المشتريات والمدير.', 'Purchasing and admins.'),
         'steps': [{'text': T('«تشغيل المحرك» يعيد حساب المؤشرات وخرائط المورد-صنف والتنبيهات.', '"Run engine" recalculates KPIs, supplier-item maps and alerts.'), 'roles': ['admin', 'purchasing']}],
-        'tips': [_HUB_NOTE],
+        'tips': [_COLUMN_DRAG_TIP, _HUB_NOTE],
         'related': ['purchasing.suppliers', 'purchasing.optimization'],
         'tour': [
             {'target': 'purchasing-procurement-tabs', 'label': T('تبويبات ذكاء المشتريات', 'Procurement tabs'),
@@ -1207,8 +1211,8 @@ SCREENS = [
              'text': T('يمسح كل الفلاتر (الفروع، فئات الموردين، خصائص الأصناف) ويسيب الفترة زي ما هي.', 'Clears every filter (branches, supplier categories, item attributes) and keeps the period as is.'),
              'open_hint': T('بيظهر لما يكون فيه فلتر شغال.', 'Shows when a filter is on.')},
         ],
-        'updated': '2026-11-19',
-        'change_note': T('تشغيل المحرك وزر التحديث لمن له صلاحية المشتريات (إنشاء)، مش حسابات النظام الخاصة بس', 'Running the engine and the refresh button need purchasing create, not just a system staff account'),
+        'updated': '2026-12-17',
+        'change_note': T('أعمدة الجداول تتسحب لمكان تاني وترتيبها بيتحفظ لكل مستخدم', 'Table columns can be dragged to a new place and the order is saved per user'),
     },
     {
         'key': 'purchasing.history',
@@ -1217,7 +1221,7 @@ SCREENS = [
         'summary': T('كل سطور الشراء والمرتجعات من SOFTECH مع فلاتر كاملة (المورد، الصنف، المشتري، الهامش، التكلفة الفعلية، القيمة، البونص، المرتجع التالف أو العادي) وشريط إجماليات للنتائج كلها.',
                      'Every purchase and return line from SOFTECH with full filters (supplier, item, buyer, margin, effective cost, value, bonus, damaged or normal return) and a totals bar for all matches.'),
         'audience': T('المشتريات والمدير.', 'Purchasing and admins.'),
-        'tips': [T('«التكلفة الفعلية» = بعد البونص والضريبة؛ هي الأصدق لمقارنة الموردين.', '"Effective cost" = after bonus and VAT; it is the fairest way to compare suppliers.'), _HUB_NOTE],
+        'tips': [_COLUMN_DRAG_TIP, T('«التكلفة الفعلية» = بعد البونص والضريبة؛ هي الأصدق لمقارنة الموردين.', '"Effective cost" = after bonus and VAT; it is the fairest way to compare suppliers.'), _HUB_NOTE],
         'related': ['purchasing.foc'],
         'tour': [
             {'target': 'purchasing-procurement-filters', 'label': T('شريط الفلاتر', 'Filter bar'),
@@ -1279,8 +1283,8 @@ SCREENS = [
              'text': T('يمسح كل الفلاتر (الفروع، فئات الموردين، خصائص الأصناف) ويسيب الفترة زي ما هي.', 'Clears every filter (branches, supplier categories, item attributes) and keeps the period as is.'),
              'open_hint': T('بيظهر لما يكون فيه فلتر شغال.', 'Shows when a filter is on.')},
         ],
-        'updated': '2026-11-19',
-        'change_note': T('من ليس له صلاحية هذه الشاشة يرجع للوحة الرئيسية بدل شاشة فاضية', 'Without access to this screen you go back to the dashboard instead of an empty screen'),
+        'updated': '2026-12-17',
+        'change_note': T('أعمدة الجداول تتسحب لمكان تاني وترتيبها بيتحفظ لكل مستخدم؛ «الكود» قبل اسم الصنف', 'Table columns can be dragged to a new place and the order is saved per user; «الكود» comes before the item name'),
     },
     {
         'key': 'purchasing.segments',
@@ -1637,8 +1641,9 @@ SCREENS = [
              'text': T('يعيد حساب مراقبة الأسعار بأدنى انحراف وأدنى عدد مشتريات اللي كتبتهم.', 'Recomputes price monitoring with the minimum drift and minimum purchases you typed.'),
              'open_hint': T('تبويب مراقبة الأسعار.', 'The price-monitoring tab.')},
         ],
-        'updated': '2026-11-19',
-        'change_note': T('من ليس له صلاحية هذه الشاشة يرجع للوحة الرئيسية بدل شاشة فاضية', 'Without access to this screen you go back to the dashboard instead of an empty screen'),
+        'tips': [_COLUMN_DRAG_TIP],
+        'updated': '2026-12-17',
+        'change_note': T('أعمدة الجداول تتسحب لمكان تاني وترتيبها بيتحفظ لكل مستخدم', 'Table columns can be dragged to a new place and the order is saved per user'),
     },
     {
         'key': 'purchasing.optimization',
@@ -1731,7 +1736,8 @@ SCREENS = [
             {'target': 'purchasing-optimization-alerts-refresh', 'label': T('🔄 تحديث', '🔄 Refresh'),
              'text': T('يعيد تحميل بيانات الشاشة من السيرفر.', "Reloads the screen's data from the server.")},
         ],
-        'updated': '2026-11-19',
-        'change_note': T('من ليس له صلاحية هذه الشاشة يرجع للوحة الرئيسية بدل شاشة فاضية', 'Without access to this screen you go back to the dashboard instead of an empty screen'),
+        'tips': [_COLUMN_DRAG_TIP],
+        'updated': '2026-12-17',
+        'change_note': T('أعمدة الجداول تتسحب لمكان تاني وترتيبها بيتحفظ لكل مستخدم', 'Table columns can be dragged to a new place and the order is saved per user'),
     },
 ]

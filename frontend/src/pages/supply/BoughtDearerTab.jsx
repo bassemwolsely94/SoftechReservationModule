@@ -9,8 +9,29 @@ import { useQuery } from '@tanstack/react-query'
 import { exportJobsApi, supplyApi } from '../../api/client'
 import useExportJob from '../../hooks/useExportJob'
 import ExportJobStatus from '../../components/ExportJobStatus'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
 import { FreshnessBar } from './AvailabilityControls'
-import { btnGhost, errText, inputCls, money, q, SortTh, txt, useSort } from './supplyUi'
+import { btnGhost, errText, inputCls, money, OrderedHeads, orderedCells, q, txt, useSort } from './supplyUi'
+
+const TH = 'px-2 py-1.5 whitespace-nowrap'
+// default order: code, then the item name (owner 2026-12-17); each user may drag their own
+const COLUMNS = [
+  { key: 'code', label: 'الكود', th: TH, cell: r => <td className="px-2 py-1 font-mono">{r.code}</td> },
+  { key: 'name', label: 'الصنف', th: TH, cell: r => <td className="px-2 py-1">{r.name}</td> },
+  { key: 'date', label: 'التاريخ', th: TH, cell: r => <td className="px-2 py-1 whitespace-nowrap">{r.date}</td> },
+  { key: 'buyer', label: 'المشتري', th: TH, cell: r => <td className="px-2 py-1">{r.buyer_name || r.buyer_code || '—'}</td> },
+  { key: 'supplier', label: 'المورد', th: TH, cell: r => (
+    <td className="px-2 py-1 whitespace-nowrap" title={`${r.branch_name || ''} · ${r.doc_number}`}>{r.supplier_name}</td>) },
+  { key: 'disc', label: 'خصمنا %', th: TH, cell: r => <td className="px-2 py-1 tabular-nums">{q(r.discount_pct)}%</td> },
+  { key: 'cheaper', label: 'الأرخص %', th: TH, cell: r => (
+    <td className="px-2 py-1 whitespace-nowrap" title={r.cheaper_date}>
+      <b className="tabular-nums">{q(r.cheaper_discount_pct)}%</b> {r.cheaper_supplier}
+    </td>) },
+  { key: 'gap', label: 'الفرق', th: TH, cell: r => <td className="px-2 py-1 tabular-nums text-amber-700">{q(r.gap_pct)}</td> },
+  { key: 'units', label: 'الكمية', th: TH, cell: r => <td className="px-2 py-1 tabular-nums">{q(r.units)}</td> },
+  { key: 'egp', label: 'دفعنا زيادة', th: TH, cell: r => <td className="px-2 py-1 tabular-nums font-semibold">{money(r.egp_above)}</td> },
+]
 
 const lastMonth = () => {
   const d = new Date()
@@ -52,7 +73,7 @@ export default function BoughtDearerTab() {
     supplier: r => r.supplier_name, disc: r => r.discount_pct, cheaper: r => r.cheaper_discount_pct,
     gap: r => r.gap_pct, units: r => r.units, egp: r => r.egp_above,
   }, { key: 'egp', dir: 'desc' })
-  const th = (k, label) => <SortTh k={k} sort={grid.sort} onSort={grid.onSort} className="px-2 py-1.5 whitespace-nowrap">{label}</SortTh>
+  const co = useColumnOrder('supply.dearer', COLUMNS)
   return (
     <div className="space-y-3">
       <FreshnessBar domains={['purchases']} onRefreshed={() => rq.refetch()} />
@@ -69,6 +90,7 @@ export default function BoughtDearerTab() {
           {exp.busy ? '…' : '⬇ Excel'}
         </button>
         <ExportJobStatus exp={exp} />
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="mb-1.5" />
         {d && (
           <span className="text-sm text-content/80 mb-1.5">
             {q(d.totals.lines)} سطر من {q(d.totals.lines_checked)} — دفعنا زيادة <b className="text-amber-700">{money(d.totals.egp_above)} ج</b>
@@ -87,25 +109,12 @@ export default function BoughtDearerTab() {
               <div className="overflow-x-auto rounded border border-line" data-tour="purchasing-supply-dearer-table">
                 <table className="w-full text-xs text-right">
                   <thead className="bg-surface-2 text-content/70">
-                    <tr>{th('date', 'التاريخ')}{th('code', 'الكود')}{th('name', 'الصنف')}{th('buyer', 'المشتري')}
-                      {th('supplier', 'المورد')}{th('disc', 'خصمنا %')}{th('cheaper', 'الأرخص %')}{th('gap', 'الفرق')}
-                      {th('units', 'الكمية')}{th('egp', 'دفعنا زيادة')}</tr>
+                    <tr><OrderedHeads co={co} grid={grid} /></tr>
                   </thead>
                   <tbody className="divide-y divide-line">
                     {grid.sorted.map(r => (
                       <tr key={`${r.doc_number}-${r.code}-${r.date}-${r.supplier}`} className="hover:bg-surface-2">
-                        <td className="px-2 py-1 whitespace-nowrap">{r.date}</td>
-                        <td className="px-2 py-1 font-mono">{r.code}</td>
-                        <td className="px-2 py-1">{r.name}</td>
-                        <td className="px-2 py-1">{r.buyer_name || r.buyer_code || '—'}</td>
-                        <td className="px-2 py-1 whitespace-nowrap" title={`${r.branch_name || ''} · ${r.doc_number}`}>{r.supplier_name}</td>
-                        <td className="px-2 py-1 tabular-nums">{q(r.discount_pct)}%</td>
-                        <td className="px-2 py-1 whitespace-nowrap" title={r.cheaper_date}>
-                          <b className="tabular-nums">{q(r.cheaper_discount_pct)}%</b> {r.cheaper_supplier}
-                        </td>
-                        <td className="px-2 py-1 tabular-nums text-amber-700">{q(r.gap_pct)}</td>
-                        <td className="px-2 py-1 tabular-nums">{q(r.units)}</td>
-                        <td className="px-2 py-1 tabular-nums font-semibold">{money(r.egp_above)}</td>
+                        {orderedCells(co, r)}
                       </tr>
                     ))}
                   </tbody>

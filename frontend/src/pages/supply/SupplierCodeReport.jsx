@@ -8,7 +8,9 @@ import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { supplyApi } from '../../api/client'
 import ProgressBar from '../../components/ProgressBar'
-import { btnGhost, downloadBlob, errText, fmtDate, inputCls, SortTh, useSort } from './supplyUi'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
+import { btnGhost, downloadBlob, errText, fmtDate, inputCls, OrderedHeads, orderedCells, useSort } from './supplyUi'
 
 function Tile({ label, value, sub, tone = '' }) {
   return (
@@ -24,6 +26,18 @@ const SUP_COLS = [['supplier', 'المورد'], ['lines', 'الأسطر'], ['wit
   ['by_mapping', 'مؤكدة'], ['by_mirror', 'SOFTECH'], ['ambiguous', 'غامض'], ['unknown', 'غير معروف'],
   ['newly_matchable', 'يمكن مطابقتها'], ['conflicts', 'تعارض'], ['by_barcode', 'باركود'], ['mirror_codes', 'أكواد بالنسخة']]
 
+// cells per column key; the header order is each user's own (useColumnOrder)
+const SUP_CELL = {
+  supplier: s => <td className="px-2 py-1 text-start whitespace-nowrap">{s.supplier} <span className="text-content/40">{s.personcode}</span></td>,
+  matched: s => <td className="px-2 py-1 font-semibold text-emerald-700">{s.matched}{s.match_rate != null ? ` (${s.match_rate}%)` : ''}</td>,
+  conflicts: s => <td className={`px-2 py-1 ${s.conflicts ? 'text-rose-700 font-semibold' : ''}`}>{s.conflicts}</td>,
+  mirror_codes: s => <td className="px-2 py-1 text-content/60">{s.mirror_codes}</td>,
+}
+const COLUMNS = SUP_COLS.map(([k, h]) => ({
+  key: k, label: h, th: 'px-2 py-1.5 font-medium text-center whitespace-nowrap',
+  cell: SUP_CELL[k] || (s => <td className="px-2 py-1">{s[k]}</td>),
+}))
+
 export default function SupplierCodeReport({ onClose }) {
   const [days, setDays] = useState(365)
   const rq = useQuery({ queryKey: ['supply-code-report', days],
@@ -36,6 +50,7 @@ export default function SupplierCodeReport({ onClose }) {
   const t = d?.totals
   const grid = useSort(d?.suppliers || [], Object.fromEntries(SUP_COLS.map(([k]) =>
     [k, k === 'supplier' ? (s => s.supplier) : (s => s[k])])))
+  const co = useColumnOrder('supply.inbox.code_report', COLUMNS)
   return (
     <div className="rounded-lg border border-primary/30 bg-primary/5 p-3 space-y-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -43,6 +58,7 @@ export default function SupplierCodeReport({ onClose }) {
         <select value={days} onChange={e => setDays(Number(e.target.value))} className={`${inputCls} text-xs w-28`}>
           {[30, 90, 180, 365, 730].map(n => <option key={n} value={n}>آخر {n} يوم</option>)}
         </select>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         <button data-tour="purchasing-supply-codes-export" type="button" className={btnGhost} disabled={!d || xl.isPending} onClick={() => xl.mutate()}>
           {xl.isPending ? 'جارٍ التجهيز…' : 'تصدير Excel'}</button>
         <button type="button" className="ms-auto text-xs text-content/50 hover:text-primary" onClick={onClose}>إغلاق</button>
@@ -73,25 +89,13 @@ export default function SupplierCodeReport({ onClose }) {
             <table className="w-full text-xs">
               <thead className="sticky top-0 bg-surface text-content/60">
                 <tr>
-                  {SUP_COLS.map(([k, h]) =>
-                    <SortTh key={k} k={k} {...grid} className="px-2 py-1.5 font-medium text-center whitespace-nowrap">{h}</SortTh>)}
+                  <OrderedHeads co={co} grid={grid} />
                 </tr>
               </thead>
               <tbody>
                 {grid.sorted.map(s => (
                   <tr key={s.vendor_id} className="border-t border-line text-center tabular-nums">
-                    <td className="px-2 py-1 text-start whitespace-nowrap">{s.supplier} <span className="text-content/40">{s.personcode}</span></td>
-                    <td className="px-2 py-1">{s.lines}</td>
-                    <td className="px-2 py-1">{s.with_code}</td>
-                    <td className="px-2 py-1 font-semibold text-emerald-700">{s.matched}{s.match_rate != null ? ` (${s.match_rate}%)` : ''}</td>
-                    <td className="px-2 py-1">{s.by_mapping}</td>
-                    <td className="px-2 py-1">{s.by_mirror}</td>
-                    <td className="px-2 py-1">{s.ambiguous}</td>
-                    <td className="px-2 py-1">{s.unknown}</td>
-                    <td className="px-2 py-1">{s.newly_matchable}</td>
-                    <td className={`px-2 py-1 ${s.conflicts ? 'text-rose-700 font-semibold' : ''}`}>{s.conflicts}</td>
-                    <td className="px-2 py-1">{s.by_barcode}</td>
-                    <td className="px-2 py-1 text-content/60">{s.mirror_codes}</td>
+                    {orderedCells(co, s)}
                   </tr>
                 ))}
                 {d.suppliers.length === 0 && <tr><td colSpan={12} className="p-3 text-center text-content/50">لا أسطر موردين في هذه الفترة.</td></tr>}
