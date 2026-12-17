@@ -6,7 +6,7 @@
  * (bank / expense / card-clearing) the rules read. Editing a rule creates a new version; nothing
  * is deleted. View needs ledger.view, edits need ledger.edit — the server enforces both.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { glApi } from '../../../api/client'
@@ -14,6 +14,8 @@ import { usePermissions } from '../../../hooks/usePermission'
 import useSortableRows from '../../../hooks/useSortableRows'
 import useHelpTab from '../../../help/useHelpTab'
 import SortTh from '../../../components/SortTh'
+import ColumnOrderReset from '../../../components/ColumnOrderReset'
+import useColumnOrder from '../../../hooks/useColumnOrder'
 import MultiSelectFilter from '../../../components/MultiSelectFilter'
 import { SkeletonTable, EmptyState } from '../../../components/ui'
 import RuleEditor, { SOURCE_TYPES, summarizeConditions, summarizeLines } from './RuleEditor'
@@ -22,6 +24,19 @@ import { errOf, listOf, useGlBranches, btnPrimary, ErrorBox } from './glUi'
 
 const SOURCE_OPTIONS = Object.entries(SOURCE_TYPES).map(([code, name]) => ({ code, name }))
 const GRANULARITY = { document: 'مستند', branch_day: 'فرع/يوم', party_day: 'طرف/يوم' }
+
+const TH_R = 'text-right px-3 py-2'
+const COLUMNS = [
+  { key: 'source_type', label: 'المصدر', sort: ['source_type', 'text'], cell: r => <td className="px-3 py-1.5">{SOURCE_TYPES[r.source_type] || r.source_type}</td> },
+  { key: 'code', label: 'الكود', sort: ['code', 'text'], cell: r => <td className="px-3 py-1.5 font-mono">{r.code}</td> },
+  { key: 'version', label: 'النسخة', sort: ['version', 'number'], cell: r => <td className="px-3 py-1.5">v{r.version}</td> },
+  { key: '_cond', label: 'الشروط', sort: ['_cond'], cell: r => <td className="px-3 py-1.5 text-xs">{r._cond}</td> },
+  { key: '_lines', label: 'الأسطر', sort: ['_lines'], cell: r => <td className="px-3 py-1.5 text-xs font-mono">{r._lines}</td> },
+  { key: 'granularity', label: 'التجميع', sort: ['granularity'], cell: r => <td className="px-3 py-1.5">{GRANULARITY[r.granularity] || r.granularity}</td> },
+  { key: 'effective_from', label: 'يسري', sort: ['effective_from', 'date'],
+    cell: r => <td className="px-3 py-1.5 text-xs">{r.effective_from}{r.effective_to ? ` ← ${r.effective_to}` : ''}</td> },
+  { key: 'is_active', label: 'نشطة', sort: ['is_active'], cell: r => <td className="px-3 py-1.5">{r.is_active ? '✓' : '✗'}</td> },
+]
 
 export default function PostingRulesPage() {
   const perms = usePermissions('ledger')
@@ -44,6 +59,7 @@ export default function PostingRulesPage() {
   const { sorted, headerProps } = useSortableRows(rows, {
     persistKey: 'gl-rules', defaultSort: { key: 'source_type', dir: 'asc', type: 'text' },
   })
+  const co = useColumnOrder('gl.rules', COLUMNS)
   const [params] = useSearchParams()
   const wantCode = params.get('code')
   useEffect(() => {   // /finance/rules?code=... opens that rule (from the entry source panel)
@@ -70,7 +86,8 @@ export default function PostingRulesPage() {
             <label className="flex items-center gap-1 text-sm text-gray-600">
               <input type="checkbox" checked={onlyActive} onChange={e => setOnlyActive(e.target.checked)} /> النشطة فقط
             </label>
-            {perms.edit && <button type="button" className={`${btnPrimary} ms-auto`} onClick={() => setOpen('new')}>+ قاعدة جديدة</button>}
+            <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="ms-auto" />
+            {perms.edit && <button type="button" className={`${btnPrimary} ${co.isCustom ? '' : 'ms-auto'}`} onClick={() => setOpen('new')}>+ قاعدة جديدة</button>}
           </div>
           <ErrorBox>{rulesQ.isError ? errOf(rulesQ.error, 'تعذّر تحميل القواعد') : ''}</ErrorBox>
 
@@ -82,28 +99,17 @@ export default function PostingRulesPage() {
                 <table className="w-full text-sm">
                   <thead className="bg-gray-50 text-gray-600 text-xs">
                     <tr>
-                      <SortTh {...headerProps('source_type', 'text')} className="text-right px-3 py-2">المصدر</SortTh>
-                      <SortTh {...headerProps('code', 'text')} className="text-right px-3 py-2">الكود</SortTh>
-                      <SortTh {...headerProps('version', 'number')} className="text-right px-3 py-2">النسخة</SortTh>
-                      <SortTh {...headerProps('_cond')} className="text-right px-3 py-2">الشروط</SortTh>
-                      <SortTh {...headerProps('_lines')} className="text-right px-3 py-2">الأسطر</SortTh>
-                      <SortTh {...headerProps('granularity')} className="text-right px-3 py-2">التجميع</SortTh>
-                      <SortTh {...headerProps('effective_from', 'date')} className="text-right px-3 py-2">يسري</SortTh>
-                      <SortTh {...headerProps('is_active')} className="text-right px-3 py-2">نشطة</SortTh>
+                      {co.ordered.map(c => (
+                        <SortTh key={c.key} {...headerProps(...c.sort)} className={TH_R}
+                                colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                      ))}
                     </tr>
                   </thead>
                   <tbody>
                     {sorted.map(r => (
                       <tr key={r.id} onClick={() => setOpen(r)}
                           className={`border-t border-gray-100 cursor-pointer hover:bg-gray-50 ${editing?.code === r.code ? 'bg-green-50' : ''} ${r.is_active ? '' : 'text-gray-400'}`}>
-                        <td className="px-3 py-1.5">{SOURCE_TYPES[r.source_type] || r.source_type}</td>
-                        <td className="px-3 py-1.5 font-mono">{r.code}</td>
-                        <td className="px-3 py-1.5">v{r.version}</td>
-                        <td className="px-3 py-1.5 text-xs">{r._cond}</td>
-                        <td className="px-3 py-1.5 text-xs font-mono">{r._lines}</td>
-                        <td className="px-3 py-1.5">{GRANULARITY[r.granularity] || r.granularity}</td>
-                        <td className="px-3 py-1.5 text-xs">{r.effective_from}{r.effective_to ? ` ← ${r.effective_to}` : ''}</td>
-                        <td className="px-3 py-1.5">{r.is_active ? '✓' : '✗'}</td>
+                        {co.ordered.map(c => <Fragment key={c.key}>{c.cell(r)}</Fragment>)}
                       </tr>
                     ))}
                   </tbody>
