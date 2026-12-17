@@ -9,6 +9,8 @@ import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { branchesApi, deliveryApi, exportJobsApi, riderPayoutsApi } from '../../api/client'
 import SortTh from '../../components/SortTh'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
 import useSortableRows from '../../hooks/useSortableRows'
 import useExportJob from '../../hooks/useExportJob'
 import ExportJobStatus from '../../components/ExportJobStatus'
@@ -204,6 +206,25 @@ function PeriodDetail({ id, rule, onChanged }) {
   )
 }
 
+// periods grid: column order only (each user may drag); every amount is the server's, shown as before
+const PERIOD_TH = 'px-3 py-2 font-semibold text-gray-600'
+const PERIOD_COLUMNS = [
+  { key: 'branch_label', type: 'text', label: 'الفرع', th: `${PERIOD_TH} text-right`,
+    cell: r => <td key="branch_label" className="px-3 py-2 text-right">{r.branch_label}</td> },
+  { key: 'driver_name', type: 'text', label: 'الطيار', th: `${PERIOD_TH} text-right`,
+    cell: r => <td key="driver_name" className="px-3 py-2 text-right font-medium">{r.driver_name}</td> },
+  { key: 'days_count', type: 'number', label: 'أيام', cell: r => <td key="days_count">{r.days_count}</td> },
+  { key: 'rides_count', type: 'number', label: 'رحلات', cell: r => <td key="rides_count">{r.rides_count}</td> },
+  { key: 'deliveries_count', type: 'number', label: 'توصيلات', cell: r => <td key="deliveries_count">{r.deliveries_count}</td> },
+  { key: 'rides_amount', type: 'number', label: 'أجر الرحلات', cell: r => <td key="rides_amount">{money(r.rides_amount)}</td> },
+  { key: 'minimum_topup', type: 'number', label: 'استكمال',
+    cell: r => <td key="minimum_topup">{Number(r.minimum_topup) > 0 ? money(r.minimum_topup) : '—'}</td> },
+  { key: 'adjustments_total', type: 'number', label: 'إضافات/خصومات', cell: r => (
+    <td key="adjustments_total" className={Number(r.adjustments_total) < 0 ? 'text-red-600' : ''}>{Number(r.adjustments_total) ? money(r.adjustments_total) : '—'}</td>) },
+  { key: 'total_payout', type: 'number', label: 'الإجمالي', cell: r => <td key="total_payout" className="font-bold">{money(r.total_payout)}</td> },
+  { key: 'is_finalized', type: 'text', label: 'الحالة', cell: r => <td key="is_finalized">{r.is_finalized ? '🔒 مُعتمدة' : 'مفتوحة'}</td> },
+]
+
 export default function RiderPayoutsTab({ branchId }) {
   const qc = useQueryClient()
   const [month, setMonth] = useState(thisMonth())
@@ -220,6 +241,7 @@ export default function RiderPayoutsTab({ branchId }) {
   })
   const rows = data?.results || []
   const sort = useSortableRows(rows, { getValue: (r, k) => (['total_payout', 'rides_amount', 'minimum_topup', 'adjustments_total', 'distance_km'].includes(k) ? Number(r[k]) : r[k]) })
+  const co = useColumnOrder('delivery.payouts.periods', PERIOD_COLUMNS)
   const reload = () => qc.invalidateQueries({ queryKey: ['rider-payout-periods'] })
 
   const build = useMutation({
@@ -242,7 +264,6 @@ export default function RiderPayoutsTab({ branchId }) {
     fileName: () => `rider-payouts-${month}.xlsx`,
   })
   const totals = rows.reduce((t, r) => t + Number(r.total_payout || 0), 0)
-  const th = 'px-3 py-2 font-semibold text-gray-600'
 
   return (
     <div className="space-y-3">
@@ -258,7 +279,8 @@ export default function RiderPayoutsTab({ branchId }) {
           <button onClick={() => exp.run()} disabled={exp.busy}
             className="px-3 py-1.5 rounded-lg border border-gray-300 bg-white text-xs font-bold disabled:opacity-50">
             {exp.busy ? '… جارٍ تجهيز الملف' : '⬇️ تصدير Excel'}</button>)}
-        <span className="ms-auto text-xs text-gray-500">{rows.length} فترة · الإجمالي {money(totals)} ج.م</span>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="ms-auto" />
+        <span className={`${co.isCustom ? '' : 'ms-auto '}text-xs text-gray-500`}>{rows.length} فترة · الإجمالي {money(totals)} ج.م</span>
       </div>
       <ExportJobStatus exp={exp} />
       {msg && <div className="text-xs text-gray-700">{msg}</div>}
@@ -270,31 +292,19 @@ export default function RiderPayoutsTab({ branchId }) {
             <div className="overflow-x-auto rounded-xl border border-gray-200" data-tour="delivery-payouts-periods">
               <table className="w-full text-sm">
                 <thead className="bg-gray-50 text-xs"><tr>
-                  <SortTh {...sort.headerProps('branch_label', 'text')} className={`${th} text-right`}>الفرع</SortTh>
-                  <SortTh {...sort.headerProps('driver_name', 'text')} className={`${th} text-right`}>الطيار</SortTh>
-                  <SortTh {...sort.headerProps('days_count', 'number')} className={th}>أيام</SortTh>
-                  <SortTh {...sort.headerProps('rides_count', 'number')} className={th}>رحلات</SortTh>
-                  <SortTh {...sort.headerProps('deliveries_count', 'number')} className={th}>توصيلات</SortTh>
-                  <SortTh {...sort.headerProps('rides_amount', 'number')} className={th}>أجر الرحلات</SortTh>
-                  <SortTh {...sort.headerProps('minimum_topup', 'number')} className={th}>استكمال</SortTh>
-                  <SortTh {...sort.headerProps('adjustments_total', 'number')} className={th}>إضافات/خصومات</SortTh>
-                  <SortTh {...sort.headerProps('total_payout', 'number')} className={th}>الإجمالي</SortTh>
-                  <SortTh {...sort.headerProps('is_finalized', 'text')} className={th}>الحالة</SortTh>
+                  {co.ordered.map(c => (
+                    <SortTh key={c.key} {...sort.headerProps(c.key, c.type)} className={c.th || PERIOD_TH}
+                            colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                  ))}
                 </tr></thead>
                 <tbody className="divide-y divide-gray-100">
                   {sort.sorted.map(r => [
                     <tr key={r.id} onClick={() => setOpenId(openId === r.id ? null : r.id)}
                       className={`cursor-pointer hover:bg-gray-50 text-center ${openId === r.id ? 'bg-brand-50' : ''}`}>
-                      <td className="px-3 py-2 text-right">{r.branch_label}</td>
-                      <td className="px-3 py-2 text-right font-medium">{r.driver_name}</td>
-                      <td>{r.days_count}</td><td>{r.rides_count}</td><td>{r.deliveries_count}</td>
-                      <td>{money(r.rides_amount)}</td><td>{Number(r.minimum_topup) > 0 ? money(r.minimum_topup) : '—'}</td>
-                      <td className={Number(r.adjustments_total) < 0 ? 'text-red-600' : ''}>{Number(r.adjustments_total) ? money(r.adjustments_total) : '—'}</td>
-                      <td className="font-bold">{money(r.total_payout)}</td>
-                      <td>{r.is_finalized ? '🔒 مُعتمدة' : 'مفتوحة'}</td>
+                      {co.ordered.map(c => c.cell(r))}
                     </tr>,
                     openId === r.id && (
-                      <tr key={`${r.id}-d`}><td colSpan={10} className="p-0">
+                      <tr key={`${r.id}-d`}><td colSpan={co.ordered.length} className="p-0">
                         <PeriodDetail id={r.id} rule={rule} onChanged={reload} />
                       </td></tr>),
                   ])}

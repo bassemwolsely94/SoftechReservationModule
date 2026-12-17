@@ -9,6 +9,8 @@ import useExportJob from '../hooks/useExportJob'
 import ExportJobStatus from '../components/ExportJobStatus'
 import useHelpTab from '../help/useHelpTab'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 import useSortableRows from '../hooks/useSortableRows'
 import BranchMultiSelect from '../components/BranchMultiSelect'
 import RiderPayoutsTab from './delivery/RiderPayoutsTab'
@@ -27,7 +29,45 @@ function ScoreStar({ score }) {
   )
 }
 
+/** One header row from a column order (each column carries its own header class). */
+function OrderedHead({ co, headerProps }) {
+  return co.ordered.map(c => (
+    <SortTh key={c.key} {...(c.type ? headerProps(c.key, c.type) : {})} className={c.th}
+            colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+  ))
+}
+
 // ── F10 Driver Performance ─────────────────────────────────────────────────────
+const DRIVER_COLUMNS = [
+  { key: 'name', type: 'text', label: 'السائق', th: 'text-right px-4 py-3 font-semibold text-gray-600', cell: d => (
+    <td key="name" className="px-4 py-3">
+      <div className="font-medium text-gray-800">{d.driver_name}</div>
+      {d.driver_mobile && <div className="text-xs text-gray-400 font-mono">{d.driver_mobile}</div>}
+    </td>) },
+  { key: 'total', type: 'number', label: 'إجمالي', th: 'text-center px-3 py-3 font-semibold text-gray-600',
+    cell: d => <td key="total" className="px-3 py-3 text-center font-mono text-gray-700">{d.total}</td> },
+  { key: 'delivered', type: 'number', label: 'مُسلَّم', th: 'text-center px-3 py-3 font-semibold text-green-600',
+    cell: d => <td key="delivered" className="px-3 py-3 text-center font-mono text-green-700 font-semibold">{d.delivered}</td> },
+  { key: 'failed', type: 'number', label: 'فشل', th: 'text-center px-3 py-3 font-semibold text-red-500',
+    cell: d => <td key="failed" className="px-3 py-3 text-center font-mono text-red-500">{d.failed}</td> },
+  { key: 'success_rate', type: 'number', label: 'معدل النجاح', th: 'text-center px-3 py-3 font-semibold text-gray-600', cell: d => (
+    <td key="success_rate" className="px-3 py-3 text-center">
+      <div className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold ${
+        d.success_rate >= 90 ? 'bg-green-50 text-green-700' :
+        d.success_rate >= 75 ? 'bg-amber-50 text-amber-700' :
+        'bg-red-50 text-red-600'
+      }`}>
+        {fmt(d.success_rate, 1)}%
+      </div>
+    </td>) },
+  { key: 'avg_mins', type: 'number', label: 'متوسط الوقت', th: 'text-center px-3 py-3 font-semibold text-blue-600', cell: d => (
+    <td key="avg_mins" className="px-3 py-3 text-center text-gray-600">
+      {d.avg_mins ? `${fmt(d.avg_mins, 0)} د` : '—'}
+    </td>) },
+  { key: 'cash_collected', type: 'number', label: 'نقدي محصَّل', th: 'text-left px-4 py-3 font-semibold text-gray-600',
+    cell: d => <td key="cash_collected" className="px-4 py-3 text-left font-mono text-gray-700">{fmt(d.cash_collected, 2)} ج.م</td> },
+]
+
 function DriverPerformanceTab({ dateFrom, dateTo, branchId }) {
   const { data, isLoading } = useQuery({
     queryKey: ['driver-perf', dateFrom, dateTo, branchId],
@@ -36,48 +76,25 @@ function DriverPerformanceTab({ dateFrom, dateTo, branchId }) {
 
   // every driver is loaded → sort in the browser (hook before the early returns)
   const drivers = useSortableRows(data?.drivers || [], { getValue: (d, k) => (k === 'name' ? d.driver_name : d[k]) })
+  const co = useColumnOrder('delivery.analytics.drivers', DRIVER_COLUMNS)
 
   if (isLoading) return <div className="text-center py-12 text-gray-400 animate-pulse">جاري التحميل…</div>
   if (!data?.drivers?.length) return <div className="text-center py-12 text-gray-400">لا يوجد بيانات سائقين للفترة المحددة</div>
 
   return (
     <div>
+      {co.isCustom && <div className="flex justify-end mb-1"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>}
       <div className="overflow-x-auto rounded-xl border border-gray-200" data-tour="delivery-analytics-drivers">
         <table className="w-full text-sm">
           <thead className="bg-gray-50 text-xs">
             <tr>
-              <SortTh {...drivers.headerProps('name', 'text')} className="text-right px-4 py-3 font-semibold text-gray-600">السائق</SortTh>
-              <SortTh {...drivers.headerProps('total', 'number')} className="text-center px-3 py-3 font-semibold text-gray-600">إجمالي</SortTh>
-              <SortTh {...drivers.headerProps('delivered', 'number')} className="text-center px-3 py-3 font-semibold text-green-600">مُسلَّم</SortTh>
-              <SortTh {...drivers.headerProps('failed', 'number')} className="text-center px-3 py-3 font-semibold text-red-500">فشل</SortTh>
-              <SortTh {...drivers.headerProps('success_rate', 'number')} className="text-center px-3 py-3 font-semibold text-gray-600">معدل النجاح</SortTh>
-              <SortTh {...drivers.headerProps('avg_mins', 'number')} className="text-center px-3 py-3 font-semibold text-blue-600">متوسط الوقت</SortTh>
-              <SortTh {...drivers.headerProps('cash_collected', 'number')} className="text-left px-4 py-3 font-semibold text-gray-600">نقدي محصَّل</SortTh>
+              <OrderedHead co={co} headerProps={drivers.headerProps} />
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {drivers.sorted.map(d => (
               <tr key={d.driver_id} className="hover:bg-gray-50/50">
-                <td className="px-4 py-3">
-                  <div className="font-medium text-gray-800">{d.driver_name}</div>
-                  {d.driver_mobile && <div className="text-xs text-gray-400 font-mono">{d.driver_mobile}</div>}
-                </td>
-                <td className="px-3 py-3 text-center font-mono text-gray-700">{d.total}</td>
-                <td className="px-3 py-3 text-center font-mono text-green-700 font-semibold">{d.delivered}</td>
-                <td className="px-3 py-3 text-center font-mono text-red-500">{d.failed}</td>
-                <td className="px-3 py-3 text-center">
-                  <div className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold ${
-                    d.success_rate >= 90 ? 'bg-green-50 text-green-700' :
-                    d.success_rate >= 75 ? 'bg-amber-50 text-amber-700' :
-                    'bg-red-50 text-red-600'
-                  }`}>
-                    {fmt(d.success_rate, 1)}%
-                  </div>
-                </td>
-                <td className="px-3 py-3 text-center text-gray-600">
-                  {d.avg_mins ? `${fmt(d.avg_mins, 0)} د` : '—'}
-                </td>
-                <td className="px-4 py-3 text-left font-mono text-gray-700">{fmt(d.cash_collected, 2)} ج.م</td>
+                {co.ordered.map(c => c.cell(d))}
               </tr>
             ))}
           </tbody>
@@ -300,6 +317,33 @@ function CSATTab({ dateFrom, dateTo, branchId }) {
 }
 
 // ── C20 Small orders + fee-less invoices (report only) ──────────────────────
+const SM_TH = 'px-2 py-1.5'
+const SMALL_BRANCH_COLUMNS = [
+  { key: 'branch_name', type: 'text', label: 'الفرع', th: SM_TH, cell: b => <td key="branch_name" className="px-2 py-1">{b.branch_name || b.branch_code}</td> },
+  { key: 'orders', type: 'number', label: 'طلبات', th: SM_TH, cell: b => <td key="orders" className="px-2 py-1 font-mono">{fmt(b.orders)}</td> },
+  { key: 'small', type: 'number', label: 'صغيرة', th: SM_TH, cell: b => <td key="small" className="px-2 py-1 font-mono">{fmt(b.small)}</td> },
+  { key: 'below_rider', type: 'number', label: 'أقل من أجر الطيار', th: SM_TH, cell: b => <td key="below_rider" className="px-2 py-1 font-mono">{fmt(b.below_rider)}</td> },
+  { key: 'feeless', type: 'number', label: 'بدون رسوم', th: SM_TH, cell: b => <td key="feeless" className="px-2 py-1 font-mono">{fmt(b.feeless)}</td> },
+  { key: 'feeless_unexplained', type: 'number', label: 'غير مفسَّرة', th: SM_TH,
+    cell: b => <td key="feeless_unexplained" className="px-2 py-1 font-mono">{fmt(b.feeless_unexplained)}</td> },
+  { key: 'fees', type: 'number', label: 'الرسوم (ج)', th: SM_TH, cell: b => <td key="fees" className="px-2 py-1 font-mono">{fmt(b.fees)}</td> },
+]
+const smallFlag = (on, label, tone) => (on ? <span className={`text-[11px] px-1.5 py-0.5 rounded-full ${tone}`}>{label}</span> : null)
+const SMALL_ORDER_COLUMNS = [
+  { key: 'day', type: 'text', label: 'التاريخ', th: SM_TH, cell: r => <td key="day" className="px-2 py-1 whitespace-nowrap">{r.day}</td> },
+  { key: 'branch_name', type: 'text', label: 'الفرع', th: SM_TH, cell: r => <td key="branch_name" className="px-2 py-1">{r.branch_name || r.branch_code}</td> },
+  { key: 'docnumber', type: 'text', label: 'الفاتورة', th: SM_TH, cell: r => <td key="docnumber" className="px-2 py-1 font-mono">{r.docnumber}</td> },
+  { key: 'customer', type: 'text', label: 'العميل', th: SM_TH, cell: r => <td key="customer" className="px-2 py-1">{r.customer}</td> },
+  { key: 'goods', type: 'number', label: 'الأصناف (ج)', th: SM_TH, cell: r => <td key="goods" className="px-2 py-1 font-mono">{fmt(r.goods, 2)}</td> },
+  { key: 'fee', type: 'number', label: 'الرسوم', th: SM_TH, cell: r => <td key="fee" className="px-2 py-1 font-mono">{fmt(r.fee, 2)}</td> },
+  { key: 'margin', type: 'number', label: 'الهامش + الرسوم', th: SM_TH, cell: r => <td key="margin" className="px-2 py-1 font-mono">{fmt(r.margin, 2)}</td> },
+  { key: 'why', label: 'ليه', th: SM_TH, cell: r => (
+    <td key="why" className="px-2 py-1 whitespace-nowrap flex gap-1">
+      {smallFlag(r.small, 'صغير', 'bg-amber-100 text-amber-800')}
+      {smallFlag(r.below_rider, 'أقل من أجر الطيار', 'bg-rose-100 text-rose-700')}
+      {smallFlag(r.feeless_unexplained, 'بدون رسوم', 'bg-gray-100 text-gray-700')}
+    </td>) },
+]
 function SmallOrdersTab({ dateFrom, dateTo, branchId }) {
   const params = { date_from: dateFrom, date_to: dateTo, branch: branchId || undefined }
   const { data, isLoading, isError } = useQuery({
@@ -307,6 +351,9 @@ function SmallOrdersTab({ dateFrom, dateTo, branchId }) {
     queryFn: () => deliveryApi.smallOrders(params).then(r => r.data),
   })
   const { sorted, headerProps: hp } = useSortableRows(data?.orders || [], { defaultSort: { key: 'margin', dir: 'asc', type: 'number' } })
+  const branches = useSortableRows(data?.by_branch || [], { getValue: (b, k) => (k === 'branch_name' ? b.branch_name || b.branch_code : b[k]) })
+  const coBranch = useColumnOrder('delivery.analytics.small.branches', SMALL_BRANCH_COLUMNS)
+  const coOrders = useColumnOrder('delivery.analytics.small.orders', SMALL_ORDER_COLUMNS)
   // Stage 4: the workbook is built as a background job (start → progress → download)
   const exp = useExportJob({
     storageKey: 'export-job:delivery-small-orders',
@@ -315,7 +362,6 @@ function SmallOrdersTab({ dateFrom, dateTo, branchId }) {
   if (isLoading) return <div className="text-center py-12 text-gray-400 animate-pulse">جاري التحميل…</div>
   if (isError || !data) return <div className="text-center py-12 text-gray-400">تعذّر تحميل التقرير</div>
   const t = data.totals
-  const flag = (on, label, tone) => (on ? <span className={`text-[11px] px-1.5 py-0.5 rounded-full ${tone}`}>{label}</span> : null)
   return (
     <div className="space-y-4">
       <div className="text-xs text-gray-600 leading-6 bg-gray-50 border border-gray-200 rounded-lg p-2">
@@ -334,21 +380,17 @@ function SmallOrdersTab({ dateFrom, dateTo, branchId }) {
           {exp.busy ? '…' : '⬇ Excel'}
         </button>
         <ExportJobStatus exp={exp} />
+        <ColumnOrderReset isCustom={coBranch.isCustom} reset={coBranch.reset} />
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-xs text-right">
           <thead className="bg-gray-50 text-gray-600">
-            <tr><th className="px-2 py-1.5">الفرع</th><th className="px-2 py-1.5">طلبات</th><th className="px-2 py-1.5">صغيرة</th>
-              <th className="px-2 py-1.5">أقل من أجر الطيار</th><th className="px-2 py-1.5">بدون رسوم</th>
-              <th className="px-2 py-1.5">غير مفسَّرة</th><th className="px-2 py-1.5">الرسوم (ج)</th></tr>
+            <tr><OrderedHead co={coBranch} headerProps={branches.headerProps} /></tr>
           </thead>
           <tbody className="divide-y">
-            {data.by_branch.map(b => (
+            {branches.sorted.map(b => (
               <tr key={b.branch_id}>
-                <td className="px-2 py-1">{b.branch_name || b.branch_code}</td>
-                <td className="px-2 py-1 font-mono">{fmt(b.orders)}</td><td className="px-2 py-1 font-mono">{fmt(b.small)}</td>
-                <td className="px-2 py-1 font-mono">{fmt(b.below_rider)}</td><td className="px-2 py-1 font-mono">{fmt(b.feeless)}</td>
-                <td className="px-2 py-1 font-mono">{fmt(b.feeless_unexplained)}</td><td className="px-2 py-1 font-mono">{fmt(b.fees)}</td>
+                {coBranch.ordered.map(c => c.cell(b))}
               </tr>
             ))}
           </tbody>
@@ -356,35 +398,22 @@ function SmallOrdersTab({ dateFrom, dateTo, branchId }) {
       </div>
       {!sorted.length ? <div className="text-center py-6 text-gray-400">لا توجد طلبات مُعلَّمة في الفترة</div> : (
         <div className="overflow-x-auto">
-          {t.shown < t.flagged && <p className="text-xs text-gray-500 mb-1">يظهر أول {fmt(t.shown)} من {fmt(t.flagged)} — الباقي في Excel.</p>}
+          {(t.shown < t.flagged || coOrders.isCustom) && (
+            <div className="flex items-center gap-3">
+              {t.shown < t.flagged && <p className="text-xs text-gray-500 mb-1">يظهر أول {fmt(t.shown)} من {fmt(t.flagged)} — الباقي في Excel.</p>}
+              <ColumnOrderReset isCustom={coOrders.isCustom} reset={coOrders.reset} className="mb-1" />
+            </div>
+          )}
           <table className="w-full text-xs text-right">
             <thead className="bg-gray-50 text-gray-600">
               <tr>
-                <SortTh {...hp('day', 'text')} className="px-2 py-1.5">التاريخ</SortTh>
-                <SortTh {...hp('branch_name', 'text')} className="px-2 py-1.5">الفرع</SortTh>
-                <SortTh {...hp('docnumber', 'text')} className="px-2 py-1.5">الفاتورة</SortTh>
-                <SortTh {...hp('customer', 'text')} className="px-2 py-1.5">العميل</SortTh>
-                <SortTh {...hp('goods', 'number')} className="px-2 py-1.5">الأصناف (ج)</SortTh>
-                <SortTh {...hp('fee', 'number')} className="px-2 py-1.5">الرسوم</SortTh>
-                <SortTh {...hp('margin', 'number')} className="px-2 py-1.5">الهامش + الرسوم</SortTh>
-                <th className="px-2 py-1.5">ليه</th>
+                <OrderedHead co={coOrders} headerProps={hp} />
               </tr>
             </thead>
             <tbody className="divide-y">
               {sorted.map(r => (
                 <tr key={r.invoice_id}>
-                  <td className="px-2 py-1 whitespace-nowrap">{r.day}</td>
-                  <td className="px-2 py-1">{r.branch_name || r.branch_code}</td>
-                  <td className="px-2 py-1 font-mono">{r.docnumber}</td>
-                  <td className="px-2 py-1">{r.customer}</td>
-                  <td className="px-2 py-1 font-mono">{fmt(r.goods, 2)}</td>
-                  <td className="px-2 py-1 font-mono">{fmt(r.fee, 2)}</td>
-                  <td className="px-2 py-1 font-mono">{fmt(r.margin, 2)}</td>
-                  <td className="px-2 py-1 whitespace-nowrap flex gap-1">
-                    {flag(r.small, 'صغير', 'bg-amber-100 text-amber-800')}
-                    {flag(r.below_rider, 'أقل من أجر الطيار', 'bg-rose-100 text-rose-700')}
-                    {flag(r.feeless_unexplained, 'بدون رسوم', 'bg-gray-100 text-gray-700')}
-                  </td>
+                  {coOrders.ordered.map(c => c.cell(r))}
                 </tr>
               ))}
             </tbody>

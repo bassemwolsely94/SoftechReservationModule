@@ -8,11 +8,22 @@ import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { hrAttendanceApi } from '../../api/client'
 import SortTh from '../../components/SortTh'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
 import useSortableRows from '../../hooks/useSortableRows'
 import { BTN, Empty, Notice, ReasonRow, TH, errText } from './shared'
 
 const KEYS = ['user_code', 'count', 'last_punch']
 const DEFAULT_SORT = { key: 'count', dir: 'desc', type: 'number' }
+// unknown fingerprint IDs: each user may drag the columns; the decision buttons stay pinned last
+const UNKNOWN_COLUMNS = [
+  { key: 'user_code', type: 'text', label: 'الرقم' },
+  { key: 'count', type: 'number', label: 'عدد البصمات' },
+  { key: 'last_punch', type: 'date', label: 'آخر بصمة' },
+  { key: 'machines', label: 'الماكينات' },
+  { key: 'roster_names', label: 'الاسم على الماكينة' },
+  { key: 'actions', pinned: true, label: '' },
+]
 
 function Section({ title, count, tour, children }) {
   if (!count) return null
@@ -54,7 +65,7 @@ function ConflictRow({ c, canManage, onDone }) {
   )
 }
 
-function UnknownRow({ u, canManage, onDone }) {
+function UnknownRow({ u, order, canManage, onDone }) {
   const [mode, setMode] = useState(null)               // null | 'add' | 'ignore'
   const [name, setName] = useState(u.roster_names?.[0] || '')
   const create = useMutation({
@@ -65,30 +76,45 @@ function UnknownRow({ u, canManage, onDone }) {
     mutationFn: reason => hrAttendanceApi.ignoreUnknown(u.user_code, reason),
     onSuccess: () => { setMode(null); onDone() },
   })
+  const cells = {
+    user_code: (
+      <td key="user_code" className="px-3 py-2 tabular-nums font-bold">{u.user_code}</td>
+    ),
+    count: (
+      <td key="count" className="px-3 py-2 tabular-nums">{u.count}</td>
+    ),
+    last_punch: (
+      <td key="last_punch" className="px-3 py-2 tabular-nums text-gray-600">{u.last_punch ? u.last_punch.slice(0, 10) : '—'}</td>
+    ),
+    machines: (
+      <td key="machines" className="px-3 py-2 text-gray-600">{u.machines.join('، ') || '—'}</td>
+    ),
+    roster_names: (
+      <td key="roster_names" className="px-3 py-2 text-gray-600">{u.roster_names.join('، ') || '—'}</td>
+    ),
+    actions: (
+      <td key="actions" className="px-3 py-2 whitespace-nowrap">
+        {canManage && !mode && (
+          <span className="flex gap-1">
+            {u.slot_only
+              ? <span className="text-xs text-gray-400">رقم مكان على الماكينة فقط</span>
+              : <button type="button" onClick={() => setMode('add')}
+                  className={`${BTN} bg-primary text-white`}>إضافة كموظف</button>}
+            <button type="button" onClick={() => setMode('ignore')}
+              className={`${BTN} bg-white border border-gray-200 hover:bg-gray-50`}>تجاهل…</button>
+          </span>
+        )}
+      </td>
+    ),
+  }
   return (
     <>
       <tr className="border-b border-gray-100">
-        <td className="px-3 py-2 tabular-nums font-bold">{u.user_code}</td>
-        <td className="px-3 py-2 tabular-nums">{u.count}</td>
-        <td className="px-3 py-2 tabular-nums text-gray-600">{u.last_punch ? u.last_punch.slice(0, 10) : '—'}</td>
-        <td className="px-3 py-2 text-gray-600">{u.machines.join('، ') || '—'}</td>
-        <td className="px-3 py-2 text-gray-600">{u.roster_names.join('، ') || '—'}</td>
-        <td className="px-3 py-2 whitespace-nowrap">
-          {canManage && !mode && (
-            <span className="flex gap-1">
-              {u.slot_only
-                ? <span className="text-xs text-gray-400">رقم مكان على الماكينة فقط</span>
-                : <button type="button" onClick={() => setMode('add')}
-                    className={`${BTN} bg-primary text-white`}>إضافة كموظف</button>}
-              <button type="button" onClick={() => setMode('ignore')}
-                className={`${BTN} bg-white border border-gray-200 hover:bg-gray-50`}>تجاهل…</button>
-            </span>
-          )}
-        </td>
+        {order.map(k => cells[k])}
       </tr>
       {mode === 'add' && (
         <tr className="bg-gray-50/70 border-b border-gray-100">
-          <td colSpan={6} className="px-3 py-2">
+          <td colSpan={order.length} className="px-3 py-2">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <input value={name} onChange={e => setName(e.target.value)} placeholder="اسم الموظف (مطلوب)" maxLength={150}
                 className="flex-1 min-w-[12rem] border border-gray-200 rounded-md px-2 py-1 bg-white" />
@@ -103,7 +129,7 @@ function UnknownRow({ u, canManage, onDone }) {
       )}
       {mode === 'ignore' && (
         <tr className="bg-gray-50/70 border-b border-gray-100">
-          <td colSpan={6} className="px-3 py-2">
+          <td colSpan={order.length} className="px-3 py-2">
             <ReasonRow placeholder="سبب التجاهل (مطلوب) — مثال: زائر" confirmLabel="تجاهل"
               busy={ignore.isPending} error={ignore.isError ? errText(ignore.error) : ''}
               onConfirm={r => ignore.mutate(r)} onCancel={() => setMode(null)} />
@@ -168,6 +194,8 @@ export default function IssuesTab({ access }) {
   const unknown = useMemo(() => (rows || []).filter(r => r.kind === 'unknown_id'), [rows])
   const { sorted, headerProps } = useSortableRows(unknown, {
     defaultSort: DEFAULT_SORT, persistKey: 'hr-attendance-unknown', keys: KEYS })
+  const co = useColumnOrder('attendance.issues.unknown', UNKNOWN_COLUMNS)
+  const order = co.ordered.map(c => c.key)
 
   if (isLoading) return <Empty>جاري التحميل…</Empty>
   if (error) return <div className="py-10 text-center text-sm text-red-600">{errText(error)}</div>
@@ -182,20 +210,19 @@ export default function IssuesTab({ access }) {
       </Section>
 
       <Section title="أرقام بصمة غير معروفة" count={unknown.length} tour="hr-attendance-issues-unknown">
+        {co.isCustom && <div className="flex justify-end mb-1"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>}
         <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="bg-gray-50 border-b border-gray-200 text-gray-600 text-xs">
-                <SortTh className={TH} {...headerProps('user_code', 'text')}>الرقم</SortTh>
-                <SortTh className={TH} {...headerProps('count', 'number')}>عدد البصمات</SortTh>
-                <SortTh className={TH} {...headerProps('last_punch', 'date')}>آخر بصمة</SortTh>
-                <th className={TH}>الماكينات</th>
-                <th className={TH}>الاسم على الماكينة</th>
-                <th className={TH}></th>
+                {co.ordered.map(c => (
+                  <SortTh key={c.key} className={TH} {...(c.type ? headerProps(c.key, c.type) : {})}
+                          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                ))}
               </tr>
             </thead>
             <tbody>
-              {sorted.map(u => <UnknownRow key={u.user_code} u={u} canManage={access.can_manage} onDone={done} />)}
+              {sorted.map(u => <UnknownRow key={u.user_code} u={u} order={order} canManage={access.can_manage} onDone={done} />)}
             </tbody>
           </table>
         </div>
