@@ -1,9 +1,13 @@
 /** FacilityPanel — the side panel of one bank facility (never a modal): terms form, reference-rate rows, a
  *  12-month actuals grid (the bank's own figures, saved per cell on blur — each save sends the WHOLE month row)
  *  and the projected schedule. The server validates every term and computes the schedule; this only shows it. */
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { biApi } from '../../api/client'
+import SortTh from '../SortTh'
+import ColumnOrderReset from '../ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
+import useSortableRows from '../../hooks/useSortableRows'
 import { MONTHS_AR, ErrorLine, InlineInput, YearSelect, errText, money } from './shared'
 
 export const KINDS = [['overdraft', 'جاري مدين'], ['revolving', 'خط متجدد'], ['term_loan', 'قرض لأجل'],
@@ -209,10 +213,29 @@ function Months({ detail, refresh }) {
   )
 }
 
+// the projected schedule (grid bi.facility.schedule): read-only, the server's figures as they are
+const SCHEDULE_COLUMNS = [
+  { key: 'n', label: '#', th: 'text-start', sort: 'number', cell: s => <td className="px-2 py-1">{s.n}</td> },
+  { key: 'date', label: 'التاريخ', th: 'text-start', sort: 'date', cell: s => <td className="px-2 py-1 tabular-nums">{s.date}</td> },
+  { key: 'phase', label: 'المرحلة', th: 'text-start', sort: 'text', cell: s => <td className="px-2 py-1">{PHASES[s.phase] || s.phase}</td> },
+  { key: 'opening', label: 'الرصيد', th: 'text-end', sort: 'number', cell: s => <td className="px-2 py-1 text-end tabular-nums">{money(s.opening)}</td> },
+  { key: 'principal', label: 'الأصل', th: 'text-end', sort: 'number', cell: s => <td className="px-2 py-1 text-end tabular-nums">{money(s.principal)}</td> },
+  { key: 'interest', label: 'الفائدة', th: 'text-end', sort: 'number', cell: s => (
+    <td className="px-2 py-1 text-end tabular-nums" title={s.interest === null ? 'لا يوجد سعر مرجعي لهذا التاريخ' : undefined}>{money(s.interest)}</td>) },
+  { key: 'payment', label: 'القسط', th: 'text-end', sort: 'number', cell: s => <td className="px-2 py-1 text-end tabular-nums">{money(s.payment)}</td> },
+  { key: 'closing', label: 'الختامي', th: 'text-end', sort: 'number', cell: s => <td className="px-2 py-1 text-end tabular-nums">{money(s.closing)}</td> },
+]
+const scheduleValue = (s, k) => (k === 'phase' ? PHASES[s.phase] || s.phase : s[k])
+
 function Schedule({ schedule }) {
+  const co = useColumnOrder('bi.facility.schedule', SCHEDULE_COLUMNS)
+  const grid = useSortableRows(schedule, { getValue: scheduleValue })
   return (
     <section className="space-y-2" data-tour="bi-facility-schedule">
-      <h3 className="text-sm font-semibold text-gray-700">الجدول المتوقع</h3>
+      <div className="flex items-center gap-3">
+        <h3 className="text-sm font-semibold text-gray-700">الجدول المتوقع</h3>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="ms-auto" />
+      </div>
       <div className="text-xs text-gray-500">توقّع فقط من الشروط والأسعار؛ الأرقام الفعلية هي أرقام البنك أعلاه.</div>
       {schedule.length === 0 ? (
         <div className="text-xs text-gray-400">لا يوجد جدول لهذا التسهيل.</div>
@@ -221,23 +244,16 @@ function Schedule({ schedule }) {
           <table className="min-w-full text-xs">
             <thead className="bg-gray-50 text-gray-600 sticky top-0">
               <tr>
-                <th className="px-2 py-1 text-start">#</th><th className="px-2 py-1 text-start">التاريخ</th>
-                <th className="px-2 py-1 text-start">المرحلة</th><th className="px-2 py-1 text-end">الرصيد</th>
-                <th className="px-2 py-1 text-end">الأصل</th><th className="px-2 py-1 text-end">الفائدة</th>
-                <th className="px-2 py-1 text-end">القسط</th><th className="px-2 py-1 text-end">الختامي</th>
+                {co.ordered.map(c => (
+                  <SortTh key={c.key} {...grid.headerProps(c.key, c.sort)} className={`px-2 py-1 ${c.th}`}
+                    colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                ))}
               </tr>
             </thead>
             <tbody>
-              {schedule.map(s => (
+              {grid.sorted.map(s => (
                 <tr key={s.n} className="border-t border-gray-100">
-                  <td className="px-2 py-1">{s.n}</td>
-                  <td className="px-2 py-1 tabular-nums">{s.date}</td>
-                  <td className="px-2 py-1">{PHASES[s.phase] || s.phase}</td>
-                  <td className="px-2 py-1 text-end tabular-nums">{money(s.opening)}</td>
-                  <td className="px-2 py-1 text-end tabular-nums">{money(s.principal)}</td>
-                  <td className="px-2 py-1 text-end tabular-nums" title={s.interest === null ? 'لا يوجد سعر مرجعي لهذا التاريخ' : undefined}>{money(s.interest)}</td>
-                  <td className="px-2 py-1 text-end tabular-nums">{money(s.payment)}</td>
-                  <td className="px-2 py-1 text-end tabular-nums">{money(s.closing)}</td>
+                  {co.ordered.map(c => <Fragment key={c.key}>{c.cell(s)}</Fragment>)}
                 </tr>
               ))}
             </tbody>
