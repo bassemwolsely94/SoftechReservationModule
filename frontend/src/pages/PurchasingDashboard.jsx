@@ -545,6 +545,8 @@ function aggColumns(monthName) {
   ]
 }
 
+const rowKey = r => String(r.id)
+
 export function AggregatedTab({ abcFilter, search, ordering, onSort, runId, itemFilters = {} }) {
   const advParams = buildAdvParams(itemFilters)
 
@@ -567,6 +569,11 @@ export function AggregatedTab({ abcFilter, search, ordering, onSort, runId, item
   const columns = aggColumns(monthName)
   const co = useColumnOrder('purchasing.network', columns)
   const [colW, onResizeStart] = useColWidths(columns)
+  const boxRef = useRef(null)
+  const { height } = useFillHeight(boxRef, { deps: [isLoading, co.isCustom] })
+  const resetKey = JSON.stringify([abcFilter, search, ordering, itemFilters])   // no runId: a re-run keeps your place
+  const { resetNote } = useKeepPlace({ containerRef: boxRef, rows, getKey: rowKey, resetKey,
+                                       persistKey: 'purchasing.network' })
 
   if (isLoading) return <TableSkeleton />
 
@@ -575,13 +582,14 @@ export function AggregatedTab({ abcFilter, search, ordering, onSort, runId, item
   return (
     <>
     <SeasonalityBar />
-    {co.isCustom && (
-      <div className="px-4 py-1 text-left"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>
+    {(co.isCustom || isFetching || resetNote) && (
+      <div className="px-4 py-1 flex items-center gap-3">
+        {isFetching && <span className="text-xs text-gray-400 animate-pulse">جارٍ التحديث...</span>}
+        {resetNote && <span className="text-xs text-indigo-500">{resetNote}</span>}
+        <span className="mr-auto"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></span>
+      </div>
     )}
-    <div className="overflow-x-auto overflow-y-auto" style={{ maxHeight: 'calc(100vh - 360px)', minHeight: '280px' }}>
-      {isFetching && (
-        <div className="text-xs text-gray-400 px-4 py-1 animate-pulse">جارٍ التحديث...</div>
-      )}
+    <div ref={boxRef} className="overflow-x-auto overflow-y-auto" style={{ height }}>
       <table style={{ tableLayout: 'fixed', width: totalW, borderCollapse: 'collapse' }} className="text-sm">
         <thead>
           <tr className="text-gray-500 text-xs font-bold">
@@ -598,7 +606,7 @@ export function AggregatedTab({ abcFilter, search, ordering, onSort, runId, item
             </tr>
           )}
           {rows.map(row => (
-            <tr key={row.id} className="hover:bg-gray-50 transition-colors">
+            <tr key={row.id} data-row-key={rowKey(row)} className="hover:bg-gray-50 transition-colors">
               {co.ordered.map(c => <Fragment key={c.key}>{c.cell(row)}</Fragment>)}
             </tr>
           ))}
@@ -722,6 +730,11 @@ function BranchTab({ abcFilter, search, ordering, onSort, branches: baseBranches
   const columns = branchColumns(monthName)
   const co = useColumnOrder('purchasing.branch', columns)
   const [colW, onResizeStart] = useColWidths(columns)
+  const boxRef = useRef(null)
+  const { height } = useFillHeight(boxRef, { deps: [isLoading] })
+  const resetKey = JSON.stringify([abcFilter, search, ordering, selectedBranch, needsPurchase, itemFilters])
+  const { resetNote } = useKeepPlace({ containerRef: boxRef, rows, getKey: rowKey, resetKey,
+                                       persistKey: 'purchasing.branch' })
 
   return (
     <div>
@@ -744,11 +757,12 @@ function BranchTab({ abcFilter, search, ordering, onSort, branches: baseBranches
 
         {isFetching && <span className="text-xs text-gray-400 animate-pulse">جارٍ التحديث...</span>}
         <span className="text-xs text-gray-400 mr-auto">{rows.length} صنف</span>
+        {resetNote && <span className="text-xs text-indigo-500">{resetNote}</span>}
         <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       </div>
 
       {isLoading ? <TableSkeleton /> : (
-        <div className="overflow-x-auto overflow-y-auto" style={{ maxHeight: 'calc(100vh - 410px)', minHeight: '280px' }}>
+        <div ref={boxRef} className="overflow-x-auto overflow-y-auto" style={{ height }}>
           <table style={{ tableLayout: 'fixed', width: co.ordered.reduce((a, c) => a + colW[c.key], 0), borderCollapse:'collapse' }} className="text-sm">
             <thead>
               <tr className="text-gray-500 text-xs font-bold">
@@ -765,7 +779,7 @@ function BranchTab({ abcFilter, search, ordering, onSort, branches: baseBranches
                 </tr>
               )}
               {rows.map(row => (
-                <tr key={row.id} className="hover:bg-gray-50 transition-colors">
+                <tr key={row.id} data-row-key={rowKey(row)} className="hover:bg-gray-50 transition-colors">
                   {co.ordered.map(c => <Fragment key={c.key}>{c.cell(row)}</Fragment>)}
                 </tr>
               ))}
