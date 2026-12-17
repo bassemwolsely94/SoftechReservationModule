@@ -16,7 +16,7 @@ from apps.tests.factories import make_branch, make_user
 from core.middleware import module_access
 
 
-class DeliveryCompleteAmountTests(TestCase):
+class _DeliveryAmountBase(TestCase):
     def setUp(self):
         call_command('seed_permissions', verbosity=0)
         module_access.clear_cache()
@@ -34,6 +34,9 @@ class DeliveryCompleteAmountTests(TestCase):
 
     def _complete(self, **body):
         return self.rider.post(f'/api/delivery/{self.order.pk}/complete/', body, format='json')
+
+
+class DeliveryCompleteAmountTests(_DeliveryAmountBase):
 
     def test_string_amount_completes_and_writes_collection(self):
         r = self._complete(collected_amount='105.50')
@@ -101,3 +104,62 @@ class DeliveryCompleteAmountTests(TestCase):
         self.assertEqual(r.status_code, 200, r.content)
         self.assertEqual(CashCollection.objects.get(order=self.order).collected_amount,
                          Decimal('110.00'))
+
+
+class DeliveryZeroCollectedTests(_DeliveryAmountBase):
+    """Owner 2026-12-14: an entered 0 on a cash order is a full shortfall against the rider (it was
+    recorded as fully collected, because Decimal 0 is falsy). A prepaid order (visa / wallet /
+    insurance) has nothing to collect and gets no cash row. Mixed orders keep the full total as
+    expected cash (owner). collect-cash parses the amount as a Decimal, never float."""
+
+    def test_zero_on_cash_order_is_full_shortage(self):
+        r = self._complete(collected_amount='0')
+        self.assertEqual(r.status_code, 200, r.content)
+        cash = CashCollection.objects.get(order=self.order)
+        self.assertEqual(cash.collected_amount, Decimal('0.00'))
+        self.assertEqual(cash.status, 'shortage')
+        self.assertEqual(cash.shortage_amount, Decimal('110.00'))
+
+    def test_zero_on_mixed_order_is_shortage_of_full_total(self):
+        self.order.payment_method = DeliveryOrder.PAY_MIXED
+        self.order.save(update_fields=['payment_method'])
+        self._complete(collected_amount=0)
+        cash = CashCollection.objects.get(order=self.order)
+        self.assertEqual(cash.expected_amount, Decimal('110.00'))
+        self.assertEqual(cash.shortage_amount, Decimal('110.00'))
+
+    def test_zero_on_prepaid_order_writes_no_cash_row(self):
+        self.order.payment_method = DeliveryOrder.PAY_VISA
+        self.order.save(update_fields=['payment_method'])
+        r = self._complete(collected_amount='0')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertFalse(CashCollection.objects.filter(order=self.order).exists())
+
+    def test_backfill_zero_is_shortage(self):
+        sup = make_user('w5a_sup0', role='supervisor', branch=self.branch)[2]
+        r = sup.post(f'/api/delivery/{self.order.pk}/backfill/',
+                     {'confirm_delivery': True, 'collected_amount': '0'}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        cash = CashCollection.objects.get(order=self.order)
+        self.assertEqual(cash.status, 'shortage')
+        self.assertEqual(cash.shortage_amount, Decimal('110.00'))
+
+    def test_collect_cash_uses_decimal(self):
+        r = self.rider.post(f'/api/delivery/{self.order.pk}/collect-cash/',
+                            {'collected_amount': '109.9'}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        cash = CashCollection.objects.get(order=self.order)
+        self.assertEqual(cash.collected_amount, Decimal('109.90'))
+        self.assertEqual(cash.shortage_amount, Decimal('0.10'))
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.collected_amount, Decimal('109.90'))
+
+    def test_collect_cash_zero_is_shortage_and_junk_is_400(self):
+        r = self.rider.post(f'/api/delivery/{self.order.pk}/collect-cash/',
+                            {'collected_amount': 0}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(CashCollection.objects.get(order=self.order).status, 'shortage')
+        for junk in ('abc', '-1', '1.005', None):
+            r = self.rider.post(f'/api/delivery/{self.order.pk}/collect-cash/',
+                                {'collected_amount': junk}, format='json')
+            self.assertEqual(r.status_code, 400, (junk, r.content))

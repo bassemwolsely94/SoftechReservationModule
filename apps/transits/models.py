@@ -104,6 +104,7 @@ def compute_reconciliation(sent_items: list, received_items: list) -> dict:
     recv_idx = _index(received_items)
 
     missing_items, extra_items, qty_diffs = [], [], []
+    remaining_items = []   # RD-6: per line, qty still on the road = 125 qty − Σ matched 25 lines
 
     for code, s in sent_idx.items():
         r = recv_idx.get(code)
@@ -119,6 +120,17 @@ def compute_reconciliation(sent_items: list, received_items: list) -> dict:
                 'sent_qty': round(s['qty'], 3),
                 'received_qty': round(r['qty'], 3),
                 'diff': round(r['qty'] - s['qty'], 3),
+            })
+
+    for code, s in sent_idx.items():
+        r = recv_idx.get(code)
+        left = s['qty'] - (r['qty'] if r else 0.0)
+        if left > QTY_TOLERANCE:
+            remaining_items.append({
+                'itemcode': code, 'itemname': s['itemname'],
+                'sent_qty': round(s['qty'], 3),
+                'received_qty': round(r['qty'], 3) if r else 0.0,
+                'remaining_qty': round(left, 3),
             })
 
     for code, r in recv_idx.items():
@@ -137,6 +149,8 @@ def compute_reconciliation(sent_items: list, received_items: list) -> dict:
         'missing_items': missing_items,
         'extra_items': extra_items,
         'qty_diffs': qty_diffs,
+        'remaining_items': remaining_items,
+        'remaining_qty': round(sum(x['remaining_qty'] for x in remaining_items), 3),
         'sent_value': sent_value,
         'received_value': received_value,
         'value_diff': round(received_value - sent_value, 2),

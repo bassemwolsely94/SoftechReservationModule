@@ -134,23 +134,30 @@ def finance_dashboard(request):
     if consolidated is None and not _company(request):
         consolidated = branch_snapshots.first()     # a branch user's headline = their branch
 
-    # YTD monthly trend (current year)
-    trend = list(
-        _fin(FinancialSnapshot.objects.filter(
+    # YTD monthly trend (current year); cost_basis per month — months not re-synced since FRD-1 are on
+    # another basis (review I1), so their profit is blank and the screen labels them
+    trend = []
+    for s in (_fin(FinancialSnapshot.objects.filter(
             period__year=period.year,
             period__period_type='month',
             **({'branch__isnull': True} if _company(request) else {}),
-        ), request)
-        .order_by('period__month')
-        .values(
-            'period__label', 'period__month',
-            'net_revenue', 'gross_profit', 'net_profit', 'total_purchases',
-        )
-    )
+        ), request).select_related('period').order_by('period__month')):
+        on_cost = s.cost_basis == 'softech'
+        trend.append({
+            'period__label': s.period.label, 'period__month': s.period.month,
+            'net_revenue': s.net_revenue, 'total_purchases': s.total_purchases,
+            'gross_profit': s.gross_profit if on_cost else None,
+            'net_profit': s.net_profit if on_cost else None,
+            'cost_basis': s.cost_basis,
+        })
 
     last_sync = FinanceSyncRun.objects.order_by('-started_at').first()
 
     snap = consolidated or FinancialSnapshot()
+    on_cost = snap.cost_basis == 'softech'
+
+    def cost(value):   # FRD-1: blank, never revenue − purchases or revenue − 0
+        return value if on_cost else None
 
     return Response({
         'period_label':     period.label,
@@ -158,16 +165,19 @@ def finance_dashboard(request):
         'net_revenue':      snap.net_revenue,
         'gross_revenue':    snap.gross_revenue,
         'returns_value':    snap.returns_value,
-        'gross_profit':     snap.gross_profit,
-        'gross_margin_pct': float(snap.gross_margin_pct),
-        'net_profit':       snap.net_profit,
-        'net_margin_pct':   float(snap.net_margin_pct),
+        'gross_profit':     cost(snap.gross_profit),
+        'gross_margin_pct': cost(float(snap.gross_margin_pct)),
+        'net_profit':       cost(snap.net_profit),
+        'net_margin_pct':   cost(float(snap.net_margin_pct)),
         'total_purchases':  snap.total_purchases,
         'net_purchases':    snap.net_purchases,
         'total_expenses':   snap.total_expenses,
         'net_cash_flow':    snap.net_cash_flow,
         'inventory_value':  snap.inventory_value,
-        'is_complete':      snap.is_complete,
+        'is_complete':      snap.complete,
+        'cost_basis':       snap.cost_basis,
+        'cost_basis_label': snap.cost_basis_label,
+        'trend_mixed_basis': any(t['cost_basis'] != 'softech' for t in trend),
         'branch_snapshots': FinancialSnapshotKPISerializer(branch_snapshots, many=True).data,
         'monthly_trend':    trend,
         'last_sync':        FinanceSyncRunSerializer(last_sync).data if last_sync else None,
@@ -272,7 +282,10 @@ def profit_and_loss(request):
     if not snap:
         return Response({'detail': 'No snapshot for this period. Run sync first.'}, status=404)
 
-    D = Decimal
+    on_cost = snap.cost_basis == 'softech'
+
+    def cost(value):   # FRD-1: blank, never revenue − purchases or revenue − 0
+        return value if on_cost else None
 
     return Response({
         'period':       period.label,
@@ -285,11 +298,11 @@ def profit_and_loss(request):
         'cogs': {
             'total_purchases':        snap.total_purchases,
             'total_purchase_returns': snap.total_purchase_returns,
-            'net_purchases':          snap.net_purchases,
-            'cogs':                   snap.cogs,
+            'net_purchases':          snap.net_purchases,   # a memo line: not the cost of sales
+            'cogs':                   cost(snap.cogs),      # SOFTECH cost of sales (FRD-1)
         },
-        'gross_profit':    snap.gross_profit,
-        'gross_margin_pct': float(snap.gross_margin_pct),
+        'gross_profit':    cost(snap.gross_profit),
+        'gross_margin_pct': cost(float(snap.gross_margin_pct)),
         'expenses': {
             'payroll':    snap.payroll_expenses,
             'rent':       snap.rent_expenses,
@@ -297,11 +310,13 @@ def profit_and_loss(request):
             'other':      snap.other_expenses,
             'total':      snap.total_expenses,
         },
-        'operating_profit':  snap.operating_profit,
-        'ebitda':            snap.ebitda,
-        'net_profit':        snap.net_profit,
-        'net_margin_pct':    float(snap.net_margin_pct),
-        'is_complete':       snap.is_complete,
+        'operating_profit':  cost(snap.operating_profit),
+        'ebitda':            cost(snap.ebitda),
+        'net_profit':        cost(snap.net_profit),
+        'net_margin_pct':    cost(float(snap.net_margin_pct)),
+        'is_complete':       snap.complete,
+        'cost_basis':        snap.cost_basis,
+        'cost_basis_label':  snap.cost_basis_label,
         'computed_at':       snap.computed_at,
     })
 

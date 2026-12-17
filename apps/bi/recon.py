@@ -13,7 +13,7 @@ from django.db import transaction
 from django.db.models import Sum
 
 from apps.audit.models import AuditLog
-from apps.bi.actuals import with_totals
+from apps.bi.actuals import cost_missing_months, with_totals
 from apps.bi.allocation import ZERO, _allocate, q
 from apps.bi.models import ActualMonth, BiLine, OfficialFigure, ReconNote
 
@@ -25,13 +25,14 @@ def _is_lines() -> list:
     return list(BiLine.objects.filter(kind='is').order_by('order'))
 
 
-def _system(lines, sums: dict, has_rows: bool) -> dict:
+def _system(lines, sums: dict, has_rows: bool, cost_missing: bool = False) -> dict:
     """{code: Decimal|None}. None for every line when the period has no rows at all; otherwise component
-    lines are their sum (0 when absent) and totals come from with_totals."""
+    lines are their sum (0 when absent) and totals come from with_totals (blank when a month lacks
+    SOFTECH cost of sales — no difference is computed against a cost-less profit)."""
     if not has_rows:
         return {ln.code: None for ln in lines}
     base = {ln.code: sums.get(ln.code, ZERO) for ln in lines if not ln.is_total}
-    full = with_totals(base)
+    full = with_totals(base, cost_missing=cost_missing)
     # a component line always keeps its own summed figure; only is_total lines take the computed total
     return {ln.code: (full.get(ln.code) if ln.is_total else base[ln.code]) for ln in lines}
 
@@ -46,7 +47,7 @@ def _year_sums(year: int, branch=None) -> dict:
 def _year_system(year: int) -> dict:
     lines = _is_lines()
     has_rows = ActualMonth.objects.filter(year=year).exists()
-    return _system(lines, _year_sums(year), has_rows)
+    return _system(lines, _year_sums(year), has_rows, bool(cost_missing_months(year)))
 
 
 def _year_differences(year: int, system: dict | None = None) -> dict:
@@ -111,7 +112,7 @@ def official_month(year: int, month: int, *, branch=None) -> dict:
     if branch is not None:
         mq = mq.filter(branch=branch)
     sums = {r['line__code']: r['t'] for r in mq.values('line__code').annotate(t=Sum('amount'))}
-    out: dict = _system(lines, sums, has_rows)
+    out: dict = _system(lines, sums, has_rows, month in cost_missing_months(year))
 
     year_system = _year_system(year)
     diffs = _year_differences(year, year_system)

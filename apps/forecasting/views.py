@@ -6,7 +6,6 @@ ForecastRunViewSet       — trigger runs, browse history
 ForecastAccuracyViewSet  — browse back-test results
 """
 import logging
-from datetime import date
 
 from django.db import transaction
 from rest_framework import status, viewsets
@@ -224,119 +223,34 @@ class ForecastAccuracyViewSet(viewsets.ModelViewSet):
 from .kpi_board import BOARD_METRICS  # noqa: E402  (board maths live in kpi_board)
 
 
+def _board_period(request):
+    """(year, month) from the query, else the month of the last full day of data (so on 1 Jan the
+    board opens on December, whose last day is the newest complete one). ValueError when bad."""
+    from apps.forecasting import kpi_board
+    default = kpi_board.last_full_day()
+    year = int(request.query_params.get('year') or default.year)
+    month = int(request.query_params.get('month') or default.month)
+    if not (1 <= month <= 12) or not (2000 <= year <= 2100):
+        raise ValueError('bad period')
+    return year, month
+
+
 class KpiBoardView(APIView):
     """GET /api/forecasting/kpi-board/?year=&month= — branch KPI grid + chain totals.
-    Targets come from the editable SalesTargets; % is achievement vs the target PRO-RATED
-    to the latest complete data day (owner convention, == legacy sheet H/I)."""
+
+    The payload IS kpi_board.board_snapshot — the same function the Excel export renders — so the
+    screen and the file can never disagree. Targets are the APPROVED SalesTargets; actuals run to
+    the last FULL day of data (data_through, never a partial today) and the month-to-date target
+    is pro-rated to that same day."""
     permission_classes = [IsAuthenticated, CanUseForecasting]
 
     def get(self, request):
-        from apps.branches.models import Branch
-        from apps.incentives.models import SalesTarget
         from apps.forecasting import kpi_board
-
-        today = date.today()
-        year  = int(request.query_params.get('year',  today.year))
-        month = int(request.query_params.get('month', today.month))
-
-        m_start, m_end, data_through, total, elapsed, frac = kpi_board.month_pacing(year, month)
-
-        # actuals from rollups (rebuilt daily) → {(branch_id, metric): value}
-        # branch rows only — the call-center crew's rows (branch NULL) feed its own block below
-        rollups = KpiActualRollup.objects.filter(
-            year=year, month=month, metric__in=BOARD_METRICS, branch__isnull=False,
-        ).values('branch_id', 'metric', 'value')
-        actual = {(r['branch_id'], r['metric']): float(r['value']) for r in rollups}
-        branch_ids_with_data = {r['branch_id'] for r in rollups}
-
-        # editable targets overlapping the month (branch + chain scope) → value + id
-        tqs = kpi_board.month_targets(m_start, m_end, BOARD_METRICS,
-                                      [SalesTarget.SCOPE_BRANCH, SalesTarget.SCOPE_CHAIN])
-        branch_target = {}
-        chain_target  = {}
-        for t in tqs:
-            tv = float(t['target_value'] or 0)
-            if t['scope_type'] == SalesTarget.SCOPE_BRANCH and t['branch_id']:
-                branch_target[(t['branch_id'], t['metric'])] = (tv, t['id'])
-            elif t['scope_type'] == SalesTarget.SCOPE_CHAIN:
-                chain_target[t['metric']] = (tv, t['id'])
-
-        from apps.forecasting.kpi import analytics_branches
-        branches = (analytics_branches().filter(id__in=branch_ids_with_data)
-                    .order_by('code', 'softech_branch_id')) if branch_ids_with_data else []
-
-        def cell(a, t, tid=None):
-            return kpi_board.make_cell(a, t, tid, data_through, m_end, frac)
-
-        rows = []
-        totals_actual = {m: 0.0 for m in BOARD_METRICS}
-        totals_target = {m: 0.0 for m in BOARD_METRICS}
-        for b in branches:
-            cells = {}
-            for m in BOARD_METRICS:
-                a = actual.get((b.id, m), 0.0)
-                t, tid = branch_target.get((b.id, m), (0.0, None))
-                cells[m] = cell(a, t, tid)
-                totals_actual[m] += a
-                totals_target[m] += t
-            rows.append({
-                'branch_id': b.id, 'code': b.code or b.softech_branch_id,
-                'name': getattr(b, 'name_ar', '') or b.name, 'cells': cells,
-            })
-
-        totals = {}
-        for m in BOARD_METRICS:
-            ct = chain_target.get(m)
-            t = ct[0] if ct else totals_target[m]
-            totals[m] = cell(totals_actual[m], t, ct[1] if ct else None)
-
-        call_center = self._call_center_block(year, month, cell, m_start, m_end)
-
-        return Response({
-            'year': year, 'month': month,
-            'has_data': bool(branch_ids_with_data),
-            'data_through': data_through.isoformat() if data_through else None,
-            'days_elapsed': elapsed, 'days_total': total,
-            'metrics': [{'key': m, 'label': KpiActualRollup.METRIC_LABELS.get(m, m),
-                         'is_count': m == KpiActualRollup.M_CUSTOMERS} for m in BOARD_METRICS],
-            'branches': rows,
-            'totals': totals,
-            'call_center': call_center,
-        })
-
-    # Call-center KPI set (sales / profit / beauty / orders / calls).
-    CC_METRICS = [
-        KpiActualRollup.M_CASH_DELIVERY, KpiActualRollup.M_GROSS_PROFIT,
-        KpiActualRollup.M_BEAUTY, KpiActualRollup.M_CUSTOMERS,
-        KpiActualRollup.M_PIC_COUNT, KpiActualRollup.M_CALL_COUNT,
-    ]
-
-    def _call_center_block(self, year, month, cell, m_start, m_end):
-        """The call-center crew's figures (KpiActualRollup crew rows) and its crew-scope targets."""
-        from apps.incentives.models import SalesTarget
-        from apps.forecasting.call_center import call_center_crew
-        crew = call_center_crew()
-        if not crew:
-            return None
-        actual = {r['metric']: float(r['value']) for r in KpiActualRollup.objects.filter(
-            crew=crew, year=year, month=month, metric__in=self.CC_METRICS).values('metric', 'value')}
-        if not actual:
-            return None
-        tgt = {t['metric']: (float(t['target_value'] or 0), t['id']) for t in SalesTarget.objects.filter(
-            scope_type=SalesTarget.SCOPE_CREW, crew=crew, metric__in=self.CC_METRICS,
-            period_start__lte=m_end, period_end__gte=m_start).values('id', 'metric', 'target_value')}
-        # CC labels: M_CUSTOMERS = order count; M_PIC_COUNT = distinct customers (PIC).
-        cc_labels = dict(KpiActualRollup.METRIC_LABELS)
-        cc_labels[KpiActualRollup.M_CUSTOMERS] = 'عدد الطلبات'
-        cc_labels[KpiActualRollup.M_PIC_COUNT] = 'عدد العملاء'
-        count_metrics = (KpiActualRollup.M_CUSTOMERS, KpiActualRollup.M_PIC_COUNT, KpiActualRollup.M_CALL_COUNT)
-        return {
-            'crew_id': crew.id, 'crew_name': crew.name,
-            'scope_key': f'crew:{crew.id}',          # the forecast member key (commit-cell)
-            'metrics': [{'key': m, 'label': cc_labels.get(m, m), 'is_count': m in count_metrics}
-                        for m in self.CC_METRICS],
-            'cells': {m: cell(actual.get(m, 0.0), *tgt.get(m, (0.0, None))) for m in self.CC_METRICS},
-        }
+        try:
+            year, month = _board_period(request)
+        except (TypeError, ValueError):
+            return Response({'detail': 'سنة/شهر غير صالحين'}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(kpi_board.board_snapshot(year, month))
 
 
 class SalespersonBoardView(APIView):
@@ -354,10 +268,12 @@ class SalespersonBoardView(APIView):
         from apps.forecasting import kpi_board
         from apps.forecasting.kpi import KpiResolver
 
-        today = date.today()
-        year  = int(request.query_params.get('year',  today.year))
-        month = int(request.query_params.get('month', today.month))
+        try:
+            year, month = _board_period(request)
+        except (TypeError, ValueError):
+            return Response({'detail': 'سنة/شهر غير صالحين'}, status=status.HTTP_400_BAD_REQUEST)
 
+        # live figures stop at the same cut-off as the branch board (the last FULL day)
         m_start, m_end, data_through, total, elapsed, frac = kpi_board.month_pacing(year, month)
 
         # assigned salesperson targets overlapping the month → {user: {metric: (value, id)}}
@@ -439,50 +355,27 @@ class KpiRefreshView(APIView):
 
 class KpiSheetExportView(APIView):
     """
-    GET /api/forecasting/kpi-board/export/?year=&month=&models=a,b,avg
-        &threshold=&benchmark=&days_elapsed=
-    Streams the legacy-format KPI target workbook (one sheet per model) built from
-    the forecast engine (targets) + KpiActualRollup (achieved). Read-only.
+    GET /api/forecasting/kpi-board/export/?year=&month=
+    Streams the legacy-format KPI target workbook built from kpi_board.board_snapshot — the very
+    payload the screen shows: approved targets, actuals through the last full day, the same
+    branches, totals and call-center block. The header says «البيانات حتى <date>». Read-only.
     """
     permission_classes = [IsAuthenticated, CanUseForecasting]
 
     def get(self, request):
         import io
-        from decimal import Decimal, InvalidOperation
         from django.http import HttpResponse
+        from apps.forecasting import kpi_board
         from apps.forecasting.kpi_export import build_target_workbook
 
-        today = date.today()
         try:
-            year = int(request.query_params.get('year', today.year))
-            month = int(request.query_params.get('month', today.month))
+            year, month = _board_period(request)
         except (TypeError, ValueError):
             return Response({'detail': 'سنة/شهر غير صالحين'}, status=status.HTTP_400_BAD_REQUEST)
-        if not (1 <= month <= 12):
-            return Response({'detail': 'الشهر يجب أن يكون 1–12'}, status=status.HTTP_400_BAD_REQUEST)
-
-        raw = (request.query_params.get('models') or 'a,b,avg')
-        models = tuple(m.strip() for m in raw.split(',') if m.strip() in ('a', 'b', 'avg'))
-        if not models:
-            return Response({'detail': 'نماذج غير صالحة (a,b,avg)'}, status=status.HTTP_400_BAD_REQUEST)
-
-        def _dec(key, default):
-            v = request.query_params.get(key)
-            if v in (None, ''):
-                return Decimal(default)
-            try:
-                return Decimal(str(v))
-            except (InvalidOperation, ValueError):
-                return Decimal(default)
-
-        days_elapsed = request.query_params.get('days_elapsed')
-        days_elapsed = int(days_elapsed) if (days_elapsed or '').isdigit() else None
 
         try:
-            wb = build_target_workbook(
-                year, month, models=models, days_elapsed=days_elapsed,
-                incentive_threshold=_dec('threshold', '0.90'),
-                benchmark_growth=_dec('benchmark', '0.30'))
+            snap = kpi_board.board_snapshot(year, month)
+            wb = build_target_workbook(snap)
             buf = io.BytesIO()
             neutralise_formulas(wb, keep_safe_formulas=True).save(buf)
             buf.seek(0)
@@ -491,7 +384,8 @@ class KpiSheetExportView(APIView):
             return Response({'detail': 'فشل إنشاء ملف الإكسل'},
                             status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-        fname = f'kpi_target_{year}_{month:02d}.xlsx'
+        thru = f"_thru_{snap['data_through']}" if snap['data_through'] else ''
+        fname = f'kpi_target_{year}_{month:02d}{thru}.xlsx'
         resp = HttpResponse(
             buf.getvalue(),
             content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')

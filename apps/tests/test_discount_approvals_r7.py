@@ -338,7 +338,7 @@ class ReplicationViewTests(_Base):
             r = self.admin.post(f'{BASE}{req.pk}/force-replication/', {'mode': 'push'}, format='json')
         self.assertEqual(r.json(), {'ok': True})
         # the admin who asked is passed on, for the softech_replication_forced audit row (round-2 D4)
-        fr.assert_called_once_with('R7P01', mode='push', actor=mock.ANY)
+        fr.assert_called_once_with('R7P01', mode='push', actor=mock.ANY, allow_push=False)   # PRC-3
         self.assertEqual(fr.call_args.kwargs['actor'].username, 'r7da_admin')
 
     def test_scans_list_and_detail(self):

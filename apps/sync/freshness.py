@@ -275,6 +275,17 @@ def _newest(times):
 
 # ── public API ─────────────────────────────────────────────────────────────────
 
+def last_sales_sync_at():
+    """When the sales mirror last synced successfully — the sales domain's last_success_at (the
+    time the freshness bar shows), else the newest PurchaseHistory.last_synced. None = never.
+    The KPI cut-off (forecasting.kpi_board.last_full_day) is the day before this one."""
+    succ = _newest(s for s, _ in _sync_log_times(DOMAINS['sales']['tables']).values())
+    if succ:
+        return succ
+    from apps.customers.models import PurchaseHistory
+    return PurchaseHistory.objects.aggregate(m=Max('last_synced'))['m']
+
+
 def get_freshness(domains=None):
     """
     Return freshness for the requested domains (all when None):
@@ -351,7 +362,8 @@ def _sales_completeness(window_days=14):
     from apps.customers.models import PurchaseHistory
 
     mx = PurchaseHistory.objects.aggregate(mx=Max('invoice_date'))['mx']
-    data_through = mx.date() if mx else None
+    # the Cairo calendar day, not the UTC one: an invoice dated 14 Dec is stored 13 Dec 22:00 UTC
+    data_through = timezone.localdate(mx) if mx else None
     today = timezone.localdate()
     behind = None
     if data_through:

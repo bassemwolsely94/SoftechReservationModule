@@ -142,7 +142,7 @@ def _lines_by_branch(date_from, date_to, doccodes, branches=None):
     if branches:
         qs = qs.filter(branchcode__in=branches)
     out = defaultdict(list)
-    for l in qs.order_by('trans_time', 'id').iterator(chunk_size=5000):
+    for l in qs.order_by('trans_time', 'dblitemflag', 'id').iterator(chunk_size=5000):
         out[l.branchcode].append(l)
     return out
 

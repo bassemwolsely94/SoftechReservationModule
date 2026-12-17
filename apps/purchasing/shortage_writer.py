@@ -41,8 +41,22 @@ def _enabled():
     return writer_allowed('SHORTAGE_SOFTECH_WRITE_ENABLED')
 
 
+class ShortageNoUsercode(RuntimeError):
+    """STK-3: no ERP_SERVICE_USERCODE configured — nothing is written (not a SOFTECH outage)."""
+
+
+NO_USERCODE_REASON = 'لم يُضبط مستخدم الخدمة في سوفتك (ERP_SERVICE_USERCODE) — لا يُكتب في سوفتك بدون مستخدم معروف'
+
+
 def _usercode():
-    return getattr(settings, 'ERP_SERVICE_USERCODE', '') or '00001'
+    """STK-3 (SOFTECH logic audit 2026-12-16): the write is stamped with the configured ERP service
+    usercode. It used to fall back to '00001' — a SOFTECH user nobody chose, which then appears as
+    the item's last editor. With no ERP_SERVICE_USERCODE the write is now refused (the item stays
+    queued with the reason), never stamped with an invented user."""
+    uc = str(getattr(settings, 'ERP_SERVICE_USERCODE', '') or '').strip()
+    if not uc:
+        raise ShortageNoUsercode(NO_USERCODE_REASON)
+    return uc
 
 
 def _warning_text():
@@ -119,7 +133,7 @@ def _write_softech(itemcode: str, on_shortage: bool, suspend, before=None):
     if suspend is not None:
         supply = '1' if suspend else before.get(SUPPLY_COL, '0')
         sets.append(f"{SUPPLY_COL} = ?"); params.append(supply)
-    params += [_usercode(), str(itemcode)]
+    params += [_usercode(), str(itemcode)]          # raises before any connection when unset (STK-3)
     conn = get_sybase_connection()
     try:
         cur = conn.cursor()
@@ -161,9 +175,9 @@ def push_item(item, actor=None) -> bool:
         item.shortage_softech_synced = False
         item.shortage_softech_error = str(exc)[:300]
         item.save(update_fields=['shortage_softech_synced', 'shortage_softech_error'])
-        logger.warning('[SHORTAGE-WRITE] queued %s (%s): %s', item.softech_id,
-                       'missing in SOFTECH' if isinstance(exc, ShortageItemMissing) else 'SOFTECH unavailable',
-                       str(exc)[:120])
+        why = ('no service usercode configured' if isinstance(exc, ShortageNoUsercode)
+               else 'missing in SOFTECH' if isinstance(exc, ShortageItemMissing) else 'SOFTECH unavailable')
+        logger.warning('[SHORTAGE-WRITE] queued %s (%s): %s', item.softech_id, why, str(exc)[:120])
         return False
     from core.softech_audit import audit_softech_write          # who / real before→after (P-16, W2)
     keys = (SHORTAGE_FLAG_COL, SUPPLY_COL)

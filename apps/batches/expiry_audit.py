@@ -28,8 +28,10 @@ logger = logging.getLogger('elrezeiky.batches')
 MAIN_SUPPLIER_CATEGORIES = ('OFFICIAL_DISTRIBUTOR', 'MANUFACTURER')
 
 # Doccodes that ADD stock to a branch (an "arrival"), used for the stock-age /
-# "how long has it sat here" signal: purchase, transfer-in, sales return, surplus.
-ARRIVAL_DOCCODES = ('10', '25', '30', '50')
+# "how long has it sat here" signal: purchase, transfer-in, sales return, surplus,
+# plus 15 (receipt from HQ) and 40 — both are priced arrivals in tr_stktrans (audit RD-1,
+# tr_stktrans block 4.1.2). Do NOT add other doccodes without a recovered-SQL citation.
+ARRIVAL_DOCCODES = ('10', '15', '25', '30', '40', '50')
 
 # Guard against SOFTECH sentinel / garbage expiry dates.
 _MIN_EXPIRY_YEAR = 2000

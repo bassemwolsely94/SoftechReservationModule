@@ -369,6 +369,10 @@ class KpiActualRollup(models.Model):
     value       = models.DecimalField(max_digits=16, decimal_places=2, default=0,
                                       verbose_name='القيمة')
     computed_at = models.DateTimeField(auto_now=True, verbose_name='آخر حساب')
+    # The last day the value covers: the month's end once it is over, else the last FULL day of
+    # sales data (kpi_board.last_full_day — never a partial today). NULL = built before the
+    # cut-off existed (read as the cut-off of the moment, kpi_board.rollup_through).
+    data_through = models.DateField(null=True, blank=True, verbose_name='البيانات حتى')
 
     class Meta:
         unique_together = [('branch', 'year', 'month', 'metric')]

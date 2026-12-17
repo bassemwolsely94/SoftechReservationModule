@@ -17,6 +17,8 @@ from rest_framework.test import APIClient
 from rest_framework import status
 
 from apps.finance.models import FinancialPeriod, FinancialSnapshot, ExpenseRecord
+from apps.finance.engine.sync_engine import COGS_SOURCE
+
 from .factories import make_branch, make_admin
 
 DASHBOARD_URL = '/api/finance/dashboard/'
@@ -47,6 +49,7 @@ class FinanceDashboardTests(TestCase):
             operating_profit=250, net_profit=250, net_margin_pct=Decimal('31.25'),
             cash_inflow=900, cash_outflow=650, net_cash_flow=250,
             inventory_value=5000, is_complete=True,
+            data_sources=['stktrans', COGS_SOURCE],   # FRD-1: cost of sales is SOFTECH's
         )
 
     def test_requires_auth(self):
@@ -141,8 +144,10 @@ class FinanceSyncUnknownBranchTests(TestCase):
         self.assertEqual(company.net_revenue, Decimal('570'))     # 600 net − 30 returns
         known = FinancialSnapshot.objects.get(branch=branch)
         self.assertEqual(known.net_revenue, Decimal('490'))
-        self.assertEqual(known.cogs, Decimal('300'))
-        self.assertEqual(known.gross_profit, Decimal('190'))
+        # FRD-1: cost of sales is SOFTECH's (GLBranchCost), never net purchases (300); none here
+        self.assertEqual(known.cogs, Decimal('0'))
+        self.assertEqual(known.gross_profit, Decimal('0'))
+        self.assertFalse(known.is_complete)
         self.assertEqual(FinancialSnapshot.objects.count(), 2)
         self.assertEqual(sorted(engine.skipped_branch_codes), ['', 'X9'])
         self.assertEqual(engine._stats['snapshots_created'], 2)

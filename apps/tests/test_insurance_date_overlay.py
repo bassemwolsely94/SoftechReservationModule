@@ -21,7 +21,9 @@ from apps.tests.test_insurance_r7 import API, InsuranceR7Base, mk_claim
 
 ON = dict(INSURANCE_SOFTECH_WRITE_ENABLED=True, WRITER_INSTANCE=True)
 DOCNO, BRANCH = '936034', '160'
-OLD, NEW = date(2026, 10, 30), date(2026, 10, 24)
+OLD, NEW = date(2026, 10, 30), date(2026, 10, 28)     # within the 3-day back limit (INS-6)
+CLEAN_STATE = {'docvaluepay': 0, 'returned_lines': 0, 'einv': [], 'return_links': 0,
+               'cheque_links': 0, 'negsales_flags': set()}
 
 
 class _Cur:
@@ -33,6 +35,8 @@ class _Cur:
         assert 'stkbal' not in s.lower()
         if s.startswith('SELECT docdate'):
             self._row = (self.node['docdate'],)
+        elif s.startswith('SELECT COUNT(*)'):
+            self._row = (1,)                    # one line on the receipt
         elif s.startswith('SELECT motalbano'):
             self._row = None
         else:
@@ -44,7 +48,7 @@ class _Cur:
         return self._row
 
     def fetchall(self):
-        return []
+        return [self._row] if self._row else []
 
     def close(self):
         pass
@@ -90,7 +94,8 @@ class DateOverlayServiceTests(TestCase):
         self.br = {'docdate': OLD, 'writes': []}
         for p in (mock.patch.object(ds, '_hq_conn', side_effect=lambda **k: _Conn(self.hq)),
                   mock.patch.object(ds, '_open_branch', side_effect=lambda *a, **k: _Conn(self.br)),
-                  mock.patch.object(timezone, 'localdate', return_value=date(2026, 11, 1))):
+                  mock.patch.object(timezone, 'localdate', return_value=date(2026, 11, 1)),
+                  mock.patch.object(ds.rg, 'read_receipt_state', return_value=dict(CLEAN_STATE))):
             p.start()
             self.addCleanup(p.stop)
 

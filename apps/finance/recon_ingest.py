@@ -26,6 +26,11 @@ from django.utils import timezone
 from .models import ReconParty, APInvoice, Payment, Allocation
 
 SUPPLIER_PTCODE = '20'   # personsdata.ptcode for suppliers/distributors (verified)
+CUSTOMER_PTCODE = '10'   # FRD-12: customers are ptcode '10' (as the GL treasury reader); other ptcodes
+                         # (employees, partners, asset suppliers, sister companies, …) are neither
+# FRD-9: a voucher's money direction is its cheqtype (SOFTECH: '10' received, '20' issued) — a supplier
+# refund is money IN, a refund to a customer money OUT. The party type is only the fallback.
+_CHEQTYPE_DIRECTION = {'10': 'in', '20': 'out'}
 
 # doccode → party_type / is_return / direction
 _DOCCODE_META = {
@@ -173,9 +178,12 @@ def upsert_payment(row: dict, party_type: str | None = None) -> Payment | None:
     # classify party_type: explicit arg wins, else from ptcode (join in the query)
     ptype = party_type
     if ptype is None:
-        ptcode = _s(row.get('ptcode'))
-        ptype = 'supplier' if ptcode == SUPPLIER_PTCODE else 'customer'
-    direction = _PARTY_DIRECTION.get(ptype, 'out')
+        ptcode = _s(row.get('ptcode')).split('.')[0]
+        ptype = {SUPPLIER_PTCODE: 'supplier', CUSTOMER_PTCODE: 'customer'}.get(ptcode)
+        if ptype is None:   # FRD-12: not a supplier or customer voucher — not A/P / A/R
+            return None
+    direction = (_CHEQTYPE_DIRECTION.get(_s(row.get('cheqtype')).split('.')[0])
+                 or _PARTY_DIRECTION.get(ptype, 'out'))
 
     personcode = _s(row.get('personcode'))
     # jConnect drops the SELECT alias, so the name arrives under `personname`;

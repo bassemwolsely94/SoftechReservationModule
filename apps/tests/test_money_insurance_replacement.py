@@ -92,8 +92,15 @@ class PlanWritesThePlanPriceTests(TestCase):
                                                     item_name='صنف', unit_price=self.prices[ln['itemcode']])
         self.hq, self.br = mock.MagicMock(), mock.MagicMock()
         self.hq.cursor.return_value.fetchone.return_value = None          # receipt not in a motalba yet
+        for conn in (self.hq, self.br):                                    # every write hits exactly one row
+            conn.cursor.return_value.rowcount = 1
+        # receipt state (paid / returned / e-invoice / payment rows — audit 2026-12-16) is clean here;
+        # those guards have their own tests in test_insurance_audit_t1
         for p in (mock.patch('apps.insurance.importer._get_connection'),
-                  mock.patch.object(rs, '_read_receipt', side_effect=_fake_read)):
+                  mock.patch.object(rs, '_read_receipt', side_effect=_fake_read),
+                  mock.patch.object(rs, 'preview_state_issues', return_value=[]),
+                  mock.patch.object(rs, '_state_blocks', return_value=[]),
+                  mock.patch.object(rs.rg, 'read_tender_rows', return_value=[])):
             p.start()
             self.addCleanup(p.stop)
 
@@ -102,7 +109,8 @@ class PlanWritesThePlanPriceTests(TestCase):
         for c in conn.cursor.return_value.execute.call_args_list:
             sql, params = str(c.args[0]), c.args[1] if len(c.args) > 1 else []
             if 'stktrans SET itemsaleprice=?' in sql:
-                value, docno, _b, _dc, code, _flag = params
+                # SET <fields>=? ... WHERE docnumber, branch, doccode, docdate, itemcode, flag
+                value, docno, code = params[0], params[-6], params[-2]
                 out[(str(docno), code)] = D(str(value))
         return out
 

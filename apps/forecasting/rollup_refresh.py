@@ -10,6 +10,8 @@ Now a month is rebuilt whenever its sales changed after its rollup was computed:
 
   stale(y, m) = no rollup rows for the month
              OR max(PurchaseHistory.last_synced in the month) > min(rollup computed_at)
+             OR the rows' data_through < the month's last full day now (kpi_board cut-off —
+                a new day became complete; never throttled)
 
 checked for the current month + the LOOKBACK previous months. The fast sales lane
 re-touches today/yesterday every few minutes, so the CURRENT month is additionally
@@ -76,14 +78,25 @@ def month_status(year, month, now=None):
     synced = (PurchaseHistory.objects.filter(invoice_date__gte=start, invoice_date__lt=end)
               .aggregate(m=Max('last_synced'))['m'])
     current = (year, month) == (today.year, today.month)
+    # the day the retail rows run to (NULL = built before the cut-off existed: not decisive here)
+    through = (month_rows.filter(branch__in=Branch.objects.retail(), data_through__isnull=False)
+               .aggregate(m=Min('data_through'))['m'])
     if computed is None:
         stale = synced is not None or current
     else:
         stale = bool(synced and synced > computed)
         if stale and current and now - computed < CURRENT_MIN_AGE:
             stale = False
+        # a new full day of data since the build (midnight passed, or the sync caught up): the
+        # board must move to it at once — not throttled
+        if through is not None:
+            from apps.forecasting.kpi_board import latest_complete_date
+            expected = latest_complete_date(year, month)
+            if expected is not None and through < expected:
+                stale = True
     return {'year': year, 'month': month, 'computed_at': computed,
-            'sales_synced_at': synced, 'stale': stale, 'current': current}
+            'sales_synced_at': synced, 'data_through': through,
+            'stale': stale, 'current': current}
 
 
 def stale_months(today=None, now=None):

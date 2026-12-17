@@ -995,6 +995,33 @@ class ReceiptTests(Fixture, TestCase):
         self.assertEqual(TaxReceipt.objects.count(), 1)
         self.assertEqual(self.one().lines.count(), 2)
 
+    def test_document_softech_already_reported_is_held_not_ready(self):
+        """FRD-15: a document with a row in SOFTECH's einv_transm is held with a reason, never made ready."""
+        key = ('150', '115', '7', dt.date(2026, 11, 1))
+        receipts.import_rows([row(7), row(8)], reported={key: 'Valid'})
+        held, ready = self.one('7'), self.one('8')
+        self.assertEqual(held.status, TaxReceipt.HELD)
+        self.assertIn(receipts.SOFTECH_REPORTED, [h['code'] for h in held.hold_reasons])
+        self.assertEqual(ready.status, TaxReceipt.READY)
+        # re-evaluating (e.g. after an item fix) keeps the hold
+        receipts.evaluate(held)
+        self.assertEqual(held.status, TaxReceipt.HELD)
+        # SOFTECH no longer lists it -> the hold is lifted on the next import
+        receipts.import_rows([row(7)], reported={})
+        self.assertEqual(self.one('7').status, TaxReceipt.READY)
+
+    def test_ready_receipt_is_held_on_reimport_and_switch_lifts_it(self):
+        receipts.import_rows([row(7)])
+        self.assertEqual(self.one().status, TaxReceipt.READY)
+        receipts.import_rows([row(7)], reported={('150', '115', '7', dt.date(2026, 11, 1)): 'Valid'})
+        self.assertEqual(self.one().status, TaxReceipt.HELD)
+        receipts.import_rows([row(7)], reported={})
+        self.assertEqual(self.one().status, TaxReceipt.READY)
+
+    def test_setting_exists_and_defaults_on(self):
+        from django.conf import settings
+        self.assertTrue(settings.TAX_SOFTECH_EINV_HOLD_ENABLED)
+
     def test_same_number_on_another_date_is_another_document(self):
         receipts.import_rows([row(7), row(7, day=dt.datetime(2026, 11, 2))])
         self.assertEqual(TaxReceipt.objects.filter(docnumber='7').count(), 2)

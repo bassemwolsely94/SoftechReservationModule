@@ -12,7 +12,9 @@ import HelpPanel from '../help/HelpPanel'
 export default function RiderLayout({ children }) {
   const { user, logout } = useAuthStore()
   const navigate = useNavigate()
-  const onSecurity = useLocation().pathname.startsWith('/rider/security')
+  const { pathname } = useLocation()
+  const onSecurity = pathname.startsWith('/rider/security')
+  const onLeave = pathname.startsWith('/rider/leave')
 
   return (
     <div className="min-h-screen bg-gray-50 font-cairo flex flex-col" dir="rtl">
@@ -26,11 +28,19 @@ export default function RiderLayout({ children }) {
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <HelpButton variant="mobile" />
+          {(onSecurity || onLeave) && (
+            <Link to="/rider" className="text-xs bg-white/15 hover:bg-white/25 rounded-lg px-3 py-1.5 font-medium">الطلبات</Link>
+          )}
+          {/* «إجازاتي»: own leave requests (owner 2026-12-14) */}
+          {!onLeave && (
+            <Link to="/rider/leave" data-tour="rider-leave-link" aria-label="إجازاتي"
+                  className="text-xs bg-white/15 hover:bg-white/25 rounded-lg px-3 py-1.5 font-medium">🌴 إجازاتي</Link>
+          )}
           {/* «أمان الحساب»: the rider enrols two-factor here (N3, C1) */}
-          <Link to={onSecurity ? '/rider' : '/rider/security'} data-tour="rider-security-link"
-                className="text-xs bg-white/15 hover:bg-white/25 rounded-lg px-3 py-1.5 font-medium">
-            {onSecurity ? 'الطلبات' : '🔒 أمان الحساب'}
-          </Link>
+          {!onSecurity && (
+            <Link to="/rider/security" data-tour="rider-security-link"
+                  className="text-xs bg-white/15 hover:bg-white/25 rounded-lg px-3 py-1.5 font-medium">🔒 أمان الحساب</Link>
+          )}
           <button
             onClick={() => { logout(); navigate('/login') }}
             className="text-xs bg-white/15 hover:bg-white/25 rounded-lg px-3 py-1.5 font-medium"

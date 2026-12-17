@@ -29,13 +29,13 @@ def _pct(part, whole):
 
 
 def load_lines(branch_code, since):
-    """The branch's ledger lines since `since`, as dicts, in chain order (store, item, time, document)."""
+    """The branch's ledger lines since `since`, as dicts, in chain order (store, item, time, dblitemflag, document) — RD-13."""
     from apps.stock_audit.models import StockLedgerLine
     rows = (StockLedgerLine.objects.filter(branchcode=branch_code, docdate__gte=since)
             .values('id', 'storecode', 'itemcode', 'item__name', 'doccode', 'docnumber', 'docdate', 'trans_time',
-                    'transqty', 'bonusqty', 'newqty'))
+                    'transqty', 'bonusqty', 'newqty', 'dblitemflag'))
     key = lambda r: (r['storecode'], r['itemcode'], r['trans_time'] or dt.datetime.combine(       # noqa: E731
-        r['docdate'], dt.time.max, tzinfo=dt.timezone.utc), r['docnumber'], r['id'])
+        r['docdate'], dt.time.max, tzinfo=dt.timezone.utc), r.get('dblitemflag') or 0, r['docnumber'], r['id'])
     return sorted(rows, key=key)
 
 
@@ -63,7 +63,10 @@ def chain_check(lines, keep_breaks=50):
         if prev is not None and (prev['storecode'], prev['itemcode']) == (r['storecode'], r['itemcode']):
             pairs += 1
             delta = r['newqty'] - prev['newqty']
-            d = _direction(delta, r['transqty'], r['bonusqty'] or ZERO)
+            # RD-14: on a 125 line bonusqty is the qty the receiver has booked back (tr_stktrans 4.1.6),
+            # not part of that line's stock movement.
+            bonus = ZERO if r['doccode'] == '125' else (r['bonusqty'] or ZERO)
+            d = _direction(delta, r['transqty'], bonus)
             by_doc[r['doccode']][d] += 1
             if d == 'break':
                 if len(breaks) < keep_breaks:

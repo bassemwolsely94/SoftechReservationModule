@@ -37,7 +37,7 @@ All-branch roles: admin, call_center, purchasing, supervisor, quality_manager, a
 | `commerce` | all | — | — | — | VCEDAXF | — | — | — | — | — | all — no branch field (feature-flag gated) |
 | `replacement` | all | — | VC | — | VX | — | — | VCEAXF | VX | — | own — scoped_cases + authz.require (accessible_branch_ids = branch_scope) |
 | `callcenter` | all | VCEXS | — | — | — | — | — | VCEDAXSF | VX | — | own — calls, cases (+ assigned to me), dashboards, converts; omni inbox own + assigned (branch_scope) |
-| `hr` | all | VC | VC | VC | VC | VC | V | VCAX | VX | VC | role — own records; managers see all |
+| `hr` | all | VC | VC | VC | VC | VC | V | VCAX | VCX | VC | role — own records; managers see all |
 | `approvals` | all | — | VA | — | VA | — | — | VA | VA | — | n/a — scoped by requester / approver |
 | `analytics` | all | V | V | — | VEDX | — | V | VEDX | VX | — | own — sales, performance, customers, churn, inventory; cross-branch P&L / capital boards all-branch roles (B-1); customer search B-2 |
 | `dashboard` | all | V | V | V | V | V | V | V | V | V | own — reservation + sales KPIs (?branch only narrows) |

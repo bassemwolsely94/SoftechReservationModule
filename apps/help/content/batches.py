@@ -403,8 +403,8 @@ SCREENS = [
              'when': T('النافذة الافتراضية من شهرين قبل شهر الانتهاء لشهر بعده.', 'The default window is two months before the expiry month to one month after.'),
              'open_hint': T('بعد «+ مورد» أو «تعديل».', 'After "+ Supplier" or "Edit".')},
         ],
-        'updated': '2026-11-20',
-        'change_note': T('«📆 تقويم المرتجع»: تسجيل رد المورد (مقبول / مرفوض) لأكتر من سطر مرة واحدة · الشاشة تتبع موديول «المخزون والتشغيلات» في «الصلاحيات»؛ الكول سنتر والبائع يفتحانها الآن، واعتماد الإتلاف لمعتمديه فقط',
-                         '"📆 Return calendar": record the supplier answer (accepted / rejected) for several lines at once · The screen follows the "Stock and batches" module on Permissions; call center and salespeople now open it, and disposal approval stays with its approvers'),
+        'updated': '2026-12-16',
+        'change_note': T('أرصدة الصلاحية بتتصافى دلوقتي: كميات SOFTECH السالبة (خروج من غير تشغيلة) بتتخصم من أقرب صلاحية ومجموع الصلاحيات ما يعدّيش رصيد المخزن، والرصيد اللي من غير تاريخ صلاحية مسجّل (سطر تقريبي في SOFTECH) ما بيظهرش كمنتهي · عمر المخزون بيحسب استلام الرئيسي (15) و(40) كوصول',
+                         'Expiry balances are now netted: negative SOFTECH quantities (an out with no batch) come off the earliest expiry and the batches never total more than the store balance; stock with no recorded expiry (a placeholder row in SOFTECH) no longer shows as expired · Stock age now counts receipts from HQ (15) and 40 as arrivals'),
     },
 ]

@@ -27,8 +27,10 @@ from django.utils import timezone
 from .reprice import recompute_line, _d, r2
 from .models import SoftechLineEditRun, SoftechWritePlan
 from .reprice_service import (RepriceError, _hq_conn, _open_branch, _read_receipt,
-                              _reference_prices, write_enabled)
+                              _reference_prices, write_enabled, _ddp, _refuse_open_date_edit,
+                              preview_state_issues, party_sync_enabled)
 from . import softech_guard as guard
+from . import receipt_guards as rg
 
 _DOCCODE = '115'
 logger = logging.getLogger(__name__)
@@ -140,9 +142,13 @@ def compute_line_edit(lines, header, ops, item_master):
             else:
                 new['bonusqty'] = _bonus_for(price, m.get('packing', 1),
                                              _d(old.get('bonusqty')) > 0)
+                # INS-10: the line keeps its own dblitemflag — pos_negsales links a line by
+                # (receipt, osdblitemflag) only, so a new flag would orphan the link.  A clash with
+                # another line of the new item is refused, never renumbered.
                 others = [l for l in working if l is not old]
-                if any(str(l['itemcode']).strip() == to for l in others):
-                    new['dblitemflag'] = _fresh_flag(others, to)
+                if any(_key(l) == (to, int(_d(old.get('dblitemflag')))) for l in others):
+                    raise RepriceError(f'الصنف {to} موجود بالفعل فى الإيصال برقم البند نفسه '
+                                       f'({int(_d(old.get("dblitemflag")))}) — لا يمكن الاستبدال.')
             if 'name' in m:
                 new['itemname'] = m['name']
             if 'packing' in m:
@@ -190,6 +196,18 @@ def _op_code(op):
     return str(op.get('to' if op.get('op') == 'replace' else 'itemcode', '')).strip()
 
 
+# Audit INS-1 (docs/softech-recovery/2026-12-16-SOFTECH-LOGIC-AUDIT.md): SOFTECH's tr_stktrans is
+# FOR INSERT and posts every inserted stktrans row as a sale (stkbal, stkbalexpiry, and on a branch
+# node the r3stktrans replication queue).  "add" needs an INSERT, and undoing an "omit" (a DELETE,
+# no trigger) needs an INSERT, so both would move real stock.  Owner decision 2026-12-16: both are
+# refused; replace and qty/price changes are UPDATE-only and stay allowed.
+_BLOCKED_OPS = frozenset({'add', 'omit'})
+_BLOCKED_OP_MSG = {
+    'add': 'إضافة بند متوقفة: سوفتك يسجّل أى بند جديد كبيع ويخصمه من المخزون. استخدم الاستبدال أو تعديل الكمية/السعر.',
+    'omit': 'حذف بند متوقف: استرجاعه يحتاج إعادة إدخال البند، وسوفتك يسجّله كبيع جديد ويخصمه من المخزون.',
+}
+
+
 def _structural_issues(lines, ops, unknown):
     """Deterministic structural guards: refuse edits that can never be a valid receipt.
     `unknown` = item codes the SOFTECH item master does not have."""
@@ -208,6 +226,10 @@ def _structural_issues(lines, ops, unknown):
         if kind not in ('add', 'replace', 'omit'):
             issues.append(guard._issue('block', 'unknown_op', f'عملية غير معروفة: {kind}'))
             continue
+        if kind in _BLOCKED_OPS:
+            issues.append(guard._issue('block', 'op_posts_stock', _BLOCKED_OP_MSG[kind],
+                                       _op_code(op) if kind == 'add' else str(op.get('itemcode', '')).strip()))
+            continue
         if kind in ('add', 'replace'):
             code = _op_code(op)
             qty, price = guard._dec(op.get('qty')), guard._dec(op.get('price'))
@@ -220,6 +242,13 @@ def _structural_issues(lines, ops, unknown):
             if code in unknown:
                 issues.append(guard._issue('block', 'unknown_item',
                                            f'الصنف {code} غير موجود فى سوفتك.', code))
+            if kind == 'replace' and code and code != str(op.get('from', '')).strip():
+                # INS-10: stktrans.newqty is the OLD item's running balance after this sale
+                # (tr_stktrans); SOFTECH's rule for the new item is not recoverable, so it stays
+                issues.append(guard._issue(
+                    'warn', 'newqty_stale',
+                    f'استبدال الصنف {str(op.get("from", "")).strip()} بـ {code}: رصيد ما بعد الحركة '
+                    '(newqty) على البند يبقى رصيد الصنف القديم، وتقرير رصيد المخزن بتاريخ قد يختلف.', code))
         if kind == 'add':
             live += 1
             continue
@@ -239,6 +268,19 @@ def _structural_issues(lines, ops, unknown):
         elif len(cands) > 1 or keys[_key(cands[0])] > 1:
             issues.append(guard._issue('block', 'ambiguous_line', _AMBIGUOUS.format(code=code), code))
     return issues
+
+
+def _replaced_flags(lines, ops):
+    """dblitemflags of the lines the replace ops target (pos_negsales link check, INS-10)."""
+    out = set()
+    for op in ops:
+        if op.get('op') != 'replace':
+            continue
+        code, flag = str(op.get('from', '')).strip(), op.get('dblitemflag')
+        for l in lines:
+            if str(l['itemcode']).strip() == code and (flag is None or _key(l)[1] == int(_d(flag))):
+                out.add(_key(l)[1])
+    return out
 
 
 def preview_line_plan(claim, docno, branch, ops, user=None, doccode=_DOCCODE):
@@ -269,12 +311,16 @@ def preview_line_plan(claim, docno, branch, ops, user=None, doccode=_DOCCODE):
                 item_master[code] = read_item_master(cur, code)
             except RepriceError:
                 unknown.add(code)
+        flags = _replaced_flags(lines, ops)
+        state_issues = preview_state_issues(
+            cur, docno, branch, doccode, header,
+            more_blocks=lambda st: rg.negsales_issues(st, flags, docno))
     finally:
         if cur is not None:
             cur.close()
         hq.close()
 
-    issues = _structural_issues(lines, ops, unknown)
+    issues = _structural_issues(lines, ops, unknown) + state_issues
     diffs, net, new_docvalue = [], Decimal('0'), None
     if not any(i['level'] == 'block' for i in issues):
         try:
@@ -406,7 +452,11 @@ _UNVERIFIED_STKTRANS_ITEM_COLS = ()
 # added line) BEFORE any delete (so an omitted template can still be copied), then re-keyed by an
 # ordinary UPDATE after the deletes/updates.  Refused if any live line already uses one of them.
 _STAGING_FLAG = 999
-_RECEIPT = "docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=?"
+# INS-9: the receipt key carries docdate (stktransm PK branch+doccode+docnumber+docdate); params
+# are [docno, branch, doccode, docdate_param].  motalba's own PK has no docdate (_RECEIPT_NODATE).
+_RECEIPT = "docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=? AND docdate=CONVERT(datetime,?)"   # == rg.RECEIPT_WHERE (literal for the SQL guard)
+_RECEIPT_NODATE = "docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=?"
+_COST_FLAG = 'INSURANCE_COST_REFOOT_ENABLED'
 _IDENT = _re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
 _SPLIT_FIELD = {'local': 'local_before', 'imported': 'imported_before', 'tarsia': 'tarsia_before'}
 
@@ -414,6 +464,12 @@ _SPLIT_FIELD = {'local': 'local_before', 'imported': 'imported_before', 'tarsia'
 def line_write_enabled() -> bool:
     from config.writers import writer_allowed
     return writer_allowed(_LINE_FLAG)
+
+
+def cost_refoot_enabled() -> bool:
+    """INS-5: re-foot stktransm.docvalue2 with the replaced lines' cost — its own switch."""
+    from config.writers import writer_allowed
+    return writer_allowed(_COST_FLAG)
 
 
 def _line_lock(docno):
@@ -436,17 +492,18 @@ def _enc(v):
     return v
 
 
-def _snapshot_node(cur, docno, branch, doccode):
+def _snapshot_node(cur, docno, branch, doccode, docdate_p):
     """Every stktrans line (ALL columns, verbatim) + header money fields + personnewbal +
     branchesales rows of ONE node.  Returns (raw, encoded)."""
-    p = [docno, branch, doccode]
+    p = [docno, branch, doccode, docdate_p]
     cur.execute(f"SELECT * FROM SOFTECHDB9.dbo.stktrans WHERE {_RECEIPT}", p)
     cols = [d[0] for d in cur.description]
     rows = [list(r) for r in cur.fetchall()]
-    cur.execute("SELECT docvalue, docvalue1, docvalue3, personnewbal FROM SOFTECHDB9.dbo.stktransm "
-                f"WHERE {_RECEIPT}", p)
+    hcols = ('docvalue', 'docvalue1', 'docvalue2', 'docvalue3', 'personnewbal')
+    cur.execute("SELECT docvalue, docvalue1, docvalue2, docvalue3, personnewbal "
+                f"FROM SOFTECHDB9.dbo.stktransm WHERE {_RECEIPT}", p)
     h = cur.fetchone()
-    header = dict(zip(('docvalue', 'docvalue1', 'docvalue3', 'personnewbal'), h)) if h else None
+    header = dict(zip(hcols, h)) if h else None
     cur.execute(f"SELECT paymentvalue FROM SOFTECHDB9.dbo.branchesales WHERE {_RECEIPT}", p)
     sales = [r[0] for r in cur.fetchall()]
     raw = {'cols': cols, 'rows': rows, 'header': header, 'branchesales': sales}
@@ -542,10 +599,15 @@ def _line_params(nl):
 
 
 def _write_line_node(cur, docno, branch, doccode, cols, deletes, updates, inserts, template_key,
-                     header_new, personnewbal_new=None, motalba=None, header_old=None):
+                     header_new, personnewbal_new=None, motalba=None, header_old=None, docdate_p=None,
+                     tenders=(), party=None, docvalue2_new=None):
     """ALL SOFTECH writes of a line edit on ONE node's open (autocommit-off) cursor.
-    personnewbal_new / motalba only on HQ.  Every line statement must hit exactly one row."""
-    p = [docno, branch, doccode]
+    personnewbal_new / motalba / party only on HQ.  Every statement must hit exactly one row.
+    Audit 2026-12-16: full document key with docdate (INS-9); `tenders` = [(paymentsno, before,
+    after)] for the receipt's single payment row (INS-4); `party` = (personcode, Δ) shifts
+    personsdata.persondebit in place (INS-2, own switch); `docvalue2_new` re-foots the cost total
+    (INS-5, own switch)."""
+    p = [docno, branch, doccode, docdate_p]
 
     def ex(sql, params, one=True):
         cur.execute(sql, params)
@@ -557,6 +619,10 @@ def _write_line_node(cur, docno, branch, doccode, cols, deletes, updates, insert
         if not isinstance(rc, int) or rc != 1:
             raise RepriceError(f'تعديل البنود أصاب {rc} صفاً بدل صف واحد — أُلغى التطبيق.')
 
+    if inserts or deletes:          # INS-1: an INSERT posts stock; a DELETE can only be undone by one
+        raise RepriceError('إضافة/حذف البنود متوقفة (تحرّك المخزون فى سوفتك) — أُلغى التطبيق.')
+    if not docdate_p:
+        raise RepriceError('تاريخ الإيصال غير معروف — أُلغى التطبيق.')
     key_where = _LINE_KEY_WHERE
     sets = ', '.join(f'{c}=?' for c in _LINE_WRITE_COLS)
     staged = []
@@ -579,20 +645,26 @@ def _write_line_node(cur, docno, branch, doccode, cols, deletes, updates, insert
            _line_params(nl) + p + [template_key[0], sflag])
     hsets = [f'{c}=?' for c in _HDR_WRITE_COLS]
     hvals = [float(header_new[c]) for c in _HDR_WRITE_COLS]
+    if docvalue2_new is not None:
+        hsets.append('docvalue2=?')
+        hvals.append(float(docvalue2_new))
     if personnewbal_new is not None:
         hsets.append('personnewbal=?')
         hvals.append(float(personnewbal_new))
     ex(f"UPDATE SOFTECHDB9.dbo.stktransm SET {', '.join(hsets)} WHERE {_RECEIPT}", hvals + p)
-    ex(f"UPDATE SOFTECHDB9.dbo.branchesales SET paymentvalue=? WHERE {_RECEIPT}",
-       [float(header_new['docvalue'])] + p, one=False)
+    for sno, _before, after in tenders:                          # INS-4: the one payment row, by its PK
+        ex(rg.TENDER_WRITE_SQL, rg.tender_write_params(after, branch, sno, docno, doccode, docdate_p))
+    if party:                                                    # INS-2: HQ only, +Δ in place
+        ex(rg.PARTY_SHIFT_SQL, [float(_d(party[1])), party[0]])
     if motalba:                                                  # motalba lives on HQ only
         for row, (no, req_n, grand_n) in zip(motalba, motalba_new_values(motalba, header_old, header_new)):
             # each row moves by the receipt's change (old + Δ): a genuine co-pay is preserved;
             # compare-and-set on the values read, so a row changed since fails the one-row check
             ex(f"UPDATE SOFTECHDB9.dbo.motalba SET docvaluerequired=?, docvalue_grandtotal=? "
-               f"WHERE {_RECEIPT} AND motalbano=CONVERT(int,?) AND docvaluerequired=? AND docvalue_grandtotal=?",
-               [float(req_n), float(grand_n)] + p + [no, float(_d(_dec(row['docvaluerequired']))),
-                                                     float(_d(_dec(row['docvalue_grandtotal'])))])
+               f"WHERE {_RECEIPT_NODATE} AND motalbano=CONVERT(int,?) AND docvaluerequired=? "
+               "AND docvalue_grandtotal=?",
+               [float(req_n), float(grand_n)] + p[:3] + [no, float(_d(_dec(row['docvaluerequired']))),
+                                                         float(_d(_dec(row['docvalue_grandtotal'])))])
 
 
 def motalba_new_values(motalba, header_old, header_new):
@@ -714,6 +786,10 @@ def _apply_line_locked(plan, user, reason):
         _bl, b_header = _read_receipt(bcur, docno, branch, doccode)
         if not b_header or r2(_d(b_header['docvalue'])) != r2(_d(header['docvalue'])):
             raise RepriceError(f'إيصال الفرع #{docno} لا يطابق HQ — التطبيق محظور.')
+        _refuse_open_date_edit(docno, branch, doccode, 'تعديل البنود')
+        dd = _ddp(header, docno)                                    # INS-9: full document key
+        if _ddp(b_header, docno) != dd:
+            raise RepriceError(f'تاريخ إيصال الفرع #{docno} يختلف عن HQ — التطبيق محظور.')
 
         # recompute on the LIVE receipt (never trust the stored preview for money)
         need = {_op_code(op) for op in ops if op.get('op') == 'add'}
@@ -734,12 +810,49 @@ def _apply_line_locked(plan, user, reason):
             raise RepriceError(f'فرق الصافى تغيّر منذ المعاينة ({plan.net_delta} → {r2(net)}) — أعد المعاينة.')
         deletes, updates, inserts = _line_sql_plan(lines, new_lines)
         template_key = next((_key(l) for l in lines if not _is_quirk(l)), None)
+        # INS-5/INS-8/INS-10: paid / returned / e-invoiced receipt, reservation-linked line
+        from .reprice_service import _state_blocks
+        rflags = {k[1] for k, _nl in updates}
+        sblocks = _state_blocks(hcur, docno, branch, doccode, header,
+                                more_blocks=lambda st: rg.negsales_issues(st, rflags, docno))
+        if sblocks:
+            raise RepriceError('مرفوض: ' + ' · '.join(sblocks))
 
         # full before-image, each node read separately
-        hq_raw, hq_enc = _snapshot_node(hcur, docno, branch, doccode)
-        br_raw, br_enc = _snapshot_node(bcur, docno, branch, doccode)
+        hq_raw, hq_enc = _snapshot_node(hcur, docno, branch, doccode, dd)
+        br_raw, br_enc = _snapshot_node(bcur, docno, branch, doccode, dd)
         if not hq_raw['header'] or not br_raw['header']:
             raise RepriceError(f'تعذّرت قراءة رأس الإيصال #{docno} — التطبيق محظور.')
+        # INS-4: the single payment row of each node, by its own key and before-value
+        try:
+            hq_tender = rg.tender_plan(rg.read_tender_rows(hcur, docno, branch, doccode, dd),
+                                       header['docvalue'], h['docvalue'], 'HQ', docno)
+            br_tender = rg.tender_plan(rg.read_tender_rows(bcur, docno, branch, doccode, dd),
+                                       b_header['docvalue'], h['docvalue'], branch, docno)
+        except ValueError as e:
+            raise RepriceError(str(e))
+        # INS-2: contract client's persondebit on HQ moves by the net change (own switch)
+        party = None
+        ccode = str(header.get('cust_branch_code') or '').strip()
+        if r2(net) != 0 and party_sync_enabled() and rg.party_balance_applies(branch, ccode):
+            hcur.execute(rg.PARTY_READ_SQL, [ccode])
+            pr = hcur.fetchall() or []
+            if len(pr) != 1:
+                raise RepriceError(f'جهة التأمين {ccode} غير موجودة مرة واحدة فى personsdata — التطبيق محظور.')
+            party = {'personcode': ccode, 'before': str(_d(pr[0][0])), 'delta': str(r2(net))}
+        # INS-5: cost total re-footed by the native rule only — lines whose newcostprice changed,
+        # round(old transqty × (new − old cost), 4).  While the switch is on, a quantity change is
+        # REFUSED (no native rule recovered; leaving docvalue2 silently stale is the riskier choice).
+        docvalue2_new = None
+        if cost_refoot_enabled():
+            try:
+                d2 = sum((rg.cost_delta(lines[nl['_src']], nl) for _k, nl in updates), Decimal('0'))
+            except ValueError:
+                raise RepriceError('تعديل الكمية غير متاح أثناء تشغيل إعادة حساب التكلفة '
+                                   '(INSURANCE_COST_REFOOT_ENABLED) — قاعدة سوفتك لتكلفة الكمية غير مؤكَّدة.')
+            if d2 != 0:
+                docvalue2_new = {'HQ': str(_d(hq_raw['header']['docvalue2']) + d2),
+                                 branch: str(_d(br_raw['header']['docvalue2']) + d2)}
         targets = list(deletes) + [k for k, _nl in updates] + ([template_key] if inserts else [])
         added_keys = [_key(nl) for nl in inserts]
         for raw, node in ((hq_raw, 'HQ'), (br_raw, branch)):
@@ -761,7 +874,7 @@ def _apply_line_locked(plan, user, reason):
         if inserts and hq_raw['cols'] != br_raw['cols']:
             raise RepriceError('أعمدة stktrans تختلف بين HQ والفرع — التطبيق محظور.')
         hcur.execute("SELECT motalbano, docvaluerequired, docvalue_grandtotal FROM SOFTECHDB9.dbo.motalba "
-                     f"WHERE {_RECEIPT}", [docno, branch, doccode])
+                     f"WHERE {_RECEIPT_NODATE}", [docno, branch, doccode])
         motalba = [{'motalbano': str(r[0]).strip(), 'docvaluerequired': _enc(r[1]),
                     'docvalue_grandtotal': _enc(r[2])} for r in hcur.fetchall()]
 
@@ -794,6 +907,11 @@ def _apply_line_locked(plan, user, reason):
             'written_cols': list(_LINE_WRITE_COLS),
             'header_new': {k: str(v) for k, v in h.items()},
             'personnewbal_new': str(pnb_new),
+            'docdate': dd,
+            'tenders': {'HQ': [[sno, str(b), str(a)] for sno, b, a in hq_tender],
+                        branch: [[sno, str(b), str(a)] for sno, b, a in br_tender]},
+            'party': party,
+            'docvalue2_new': docvalue2_new,
             # the after-state apply writes on each updated/added line (revert drift check)
             'written_lines': [[_key(nl)[0], _key(nl)[1],
                                dict(zip(_LINE_WRITE_COLS, [str(v) for v in _line_params(nl)]))]
@@ -820,10 +938,14 @@ def _apply_line_locked(plan, user, reason):
         bconn.begin()
         _write_line_node(hcur, docno, branch, doccode, hq_raw['cols'], deletes, updates, inserts,
                          template_key, h, personnewbal_new=None, motalba=motalba,
-                         header_old=hq_raw['header'])
-        # branch nodes keep personnewbal at 0 (HQ-only ledger, reprice_service) — not written there
+                         header_old=hq_raw['header'], docdate_p=dd, tenders=hq_tender,
+                         party=(party['personcode'], party['delta']) if party else None,
+                         docvalue2_new=(docvalue2_new or {}).get('HQ'))
+        # branch nodes keep personnewbal at 0 (HQ-only ledger, reprice_service) — not written there;
+        # personsdata.persondebit is moved by SOFTECH's trigger on HQ only (tr_stktransm block 90)
         _write_line_node(bcur, docno, branch, doccode, br_raw['cols'], deletes, updates, inserts,
-                         template_key, h)
+                         template_key, h, docdate_p=dd, tenders=br_tender,
+                         docvalue2_new=(docvalue2_new or {}).get(branch))
         bconn.commit()
         hq.commit()
         run.status = SoftechLineEditRun.STATUS_APPLIED
@@ -943,11 +1065,15 @@ def _node_image(img, node):
 
 
 def _revert_check_node(cur, run, node, img):
-    """Refuse on drift: the receipt must still be exactly as apply left it."""
+    """Refuse on drift: the receipt must still be exactly as apply left it.  Returns
+    (header, docdate parameter) — the date apply recorded (INS-9), else the live one (older runs)."""
     docno, branch, doccode = run.docnumber, run.branchcode, run.doccode
     lines, header = _read_receipt(cur, docno, branch, doccode)
     if not header:
         raise RepriceError(f'الإيصال #{docno} غير موجود فى العقدة {node} — الاسترجاع محظور.')
+    dd = _ddp(header, docno)
+    if img.get('docdate') and img['docdate'] != dd:
+        raise RepriceError(f'تاريخ الإيصال #{docno} فى العقدة {node} تغيّر بعد التعديل — الاسترجاع محظور.')
     applied = _d(img['header_new']['docvalue'])
     if r2(_d(header['docvalue'])) != r2(applied):
         raise RepriceError(f'الإيصال #{docno} تغيّر فى العقدة {node} بعد التعديل '
@@ -963,7 +1089,7 @@ def _revert_check_node(cur, run, node, img):
     if written:
         wcols = [c for c in _LINE_WRITE_COLS if c not in ('itemcode', 'dblitemflag')]
         cur.execute(f"SELECT itemcode, dblitemflag, {', '.join(wcols)} FROM SOFTECHDB9.dbo.stktrans "
-                    f"WHERE {_RECEIPT}", [docno, branch, doccode])
+                    f"WHERE {_RECEIPT}", [docno, branch, doccode, dd])
         live = {(str(r[0]).strip(), int(_d(r[1]))): dict(zip(wcols, r[2:])) for r in cur.fetchall()}
         q = Decimal('0.0001')
         for code, flag, vals in written:
@@ -976,12 +1102,17 @@ def _revert_check_node(cur, run, node, img):
     if clash:
         raise RepriceError(f'البند المحذوف {clash[0][0]}/{clash[0][1]} موجود حالياً فى العقدة {node} '
                            '— الاسترجاع محظور.')
-    return header
+    return header, dd
 
 
-def _revert_write_node(cur, run, img, node, hq=False):
-    """ALL SOFTECH writes of a revert on ONE node's open (autocommit-off) cursor."""
-    p = [run.docnumber, run.branchcode, run.doccode]
+def _revert_write_node(cur, run, img, node, hq=False, docdate_p=None):
+    """ALL SOFTECH writes of a revert on ONE node's open (autocommit-off) cursor.  Every statement
+    is keyed by the full document key and must hit exactly one row (INS-3/INS-9); payment rows go
+    back by their own paymentsno and before-value (INS-4); a persondebit shift is undone −Δ
+    (INS-2); a re-footed docvalue2 goes back to the node's snapshot (INS-5)."""
+    if not docdate_p:
+        raise RepriceError('تاريخ الإيصال غير معروف — أُلغى الاسترجاع.')
+    p = [run.docnumber, run.branchcode, run.doccode, docdate_p]
     cols, by_key, header, sales = _node_image(img, node)
     if not all(_IDENT.match(c) for c in cols):
         raise RepriceError('أعمدة stktrans غير متوقعة فى صورة الإيصال — أُلغى الاسترجاع.')
@@ -1001,6 +1132,9 @@ def _revert_write_node(cur, run, img, node, hq=False):
                                'لا يمكن الاسترجاع.')
         return dict(zip(cols, rows[0]))
 
+    if img['deleted']:              # INS-1: undo-omit would INSERT, which tr_stktrans posts as a sale
+        raise RepriceError('استرجاع بند محذوف يعيد إدخاله، وسوفتك يسجّله كبيع ويخصمه من المخزون — '
+                           'الاسترجاع محظور. أعد إدخال البند يدوياً فى سوفتك.')
     key_where = _LINE_KEY_WHERE
     for code, flag in img['added']:                                  # undo add
         ex(f"DELETE FROM SOFTECHDB9.dbo.stktrans {key_where}", p + [code, int(flag)])
@@ -1021,20 +1155,37 @@ def _revert_write_node(cur, run, img, node, hq=False):
             vp += pp
         ex(f"INSERT INTO SOFTECHDB9.dbo.stktrans ({', '.join(cols)}) VALUES ({', '.join(exprs)})", vp)
     hpairs = [(c, header[c]) for c in _HDR_WRITE_COLS]
+    if (img.get('docvalue2_new') or {}).get(node) is not None:          # INS-5 re-foot undone
+        if 'docvalue2' not in header:
+            raise RepriceError(f'صورة الإيصال لا تحمل docvalue2 للعقدة {node} — لا يمكن الاسترجاع.')
+        hpairs.append(('docvalue2', header['docvalue2']))
     sets, sp = _sets(hpairs)
     ex(f"UPDATE SOFTECHDB9.dbo.stktransm SET {sets} WHERE {_RECEIPT}", sp + p)
-    if sales:
+    if 'tenders' in img:                                             # INS-4: each row by its own key
+        for sno, before, _after in (img['tenders'] or {}).get(node) or []:
+            sets, sp = _sets([('paymentvalue', Decimal(str(before)))])
+            ex(f"UPDATE SOFTECHDB9.dbo.branchesales SET {sets} WHERE branchcode=? AND paymentsno=? "
+               "AND docnumber=CONVERT(numeric(6),?) AND doccode=? AND docdate=CONVERT(datetime,?)",
+               sp + [run.branchcode, int(sno), run.docnumber, run.doccode, docdate_p])
+    elif sales:                                                      # older runs: all rows, same value
         if len({_d(v) for v in sales}) != 1:
             raise RepriceError(f'صفوف branchesales فى العقدة {node} كانت بقيم مختلفة — لا يمكن '
                                'استرجاعها بدقة، أُلغى الاسترجاع.')
         sets, sp = _sets([('paymentvalue', sales[0])])
-        ex(f"UPDATE SOFTECHDB9.dbo.branchesales SET {sets} WHERE {_RECEIPT}", sp + p, one=False)
+        cur.execute(f"UPDATE SOFTECHDB9.dbo.branchesales SET {sets} WHERE {_RECEIPT}", sp + p)
+        rc = getattr(cur, 'rowcount', None)
+        if not isinstance(rc, int) or rc != len(sales):
+            raise RepriceError(f'استرجاع صفوف السداد أصاب {rc} صفاً بدل {len(sales)} — أُلغى الاسترجاع.')
+    if hq and img.get('party'):                                      # INS-2: −Δ in place, HQ only
+        party = img['party']
+        ex("UPDATE SOFTECHDB9.dbo.personsdata SET persondebit=persondebit-? WHERE personcode=?",
+           [float(_d(party['delta'])), str(party['personcode'])])
     if hq:                                                           # motalba lives on HQ only
         for row in img.get('motalba') or []:
             sets, sp = _sets([('docvaluerequired', _dec(row['docvaluerequired'])),
                               ('docvalue_grandtotal', _dec(row['docvalue_grandtotal']))])
-            ex(f"UPDATE SOFTECHDB9.dbo.motalba SET {sets} WHERE {_RECEIPT} AND motalbano=CONVERT(int,?)",
-               sp + p + [str(row['motalbano']).strip()])
+            ex(f"UPDATE SOFTECHDB9.dbo.motalba SET {sets} WHERE {_RECEIPT_NODATE} AND motalbano=CONVERT(int,?)",
+               sp + p[:3] + [str(row['motalbano']).strip()])
 
 
 def _recompute_after(run):
@@ -1102,13 +1253,14 @@ def _revert_softech_locked(run, user=None):
     branch = run.branchcode
     _node_image(img, 'HQ')
     _node_image(img, branch)
+    _refuse_open_date_edit(run.docnumber, branch, run.doccode, 'استرجاع تعديل البنود')
     hq = _hq_conn(charset='cp1256')
     hcur = hq.cursor()
     bconn = bcur = None
     try:
-        _revert_check_node(hcur, run, 'HQ', img)
+        _h, hq_dd = _revert_check_node(hcur, run, 'HQ', img)
         hcur.execute(f"SELECT personnewbal FROM SOFTECHDB9.dbo.stktransm WHERE {_RECEIPT}",
-                     [run.docnumber, branch, run.doccode])
+                     [run.docnumber, branch, run.doccode, hq_dd])
         pr = hcur.fetchone()
         if not pr or r2(_d(pr[0])) != r2(_d(img['personnewbal_new'])):
             raise RepriceError('رصيد الإيصال (personnewbal) تغيّر بعد التعديل — الاسترجاع محظور.')
@@ -1117,13 +1269,13 @@ def _revert_softech_locked(run, user=None):
         except Exception as e:
             raise RepriceError(f'عُقدة الفرع غير متاحة — الاسترجاع محظور: {_safe(e, 80)}')
         bcur = bconn.cursor()
-        _revert_check_node(bcur, run, branch, img)
+        _bh, br_dd = _revert_check_node(bcur, run, branch, img)
         try:
             hq.begin()
             bconn.begin()
-            _revert_write_node(hcur, run, img, 'HQ', hq=True)
+            _revert_write_node(hcur, run, img, 'HQ', hq=True, docdate_p=hq_dd)
             # branch nodes keep personnewbal at 0 and carry no motalba — not written there
-            _revert_write_node(bcur, run, img, branch)
+            _revert_write_node(bcur, run, img, branch, docdate_p=br_dd)
             bconn.commit()
             hq.commit()
         except Exception as e:

@@ -329,9 +329,9 @@ class GLApiTests(TestCase):
         self.assertEqual(r.status_code, 200)
         ws = openpyxl.load_workbook(io.BytesIO(r.content)).active
         labels = [row[0] for row in ws.iter_rows(values_only=True)]
-        self.assertIn('مبيعات سوفتيك', labels)
+        self.assertIn('مبيعات سوفتيك (شاملة الضريبة)', labels)   # FRD-3: VAT-inclusive, said so
         self.assertIn('تكلفة المبيعات بنسبة سوفتيك', labels)
-        self.assertIn('مجمل الربح بسوفتيك', labels)
+        self.assertIn('مجمل الربح بسوفتيك (شامل الضريبة)', labels)
         self.assertTrue(str(ws.cell(row=3, column=1).value).startswith('⚠'))
         # Important 2: part of a month -> the flag, and the warning on the screen and in the Excel
         partial = {'from': '2026-08-05', 'to': '2026-08-20'}

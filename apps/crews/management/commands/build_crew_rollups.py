@@ -62,10 +62,16 @@ class Command(BaseCommand):
             crews = crews.filter(pk=o['crew'])
             if not crews.exists():
                 raise CommandError(f"No live call-center crew with id {o['crew']}.")
+        from apps.forecasting import kpi_board
         for crew in crews:
             for year, month in periods:
+                # the last FULL day of data in the month (never a partial today); rows say so
+                through = kpi_board.latest_complete_date(year, month)
+                if through is None:
+                    self.stdout.write(f'  crew {crew.pk} {year}-{month:02d}: no full day yet — skipped')
+                    continue
                 res = compute_crew_month(crew, year, month, returns=not o.get('no_returns'),
-                                         cdr_rows=cdr_rows, per_member=False)
+                                         cdr_rows=cdr_rows, per_member=False, through=through)
                 stored_calls = (KpiActualRollup.objects.filter(
                     crew=crew, year=year, month=month, metric='call_count')
                     .values_list('value', flat=True).first())
@@ -81,7 +87,7 @@ class Command(BaseCommand):
                     for metric, value in write.items():
                         KpiActualRollup.objects.update_or_create(
                             crew=crew, branch=None, year=year, month=month, metric=metric,
-                            defaults={'value': value})
+                            defaults={'value': value, 'data_through': through})
                 if kept:
                     self.stdout.write(
                         f"  crew {crew.pk} {year}-{month:02d}: kept stored {', '.join(kept)} "

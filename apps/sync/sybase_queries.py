@@ -250,11 +250,30 @@ QUERY_CUSTOMERS = """
         pd.ptclassifcode,
         pd.personglobalcode,
         lc.phcodestatus, lc.piclock, lc.picdied, lc.picpoints,
-        lc.custdate
+        lc.custdate,
+        lc.trans_time, lc.table_dumped
     FROM SOFTECHDB9.dbo.localcustomers lc
     LEFT JOIN SOFTECHDB9.dbo.personsdata pd
         ON pd.personcode = lc.phcode
 """
+
+# Customers delta (doc 40 §4.2), SHADOW only for now: the same columns, limited to rows stamped since the
+# watermark. table_dumped has an index (localcustomers_dump); trans_time has none, so that read still scans
+# the table on the server. Both are read until SHADOW shows which one moves when a field changes (gate G2).
+QUERY_CUSTOMERS_DELTA_DUMPED = QUERY_CUSTOMERS.rstrip() + """
+    WHERE lc.table_dumped >= convert(datetime, ?)
+"""
+QUERY_CUSTOMERS_DELTA_TRANS = QUERY_CUSTOMERS.rstrip() + """
+    WHERE lc.trans_time >= convert(datetime, ?)
+"""
+# PICs whose phone rows changed (a new phone, an edit, or a block — phoneblock is an update, so it is stamped).
+QUERY_PHONE_PICS_DELTA = """
+    SELECT DISTINCT pp.personcode
+    FROM SOFTECHDB9.dbo.personphones pp
+    WHERE pp.modif_lastupdate >= convert(datetime, ?)
+"""
+# Server-wide physical reads, read before and after each SHADOW delta read to show its HQ disk cost.
+QUERY_TOTAL_READS = 'SELECT @@total_read'
 
 # ── CUSTOMER PHONES ───────────────────────────────────────────────────────────
 # personphones.personcode = lc.phcode (the PIC, e.g. "01HD14").
@@ -263,7 +282,7 @@ QUERY_CUSTOMERS = """
 # stckorderallow='1' marks the preferred ordering/contact phone — order by it
 # DESC so the primary phone sorts first.
 QUERY_CUSTOMER_PHONES = """
-    SELECT pp.personcode, pp.phoneno, pp.stckorderallow
+    SELECT pp.personcode, pp.phoneno, pp.stckorderallow, pp.modif_lastupdate
     FROM SOFTECHDB9.dbo.personphones pp
     WHERE pp.phoneblock = 0
       AND pp.phoneno IS NOT NULL

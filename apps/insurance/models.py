@@ -354,6 +354,12 @@ class InsuranceClaimPrescription(models.Model):
     # prescription against the separation lists (even if kept, not excluded).
     separation_reviewed = models.BooleanField(default=False, verbose_name='روجعت (فصل الأسماء)')
 
+    # FRD-16 (audit 2026-12-16): SOFTECH stktransm.fatcurrentstatus of the receipt at import/resync.
+    # '15' = open (what SOFTECH's own open-motalba print shows), '90' = settled, '?' = NULL,
+    # '' = not read (imported before FRD-16).  A value other than '' / '15' is flagged, never dropped.
+    softech_status = models.CharField(max_length=4, blank=True, default='', db_default='',
+                                      verbose_name='حالة الفاتورة فى سوفتك')
+
     # ── Manually-added prescriptions (detailed مod) ────────────────────────────
     # A detailed manual addition is a REAL prescription (with lines) so it flows
     # through أصناف المطالبة / فحص الفروقات / فصل الأسماء and the per-line editor
@@ -383,6 +389,11 @@ class InsuranceClaimPrescription(models.Model):
             return None
         from decimal import Decimal
         return (Decimal(str(self.net_after or 0)) - Decimal(str(self.softech_net))).quantize(Decimal('0.01'))
+
+    @property
+    def softech_not_open(self):
+        """FRD-16 flag: SOFTECH no longer shows the receipt as open (settled / missing / other)."""
+        return (self.softech_status or '') not in ('', '15')
 
     @property
     def softech_mismatch(self):
@@ -1013,6 +1024,8 @@ class MotalbaCache(models.Model):
     patientcode         = models.IntegerField(null=True, blank=True, verbose_name='كود المريض (int)')
     custbranchcode      = models.CharField(max_length=5, blank=True, verbose_name='فرع العميل')
     usercode            = models.CharField(max_length=5, blank=True, verbose_name='كود المستخدم')
+    softech_status      = models.CharField(max_length=4, blank=True, default='', db_default='',
+                                           verbose_name='حالة الفاتورة فى سوفتك')   # FRD-16 flag
     synced_at           = models.DateTimeField(auto_now=True, verbose_name='آخر مزامنة')
 
     class Meta:
