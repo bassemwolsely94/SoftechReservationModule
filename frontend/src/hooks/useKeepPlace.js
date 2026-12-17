@@ -41,6 +41,7 @@ export default function useKeepPlace({ containerRef, rows, getKey, resetKey, per
   const snapshot = useRef(null)        // anchor read from the DOM before the new rows commit
   const lastReset = useRef(resetKey)
   const restored = useRef(false)
+  const pendingReset = useRef(false)   // resetKey changed but the re-sorted rows have not arrived yet
   const noteTimer = useRef(null)
   const saveTimer = useRef(null)
   const pendingSave = useRef(null)
@@ -60,10 +61,14 @@ export default function useKeepPlace({ containerRef, rows, getKey, resetKey, per
     if (box) {
       if (resetNow) {
         box.scrollTop = 0
+        pendingReset.current = rows === committedRows.current // old rows still shown: top again when new ones land
         restored.current = true // a new sort/filter never restores an old place
         clearTimeout(noteTimer.current)
         setResetNote(RESET_NOTE)
         noteTimer.current = setTimeout(() => setResetNote(null), NOTE_MS)
+      } else if (pendingReset.current && rows !== committedRows.current) {
+        pendingReset.current = false
+        box.scrollTop = 0
       } else if (!restored.current && keys.length && storageKey) {
         restored.current = true
         let saved = null

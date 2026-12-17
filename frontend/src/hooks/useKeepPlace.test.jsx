@@ -85,6 +85,16 @@ describe('useKeepPlace', () => {
     expect(latest.resetNote).toBeNull()
   })
 
+  it('lands at the top when the re-sorted rows arrive after resetKey changed', () => {
+    const { getByTestId, rerender } = render(<Harness rows={ten} resetKey="a" />)
+    const box = getByTestId('box')
+    box.scrollTop = 120
+    rerender(<Harness rows={ten} resetKey="b" />) // old rows still shown (keepPreviousData)
+    expect(box.scrollTop).toBe(0)
+    rerender(<Harness rows={[...ten.slice(1), 'A']} resetKey="b" />) // A moved to the end
+    expect(box.scrollTop).toBe(0)
+  })
+
   it('restores the place after unmount + remount when persistKey is given', () => {
     const first = render(<Harness rows={ten} persistKey="t1" />)
     const box = first.getByTestId('box')
