@@ -139,10 +139,11 @@ const MEDICINE_COLS = [
   { key: 'item_count',  label: 'الأصناف',    type: 'integer', width: 80,  render: v => <span className="font-mono text-gray-500">{fmt(v)}</span> },
 ]
 
+// code before the item name (owner 2026-12-17); DataTable keeps a fixed order (index-based widths)
 const ITEM_COLS = [
   { key: '_rank',       label: '#',          type: 'integer', width: 45,  sortable: false, render: (_, __, i) => <span className="text-gray-400 text-xs">{i + 1}</span> },
-  { key: 'item_name',   label: 'الصنف',      type: 'text',    width: 260 },
   { key: 'item_code',   label: 'الكود',      type: 'text',    width: 80,  render: v => <span className="font-mono text-xs text-gray-400">{v}</span> },
+  { key: 'item_name',   label: 'الصنف',      type: 'text',    width: 260 },
   { key: 'medicine_type',label:'نوع الدواء', type: 'text',    width: 170 },
   { key: 'supplier',    label: 'المورد',     type: 'text',    width: 200 },
   { key: 'producer',    label: 'المنتج',     type: 'text',    width: 200 },

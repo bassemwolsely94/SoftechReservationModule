@@ -7,12 +7,14 @@
  * lets a human confirm / exclude / reset the flag. The recommended order-% and
  * genuine need drive the demand sheet (engine reduction is separate/gated).
  */
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { purchasingApi } from '../api/client'
 import useHelpTab from '../help/useHelpTab'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 import MultiSelectFilter from '../components/MultiSelectFilter'
 import { askBar, notify } from '../components/ui'
 
@@ -54,59 +56,70 @@ function Table({ rows, tab, qc }) {
   })
   const reset = useMutation({ mutationFn: (id) => purchasingApi.phantomReset(id), onSuccess: () => invalidate(qc), onError: onErr })
   const { sorted, headerProps: hp } = useSortableRows(rows, { defaultSort: PHANTOM_DEFAULT, getValue: phantomVal })
+  const modeOf = r => (tab === 'monthly' ? (r.override === 'excluded' ? 'excluded' : 'flagged') : tab)
+  const TH = 'px-3 py-2 font-semibold whitespace-nowrap'
+  // movable columns (grid wave 2): code, then the item name; «إجراء» stays last
+  const columns = [
+    { key: 'code', label: 'الكود', type: 'text', th: TH, cell: r => <td className="px-3 py-2 font-mono text-xs text-gray-500">{r.code}</td> },
+    { key: 'name', label: 'الصنف', type: 'text', th: TH, cell: r => (
+      <td className="px-3 py-2">
+        {r.tier === 'watch'
+          ? <span className="ml-1 text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 whitespace-nowrap">مراقبة</span>
+          : <span className="ml-1 text-xs px-2 py-0.5 rounded-full bg-violet-100 text-violet-700 whitespace-nowrap">شديد</span>}
+        {r.name}
+        {r.in_shortage && <span className="mr-1 text-xs px-2 py-0.5 rounded-full bg-red-100 text-red-700 whitespace-nowrap">📉 نقص سوق</span>}</td>) },
+    { key: 'phantom_ratio', label: 'نسبة الوهمية', type: 'number', th: TH, cell: r => <td className="px-3 py-2 tabular-nums font-semibold text-violet-700">{pct(r.phantom_ratio)}</td> },
+    { key: 'order_pct', label: 'النسبة الموصى بطلبها', type: 'number', th: TH, cell: r => <td className="px-3 py-2 tabular-nums font-semibold text-emerald-700">{pct(r.order_pct)}</td> },
+    { key: 'sold_qty', label: 'المبيعات', type: 'number', th: TH, cell: r => <td className="px-3 py-2 tabular-nums">{egp(r.sold_qty)}</td> },
+    { key: 'buyback_qty', label: 'إعادة الشراء', type: 'number', th: TH, cell: r => <td className="px-3 py-2 tabular-nums">{egp(r.buyback_qty)}</td> },
+    { key: 'genuine_need', label: 'الطلب الحقيقي', type: 'number', th: TH, cell: r => <td className="px-3 py-2 tabular-nums">{egp(r.genuine_need)}</td> },
+    { key: 'value', label: 'قيمة التخفيض', type: 'number', th: TH, cell: r => <td className="px-3 py-2 tabular-nums text-gray-500">{egp(r.buyback_qty * r.cost)}</td> },
+    { key: 'status', label: 'الحالة', sortable: false, th: 'px-3 py-2 font-semibold', cell: r => (
+      <td className="px-3 py-2 whitespace-nowrap">
+        {r.override === 'confirmed' && <span className="text-xs px-2 py-0.5 rounded-full bg-violet-100 text-violet-700">مؤكَّد</span>}
+        {r.override === 'excluded' && <span className="text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">مستبعد</span>}
+        {!r.override && <span className="text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">تلقائي</span>}
+      </td>) },
+    { key: 'action', label: 'إجراء', sortable: false, pinned: true, th: 'px-3 py-2 font-semibold', cell: r => (
+      <td className="px-3 py-2 whitespace-nowrap">
+        {modeOf(r) === 'flagged' ? (
+          <div data-tour="shortage-phantom-row-actions" className="flex gap-1">
+            {r.override !== 'confirmed' &&
+              <button data-tour="shortage-phantom-confirm" onClick={() => confirm.mutate(r.item_id)} className="px-2 py-1 text-xs text-violet-700 border border-violet-200 rounded hover:bg-violet-50">تأكيد</button>}
+            <button data-tour="shortage-phantom-exclude" onClick={async () => {   // the reason is asked in the bottom bar; «إلغاء» stops the exclusion
+              const note = await askBar('سبب الاستبعاد (اختياري):', { confirmLabel: 'استبعاد' })
+              if (note !== null) exclude.mutate({ id: r.item_id, note: note || '' })
+            }} className="px-2 py-1 text-xs text-gray-600 border border-gray-300 rounded hover:bg-gray-100">ليست وهمية</button>
+          </div>
+        ) : (
+          <button data-tour="shortage-phantom-reset" onClick={() => reset.mutate(r.item_id)} className="px-2 py-1 text-xs text-brand-600 border border-brand-200 rounded hover:bg-brand-50">إرجاع للتلقائي</button>
+        )}
+      </td>) },
+  ]
+  const co = useColumnOrder('sales.phantom', columns)
   if (!rows.length) return <p className="text-gray-400 py-10 text-center">لا توجد أصناف</p>
   return (
+    <>
+    <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="mb-2" />
     <div className="overflow-x-auto bg-white rounded-xl border border-gray-200" data-tour="shortage-phantom-table">
       <table className="w-full text-sm text-right">
         <thead className="bg-gray-50 text-gray-600 border-b">
           <tr>
-            <SortTh {...hp('code', 'text')} className="px-3 py-2 font-semibold whitespace-nowrap">الكود</SortTh><SortTh {...hp('name', 'text')} className="px-3 py-2 font-semibold whitespace-nowrap">الصنف</SortTh>
-            <SortTh {...hp('phantom_ratio', 'number')} className="px-3 py-2 font-semibold whitespace-nowrap">نسبة الوهمية</SortTh><SortTh {...hp('order_pct', 'number')} className="px-3 py-2 font-semibold whitespace-nowrap">النسبة الموصى بطلبها</SortTh>
-            <SortTh {...hp('sold_qty', 'number')} className="px-3 py-2 font-semibold whitespace-nowrap">المبيعات</SortTh><SortTh {...hp('buyback_qty', 'number')} className="px-3 py-2 font-semibold whitespace-nowrap">إعادة الشراء</SortTh>
-            <SortTh {...hp('genuine_need', 'number')} className="px-3 py-2 font-semibold whitespace-nowrap">الطلب الحقيقي</SortTh><SortTh {...hp('value', 'number')} className="px-3 py-2 font-semibold whitespace-nowrap">قيمة التخفيض</SortTh>
-            <th className="px-3 py-2 font-semibold">الحالة</th><th className="px-3 py-2 font-semibold">إجراء</th>
+            {co.ordered.map(c => (
+              <SortTh key={c.key} {...(c.sortable === false ? {} : hp(c.key, c.type))} className={c.th}
+                      colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>))}
           </tr>
         </thead>
         <tbody className="divide-y">
-          {sorted.map(r => { const mode = tab === 'monthly' ? (r.override === 'excluded' ? 'excluded' : 'flagged') : tab; return (
+          {sorted.map(r => (
             <tr key={r.item_id} className="hover:bg-gray-50">
-              <td className="px-3 py-2 font-mono text-xs text-gray-500">{r.code}</td>
-              <td className="px-3 py-2">
-                {r.tier === 'watch'
-                  ? <span className="ml-1 text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 whitespace-nowrap">مراقبة</span>
-                  : <span className="ml-1 text-xs px-2 py-0.5 rounded-full bg-violet-100 text-violet-700 whitespace-nowrap">شديد</span>}
-                {r.name}
-                {r.in_shortage && <span className="mr-1 text-xs px-2 py-0.5 rounded-full bg-red-100 text-red-700 whitespace-nowrap">📉 نقص سوق</span>}</td>
-              <td className="px-3 py-2 tabular-nums font-semibold text-violet-700">{pct(r.phantom_ratio)}</td>
-              <td className="px-3 py-2 tabular-nums font-semibold text-emerald-700">{pct(r.order_pct)}</td>
-              <td className="px-3 py-2 tabular-nums">{egp(r.sold_qty)}</td>
-              <td className="px-3 py-2 tabular-nums">{egp(r.buyback_qty)}</td>
-              <td className="px-3 py-2 tabular-nums">{egp(r.genuine_need)}</td>
-              <td className="px-3 py-2 tabular-nums text-gray-500">{egp(r.buyback_qty * r.cost)}</td>
-              <td className="px-3 py-2 whitespace-nowrap">
-                {r.override === 'confirmed' && <span className="text-xs px-2 py-0.5 rounded-full bg-violet-100 text-violet-700">مؤكَّد</span>}
-                {r.override === 'excluded' && <span className="text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">مستبعد</span>}
-                {!r.override && <span className="text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">تلقائي</span>}
-              </td>
-              <td className="px-3 py-2 whitespace-nowrap">
-                {mode === 'flagged' ? (
-                  <div data-tour="shortage-phantom-row-actions" className="flex gap-1">
-                    {r.override !== 'confirmed' &&
-                      <button data-tour="shortage-phantom-confirm" onClick={() => confirm.mutate(r.item_id)} className="px-2 py-1 text-xs text-violet-700 border border-violet-200 rounded hover:bg-violet-50">تأكيد</button>}
-                    <button data-tour="shortage-phantom-exclude" onClick={async () => {   // the reason is asked in the bottom bar; «إلغاء» stops the exclusion
-                      const note = await askBar('سبب الاستبعاد (اختياري):', { confirmLabel: 'استبعاد' })
-                      if (note !== null) exclude.mutate({ id: r.item_id, note: note || '' })
-                    }} className="px-2 py-1 text-xs text-gray-600 border border-gray-300 rounded hover:bg-gray-100">ليست وهمية</button>
-                  </div>
-                ) : (
-                  <button data-tour="shortage-phantom-reset" onClick={() => reset.mutate(r.item_id)} className="px-2 py-1 text-xs text-brand-600 border border-brand-200 rounded hover:bg-brand-50">إرجاع للتلقائي</button>
-                )}
-              </td>
+              {co.ordered.map(c => <Fragment key={c.key}>{c.cell(r)}</Fragment>)}
             </tr>
-          ) })}
+          ))}
         </tbody>
       </table>
     </div>
+    </>
   )
 }
 

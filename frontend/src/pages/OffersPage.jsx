@@ -8,10 +8,12 @@
  * window, and a CONTRADICTIONS panel (no-items / sell-at-loss / overlap / priority).
  * All PG-only — SOFTECH execution is gated elsewhere. Backend owns every decision.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { offersApi } from '../api/client'
 import useServerSort from '../hooks/useServerSort'
 import SortTh from '../components/SortTh'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 import ItemSearchWidget from '../components/ItemSearchWidget'
 import { useToast } from '../components/ui'
 import { ConfirmButton } from '../components/InlineConfirm'
@@ -84,6 +86,17 @@ const BLANK = {
   max_uses_total: null, max_uses_per_customer: null, starts_at: null, ends_at: null,
 }
 
+// movable columns (grid wave 2): drag a header / Alt+←→; «تعديل» stays last
+const OFFER_COLS = [
+  { key: 'name', label: 'الاسم', type: 'text', cell: o => <td className="font-semibold text-content">{o.name_ar || o.name}</td> },
+  { key: 'offer_type', label: 'النوع', type: 'text', cell: o => <td>{TYPES.find(t => t.v === o.offer_type)?.l || o.offer_type}</td> },
+  { key: 'status', label: 'الحالة', type: 'text', cell: o => <td><span className={`badge ${o.status === 'active' ? 'bg-emerald-100 text-emerald-700' : 'bg-surface-3 text-muted'}`}>{o.status_label || o.status}</span></td> },
+  { key: 'priority', label: 'الأولوية', type: 'number', cell: o => <td className="tabnum">{o.priority}</td> },
+  { key: 'authorization_source', label: 'مصدر القيمة', type: 'text', cell: o => <td className="text-xs">{o.authorization_source === 'item_card' ? 'كارت الصنف' : 'العرض (موافقة)'}</td> },
+  { key: 'items', label: 'أصناف', cell: o => <td className="tabnum text-xs">{o.target_all ? 'الكل' : (o.item_count ?? '—')}</td> },
+  { key: 'edit', label: '', pinned: true, cell: () => <td className="text-brand-600 text-xs">تعديل ←</td> },
+]
+
 export default function OffersPage() {
   const toast = useToast()
   const [rows, setRows] = useState([])
@@ -97,6 +110,7 @@ export default function OffersPage() {
   const load = () => { setLoading(true); offersApi.list(ordering ? { ordering } : {}).then(r => setRows(r.data.results || r.data || [])).finally(() => setLoading(false)) }
   useEffect(() => { load() }, [ordering])   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { offersApi.targetFields().then(r => setFields(r.data)).catch(() => {}) }, [])
+  const co = useColumnOrder('offers.list', OFFER_COLS)
 
   if (editing) {
     return <OfferEditor draft={editing} fields={fields} toast={toast}
@@ -110,27 +124,26 @@ export default function OffersPage() {
           <h1 className="text-lg font-bold text-content">العروض والتخفيضات</h1>
           <p className="text-xs text-faint">محرّك عروض مرن — تُطبَّق عبر نقطة البيع؛ التنفيذ في سوفتك مُقيَّد بمفتاح.</p>
         </div>
-        <button className="btn-primary" data-tour="pos-offers-new" onClick={() => setEditing({ ...BLANK })}>+ عرض جديد</button>
+        <div className="flex items-center gap-3">
+          <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
+          <button className="btn-primary" data-tour="pos-offers-new" onClick={() => setEditing({ ...BLANK })}>+ عرض جديد</button>
+        </div>
       </div>
 
       <div className="card p-0 overflow-x-auto" data-tour="pos-offers-table">
         <table className="data-table">
           <thead><tr>
-            <SortTh {...headerProps('name', 'text')}>الاسم</SortTh><SortTh {...headerProps('offer_type', 'text')}>النوع</SortTh><SortTh {...headerProps('status', 'text')}>الحالة</SortTh><SortTh {...headerProps('priority', 'number')}>الأولوية</SortTh><SortTh {...headerProps('authorization_source', 'text')}>مصدر القيمة</SortTh><th>أصناف</th><th></th>
+            {co.ordered.map(c => (
+              <SortTh key={c.key} {...(c.type ? headerProps(c.key, c.type) : {})}
+                      colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>))}
           </tr></thead>
           <tbody>
             {rows.map(o => (
               <tr key={o.id} className="cursor-pointer" onClick={() => offersApi.get(o.id).then(r => setEditing(normalize(r.data)))}>
-                <td className="font-semibold text-content">{o.name_ar || o.name}</td>
-                <td>{TYPES.find(t => t.v === o.offer_type)?.l || o.offer_type}</td>
-                <td><span className={`badge ${o.status === 'active' ? 'bg-emerald-100 text-emerald-700' : 'bg-surface-3 text-muted'}`}>{o.status_label || o.status}</span></td>
-                <td className="tabnum">{o.priority}</td>
-                <td className="text-xs">{o.authorization_source === 'item_card' ? 'كارت الصنف' : 'العرض (موافقة)'}</td>
-                <td className="tabnum text-xs">{o.target_all ? 'الكل' : (o.item_count ?? '—')}</td>
-                <td className="text-brand-600 text-xs">تعديل ←</td>
+                {co.ordered.map(c => <Fragment key={c.key}>{c.cell(o)}</Fragment>)}
               </tr>
             ))}
-            {!rows.length && !loading && <tr><td colSpan={7} className="text-center text-faint py-10">لا عروض بعد.</td></tr>}
+            {!rows.length && !loading && <tr><td colSpan={co.ordered.length} className="text-center text-faint py-10">لا عروض بعد.</td></tr>}
           </tbody>
         </table>
       </div>
