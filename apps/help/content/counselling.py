@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 4 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 MODULE = {
     'key': 'counselling', 'group': 'inventory', 'icon': '📘',
     'brief': T('إرشادات استخدام معتمدة من الصيدلي: للموظف على الكاونتر، وللعميل على واتساب.',
@@ -98,8 +103,8 @@ SCREENS = [
     {
         'key': 'counselling.review',
         'routes': ['/counselling'],
-        'updated': '2026-11-20',
-        'change_note': T('الشاشة تفتح لكل دور يملك موديولها في «الصلاحيات»', 'The screen opens for every role that holds its module on Permissions'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
         'title': T('إرشادات الاستخدام', 'Usage guidance'),
         'summary': T('قائمة الإرشادات بمراحلها، ومحرر الإرشاد على الجنب: الحقول، الأصناف المرتبطة، والاعتماد أو السحب.',
                      'The sheets by stage, with the sheet editor on the side: fields, linked items, and approve or withdraw.'),
@@ -123,6 +128,7 @@ SCREENS = [
             {'key': 'retired', 'title': T('مسحوب', 'Withdrawn'), 'body': T('موقوفة ولا تصل لأحد.', 'Stopped; reach no one.')},
         ],
         'tips': [
+            _COLUMN_DRAG_TIP,
             T('اكتب بلغة بسيطة يفهمها العميل؛ وفي الجرعات غير المؤكدة اكتب «حسب إرشاد الطبيب».',
               'Write in plain words a customer understands; where a dose is not certain write "as your doctor advises".'),
             T('التعديل بعد الاعتماد لا يغيّر ما يراه العملاء حتى تعتمده من جديد.',

@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 4 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 MODULE = {
     'key': 'general', 'group': 'home', 'icon': '◈',
     'brief': T('صفحتك الرئيسية وإشعاراتك وإعلانات الإدارة وأمان حسابك — ومنها بتبدأ يومك.',
@@ -543,6 +548,7 @@ SCREENS = [
               'In the documents widget you can mark a document as "reviewed" or write a note that is saved in SOFTECH (HQ and branch).'),
         ],
         'tips': [
+            _COLUMN_DRAG_TIP,
             T('كل البيانات هنا محصورة على هويتك المعتمدة فقط — لا يمكن رؤية بيانات شخص آخر.',
               'All data here is limited to your own approved identity — nobody can see another person\'s data.'),
             T('لو ظهر «أحد السيرفرات غير متصل» فالحفظ في SOFTECH لم يكتمل في الفرع؛ أعد المحاولة لاحقاً.',
@@ -708,9 +714,8 @@ SCREENS = [
              'when': T('لو الموبايل ده مش بتاعك أو مشترك في الفرع.', 'When this phone is not yours or is shared at the branch.'),
              'open_hint': T('في الشريط الأزرق فوق على الموبايل.', 'In the blue bar at the top on the phone.')},
         ],
-        'updated': '2026-11-20',
-        'change_note': T('«📈 مبيعاتي»: نسبة فواتيرك على كود عميل أمس وفي الفترة، ونسبة الفرع في رسالة الصباح.',
-                         '"📈 My sales": the share of your invoices on a customer code yesterday and over the period; the branch rate is in the morning message.'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'general.security',
@@ -1447,6 +1452,7 @@ SCREENS = [
             T('راجع «السجل» لتعرف من استلم ومن لم يستلم.', 'Check the "Log" to see who received and who did not.'),
         ],
         'tips': [
+            _COLUMN_DRAG_TIP,
             T('حد الإرسال: رقم واحد يستقبل رسالة تلقائية واحدة على الأكثر من كل نوع (تنبيه حدث، معاودة اتصال، الملخص الصباحي، تقارير المؤشرات) كل 10 دقائق. الرسائل تذهب فقط لموبايل الموظف المفعّل له التنبيه، أو موبايل الفرع، أو مستلمي الملخص.',
               'Send limit: one number gets at most one automatic message of each type (an event alert, a call-back, the morning brief, the insight reports) every 10 minutes. Messages go only to the mobile of a staff member with alerts on, the branch mobile, or the brief recipients.'),
             T('«وضع تجريبي — لا يتم الإرسال» معناه أن مفتاح الإرسال مغلق أو لم يُختَر حساب واتساب: كل شيء يعمل ويُسجَّل لكن لا تخرج رسائل.',
@@ -1496,8 +1502,7 @@ SCREENS = [
                        'The "All statuses" and "All events" filters take several choices — e.g. "Failed" and "Expired" together; nothing ticked = all.'),
              'open_hint': T('في تبويب «السجل».', 'On the "Log" tab.')},
         ],
-        'updated': '2026-11-17',
-        'change_note': T('الشاشة بصلاحية «التنبيهات والإعلانات»: المدير والمشرف افتراضياً',
-                         'The screen needs the "Alerts & announcements" permission: admin and supervisor by default'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
 ]

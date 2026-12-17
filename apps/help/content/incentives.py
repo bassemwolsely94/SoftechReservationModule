@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 4 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 MODULE = {
     'key': 'incentives', 'group': 'analytics', 'icon': '💰',
     'brief': T('برامج حوافز البيع على الأصناف، وحافزك إنت.',
@@ -221,7 +226,7 @@ SCREENS = [
             {'key': 'settlements', 'title': T('✅ التسويات النهائية', '✅ Final settlements'), 'body': T('التسويات المُعتمدة لكل مندوب مع إيصال قابل للطباعة للرواتب. المدير بس يقدر «🔓 فتح الاعتماد» بسبب مكتوب؛ بيتسجل مين ومتى وليه والحالة قبل وبعد، وبعدها تعيد الاحتساب وتعتمد من جديد.', 'Finalized settlements per salesperson with a printable payroll receipt. Only an admin can "🔓 Unlock" one, with a written reason; who, when, why and the state before and after are recorded, then you recalculate and finalize again.')},
             {'key': 'history', 'title': T('🕒 سجل الاحتساب', '🕒 Calculation log'), 'body': T('كل عمليات الاحتساب والمحاكاة: من، متى، الملخص، وأكواد مندوبين غير مرتبطة بموظفين (اربطها).', 'Every calculation and simulation: who, when, summary, and salesperson codes not linked to employees (link them).')},
         ],
-        'tips': [T('اربط كود SOFTECH لكل مندوب بحسابه وإلا لن تظهر حوافزه.', 'Link each salesperson\'s SOFTECH code to their account, otherwise their incentives will not show.'),
+        'tips': [_COLUMN_DRAG_TIP, T('اربط كود SOFTECH لكل مندوب بحسابه وإلا لن تظهر حوافزه.', 'Link each salesperson\'s SOFTECH code to their account, otherwise their incentives will not show.'),
                  T('لا تُضاف تسوية ولا تُعدَّل على فترة اعتُمدت، ولا يُسوّي أحد حوافزه هو.',
                    'No adjustment is added or changed on a finalized period, and no one adjusts their own incentive.'),
                  T('كل إجراء بيتحقق من صلاحيتك على السيرفر (مصفوفة الصلاحيات، موديول الحوافز): «احتساب» و«أرشفة» يحتاجوا «تعديل»، و«اعتماد التسويات» و«إعادة الاحتساب للمفتوح فقط» يحتاجوا «إنهاء»، و«فتح الاعتماد» للمدير بس، والتصدير يحتاج «تصدير».',
@@ -444,9 +449,8 @@ SCREENS = [
                        'Opens the advanced item search with more filters; the item you choose fills the code box.'),
              'open_hint': T('«▼ الأصناف» ← «+ إضافة صنف».', '"▼ Items" → "+ Add item".')},
         ],
-        'updated': '2026-11-19',
-        'change_note': T('التسوية المعتمدة مبتتغيرش بأي احتساب؛ المدير يفتح اعتمادها بسبب مكتوب. البرنامج اللي ليه سجلات بيتأرشف بدل الحذف.',
-                         'A finalized settlement is never changed by a calculation; an admin unlocks it with a written reason. A program with records is archived instead of deleted.'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'incentives.mine',

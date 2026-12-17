@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 4 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 MODULE = {
     'key': 'loyalty', 'group': 'customers', 'icon': '🏆',
     'brief': T('نقاط العملاء وبرنامج الولاء والإحالات، ونقاط كل فرع.',
@@ -346,6 +351,7 @@ SCREENS = [
     },
     {
         'key': 'loyalty.referral',
+        'tips': [_COLUMN_DRAG_TIP],
         'routes': ['/referral'],
         'title': T('نظام الإحالات', 'Referrals'),
         'summary': T('قائمة الإحالات بحالاتها مع إجراءات الدعوة والتحقق، وكود الإحالة الخاص بك (QR ورابط) لتشاركه.',
@@ -408,7 +414,7 @@ SCREENS = [
                  '• «دعوة» بيطلب تأكيد قبل ما يبعت دعوة الواتساب للاسم والرقم.\n• «تحقق» بتحدد فيه «نقاط المكافأة للمُحيل» (افتراضي 100) وبعدين «تأكيد التحقق».\n• «الأحداث» بيعرض كل اللي حصل في الإحالة.',
                  '• "Invite" asks for confirmation before sending the WhatsApp invite to the name and number.\n• "Validate" lets you set the "Reward points for the referrer" (default 100), then "Confirm validation".\n• "Events" shows everything that happened on the referral.')},
         ],
-        'updated': '2026-11-20',
-        'change_note': T('الشاشة تتبع موديول «الولاء والإحالة» في «الصلاحيات»؛ الشراء والتوصيل والمشاهد لم يعودوا يفتحونها', 'The screen follows the "Loyalty and referral" module on Permissions; purchasing, delivery and viewer no longer open it'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
 ]

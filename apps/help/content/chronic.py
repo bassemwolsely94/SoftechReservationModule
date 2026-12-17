@@ -413,7 +413,7 @@ SCREENS = [
         'summary': T('ابحث عن كل الأدوية التي تحتوي مادة فعّالة معيّنة، بتركيز معيّن، أو شكل صيدلي، أو تصنيف — مفيد لإيجاد بديل متوفر. اختر «معتمد فقط» للنتائج المؤكدة.',
                      'Find every medicine containing a given active ingredient, at a given strength, form or class — useful to find an available alternative. Choose "approved only" for confirmed results.'),
         'audience': T('الصيادلة والكول سنتر والمشتريات.', 'Pharmacists, call center and purchasing.'),
-        'tips': [T('النتائج «المقترحة» لم يراجعها صيدلي بعد — تأكد قبل اقتراح بديل للعميل.', '"Suggested" results are not reviewed by a pharmacist yet — verify before offering an alternative.')],
+        'tips': [_COLUMN_DRAG_TIP, T('النتائج «المقترحة» لم يراجعها صيدلي بعد — تأكد قبل اقتراح بديل للعميل.', '"Suggested" results are not reviewed by a pharmacist yet — verify before offering an alternative.')],
         'related': ['chronic.composition'],
         'tour': [
             {'target': 'chronic-ingredient-search-molecule', 'label': T('المادة الفعّالة (مثال: AMLODIPINE)', 'Active ingredient (e.g. AMLODIPINE)'),
@@ -467,7 +467,7 @@ SCREENS = [
                  'مفيد لما صنف ناقص وعايز تعرف إيه الأصناف التانية اللي فيها نفس المادة.\n• الشاشة للاطلاع بس — أي بديل لازم صيدلي يتأكد منه قبل ما يتعرض على العميل.',
                  'Useful when an item is short and you want to know which other items have the same molecule.\n• The screen is lookup only — any alternative must be verified by a pharmacist before it is offered.')},
         ],
-        'updated': '2026-11-12',
-        'change_note': T('فلاتر الوحدة والشكل الصيدلي والتصنيف بقت تقبل أكثر من اختيار.', 'The unit, dosage form and class filters now take several choices.'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
 ]
