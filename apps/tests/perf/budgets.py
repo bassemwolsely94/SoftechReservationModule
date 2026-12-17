@@ -124,8 +124,10 @@ BUDGETS: dict[str, Budget] = {
                                                        'items + branches + user names (+ auth); first measured in CI'),
     'bi/actuals': Budget('report', 16, 'BI S1 T7, 2026-12-03: measured 14 (auth + grant + lines + month/provisional sets + one grouped sum + recon year slices)'),
     'bi/recon': Budget('report', 13, 'BI S1 T7, 2026-12-03: measured 11 (auth + grant + lines + year sums + figures + notes)'),
-    'incentives/targets': Budget('report', 14, 'measured 12 → 52 with 10 targets on 2026-11-19; flat after Stage 3 '
-                                               '(one KpiResolver + one grouped query per metric and period)'),
+    'incentives/targets': Budget('report', 16, 'measured 12 → 52 with 10 targets on 2026-11-19; flat after Stage 3 '
+                                               '(one KpiResolver + one grouped query per metric and period); '
+                                               '+2 on 2026-12-17: the KPI cut-off (sales sync log, PurchaseHistory '
+                                               'fallback) read once per request'),
     # ── export jobs (Stage 4): the start answers ≤ 1 s, the status is polled every 1.5 s ─────
     'export-jobs/<id>': Budget('poll', 8, 'Stage 4, 2026-11-19: own job + stale check (+ auth)'),
     'purchasing/export/jobs': Budget('list', 16, 'Stage 4, 2026-11-19: validate + housekeeping + one insert, '

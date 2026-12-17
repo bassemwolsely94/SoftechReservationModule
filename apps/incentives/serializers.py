@@ -274,7 +274,9 @@ class SalesTargetSerializer(serializers.ModelSerializer):
 
     def get_attainment(self, obj):
         actuals = self.context.get('actuals') or {}     # a list view batches them (batch_actuals)
-        return obj.attainment(actual=actuals.get(obj.id))
+        if self.context.get('cutoff') is None:          # the last full day, read once per request
+            self.context['cutoff'] = SalesTarget.cutoff()
+        return obj.attainment(actual=actuals.get(obj.id), cutoff=self.context['cutoff'])
 
     def get_scope_label(self, obj):
         if obj.crew_id:

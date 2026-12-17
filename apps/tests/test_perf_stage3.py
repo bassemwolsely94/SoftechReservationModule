@@ -296,7 +296,9 @@ class IncentiveTargetsBatchTests(TestCase):
         beauty, drug = make_item('كريم', 'PB001'), make_item('دواء', 'PB002')
         type(beauty).objects.filter(pk=beauty.pk).update(medicine_type='BB')
         cust = make_customer()
-        today = datetime.date.today()
+        # the month of the last full day (yesterday): its 1st is always a complete day, so the
+        # seeded sales count on any date (the targets stop at the KPI cut-off, not at today)
+        today = timezone.localdate() - datetime.timedelta(days=1)
         cls.start = today.replace(day=1)
         cls.end = (cls.start + datetime.timedelta(days=40)).replace(day=1) - datetime.timedelta(days=1)
         n = 0
