@@ -8,6 +8,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { pricingApprovalsApi } from '../../api/client'
 import useSortableRows from '../../hooks/useSortableRows'
 import SortTh from '../../components/SortTh'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
 import MultiSelectFilter from '../../components/MultiSelectFilter'
 
 function fmtDate(s) {
@@ -84,6 +86,44 @@ export default function ReplicationAuditPanel() {
   const { sorted: gaps, headerProps: gapHp } = useSortableRows(detail?.gaps || [], {
     getValue: (g, k) => (k === 'diff' ? Object.keys(g.diff_summary || {}).filter(x => x !== '_missing').join('، ') : g[k]),
   })
+  const scanCo = useColumnOrder('pricing.replication.scans', [
+    { key: 'id', label: 'الفحص', type: 'number', td: 'px-3 py-2', cell: s => <>#{s.id} {s.is_scheduled && <span className="text-xs text-gray-400">(مجدول)</span>}</> },
+    { key: 'days_window', label: 'النافذة', type: 'number', td: 'px-3 py-2', cell: s => <>{s.days_window}ي</> },
+    { key: 'items_checked', label: 'مفحوصة', type: 'number', td: 'px-3 py-2', cell: s => s.items_checked },
+    { key: 'items_ok', label: 'متطابقة', type: 'number', td: 'px-3 py-2 text-emerald-600', cell: s => s.items_ok },
+    { key: 'items_with_gaps', label: 'بها فجوات', type: 'number', td: 'px-3 py-2 font-semibold text-amber-700', cell: s => s.items_with_gaps },
+    { key: 'branches_down', label: 'فروع متوقفة', type: 'number', td: 'px-3 py-2',
+      cell: s => (s.branches_down?.length ? <span className="text-red-600">{s.branches_down.join(', ')}</span> : '—') },
+    { key: 'started_at', label: 'الوقت', type: 'date', td: 'px-3 py-2 text-xs text-gray-500', cell: s => fmtDate(s.started_at) },
+  ])
+  const gapCo = useColumnOrder('pricing.replication.gaps', [
+    { key: 'sel', label: '', pinned: true, th: 'px-3 py-2 w-8', td: 'px-3 py-2', cell: g => (g.status !== 'repaired' &&
+      <input type="checkbox" checked={selected.has(g.id)} onChange={() => toggle(g.id)} />) },
+    { key: 'item_name', label: 'الصنف', type: 'text', td: 'px-3 py-2', cell: g => (<>
+      <div className="font-medium text-gray-800 break-words max-w-[160px]">{g.item_name}</div>
+      <div className="text-xs text-gray-400 font-mono">{g.item_softech_id}</div>
+    </>) },
+    { key: 'branch_code', label: 'الفرع', type: 'text', td: 'px-3 py-2', cell: g => (<>
+      <span className="font-mono text-xs">{g.branch_code}</span>
+      <div className="text-xs text-gray-400 truncate max-w-[120px]">{g.branch_name}</div>
+    </>) },
+    { key: 'source_display', label: 'مصدر التعديل', type: 'text', td: 'px-3 py-2', cell: g => (<>
+      <span className={`text-xs px-2 py-0.5 rounded-full border ${SRC_STYLE[g.source_channel]}`}>
+        {g.source_display}
+      </span>
+      <div className="text-xs text-gray-500 mt-0.5">{g.source_user}</div>
+    </>) },
+    { key: 'diff', label: 'الفروق', type: 'text', td: 'px-3 py-2 text-xs',
+      cell: g => Object.keys(g.diff_summary || {}).filter(k => k !== '_missing').join('، ') || (g.diff_summary?._missing ? 'الصنف غير موجود بالفرع' : '—') },
+    { key: 'hq_itemlastupdate', label: 'HQ / الفرع', type: 'date', td: 'px-3 py-2 text-xs text-gray-500 whitespace-nowrap', cell: g => (<>
+      <div>{fmtDate(g.hq_itemlastupdate)}</div>
+      <div className="text-red-500">{fmtDate(g.branch_itemlastupdate)}</div>
+    </>) },
+    { key: 'status', label: 'الحالة', type: 'text', td: 'px-3 py-2', cell: g => (
+      <span className={`text-xs px-2 py-0.5 rounded-full ${STATUS_STYLE[g.status]}`}>
+        {STATUS_LABEL[g.status]}
+      </span>) },
+  ])
 
   function toggle(id) {
     setSelected(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n })
@@ -117,34 +157,25 @@ export default function ReplicationAuditPanel() {
         <span className="text-xs text-gray-400">
           يكتشف تعديلات الوحدة <b>والتعديلات المباشرة في Softech</b> التي لم تصل لكل الفروع
         </span>
+        <ColumnOrderReset isCustom={scanCo.isCustom} reset={scanCo.reset} />
       </div>
 
       {/* Scan history */}
       <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
         <table className="w-full text-sm">
           <thead><tr className="bg-gray-50 text-right border-b">
-            <SortTh {...scanHp('id', 'number')} className="px-3 py-2 text-xs text-gray-500">الفحص</SortTh>
-            <SortTh {...scanHp('days_window', 'number')} className="px-3 py-2 text-xs text-gray-500">النافذة</SortTh>
-            <SortTh {...scanHp('items_checked', 'number')} className="px-3 py-2 text-xs text-gray-500">مفحوصة</SortTh>
-            <SortTh {...scanHp('items_ok', 'number')} className="px-3 py-2 text-xs text-gray-500">متطابقة</SortTh>
-            <SortTh {...scanHp('items_with_gaps', 'number')} className="px-3 py-2 text-xs text-gray-500">بها فجوات</SortTh>
-            <SortTh {...scanHp('branches_down', 'number')} className="px-3 py-2 text-xs text-gray-500">فروع متوقفة</SortTh>
-            <SortTh {...scanHp('started_at', 'date')} className="px-3 py-2 text-xs text-gray-500">الوقت</SortTh>
+            {scanCo.ordered.map(c => (
+              <SortTh key={c.key} {...scanHp(c.key, c.type)} colProps={scanCo.colProps(c.key)} dropTarget={scanCo.dropTarget}
+                className="px-3 py-2 text-xs text-gray-500">{c.label}</SortTh>))}
           </tr></thead>
           <tbody>
             {sortedScans.map(s => (
               <tr key={s.id} onClick={() => setActiveScan(s.id)}
                 className={`border-b border-gray-100 cursor-pointer hover:bg-blue-50 ${activeScan === s.id ? 'bg-blue-50' : ''}`}>
-                <td className="px-3 py-2">#{s.id} {s.is_scheduled && <span className="text-xs text-gray-400">(مجدول)</span>}</td>
-                <td className="px-3 py-2">{s.days_window}ي</td>
-                <td className="px-3 py-2">{s.items_checked}</td>
-                <td className="px-3 py-2 text-emerald-600">{s.items_ok}</td>
-                <td className="px-3 py-2 font-semibold text-amber-700">{s.items_with_gaps}</td>
-                <td className="px-3 py-2">{s.branches_down?.length ? <span className="text-red-600">{s.branches_down.join(', ')}</span> : '—'}</td>
-                <td className="px-3 py-2 text-xs text-gray-500">{fmtDate(s.started_at)}</td>
+                {scanCo.ordered.map(c => <td key={c.key} className={c.td}>{c.cell(s)}</td>)}
               </tr>
             ))}
-            {!scans?.length && <tr><td colSpan={7} className="text-center py-8 text-gray-400 text-sm">لا توجد فحوصات — شغّل الفحص أعلاه</td></tr>}
+            {!scans?.length && <tr><td colSpan={scanCo.ordered.length} className="text-center py-8 text-gray-400 text-sm">لا توجد فحوصات — شغّل الفحص أعلاه</td></tr>}
           </tbody>
         </table>
       </div>
@@ -159,6 +190,7 @@ export default function ReplicationAuditPanel() {
               options={SOURCE_OPTIONS} selected={filter.source_channel} onChange={v => setFilter(f => ({ ...f, source_channel: v }))} />
             <MultiSelectFilter className="w-[150px]" showCode={false} allLabel="كل الحالات"
               options={STATUS_OPTIONS} selected={filter.status} onChange={v => setFilter(f => ({ ...f, status: v }))} />
+            <ColumnOrderReset isCustom={gapCo.isCustom} reset={gapCo.reset} />
             <div className="flex-1" />
             {selected.size > 0 && (
               <>
@@ -184,52 +216,19 @@ export default function ReplicationAuditPanel() {
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead><tr className="bg-gray-50 text-right border-b">
-                <th className="px-3 py-2 w-8"></th>
-                <SortTh {...gapHp('item_name', 'text')} className="px-3 py-2 text-xs text-gray-500">الصنف</SortTh>
-                <SortTh {...gapHp('branch_code', 'text')} className="px-3 py-2 text-xs text-gray-500">الفرع</SortTh>
-                <SortTh {...gapHp('source_display', 'text')} className="px-3 py-2 text-xs text-gray-500">مصدر التعديل</SortTh>
-                <SortTh {...gapHp('diff', 'text')} className="px-3 py-2 text-xs text-gray-500">الفروق</SortTh>
-                <SortTh {...gapHp('hq_itemlastupdate', 'date')} className="px-3 py-2 text-xs text-gray-500">HQ / الفرع</SortTh>
-                <SortTh {...gapHp('status', 'text')} className="px-3 py-2 text-xs text-gray-500">الحالة</SortTh>
+                {gapCo.ordered.map(c => (
+                  <SortTh key={c.key} {...(c.type ? gapHp(c.key, c.type) : {})} colProps={gapCo.colProps(c.key)} dropTarget={gapCo.dropTarget}
+                    className={c.th || 'px-3 py-2 text-xs text-gray-500'}>{c.label}</SortTh>))}
               </tr></thead>
               <tbody>
-                {isFetching && <tr><td colSpan={7} className="text-center py-6 text-gray-400 text-sm">جاري التحميل…</td></tr>}
+                {isFetching && <tr><td colSpan={gapCo.ordered.length} className="text-center py-6 text-gray-400 text-sm">جاري التحميل…</td></tr>}
                 {!isFetching && gaps.map(g => (
                   <tr key={g.id} className="border-b border-gray-100 hover:bg-gray-50">
-                    <td className="px-3 py-2">
-                      {g.status !== 'repaired' &&
-                        <input type="checkbox" checked={selected.has(g.id)} onChange={() => toggle(g.id)} />}
-                    </td>
-                    <td className="px-3 py-2">
-                      <div className="font-medium text-gray-800 break-words max-w-[160px]">{g.item_name}</div>
-                      <div className="text-xs text-gray-400 font-mono">{g.item_softech_id}</div>
-                    </td>
-                    <td className="px-3 py-2">
-                      <span className="font-mono text-xs">{g.branch_code}</span>
-                      <div className="text-xs text-gray-400 truncate max-w-[120px]">{g.branch_name}</div>
-                    </td>
-                    <td className="px-3 py-2">
-                      <span className={`text-xs px-2 py-0.5 rounded-full border ${SRC_STYLE[g.source_channel]}`}>
-                        {g.source_display}
-                      </span>
-                      <div className="text-xs text-gray-500 mt-0.5">{g.source_user}</div>
-                    </td>
-                    <td className="px-3 py-2 text-xs">
-                      {Object.keys(g.diff_summary || {}).filter(k => k !== '_missing').join('، ') || (g.diff_summary?._missing ? 'الصنف غير موجود بالفرع' : '—')}
-                    </td>
-                    <td className="px-3 py-2 text-xs text-gray-500 whitespace-nowrap">
-                      <div>{fmtDate(g.hq_itemlastupdate)}</div>
-                      <div className="text-red-500">{fmtDate(g.branch_itemlastupdate)}</div>
-                    </td>
-                    <td className="px-3 py-2">
-                      <span className={`text-xs px-2 py-0.5 rounded-full ${STATUS_STYLE[g.status]}`}>
-                        {STATUS_LABEL[g.status]}
-                      </span>
-                    </td>
+                    {gapCo.ordered.map(c => <td key={c.key} className={c.td}>{c.cell(g)}</td>)}
                   </tr>
                 ))}
                 {!isFetching && !gaps.length &&
-                  <tr><td colSpan={7} className="text-center py-8 text-emerald-600 text-sm">✓ لا توجد فجوات — كل الفروع متزامنة</td></tr>}
+                  <tr><td colSpan={gapCo.ordered.length} className="text-center py-8 text-emerald-600 text-sm">✓ لا توجد فجوات — كل الفروع متزامنة</td></tr>}
               </tbody>
             </table>
           </div>

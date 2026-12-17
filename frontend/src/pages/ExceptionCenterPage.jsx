@@ -15,6 +15,8 @@ import api, { branchesApi } from '../api/client'
 import { Badge, MetricChip, ErrorState, Icon } from '../pos/design'
 import WhatsAppShareButton from '../components/WhatsAppShareButton'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 import useSortableRows from '../hooks/useSortableRows'
 import useGridKeyboard from '../hooks/useGridKeyboard'
 import BulkResultNote from '../components/BulkResultNote'
@@ -40,49 +42,48 @@ const orderValue = (o, k) => (
 /** One bucket's orders (the server sends at most 200 per bucket → headers sort those rows). */
 function BucketOrdersTable({ orders, onDetail, cancel }) {
   const sorter = useSortableRows(orders, { getValue: orderValue })
+  // every bucket shares one column order (same columns)
+  const co = useColumnOrder('pos.exceptions.orders', [
+    { key: 'id', label: 'أمر', type: 'number', td: 'px-3 py-1.5 font-mono', cell: o => (<>
+      POS-{o.id}
+      {o.doc_kind === 'return' && <Badge tone="info" label="مرتجع" size="xs" className="mr-1" />}
+      {o.softech_docnumber && <div className="text-xs text-gray-400">#{o.softech_docnumber}</div>}
+    </>) },
+    { key: 'branch', label: 'الفرع', type: 'text', cell: o => o.branch_name || o.branch },
+    { key: 'customer', label: 'العميل', type: 'text', cell: o => o.customer || '—' },
+    { key: 'doc_value', label: 'القيمة', type: 'number', td: 'px-3 py-1.5 tabular-nums', cell: o => money(o.doc_value) },
+    { key: 'age_min', label: 'العمر', type: 'number', td: 'px-3 py-1.5 tabular-nums', cell: o => fmtAge(o.age_min) },
+    { key: 'detail', label: 'التفاصيل', type: 'text', td: 'px-3 py-1.5 max-w-[22rem]', cell: o => (o.error
+      ? <span className="text-xs text-red-600" title={o.error}>{o.error}</span>
+      : o.review_reason
+        ? <span className="text-xs text-red-600" title={REVIEW_REASON[o.review_reason] || o.review_reason}>{REVIEW_REASON[o.review_reason] || o.review_reason}</span>
+        : <span className="text-xs text-gray-500">{o.status_display}</span>) },
+    { key: 'action', label: 'إجراء', pinned: true, td: 'px-3 py-1.5 whitespace-nowrap', cell: o => (<>
+      <button onClick={() => onDetail(o.id)} data-tour="pos-exceptions-details"
+              className="text-xs px-2 py-1 rounded border hover:bg-gray-100 ml-1">تفاصيل</button>
+      <button onClick={async () => { if (await confirmBar(`إلغاء الأمر POS-${o.id}؟`, { tone: 'danger', confirmLabel: 'تأكيد' })) cancel.mutate(o.id) }} data-tour="pos-exceptions-cancel"
+              disabled={cancel.isPending}
+              className="text-xs px-2 py-1 rounded border text-red-600 hover:bg-red-50 disabled:opacity-50">
+        إلغاء
+      </button>
+    </>) },
+  ])
   return (
     <>
+    <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="mx-3 mt-1" />
     <div className="overflow-x-auto">
       <table className="w-full text-sm">
         <thead className="text-gray-500 text-xs border-b">
           <tr>
-            <SortTh {...sorter.headerProps('id', 'number')} className="text-right px-3 py-1.5">أمر</SortTh>
-            <SortTh {...sorter.headerProps('branch', 'text')} className="text-right px-3 py-1.5">الفرع</SortTh>
-            <SortTh {...sorter.headerProps('customer', 'text')} className="text-right px-3 py-1.5">العميل</SortTh>
-            <SortTh {...sorter.headerProps('doc_value', 'number')} className="text-right px-3 py-1.5">القيمة</SortTh>
-            <SortTh {...sorter.headerProps('age_min', 'number')} className="text-right px-3 py-1.5">العمر</SortTh>
-            <SortTh {...sorter.headerProps('detail', 'text')} className="text-right px-3 py-1.5">التفاصيل</SortTh>
-            <th className="text-right px-3 py-1.5">إجراء</th>
+            {co.ordered.map(c => (
+              <SortTh key={c.key} {...(c.type ? sorter.headerProps(c.key, c.type) : {})} colProps={co.colProps(c.key)} dropTarget={co.dropTarget}
+                className="text-right px-3 py-1.5">{c.label}</SortTh>))}
           </tr>
         </thead>
         <tbody>
           {sorter.sorted.map(o => (
             <tr key={o.id} className="border-b last:border-0 hover:bg-gray-50">
-              <td className="px-3 py-1.5 font-mono">
-                POS-{o.id}
-                {o.doc_kind === 'return' && <Badge tone="info" label="مرتجع" size="xs" className="mr-1" />}
-                {o.softech_docnumber && <div className="text-xs text-gray-400">#{o.softech_docnumber}</div>}
-              </td>
-              <td className="px-3 py-1.5">{o.branch_name || o.branch}</td>
-              <td className="px-3 py-1.5">{o.customer || '—'}</td>
-              <td className="px-3 py-1.5 tabular-nums">{money(o.doc_value)}</td>
-              <td className="px-3 py-1.5 tabular-nums">{fmtAge(o.age_min)}</td>
-              <td className="px-3 py-1.5 max-w-[22rem]">
-                {o.error
-                  ? <span className="text-xs text-red-600" title={o.error}>{o.error}</span>
-                  : o.review_reason
-                    ? <span className="text-xs text-red-600" title={REVIEW_REASON[o.review_reason] || o.review_reason}>{REVIEW_REASON[o.review_reason] || o.review_reason}</span>
-                    : <span className="text-xs text-gray-500">{o.status_display}</span>}
-              </td>
-              <td className="px-3 py-1.5 whitespace-nowrap">
-                <button onClick={() => onDetail(o.id)} data-tour="pos-exceptions-details"
-                        className="text-xs px-2 py-1 rounded border hover:bg-gray-100 ml-1">تفاصيل</button>
-                <button onClick={async () => { if (await confirmBar(`إلغاء الأمر POS-${o.id}؟`, { tone: 'danger', confirmLabel: 'تأكيد' })) cancel.mutate(o.id) }} data-tour="pos-exceptions-cancel"
-                        disabled={cancel.isPending}
-                        className="text-xs px-2 py-1 rounded border text-red-600 hover:bg-red-50 disabled:opacity-50">
-                  إلغاء
-                </button>
-              </td>
+              {co.ordered.map(c => <td key={c.key} className={c.td || 'px-3 py-1.5'}>{c.cell(o)}</td>)}
             </tr>
           ))}
         </tbody>
@@ -93,19 +94,23 @@ function BucketOrdersTable({ orders, onDetail, cancel }) {
 }
 
 /** Small ranking table (top-N lists the server already cut) — the headers re-order the rows shown. */
-function RankTable({ rows, cols, rowKey, empty }) {
+function RankTable({ rows, cols, rowKey, empty, gridKey }) {
   const sorter = useSortableRows(rows, { getValue: (r, k) => (k === 'name' ? (r.item_name || r.name || r.itemcode) : r[k]) })
+  const co = useColumnOrder(gridKey, cols)
   return (
+    <>
+    <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="px-2" />
     <table className="w-full text-xs">
       <thead className="bg-gray-50 text-gray-500 sticky top-0"><tr>
-        {cols.map(c => (
-          <SortTh key={c.key} {...sorter.headerProps(c.key, c.type)} className="text-right px-2 py-1">{c.label}</SortTh>
+        {co.ordered.map(c => (
+          <SortTh key={c.key} {...sorter.headerProps(c.key, c.type)} colProps={co.colProps(c.key)} dropTarget={co.dropTarget}
+            className="text-right px-2 py-1">{c.label}</SortTh>
         ))}
       </tr></thead>
       <tbody>
         {sorter.sorted.map(r => (
           <tr key={rowKey(r)} className="border-t">
-            {cols.map(c => (
+            {co.ordered.map(c => (
               <td key={c.key} className={`px-2 py-1 ${c.type === 'number' ? 'tabular-nums' : ''} ${c.tdCls || ''}`}>
                 {c.cell ? c.cell(r) : r[c.key]}
               </td>
@@ -115,6 +120,7 @@ function RankTable({ rows, cols, rowKey, empty }) {
         {!rows.length && <tr>{empty}</tr>}
       </tbody>
     </table>
+    </>
   )
 }
 
@@ -302,6 +308,50 @@ function LiveCheckGapsPanel({ branchIds }) {
     onError: (e) => setMsg(e?.response?.data?.detail || 'تعذّر إضافة النقاط'),
     onSettled: (_, __, v) => { if (v.confirm) done() },
   })
+  const gapCo = useColumnOrder('pos.exceptions.live_gaps', [
+    { key: 'sel', label: '', pinned: true, th: 'px-2 py-1.5 w-8', td: 'px-2 py-1.5',
+      cell: g => (<><input type="checkbox" checked={!!ticked[g.id]} disabled={g.status !== 'open'}
+                                       onChange={() => toggle(g)} aria-label="تحديد" /></>) },
+    { key: 'order_id', label: 'أمر', type: 'number', td: 'px-3 py-1.5 font-mono',
+      cell: g => (<>POS-{g.order_id}
+      <div className="text-xs text-gray-400">{g.status_display}</div></>) },
+    { key: 'kind_display', label: 'ما لم يُفحص', type: 'text', td: 'px-3 py-1.5',
+      cell: g => (<>{g.kind_display}
+      {g.detail && <div className="text-xs text-gray-400">{g.detail}</div>}</>) },
+    { key: 'branch', label: 'الفرع', type: 'text', td: 'px-3 py-1.5',
+      cell: g => (<>{g.branch_name || g.branch || '—'}</>) },
+    { key: 'cashier', label: 'البائع', type: 'text', td: 'px-3 py-1.5',
+      cell: g => (<>{g.cashier || g.seller_usercode || '—'}</>) },
+    { key: 'discount_given', label: 'الخصم', type: 'number', td: 'px-3 py-1.5 tabular-nums',
+      cell: g => (<>{money(g.discount_given)}</>) },
+    { key: 'doc_value', label: 'الصافي', type: 'number', td: 'px-3 py-1.5 tabular-nums',
+      cell: g => (<>{money(g.doc_value)}</>) },
+    { key: 'created_at', label: 'الوقت', type: 'date', td: 'px-3 py-1.5 text-xs',
+      cell: g => (<>{g.created_at ? new Date(g.created_at).toLocaleString('ar-EG') : '—'}</>) },
+    { key: 'action', label: 'إجراء', pinned: true, td: 'px-3 py-1.5 space-y-1 min-w-[14rem]',
+      cell: g => (<>
+      {g.status === 'open' && (
+        <div className="flex items-center gap-1">
+          <input value={notes[g.id] || ''} placeholder="ملاحظة المراجعة"
+                 onChange={e => setNotes(n => ({ ...n, [g.id]: e.target.value }))}
+                 className="border rounded px-2 py-0.5 text-xs w-36" />
+          <button disabled={!(notes[g.id] || '').trim() || review.isPending}
+                  onClick={() => review.mutate({ id: g.id, note: notes[g.id] })}
+                  className="px-2 py-0.5 rounded border text-xs disabled:opacity-50">تمت المراجعة</button>
+        </div>
+      )}
+      {g.can_credit && (preview[g.id] === undefined
+        ? <button disabled={credit.isPending} onClick={() => credit.mutate({ id: g.id, confirm: false })}
+                  className="px-2 py-0.5 rounded border text-xs disabled:opacity-50">إضافة النقاط…</button>
+        : <button disabled={credit.isPending || !data.recovery_enabled}
+                  title={data.recovery_enabled ? '' : 'إضافة النقاط المؤجلة غير مفعّلة'}
+                  onClick={() => credit.mutate({ id: g.id, confirm: true })}
+                  className="px-2 py-0.5 rounded bg-blue-600 text-white text-xs disabled:opacity-50">
+            تأكيد إضافة {preview[g.id]} نقطة</button>)}
+      {g.kind === 'points_rate' && g.status === 'open' && !g.can_credit && (
+        <div className="text-xs text-gray-400">النقاط تُضاف بعد تحصيل الكاشير.</div>)}
+    </>) },
+  ])
   if (error || !data) return null                   // 403 for non-supervisors → nothing to show
   return (
     <section className="border rounded-lg overflow-hidden" data-tour="pos-exceptions-unchecked">
@@ -312,6 +362,7 @@ function LiveCheckGapsPanel({ branchIds }) {
         </div>
         <span className="text-xs text-gray-600">
           البيع تمّ كالمعتاد — راجِع الخصم، وأضف النقاط الناقصة بعد التحصيل.
+          <ColumnOrderReset isCustom={gapCo.isCustom} reset={gapCo.reset} className="ms-2" />
         </span>
       </header>
       {msg && <div className="px-3 py-1.5 text-xs text-amber-700 bg-amber-50 border-b">{msg}</div>}
@@ -336,16 +387,11 @@ function LiveCheckGapsPanel({ branchIds }) {
           <table className="w-full text-sm">
             <thead className="text-gray-500 text-xs border-b">
               <tr>
-                <th className="px-2 py-1.5 w-8"><input type="checkbox" checked={allTicked} onChange={tickAll}
-                    disabled={!openRows.length} title="تحديد الكل" aria-label="تحديد الكل" /></th>
-                <SortTh {...sorter.headerProps('order_id', 'number')} className="text-right px-3 py-1.5">أمر</SortTh>
-                <SortTh {...sorter.headerProps('kind_display', 'text')} className="text-right px-3 py-1.5">ما لم يُفحص</SortTh>
-                <SortTh {...sorter.headerProps('branch', 'text')} className="text-right px-3 py-1.5">الفرع</SortTh>
-                <SortTh {...sorter.headerProps('cashier', 'text')} className="text-right px-3 py-1.5">البائع</SortTh>
-                <SortTh {...sorter.headerProps('discount_given', 'number')} className="text-right px-3 py-1.5">الخصم</SortTh>
-                <SortTh {...sorter.headerProps('doc_value', 'number')} className="text-right px-3 py-1.5">الصافي</SortTh>
-                <SortTh {...sorter.headerProps('created_at', 'date')} className="text-right px-3 py-1.5">الوقت</SortTh>
-                <th className="text-right px-3 py-1.5">إجراء</th>
+                {gapCo.ordered.map(c => (c.key === 'sel'
+                  ? <th key={c.key} {...gapCo.colProps(c.key)} className={c.th}><input type="checkbox" checked={allTicked} onChange={tickAll}
+                      disabled={!openRows.length} title="تحديد الكل" aria-label="تحديد الكل" /></th>
+                  : <SortTh key={c.key} {...(c.type ? sorter.headerProps(c.key, c.type) : {})} colProps={gapCo.colProps(c.key)} dropTarget={gapCo.dropTarget}
+                      className="text-right px-3 py-1.5">{c.label}</SortTh>))}
               </tr>
             </thead>
             <tbody>
@@ -353,39 +399,7 @@ function LiveCheckGapsPanel({ branchIds }) {
                 const rp = kb.rowProps(g)
                 return (
                 <tr key={g.id} {...rp} className={`border-b last:border-0 hover:bg-gray-50 align-top ${ticked[g.id] ? 'bg-blue-50/40' : ''} ${rp.className}`}>
-                  <td className="px-2 py-1.5"><input type="checkbox" checked={!!ticked[g.id]} disabled={g.status !== 'open'}
-                                                     onChange={() => toggle(g)} aria-label="تحديد" /></td>
-                  <td className="px-3 py-1.5 font-mono">POS-{g.order_id}
-                    <div className="text-xs text-gray-400">{g.status_display}</div></td>
-                  <td className="px-3 py-1.5">{g.kind_display}
-                    {g.detail && <div className="text-xs text-gray-400">{g.detail}</div>}</td>
-                  <td className="px-3 py-1.5">{g.branch_name || g.branch || '—'}</td>
-                  <td className="px-3 py-1.5">{g.cashier || g.seller_usercode || '—'}</td>
-                  <td className="px-3 py-1.5 tabular-nums">{money(g.discount_given)}</td>
-                  <td className="px-3 py-1.5 tabular-nums">{money(g.doc_value)}</td>
-                  <td className="px-3 py-1.5 text-xs">{g.created_at ? new Date(g.created_at).toLocaleString('ar-EG') : '—'}</td>
-                  <td className="px-3 py-1.5 space-y-1 min-w-[14rem]">
-                    {g.status === 'open' && (
-                      <div className="flex items-center gap-1">
-                        <input value={notes[g.id] || ''} placeholder="ملاحظة المراجعة"
-                               onChange={e => setNotes(n => ({ ...n, [g.id]: e.target.value }))}
-                               className="border rounded px-2 py-0.5 text-xs w-36" />
-                        <button disabled={!(notes[g.id] || '').trim() || review.isPending}
-                                onClick={() => review.mutate({ id: g.id, note: notes[g.id] })}
-                                className="px-2 py-0.5 rounded border text-xs disabled:opacity-50">تمت المراجعة</button>
-                      </div>
-                    )}
-                    {g.can_credit && (preview[g.id] === undefined
-                      ? <button disabled={credit.isPending} onClick={() => credit.mutate({ id: g.id, confirm: false })}
-                                className="px-2 py-0.5 rounded border text-xs disabled:opacity-50">إضافة النقاط…</button>
-                      : <button disabled={credit.isPending || !data.recovery_enabled}
-                                title={data.recovery_enabled ? '' : 'إضافة النقاط المؤجلة غير مفعّلة'}
-                                onClick={() => credit.mutate({ id: g.id, confirm: true })}
-                                className="px-2 py-0.5 rounded bg-blue-600 text-white text-xs disabled:opacity-50">
-                          تأكيد إضافة {preview[g.id]} نقطة</button>)}
-                    {g.kind === 'points_rate' && g.status === 'open' && !g.can_credit && (
-                      <div className="text-xs text-gray-400">النقاط تُضاف بعد تحصيل الكاشير.</div>)}
-                  </td>
+                  {gapCo.ordered.map(c => <td key={c.key} className={c.td}>{c.cell(g)}</td>)}
                 </tr>
                 )
               })}
@@ -460,7 +474,7 @@ function LostSalesTrendsPanel({ branchCodes, filtered }) {
             <div>
               <div className="text-xs font-semibold text-gray-600 mb-1">أكثر الأصناف ضياعًا (المدة كاملة)</div>
               <div className="overflow-x-auto border rounded max-h-72 overflow-y-auto">
-                <RankTable rows={data.top_items || []} rowKey={it => it.item_code}
+                <RankTable gridKey="pos.exceptions.trends.items" rows={data.top_items || []} rowKey={it => it.item_code}
                   cols={[
                     { key: 'name', label: 'الصنف', type: 'text', cell: it => it.item_name || it.item_code },
                     { key: 'events', label: 'مرات', type: 'number' },
@@ -473,7 +487,7 @@ function LostSalesTrendsPanel({ branchCodes, filtered }) {
             <div>
               <div className="text-xs font-semibold text-gray-600 mb-1">حسب الفرع</div>
               <div className="overflow-x-auto border rounded max-h-72 overflow-y-auto">
-                <RankTable rows={data.by_branch || []} rowKey={b => b.branch_code}
+                <RankTable gridKey="pos.exceptions.trends.branches" rows={data.by_branch || []} rowKey={b => b.branch_code}
                   cols={[
                     { key: 'branch_code', label: 'الفرع', type: 'text' },
                     { key: 'priced_events', label: 'أسطر مُسعّرة', type: 'number' },
@@ -540,7 +554,7 @@ function LostSalesPanel({ branch, several }) {
             <div>
               <div className="text-xs font-semibold text-gray-600 mb-1">أكثر الأصناف ضياعًا</div>
               <div className="overflow-x-auto border rounded max-h-72 overflow-y-auto">
-                <RankTable rows={data.top_items || []} rowKey={it => it.itemcode}
+                <RankTable gridKey="pos.exceptions.lost.items" rows={data.top_items || []} rowKey={it => it.itemcode}
                   cols={[
                     { key: 'name', label: 'الصنف', type: 'text', cell: it => <>{it.name} <span className="text-gray-400">#{it.itemcode}</span></> },
                     { key: 'events', label: 'مرات', type: 'number' },
@@ -553,7 +567,7 @@ function LostSalesPanel({ branch, several }) {
             <div>
               <div className="text-xs font-semibold text-gray-600 mb-1">الإلغاءات حسب الكاشير</div>
               <div className="overflow-x-auto border rounded max-h-72 overflow-y-auto">
-                <RankTable rows={data.by_cashier || []} rowKey={c => c.usercode}
+                <RankTable gridKey="pos.exceptions.lost.cashiers" rows={data.by_cashier || []} rowKey={c => c.usercode}
                   cols={[
                     { key: 'name', label: 'الكاشير', type: 'text' },
                     { key: 'events', label: 'أحداث', type: 'number' },

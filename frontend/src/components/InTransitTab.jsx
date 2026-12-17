@@ -25,6 +25,8 @@ import useHelpTab from '../help/useHelpTab'
 import { fa } from '../utils/flowArrow'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from './SortTh'
+import ColumnOrderReset from './ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 import MultiSelectFilter from './MultiSelectFilter'
 import BranchMultiSelect from './BranchMultiSelect'
 import SavedViewsMenu from './SavedViewsMenu'
@@ -212,6 +214,69 @@ function KpiStrip({ data }) {
 
 // ── Detail Panel ──────────────────────────────────────────────────────────────
 
+// detail «الأصناف» grid: cell(item, multi, batches) for the line, batch(b, j) for each batch sub-row
+// (SOFTECH lists an item's batches on separate lines — the sub-rows follow the same column order)
+const TRANSIT_ITEM_COLS = [
+  { key: 'itemname', label: 'الصنف', type: 'text', td: 'px-3 py-2', batchTd: 'px-3 py-1.5 pr-8 text-gray-500',
+    cell: (item, multi, batches) => (<>
+      <div className="font-semibold text-gray-800">{item.itemname}</div>
+      <div className="text-xs text-gray-400 font-mono">
+        {item.itemcode}
+        {multi && (
+          <span className="mr-2 text-[10px] bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded-full font-semibold">
+            {toLatinDigits(String(batches.length))} تشغيلات
+          </span>
+        )}
+      </div>
+    </>),
+    batch: (b, j) => (<>
+      <span className="text-indigo-400">↳</span>{' '}
+      {/* batches differ by lot number OR expiry — label
+          by the lot when present, else number them */}
+      {b.batch
+        ? `تشغيلة ${b.batch}`
+        : `تشغيلة ${toLatinDigits(String(j + 1))}`}
+      {b.near_expiry && (
+        <span className="mr-1.5 text-[9px] bg-amber-100 text-amber-700 px-1 rounded">🌡️</span>
+      )}
+    </>) },
+  { key: 'expiry', label: 'ت الصلاحية', type: 'date', dir: 'ltr', td: 'px-3 py-2 text-xs text-gray-500 tabular-nums',
+    batchTd: 'px-3 py-1.5 text-gray-500 tabular-nums',
+    cell: (item, multi) => (multi ? '—' : (item.expiry ? fmtDate(item.expiry) : '—')),
+    batch: b => (b.expiry ? fmtDate(b.expiry) : '—') },
+  { key: 'qty', label: 'الكمية', type: 'number', dir: 'ltr', td: 'px-3 py-2 tabular-nums', batchTd: 'px-3 py-1.5 tabular-nums',
+    cell: item => (<>
+      {/* both techniques: exact decimal + spelled-out packs */}
+      <div className="font-bold text-brand-700">
+        {item.qty != null ? toLatinDigits(fmtExact(item.qty)) : '—'}
+      </div>
+      {item.is_partial && item.qty_text && (
+        <div className="text-[10px] font-bold text-amber-700 bg-amber-50 rounded px-1.5 py-0.5 mt-0.5 inline-block"
+          title="كمية جزئية — عبوات + وحدات">
+          {toLatinDigits(item.qty_text)}
+        </div>
+      )}
+    </>),
+    batch: b => (<>
+      <span className="font-semibold text-gray-700">
+        {b.qty != null ? toLatinDigits(fmtExact(b.qty)) : '—'}
+      </span>
+      {b.is_partial && b.qty_text && (
+        <span className="mr-1.5 text-[9px] font-bold text-amber-700">
+          ({toLatinDigits(b.qty_text)})
+        </span>
+      )}
+    </>) },
+  { key: 'extended_cost', label: 'التكلفة', type: 'number', dir: 'ltr', td: 'px-3 py-2 tabular-nums text-gray-600',
+    batchTd: 'px-3 py-1.5 tabular-nums text-gray-500',
+    cell: item => (item.extended_cost != null && item.extended_cost !== ''
+      ? `${toLatinDigits(fmtExact(item.extended_cost))} ج.م`
+      : '—'),
+    batch: b => (b.extended_cost != null && b.extended_cost !== ''
+      ? `${toLatinDigits(fmtExact(b.extended_cost))} ج.م`
+      : '—') },
+]
+
 function DetailPanel({ transit, onClose, onAction }) {
   const { user } = useAuthStore()
   const qc = useQueryClient()
@@ -267,6 +332,18 @@ function DetailPanel({ transit, onClose, onAction }) {
   const { sorted: missRows, headerProps: missH } = useSortableRows(recon.missing_items || [], {})
   const { sorted: diffRows, headerProps: diffH } = useSortableRows(recon.qty_diffs || [], {})
   const { sorted: extraRows, headerProps: extraH } = useSortableRows(recon.extra_items || [], {})
+  const itemCo = useColumnOrder('transfers.transit.items', TRANSIT_ITEM_COLS)
+  const missCo = useColumnOrder('transfers.transit.missing', [
+    { key: 'itemname', label: 'الصنف', type: 'text', cell: it => <><span className="font-medium text-gray-800">{it.itemname}</span> <span className="text-xs text-gray-400 font-mono">{it.itemcode}</span></> },
+    { key: 'sent_qty', label: 'مصروف', type: 'number', td: 'px-3 py-1.5 tabular-nums font-bold text-blue-700', cell: it => toLatinDigits(String(it.sent_qty)) },
+    { key: 'received_qty', label: 'مستلم', type: 'number', td: 'px-3 py-1.5 tabular-nums text-red-700 font-bold', cell: it => toLatinDigits(String(it.received_qty)) },
+  ])
+  const diffCo = useColumnOrder('transfers.transit.qty_diffs', [
+    { key: 'itemname', label: 'الصنف', type: 'text', cell: it => <><span className="font-medium text-gray-800">{it.itemname}</span> <span className="text-xs text-gray-400 font-mono">{it.itemcode}</span></> },
+    { key: 'sent_qty', label: 'مصروف', type: 'number', td: 'px-3 py-1.5 tabular-nums text-blue-700', cell: it => toLatinDigits(String(it.sent_qty)) },
+    { key: 'received_qty', label: 'مستلم', type: 'number', td: 'px-3 py-1.5 tabular-nums text-green-700', cell: it => toLatinDigits(String(it.received_qty)) },
+    { key: 'diff', label: 'الفرق', type: 'number', td: 'px-3 py-1.5 tabular-nums font-bold text-amber-700', cell: it => <>{it.diff > 0 ? '+' : ''}{toLatinDigits(String(it.diff))}</> },
+  ])
   const hasRecon = transit.transit_status === 'erp_mismatch'
     || transit.transit_status === 'received'
     || reconCount > 0
@@ -430,13 +507,14 @@ function DetailPanel({ transit, onClose, onAction }) {
                   لا توجد بيانات أصناف — ستظهر بعد المزامنة التالية
                 </div>
               ) : (
+                <>
+                <ColumnOrderReset isCustom={itemCo.isCustom} reset={itemCo.reset} />
                 <table className="w-full text-sm">
                   <thead className="bg-gray-50 rounded-xl">
                     <tr>
-                      <SortTh {...itemH('itemname', 'text')} className="text-right px-3 py-2 text-xs text-gray-500 font-semibold">الصنف</SortTh>
-                      <SortTh {...itemH('expiry', 'date')} className="text-right px-3 py-2 text-xs text-gray-500 font-semibold">ت الصلاحية</SortTh>
-                      <SortTh {...itemH('qty', 'number')} className="text-right px-3 py-2 text-xs text-gray-500 font-semibold">الكمية</SortTh>
-                      <SortTh {...itemH('extended_cost', 'number')} className="text-right px-3 py-2 text-xs text-gray-500 font-semibold">التكلفة</SortTh>
+                      {itemCo.ordered.map(c => (
+                        <SortTh key={c.key} {...itemH(c.key, c.type)} colProps={itemCo.colProps(c.key)} dropTarget={itemCo.dropTarget}
+                          className="text-right px-3 py-2 text-xs text-gray-500 font-semibold">{c.label}</SortTh>))}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-50">
@@ -448,69 +526,11 @@ function DetailPanel({ transit, onClose, onAction }) {
                       return (
                         <Fragment key={i}>
                           <tr className="hover:bg-gray-50">
-                            <td className="px-3 py-2">
-                              <div className="font-semibold text-gray-800">{item.itemname}</div>
-                              <div className="text-xs text-gray-400 font-mono">
-                                {item.itemcode}
-                                {multi && (
-                                  <span className="mr-2 text-[10px] bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded-full font-semibold">
-                                    {toLatinDigits(String(batches.length))} تشغيلات
-                                  </span>
-                                )}
-                              </div>
-                            </td>
-                            <td className="px-3 py-2 text-xs text-gray-500 tabular-nums" dir="ltr">
-                              {multi ? '—' : (item.expiry ? fmtDate(item.expiry) : '—')}
-                            </td>
-                            <td className="px-3 py-2 tabular-nums" dir="ltr">
-                              {/* both techniques: exact decimal + spelled-out packs */}
-                              <div className="font-bold text-brand-700">
-                                {item.qty != null ? toLatinDigits(fmtExact(item.qty)) : '—'}
-                              </div>
-                              {item.is_partial && item.qty_text && (
-                                <div className="text-[10px] font-bold text-amber-700 bg-amber-50 rounded px-1.5 py-0.5 mt-0.5 inline-block"
-                                  title="كمية جزئية — عبوات + وحدات">
-                                  {toLatinDigits(item.qty_text)}
-                                </div>
-                              )}
-                            </td>
-                            <td className="px-3 py-2 tabular-nums text-gray-600" dir="ltr">
-                              {item.extended_cost != null && item.extended_cost !== ''
-                                ? `${toLatinDigits(fmtExact(item.extended_cost))} ج.م`
-                                : '—'}
-                            </td>
+                            {itemCo.ordered.map(c => <td key={c.key} className={c.td} dir={c.dir}>{c.cell(item, multi, batches)}</td>)}
                           </tr>
                           {multi && batches.map((b, j) => (
                             <tr key={`${i}-${j}`} className="bg-indigo-50/30 text-xs">
-                              <td className="px-3 py-1.5 pr-8 text-gray-500">
-                                <span className="text-indigo-400">↳</span>{' '}
-                                {/* batches differ by lot number OR expiry — label
-                                    by the lot when present, else number them */}
-                                {b.batch
-                                  ? `تشغيلة ${b.batch}`
-                                  : `تشغيلة ${toLatinDigits(String(j + 1))}`}
-                                {b.near_expiry && (
-                                  <span className="mr-1.5 text-[9px] bg-amber-100 text-amber-700 px-1 rounded">🌡️</span>
-                                )}
-                              </td>
-                              <td className="px-3 py-1.5 text-gray-500 tabular-nums" dir="ltr">
-                                {b.expiry ? fmtDate(b.expiry) : '—'}
-                              </td>
-                              <td className="px-3 py-1.5 tabular-nums" dir="ltr">
-                                <span className="font-semibold text-gray-700">
-                                  {b.qty != null ? toLatinDigits(fmtExact(b.qty)) : '—'}
-                                </span>
-                                {b.is_partial && b.qty_text && (
-                                  <span className="mr-1.5 text-[9px] font-bold text-amber-700">
-                                    ({toLatinDigits(b.qty_text)})
-                                  </span>
-                                )}
-                              </td>
-                              <td className="px-3 py-1.5 tabular-nums text-gray-500" dir="ltr">
-                                {b.extended_cost != null && b.extended_cost !== ''
-                                  ? `${toLatinDigits(fmtExact(b.extended_cost))} ج.م`
-                                  : '—'}
-                              </td>
+                              {itemCo.ordered.map(c => <td key={c.key} className={c.batchTd} dir={c.dir}>{c.batch(b, j)}</td>)}
                             </tr>
                           ))}
                         </Fragment>
@@ -518,6 +538,7 @@ function DetailPanel({ transit, onClose, onAction }) {
                     })}
                   </tbody>
                 </table>
+                </>
               )}
             </div>
           )}
@@ -559,19 +580,17 @@ function DetailPanel({ transit, onClose, onAction }) {
               {/* Missing items */}
               {recon.missing_items?.length > 0 && (
                 <div>
-                  <div className="text-sm font-bold text-red-700 mb-2">🚫 أصناف ناقصة ({recon.missing_items.length})</div>
+                  <div className="text-sm font-bold text-red-700 mb-2">🚫 أصناف ناقصة ({recon.missing_items.length}) <ColumnOrderReset isCustom={missCo.isCustom} reset={missCo.reset} className="ms-2 font-normal" /></div>
                   <table className="w-full text-sm">
                     <thead className="bg-gray-50"><tr>
-                      <SortTh {...missH('itemname', 'text')} className="text-right px-3 py-1.5 text-xs text-gray-500">الصنف</SortTh>
-                      <SortTh {...missH('sent_qty', 'number')} className="text-right px-3 py-1.5 text-xs text-gray-500">مصروف</SortTh>
-                      <SortTh {...missH('received_qty', 'number')} className="text-right px-3 py-1.5 text-xs text-gray-500">مستلم</SortTh>
+                      {missCo.ordered.map(c => (
+                        <SortTh key={c.key} {...missH(c.key, c.type)} colProps={missCo.colProps(c.key)} dropTarget={missCo.dropTarget}
+                          className="text-right px-3 py-1.5 text-xs text-gray-500">{c.label}</SortTh>))}
                     </tr></thead>
                     <tbody className="divide-y divide-gray-50">
                       {missRows.map((it, i) => (
                         <tr key={i} className="bg-red-50/40">
-                          <td className="px-3 py-1.5"><span className="font-medium text-gray-800">{it.itemname}</span> <span className="text-xs text-gray-400 font-mono">{it.itemcode}</span></td>
-                          <td className="px-3 py-1.5 tabular-nums font-bold text-blue-700">{toLatinDigits(String(it.sent_qty))}</td>
-                          <td className="px-3 py-1.5 tabular-nums text-red-700 font-bold">{toLatinDigits(String(it.received_qty))}</td>
+                          {missCo.ordered.map(c => <td key={c.key} className={c.td || 'px-3 py-1.5'}>{c.cell(it)}</td>)}
                         </tr>
                       ))}
                     </tbody>
@@ -582,21 +601,17 @@ function DetailPanel({ transit, onClose, onAction }) {
               {/* Qty diffs */}
               {recon.qty_diffs?.length > 0 && (
                 <div>
-                  <div className="text-sm font-bold text-amber-700 mb-2">⚖️ فروق الكميات ({recon.qty_diffs.length})</div>
+                  <div className="text-sm font-bold text-amber-700 mb-2">⚖️ فروق الكميات ({recon.qty_diffs.length}) <ColumnOrderReset isCustom={diffCo.isCustom} reset={diffCo.reset} className="ms-2 font-normal" /></div>
                   <table className="w-full text-sm">
                     <thead className="bg-gray-50"><tr>
-                      <SortTh {...diffH('itemname', 'text')} className="text-right px-3 py-1.5 text-xs text-gray-500">الصنف</SortTh>
-                      <SortTh {...diffH('sent_qty', 'number')} className="text-right px-3 py-1.5 text-xs text-gray-500">مصروف</SortTh>
-                      <SortTh {...diffH('received_qty', 'number')} className="text-right px-3 py-1.5 text-xs text-gray-500">مستلم</SortTh>
-                      <SortTh {...diffH('diff', 'number')} className="text-right px-3 py-1.5 text-xs text-gray-500">الفرق</SortTh>
+                      {diffCo.ordered.map(c => (
+                        <SortTh key={c.key} {...diffH(c.key, c.type)} colProps={diffCo.colProps(c.key)} dropTarget={diffCo.dropTarget}
+                          className="text-right px-3 py-1.5 text-xs text-gray-500">{c.label}</SortTh>))}
                     </tr></thead>
                     <tbody className="divide-y divide-gray-50">
                       {diffRows.map((it, i) => (
                         <tr key={i} className="bg-amber-50/40">
-                          <td className="px-3 py-1.5"><span className="font-medium text-gray-800">{it.itemname}</span> <span className="text-xs text-gray-400 font-mono">{it.itemcode}</span></td>
-                          <td className="px-3 py-1.5 tabular-nums text-blue-700">{toLatinDigits(String(it.sent_qty))}</td>
-                          <td className="px-3 py-1.5 tabular-nums text-green-700">{toLatinDigits(String(it.received_qty))}</td>
-                          <td className="px-3 py-1.5 tabular-nums font-bold text-amber-700">{it.diff > 0 ? '+' : ''}{toLatinDigits(String(it.diff))}</td>
+                          {diffCo.ordered.map(c => <td key={c.key} className={c.td || 'px-3 py-1.5'}>{c.cell(it)}</td>)}
                         </tr>
                       ))}
                     </tbody>
@@ -849,24 +864,87 @@ const SORT_COLUMNS = [
   { key: 'cancellation_available', label: 'الإلغاء' },
 ]
 
-function SortHeader({ col, sort, onSort }) {
+// colProps / dropTarget from useColumnOrder: draggable header + drop marker (same look as SortTh's)
+function SortHeader({ col, sort, onSort, colProps, dropTarget }) {
   const active = sort.field === col.key
   const arrow = !active ? '↕' : (sort.dir === 'asc' ? '▲' : '▼')
+  const target = colProps && dropTarget != null && dropTarget === colProps['data-col']
   return (
     <th
+      {...colProps}
+      tabIndex={colProps?.draggable ? 0 : undefined}
+      {...(target ? { 'data-drop-target': 'true' } : {})}
       onClick={() => onSort(col.key)}
       title="اضغط للترتيب — تصاعدي / تنازلي"
       className={`text-right px-4 py-3 text-xs font-semibold cursor-pointer select-none whitespace-nowrap
-        transition-colors ${active ? 'text-brand-700 bg-brand-50/60' : 'text-gray-500 hover:text-gray-700'}`}
+        transition-colors ${active ? 'text-brand-700 bg-brand-50/60' : 'text-gray-500 hover:text-gray-700'}${
+        colProps?.draggable ? ' group cursor-grab active:cursor-grabbing' : ''}${target ? ' border-s-2 border-s-brand-600' : ''}`}
     >
+      {colProps?.draggable && (
+        <span aria-hidden="true" className="me-1 text-gray-400 select-none opacity-0 group-hover:opacity-100 transition-opacity">⋮⋮</span>
+      )}
       {col.label}
       <span className={`mr-1 ${active ? 'text-brand-600' : 'text-gray-300'}`}>{arrow}</span>
     </th>
   )
 }
 
+// cell(tr, p) — p = the row's PRIORITY entry
+const TRANSIT_CELLS = {
+  doc_number_num: tr => (<>
+    <div className="font-black text-gray-900 font-mono">{tr.erp_doc_number}</div>
+    {tr.has_near_expiry && (
+      <span className="text-[10px] bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded">
+        🌡️ FEFO
+      </span>
+    )}
+    {tr.has_discrepancy && (
+      <span className="text-[10px] bg-red-100 text-red-700 px-1.5 py-0.5 rounded mr-1">
+        ⚠️ تباين
+      </span>
+    )}
+  </>),
+  priority_rank: tr => <PriorityBadge priority={tr.priority} />,
+  supply_sort: tr => (
+    <span className="bg-brand-50 text-brand-700 px-2 py-0.5 rounded text-xs font-medium">
+      {tr.supplying_branch_name}
+    </span>),
+  recv_sort: tr => (
+    <span className="bg-purple-50 text-purple-700 px-2 py-0.5 rounded text-xs font-medium">
+      {tr.receiving_branch_name}
+    </span>),
+  issue_date: tr => fmtDate(tr.issue_date),
+  days_in_transit: (tr, p) => (<>
+    <span
+      className="font-black tabular-nums text-base"
+      style={{ color: p.dot }}
+    >
+      {toLatinDigits(String(tr.days_in_transit))}
+    </span>
+    <span className="text-gray-400 text-xs mr-1">يوم</span>
+  </>),
+  item_count: tr => <>{tr.item_count} صنف</>,
+  doc_value: tr => (tr.doc_value != null && tr.doc_value !== ''
+    ? `${toLatinDigits(fmtExact(tr.doc_value))} ج.م`
+    : '—'),
+  transit_status: tr => <StatusBadge status={tr.transit_status} />,
+  cancellation_available: tr => (tr.cancellation_available ? (
+    <span className="text-[10px] bg-amber-50 text-amber-700 px-2 py-0.5 rounded-full font-semibold">
+      ↩️ متاح
+    </span>
+  ) : (
+    <span className="text-[10px] text-gray-300">—</span>
+  )),
+}
+const TRANSIT_TD = {
+  issue_date: 'px-4 py-3 text-xs text-gray-600 tabular-nums',
+  item_count: 'px-4 py-3 text-xs text-gray-500 tabular-nums',
+  doc_value: 'px-4 py-3 text-xs text-gray-700 tabular-nums',
+}
+
 function TransitGrid({ items, onRowClick, checkedIds, onToggleCheck, onToggleAll,
                        sort, onSort }) {
+  const co = useColumnOrder('transfers.transits', [{ key: 'check', pinned: true }, ...SORT_COLUMNS])
   if (!items.length) {
     return (
       <div className="px-6 py-16 text-center">
@@ -881,11 +959,14 @@ function TransitGrid({ items, onRowClick, checkedIds, onToggleCheck, onToggleAll
 
   return (
     <div className="px-6 py-4">
+      <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="mb-1" />
       <div className="card p-0 overflow-hidden" data-tour="transfers-transits-grid">
         <table className="w-full text-sm">
           <thead className="bg-gray-50 border-b border-gray-100">
             <tr>
-              <th className="px-3 py-3 w-8">
+              {co.ordered.map(col => (col.key === 'check'
+                ? (
+              <th key="check" {...co.colProps('check')} className="px-3 py-3 w-8">
                 <input
                   type="checkbox"
                   data-tour="transfers-transits-select"
@@ -895,9 +976,8 @@ function TransitGrid({ items, onRowClick, checkedIds, onToggleCheck, onToggleAll
                   onChange={onToggleAll}
                 />
               </th>
-              {SORT_COLUMNS.map(col => (
-                <SortHeader key={col.key} col={col} sort={sort} onSort={onSort} />
-              ))}
+                )
+                : <SortHeader key={col.key} col={col} sort={sort} onSort={onSort} colProps={co.colProps(col.key)} dropTarget={co.dropTarget} />))}
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-50">
@@ -911,7 +991,9 @@ function TransitGrid({ items, onRowClick, checkedIds, onToggleCheck, onToggleAll
                   className="cursor-pointer hover:bg-brand-50 transition-colors"
                   style={{ borderRight: `3px solid ${p.dot}` }}
                 >
-                  <td className="px-3 py-3" onClick={e => e.stopPropagation()} data-tour="transfers-transits-row-check">
+                  {co.ordered.map(col => (col.key === 'check'
+                    ? (
+                  <td key="check" className="px-3 py-3" onClick={e => e.stopPropagation()} data-tour="transfers-transits-row-check">
                     <input
                       type="checkbox"
                       className="accent-brand-600 cursor-pointer"
@@ -919,64 +1001,10 @@ function TransitGrid({ items, onRowClick, checkedIds, onToggleCheck, onToggleAll
                       onChange={() => onToggleCheck(tr.id)}
                     />
                   </td>
-                  <td className="px-4 py-3">
-                    <div className="font-black text-gray-900 font-mono">{tr.erp_doc_number}</div>
-                    {tr.has_near_expiry && (
-                      <span className="text-[10px] bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded">
-                        🌡️ FEFO
-                      </span>
-                    )}
-                    {tr.has_discrepancy && (
-                      <span className="text-[10px] bg-red-100 text-red-700 px-1.5 py-0.5 rounded mr-1">
-                        ⚠️ تباين
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-4 py-3">
-                    <PriorityBadge priority={tr.priority} />
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className="bg-brand-50 text-brand-700 px-2 py-0.5 rounded text-xs font-medium">
-                      {tr.supplying_branch_name}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className="bg-purple-50 text-purple-700 px-2 py-0.5 rounded text-xs font-medium">
-                      {tr.receiving_branch_name}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-xs text-gray-600 tabular-nums">
-                    {fmtDate(tr.issue_date)}
-                  </td>
-                  <td className="px-4 py-3">
-                    <span
-                      className="font-black tabular-nums text-base"
-                      style={{ color: p.dot }}
-                    >
-                      {toLatinDigits(String(tr.days_in_transit))}
-                    </span>
-                    <span className="text-gray-400 text-xs mr-1">يوم</span>
-                  </td>
-                  <td className="px-4 py-3 text-xs text-gray-500 tabular-nums">
-                    {tr.item_count} صنف
-                  </td>
-                  <td className="px-4 py-3 text-xs text-gray-700 tabular-nums" dir="ltr">
-                    {tr.doc_value != null && tr.doc_value !== ''
-                      ? `${toLatinDigits(fmtExact(tr.doc_value))} ج.م`
-                      : '—'}
-                  </td>
-                  <td className="px-4 py-3">
-                    <StatusBadge status={tr.transit_status} />
-                  </td>
-                  <td className="px-4 py-3">
-                    {tr.cancellation_available ? (
-                      <span className="text-[10px] bg-amber-50 text-amber-700 px-2 py-0.5 rounded-full font-semibold">
-                        ↩️ متاح
-                      </span>
-                    ) : (
-                      <span className="text-[10px] text-gray-300">—</span>
-                    )}
-                  </td>
+                    )
+                    : <td key={col.key} className={TRANSIT_TD[col.key] || 'px-4 py-3'} dir={col.key === 'doc_value' ? 'ltr' : undefined}>
+                        {TRANSIT_CELLS[col.key](tr, p)}
+                      </td>))}
                 </tr>
               )
             })}

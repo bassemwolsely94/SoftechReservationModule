@@ -12,6 +12,39 @@ import DataFreshnessBar from '../components/DataFreshnessBar'
 import { usePermissionAny } from '../hooks/usePermission'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
+
+const HIST_TH = 'text-right pb-2 font-medium'
+const HISTORY_COLS = [
+  { key: 'month', label: 'الشهر', type: 'date', td: () => 'py-1.5 font-mono text-gray-700', cell: r => r.month },
+  { key: 'purchase_value', label: 'مشتريات', type: 'number', td: () => 'py-1.5 font-mono text-emerald-700', cell: r => fmt(r.purchase_value, 0) },
+  { key: 'return_value', label: 'مرتجعات', type: 'number', td: () => 'py-1.5 font-mono text-red-600', cell: r => fmt(r.return_value, 0) },
+  { key: 'net_value', label: 'صافي', type: 'number',
+    td: r => `py-1.5 font-mono font-semibold ${r.net_value >= 0 ? 'text-gray-800' : 'text-red-600'}`, cell: r => fmt(r.net_value, 0) },
+  { key: 'invoice_count', label: 'فواتير', type: 'number', td: () => 'py-1.5 text-gray-600', cell: r => r.invoice_count },
+  { key: 'item_count', label: 'أصناف', type: 'number', td: () => 'py-1.5 text-gray-600', cell: r => r.item_count },
+]
+
+const SUPPLIER_COLS = [
+  { key: 'supplier', label: 'المورد', type: 'text', th: 'text-right px-4 py-3 font-medium', td: () => 'px-4 py-2.5', cell: s => (<>
+    <p className="font-semibold text-gray-800">{s.supplier_name}</p>
+    <p className="text-xs text-gray-400">{s.supplier_code} · {s.classif_code}</p>
+  </>) },
+  { key: 'total_score', label: 'الدرجة', type: 'number', td: () => 'px-3 py-2.5', cell: s => (
+    <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-bold ${SCORE_COLOR(s.total_score)}`}>
+      {Number(s.total_score).toFixed(0)}
+    </span>) },
+  { key: 'value_30d', label: 'شراء 30ي', type: 'number', td: () => 'px-3 py-2.5 font-mono text-gray-700', cell: s => fmt(s.value_30d) },
+  { key: 'net_purchase_value', label: 'شراء 365ي', type: 'number', td: () => 'px-3 py-2.5 font-mono text-gray-700', cell: s => fmt(s.net_purchase_value) },
+  { key: 'avg_margin_pct', label: 'هامش%', type: 'number',
+    td: s => `px-3 py-2.5 font-mono ${Number(s.avg_margin_pct) < 10 ? 'text-red-600' : 'text-emerald-600'}`, cell: s => pct(s.avg_margin_pct) },
+  { key: 'return_pct', label: 'مرتجع%', type: 'number',
+    td: s => `px-3 py-2.5 font-mono ${Number(s.return_pct) > 15 ? 'text-red-600' : 'text-gray-700'}`, cell: s => pct(s.return_pct) },
+  { key: 'invoice_count', label: 'فواتير', type: 'number', td: () => 'px-3 py-2.5 text-gray-600', cell: s => fmt(s.invoice_count) },
+  { key: 'distinct_items', label: 'أصناف', type: 'number', td: () => 'px-3 py-2.5 text-gray-600', cell: s => fmt(s.distinct_items) },
+  { key: 'last_purchase_date', label: 'آخر شراء', type: 'date', td: () => 'px-3 py-2.5 text-xs text-gray-500', cell: s => s.last_purchase_date || '—' },
+]
 
 const fmt  = (n, d = 0) => n == null ? '—' : Number(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d })
 const pct  = (n, d = 1) => n == null ? '—' : `${Number(n).toFixed(d)}%`
@@ -81,6 +114,7 @@ function SupplierDetail({ supplierCode, onBack }) {
   }, [supplierCode])
 
   const { sorted: historyRows, headerProps: hH } = useSortableRows(data?.history || [], {})
+  const hCo = useColumnOrder('purchasing.suppliers.history', HISTORY_COLS)
 
   if (loading) return <div className="p-8 text-center text-brand-600 animate-pulse">جارٍ التحميل…</div>
   if (!data) return null
@@ -148,29 +182,19 @@ function SupplierDetail({ supplierCode, onBack }) {
       {/* History Table */}
       {history.length > 0 && (
         <div className="bg-white border border-gray-200 rounded-xl p-5 shadow-sm overflow-x-auto">
-          <h3 className="font-semibold text-gray-700 mb-3">تفصيل الأشهر</h3>
+          <h3 className="font-semibold text-gray-700 mb-3">تفصيل الأشهر <ColumnOrderReset isCustom={hCo.isCustom} reset={hCo.reset} className="ms-2 font-normal" /></h3>
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-gray-200 text-xs text-gray-500">
-                <SortTh {...hH('month', 'date')} className="text-right pb-2 font-medium">الشهر</SortTh>
-                <SortTh {...hH('purchase_value', 'number')} className="text-right pb-2 font-medium">مشتريات</SortTh>
-                <SortTh {...hH('return_value', 'number')} className="text-right pb-2 font-medium">مرتجعات</SortTh>
-                <SortTh {...hH('net_value', 'number')} className="text-right pb-2 font-medium">صافي</SortTh>
-                <SortTh {...hH('invoice_count', 'number')} className="text-right pb-2 font-medium">فواتير</SortTh>
-                <SortTh {...hH('item_count', 'number')} className="text-right pb-2 font-medium">أصناف</SortTh>
+                {hCo.ordered.map(c => (
+                  <SortTh key={c.key} {...hH(c.key, c.type)} colProps={hCo.colProps(c.key)} dropTarget={hCo.dropTarget}
+                    className={HIST_TH}>{c.label}</SortTh>))}
               </tr>
             </thead>
             <tbody>
               {historyRows.map((row, i) => (
                 <tr key={i} className="border-b border-gray-100 hover:bg-gray-50">
-                  <td className="py-1.5 font-mono text-gray-700">{row.month}</td>
-                  <td className="py-1.5 font-mono text-emerald-700">{fmt(row.purchase_value, 0)}</td>
-                  <td className="py-1.5 font-mono text-red-600">{fmt(row.return_value, 0)}</td>
-                  <td className={`py-1.5 font-mono font-semibold ${row.net_value >= 0 ? 'text-gray-800' : 'text-red-600'}`}>
-                    {fmt(row.net_value, 0)}
-                  </td>
-                  <td className="py-1.5 text-gray-600">{row.invoice_count}</td>
-                  <td className="py-1.5 text-gray-600">{row.item_count}</td>
+                  {hCo.ordered.map(c => <td key={c.key} className={c.td(row)}>{c.cell(row)}</td>)}
                 </tr>
               ))}
             </tbody>
@@ -223,6 +247,7 @@ export default function SupplierPerformancePage() {
     return { ...p, active: headerOn && p.active, ariaSort: headerOn ? p.ariaSort : 'none', onSort: () => { setHeaderOn(true); p.onSort() } }
   }
   useEffect(() => { setPage(0) }, [supSort])
+  const co = useColumnOrder('purchasing.suppliers', SUPPLIER_COLS)
 
   if (supplierCode) {
     return (
@@ -247,7 +272,7 @@ export default function SupplierPerformancePage() {
     <div className="p-6 space-y-4 font-cairo" dir="rtl">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold text-gray-900">أداء الموردين</h1>
-        <span className="text-sm text-gray-500">{suppliers.length} مورد</span>
+        <span className="text-sm text-gray-500"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="me-3" />{suppliers.length} مورد</span>
       </div>
 
       <DataFreshnessBar domains={['purchases']}
@@ -280,48 +305,23 @@ export default function SupplierPerformancePage() {
         <table className="w-full text-sm">
           <thead className="bg-gray-50">
             <tr className="border-b border-gray-200 text-xs text-gray-500">
-              <SortTh {...sH('supplier', 'text')} className="text-right px-4 py-3 font-medium">المورد</SortTh>
-              <SortTh {...sH('total_score', 'number')} className="text-right px-3 py-3 font-medium">الدرجة</SortTh>
-              <SortTh {...sH('value_30d', 'number')} className="text-right px-3 py-3 font-medium">شراء 30ي</SortTh>
-              <SortTh {...sH('net_purchase_value', 'number')} className="text-right px-3 py-3 font-medium">شراء 365ي</SortTh>
-              <SortTh {...sH('avg_margin_pct', 'number')} className="text-right px-3 py-3 font-medium">هامش%</SortTh>
-              <SortTh {...sH('return_pct', 'number')} className="text-right px-3 py-3 font-medium">مرتجع%</SortTh>
-              <SortTh {...sH('invoice_count', 'number')} className="text-right px-3 py-3 font-medium">فواتير</SortTh>
-              <SortTh {...sH('distinct_items', 'number')} className="text-right px-3 py-3 font-medium">أصناف</SortTh>
-              <SortTh {...sH('last_purchase_date', 'date')} className="text-right px-3 py-3 font-medium">آخر شراء</SortTh>
+              {co.ordered.map(c => (
+                <SortTh key={c.key} {...sH(c.key, c.type)} colProps={co.colProps(c.key)} dropTarget={co.dropTarget}
+                  className={c.th || 'text-right px-3 py-3 font-medium'}>{c.label}</SortTh>))}
             </tr>
           </thead>
           <tbody>
             {loading ? (
-              <tr><td colSpan={9} className="py-12 text-center text-brand-600 animate-pulse">جارٍ التحميل…</td></tr>
+              <tr><td colSpan={co.ordered.length} className="py-12 text-center text-brand-600 animate-pulse">جارٍ التحميل…</td></tr>
             ) : paged.length === 0 ? (
-              <tr><td colSpan={9} className="py-8 text-center text-gray-400">لا توجد نتائج</td></tr>
+              <tr><td colSpan={co.ordered.length} className="py-8 text-center text-gray-400">لا توجد نتائج</td></tr>
             ) : paged.map(s => (
               <tr data-tour="purchasing-suppliers-row"
                 key={s.supplier_code}
                 className="border-b border-gray-100 hover:bg-brand-50 cursor-pointer"
                 onClick={() => navigate(`/procurement/suppliers/${s.supplier_code}`)}
               >
-                <td className="px-4 py-2.5">
-                  <p className="font-semibold text-gray-800">{s.supplier_name}</p>
-                  <p className="text-xs text-gray-400">{s.supplier_code} · {s.classif_code}</p>
-                </td>
-                <td className="px-3 py-2.5">
-                  <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-bold ${SCORE_COLOR(s.total_score)}`}>
-                    {Number(s.total_score).toFixed(0)}
-                  </span>
-                </td>
-                <td className="px-3 py-2.5 font-mono text-gray-700">{fmt(s.value_30d)}</td>
-                <td className="px-3 py-2.5 font-mono text-gray-700">{fmt(s.net_purchase_value)}</td>
-                <td className={`px-3 py-2.5 font-mono ${Number(s.avg_margin_pct) < 10 ? 'text-red-600' : 'text-emerald-600'}`}>
-                  {pct(s.avg_margin_pct)}
-                </td>
-                <td className={`px-3 py-2.5 font-mono ${Number(s.return_pct) > 15 ? 'text-red-600' : 'text-gray-700'}`}>
-                  {pct(s.return_pct)}
-                </td>
-                <td className="px-3 py-2.5 text-gray-600">{fmt(s.invoice_count)}</td>
-                <td className="px-3 py-2.5 text-gray-600">{fmt(s.distinct_items)}</td>
-                <td className="px-3 py-2.5 text-xs text-gray-500">{s.last_purchase_date || '—'}</td>
+                {co.ordered.map(c => <td key={c.key} className={c.td(s)}>{c.cell(s)}</td>)}
               </tr>
             ))}
           </tbody>

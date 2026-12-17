@@ -18,6 +18,8 @@ import useBranchLabels from '../hooks/useBranchLabels'
 import useGridKeyboard, { GRID_KEYS_HINT } from '../hooks/useGridKeyboard'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from './SortTh'
+import ColumnOrderReset from './ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 import MultiSelectFilter from './MultiSelectFilter'
 import SavedViewsMenu from './SavedViewsMenu'
 import useSavedViews from '../hooks/useSavedViews'
@@ -245,6 +247,35 @@ export default function ReturnWindowTab() {
     onSelectAll: () => setTicked(Object.fromEntries(lines.filter(canTick).map(l => [l.key, true]))),
     onConfirm: (l) => canAnswer(l) && answerAccepted.mutate(l),
   })
+  const co = useColumnOrder('batches.return_window', [
+    { key: 'sel', label: '', pinned: true, cell: l => (
+      <input type="checkbox" disabled={!canTick(l)} checked={!!ticked[l.key]}
+             onChange={() => setTicked(t => ({ ...t, [l.key]: !t[l.key] }))} />) },
+    { key: 'item', label: 'الصنف', type: 'text', td: 'px-2 py-2 font-medium',
+      cell: l => <>{l.item_name || l.item_code}<span className="text-xs text-gray-400"> {l.item_code}</span></> },
+    { key: 'loc', label: 'الموقع', type: 'text', td: 'px-2 py-2 text-xs', cell: l => <>{bl(l.branch_code)} · {LOC_LABEL[l.location]}</> },
+    { key: 'batch_no', label: 'التشغيلة', type: 'text', td: 'px-2 py-2 text-xs text-gray-500', cell: l => l.batch_no || '—' },
+    { key: 'expiry_date', label: 'الصلاحية', type: 'date', cell: l => l.expiry_date },
+    { key: 'qty', label: 'الكمية', type: 'number', cell: l => fmtNum(l.qty, 2) },
+    { key: 'value', label: 'القيمة', type: 'number', cell: l => fmtNum(l.value) },
+    { key: 'closes', label: 'تُغلق', type: 'date', cell: l => (<>
+      {l.closes}
+      {l.send_by && <div className="text-xs text-red-600">أرسل للرئيسي قبل {l.send_by}</div>}
+    </>) },
+    { key: 'state_label', label: 'الحالة', type: 'text', cell: l => <span className={`px-2 py-0.5 rounded-full text-xs ${STATE_CLS[l.state]}`}>{l.state_label}</span> },
+    { key: 'supplier', label: 'المورد / الثقة', type: 'text', td: 'px-2 py-2 text-xs', cell: l => (<>
+      {l.confidence === 'ambiguous' && !l.record ? (
+        <select value={pick[l.key] || ''} onChange={e => setPick(p => ({ ...p, [l.key]: e.target.value }))}
+                className="border rounded px-1 py-0.5">
+          <option value="">اختر المورد…</option>
+          {l.candidates.map(c => <option key={c.code} value={c.code}>{c.code} · {c.name}</option>)}
+        </select>
+      ) : <span>{l.supplier_name || l.supplier_code || '—'}</span>}
+      {' '}<span className={`px-1.5 py-0.5 rounded ${CONF_CLS[l.confidence]}`}>{l.confidence_label}</span>
+    </>) },
+    { key: 'history', label: 'سابقاً', type: 'text', td: 'px-2 py-2 text-xs text-gray-500', cell: l => l.history || '—' },
+    { key: 'answer', label: 'الطلب / رد المورد', cell: l => <AnswerCell line={l} onSaved={reload} /> },
+  ])
   const tickedRows = lines.filter(l => ticked[l.key])
   const tickedRequest = tickedRows.filter(canRequest)
   const tickedAnswer = tickedRows.filter(canAnswer)
@@ -334,6 +365,7 @@ export default function ReturnWindowTab() {
         <button data-tour="batches-main-return-export-grid" onClick={() => exportX.mutate('grid')} disabled={!lines.length || exportX.isPending}
                 className="px-4 py-2 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-40">⬇️ تصدير Excel</button>
         <span className="text-xs text-gray-400">{GRID_KEYS_HINT.replace(' · M مطابقة', '')} (Enter = مقبول)</span>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       </div>
 
       <BulkResultNote result={bulkResult} verb={bulkResult?.answer === 'accepted' ? 'سُجّل «مقبول» لـ' : 'سُجّل «مرفوض» لـ'}
@@ -345,45 +377,16 @@ export default function ReturnWindowTab() {
              className={`bg-white rounded-xl border border-gray-200 overflow-x-auto ${kb.containerProps.className}`}>
           <table className="w-full text-sm whitespace-nowrap">
             <thead><tr className="bg-gray-50 border-b border-gray-200 text-gray-600">
-              <th className="px-2 py-2" /><SortTh {...lh('item', 'text')} className="px-2 py-2 text-right">الصنف</SortTh>
-              <SortTh {...lh('loc', 'text')} className="px-2 py-2 text-right">الموقع</SortTh><SortTh {...lh('batch_no', 'text')} className="px-2 py-2 text-right">التشغيلة</SortTh>
-              <SortTh {...lh('expiry_date', 'date')} className="px-2 py-2 text-right">الصلاحية</SortTh><SortTh {...lh('qty', 'number')} className="px-2 py-2 text-right">الكمية</SortTh>
-              <SortTh {...lh('value', 'number')} className="px-2 py-2 text-right">القيمة</SortTh><SortTh {...lh('closes', 'date')} className="px-2 py-2 text-right">تُغلق</SortTh>
-              <SortTh {...lh('state_label', 'text')} className="px-2 py-2 text-right">الحالة</SortTh><SortTh {...lh('supplier', 'text')} className="px-2 py-2 text-right">المورد / الثقة</SortTh>
-              <SortTh {...lh('history', 'text')} className="px-2 py-2 text-right">سابقاً</SortTh><th className="px-2 py-2 text-right">الطلب / رد المورد</th>
+              {co.ordered.map(c => (
+                <SortTh key={c.key} {...(c.type ? lh(c.key, c.type) : {})} colProps={co.colProps(c.key)} dropTarget={co.dropTarget}
+                  className={c.key === 'sel' ? 'px-2 py-2' : 'px-2 py-2 text-right'}>{c.label}</SortTh>))}
             </tr></thead>
             <tbody>
               {lines.map(l => {
                 const rp = kb.rowProps(l)
                 return (
                   <tr key={l.key} {...rp} className={`border-b border-gray-100 ${rp.className}`}>
-                    <td className="px-2 py-2">
-                      <input type="checkbox" disabled={!canTick(l)} checked={!!ticked[l.key]}
-                             onChange={() => setTicked(t => ({ ...t, [l.key]: !t[l.key] }))} />
-                    </td>
-                    <td className="px-2 py-2 font-medium">{l.item_name || l.item_code}<span className="text-xs text-gray-400"> {l.item_code}</span></td>
-                    <td className="px-2 py-2 text-xs">{bl(l.branch_code)} · {LOC_LABEL[l.location]}</td>
-                    <td className="px-2 py-2 text-xs text-gray-500">{l.batch_no || '—'}</td>
-                    <td className="px-2 py-2">{l.expiry_date}</td>
-                    <td className="px-2 py-2">{fmtNum(l.qty, 2)}</td>
-                    <td className="px-2 py-2">{fmtNum(l.value)}</td>
-                    <td className="px-2 py-2">
-                      {l.closes}
-                      {l.send_by && <div className="text-xs text-red-600">أرسل للرئيسي قبل {l.send_by}</div>}
-                    </td>
-                    <td className="px-2 py-2"><span className={`px-2 py-0.5 rounded-full text-xs ${STATE_CLS[l.state]}`}>{l.state_label}</span></td>
-                    <td className="px-2 py-2 text-xs">
-                      {l.confidence === 'ambiguous' && !l.record ? (
-                        <select value={pick[l.key] || ''} onChange={e => setPick(p => ({ ...p, [l.key]: e.target.value }))}
-                                className="border rounded px-1 py-0.5">
-                          <option value="">اختر المورد…</option>
-                          {l.candidates.map(c => <option key={c.code} value={c.code}>{c.code} · {c.name}</option>)}
-                        </select>
-                      ) : <span>{l.supplier_name || l.supplier_code || '—'}</span>}
-                      {' '}<span className={`px-1.5 py-0.5 rounded ${CONF_CLS[l.confidence]}`}>{l.confidence_label}</span>
-                    </td>
-                    <td className="px-2 py-2 text-xs text-gray-500">{l.history || '—'}</td>
-                    <td className="px-2 py-2"><AnswerCell line={l} onSaved={reload} /></td>
+                    {co.ordered.map(c => <td key={c.key} className={c.td || 'px-2 py-2'}>{c.cell(l)}</td>)}
                   </tr>
                 )
               })}

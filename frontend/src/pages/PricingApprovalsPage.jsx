@@ -19,6 +19,8 @@ import { useState, useEffect, useCallback } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import useServerSort from '../hooks/useServerSort'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 import { pricingApprovalsApi } from '../api/client'
 import ItemSearchWidget from '../components/ItemSearchWidget'
 import ReplicationAuditPanel from './pricing/ReplicationAuditPanel'
@@ -491,6 +493,120 @@ export default function PricingApprovalsPage() {
   const { headerProps } = useServerSort(ordering, setOrdering,
     { allowed: ['item__name', 'requested_by__first_name', 'requested_at', 'status'] })
 
+  const reqCols = [
+    { key: 'idx', label: '#', pinned: true, th: 'px-4 py-3 text-xs font-semibold text-gray-500 w-8', td: 'px-4 py-3 text-gray-400 text-xs',
+      cell: (req, idx) => idx + 1 },
+    { key: 'item__name', label: 'الصنف', type: 'text', td: 'px-4 py-3',
+      cell: req => (<>
+                <div className="font-medium text-gray-900 text-sm">{req.item_name}</div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-gray-400 font-mono">{req.item_softech_id}</span>
+                  <button data-tour="pricing-approvals-history"
+                    onClick={() => setHistoryItem({ softech_id: req.item_softech_id, name: req.item_name })}
+                    title="سجل تغييرات السعر"
+                    className="text-xs text-blue-500 hover:text-blue-700">🕘 السجل</button>
+                </div>
+              </>) },
+    { key: 'changes', label: 'التعديلات', td: 'px-4 py-3 max-w-xs',
+      cell: req => (<>
+                <ChangeSummary
+                  oldValues={req.old_values}
+                  newValues={req.new_values}
+                  executedValues={req.executed_values}
+                />
+                {req.reason && (
+                  <div className="text-xs text-gray-400 mt-1 line-clamp-1">{req.reason}</div>
+                )}
+                {req.review_notes && (
+                  <div className="text-xs text-blue-500 mt-0.5 line-clamp-1">ملاحظة: {req.review_notes}</div>
+                )}
+                {req.status === 'softech_changed' ? (
+                  <SoftechConflict conflict={req.softech_conflict} />
+                ) : req.erp_error && (
+                  <div className="text-xs text-red-500 mt-0.5 line-clamp-1">خطأ: {req.erp_error}</div>
+                )}
+              </>) },
+    { key: 'requested_by__first_name', label: 'بواسطة', type: 'text', td: 'px-4 py-3',
+      cell: req => (<>
+                <div className="text-gray-700 text-xs">{req.requested_by_name}</div>
+                {req.erp_username && (
+                  <div className="text-xs text-emerald-600 mt-0.5 font-mono">
+                    Softech: {req.erp_username}
+                  </div>
+                )}
+                {req.reviewed_by_name && !req.erp_username && (
+                  <div className="text-xs text-gray-400">راجع: {req.reviewed_by_name}</div>
+                )}
+              </>) },
+    { key: 'requested_at', label: 'التاريخ', type: 'date', td: 'px-4 py-3 text-gray-500 text-xs whitespace-nowrap',
+      cell: req => (<>
+                {new Date(req.requested_at).toLocaleDateString('ar-EG', {
+                  day: '2-digit', month: 'short', year: 'numeric',
+                })}
+                {req.erp_executed_at && (
+                  <div className="text-emerald-600 mt-0.5">
+                    نُفِّذ {new Date(req.erp_executed_at).toLocaleTimeString('ar-EG', {
+                      hour: '2-digit', minute: '2-digit',
+                    })}
+                  </div>
+                )}
+              </>) },
+    { key: 'status', label: 'الحالة', type: 'text', td: 'px-4 py-3',
+      cell: req => (<>
+                <StatusBadge status={req.status} />
+                {req.status === 'executed' && (
+                  <div data-tour="pricing-approvals-replication-badge" className="mt-1"><ReplicationBadge requestId={req.id} isAdmin={isAdmin} /></div>
+                )}
+                {req.source === 'rollback' && (
+                  <div className="text-xs text-purple-600 mt-0.5">↩ تراجع</div>
+                )}
+              </>) },
+    ...(isAdmin ? [
+    { key: 'action', label: 'إجراء', pinned: true, td: 'px-4 py-3', tour: 'pricing-approvals-review',
+      cell: req => (<>
+                  {(req.status === 'pending' || req.status === 'failed') && (
+                    <div className="flex gap-1.5">
+                      <button data-tour="pricing-approvals-approve"
+                        onClick={() => setReviewTarget({ request: req, action: 'approve' })}
+                        className="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs hover:bg-emerald-700"
+                      >
+                        اعتماد
+                      </button>
+                      {req.status === 'pending' && (
+                        <button data-tour="pricing-approvals-reject"
+                          onClick={() => setReviewTarget({ request: req, action: 'reject' })}
+                          className="px-3 py-1 rounded-lg bg-red-100 text-red-700 text-xs hover:bg-red-200 border border-red-200"
+                        >
+                          رفض
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {req.status === 'softech_changed' && (
+                    <button data-tour="pricing-approvals-reject"
+                      onClick={() => setReviewTarget({ request: req, action: 'reject' })}
+                      title="إغلاق الطلب — قدّم طلباً جديداً إن كان التعديل ما زال مطلوباً"
+                      className="px-3 py-1 rounded-lg bg-gray-100 text-gray-700 text-xs hover:bg-gray-200 border border-gray-200"
+                    >
+                      إغلاق
+                    </button>
+                  )}
+                  {req.status === 'executed' && (
+                    <ConfirmButton data-tour="pricing-approvals-rollback"
+                      onConfirm={() => rollback.mutate(req.id)}
+                      confirmLabel="إنشاء طلب تراجع؟"
+                      title="إنشاء طلب تراجع إلى القيم السابقة"
+                      disabled={rollback.isPending}
+                      className="px-3 py-1 rounded-lg bg-purple-100 text-purple-700 text-xs hover:bg-purple-200 border border-purple-200 disabled:opacity-60"
+                    >
+                      ↩ تراجع
+                    </ConfirmButton>
+                  )}
+                </>) },
+    ] : []),
+  ]
+  const co = useColumnOrder('pricing.approvals', reqCols)
+
   return (
     <div className="min-h-screen bg-gray-50" dir="rtl">
       <div className="max-w-6xl mx-auto p-4 sm:p-6 space-y-5">
@@ -579,6 +695,7 @@ export default function PricingApprovalsPage() {
               {tab.label}
             </button>
           ))}
+          <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="self-center" />
         </div>
 
         {/* Table */}
@@ -596,121 +713,15 @@ export default function PricingApprovalsPage() {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="bg-gray-50 border-b border-gray-200 text-right">
-                    <th className="px-4 py-3 text-xs font-semibold text-gray-500 w-8">#</th>
-                    <SortTh {...headerProps('item__name', 'text')} className="px-4 py-3 text-xs font-semibold text-gray-500">الصنف</SortTh>
-                    <th className="px-4 py-3 text-xs font-semibold text-gray-500">التعديلات</th>
-                    <SortTh {...headerProps('requested_by__first_name', 'text')} className="px-4 py-3 text-xs font-semibold text-gray-500">بواسطة</SortTh>
-                    <SortTh {...headerProps('requested_at', 'date')} className="px-4 py-3 text-xs font-semibold text-gray-500">التاريخ</SortTh>
-                    <SortTh {...headerProps('status', 'text')} className="px-4 py-3 text-xs font-semibold text-gray-500">الحالة</SortTh>
-                    {isAdmin && <th className="px-4 py-3 text-xs font-semibold text-gray-500">إجراء</th>}
+                    {co.ordered.map(c => (
+                      <SortTh key={c.key} {...(c.type ? headerProps(c.key, c.type) : {})} colProps={co.colProps(c.key)} dropTarget={co.dropTarget}
+                        className={c.th || 'px-4 py-3 text-xs font-semibold text-gray-500'}>{c.label}</SortTh>))}
                   </tr>
                 </thead>
                 <tbody>
                   {requests.map((req, idx) => (
                     <tr key={req.id} data-tour="pricing-approvals-row" className="border-b border-gray-100 hover:bg-gray-50 transition-colors">
-                      <td className="px-4 py-3 text-gray-400 text-xs">{idx + 1}</td>
-                      <td className="px-4 py-3">
-                        <div className="font-medium text-gray-900 text-sm">{req.item_name}</div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs text-gray-400 font-mono">{req.item_softech_id}</span>
-                          <button data-tour="pricing-approvals-history"
-                            onClick={() => setHistoryItem({ softech_id: req.item_softech_id, name: req.item_name })}
-                            title="سجل تغييرات السعر"
-                            className="text-xs text-blue-500 hover:text-blue-700">🕘 السجل</button>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 max-w-xs">
-                        <ChangeSummary
-                          oldValues={req.old_values}
-                          newValues={req.new_values}
-                          executedValues={req.executed_values}
-                        />
-                        {req.reason && (
-                          <div className="text-xs text-gray-400 mt-1 line-clamp-1">{req.reason}</div>
-                        )}
-                        {req.review_notes && (
-                          <div className="text-xs text-blue-500 mt-0.5 line-clamp-1">ملاحظة: {req.review_notes}</div>
-                        )}
-                        {req.status === 'softech_changed' ? (
-                          <SoftechConflict conflict={req.softech_conflict} />
-                        ) : req.erp_error && (
-                          <div className="text-xs text-red-500 mt-0.5 line-clamp-1">خطأ: {req.erp_error}</div>
-                        )}
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="text-gray-700 text-xs">{req.requested_by_name}</div>
-                        {req.erp_username && (
-                          <div className="text-xs text-emerald-600 mt-0.5 font-mono">
-                            Softech: {req.erp_username}
-                          </div>
-                        )}
-                        {req.reviewed_by_name && !req.erp_username && (
-                          <div className="text-xs text-gray-400">راجع: {req.reviewed_by_name}</div>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-gray-500 text-xs whitespace-nowrap">
-                        {new Date(req.requested_at).toLocaleDateString('ar-EG', {
-                          day: '2-digit', month: 'short', year: 'numeric',
-                        })}
-                        {req.erp_executed_at && (
-                          <div className="text-emerald-600 mt-0.5">
-                            نُفِّذ {new Date(req.erp_executed_at).toLocaleTimeString('ar-EG', {
-                              hour: '2-digit', minute: '2-digit',
-                            })}
-                          </div>
-                        )}
-                      </td>
-                      <td className="px-4 py-3">
-                        <StatusBadge status={req.status} />
-                        {req.status === 'executed' && (
-                          <div data-tour="pricing-approvals-replication-badge" className="mt-1"><ReplicationBadge requestId={req.id} isAdmin={isAdmin} /></div>
-                        )}
-                        {req.source === 'rollback' && (
-                          <div className="text-xs text-purple-600 mt-0.5">↩ تراجع</div>
-                        )}
-                      </td>
-                      {isAdmin && (
-                        <td data-tour="pricing-approvals-review" className="px-4 py-3">
-                          {(req.status === 'pending' || req.status === 'failed') && (
-                            <div className="flex gap-1.5">
-                              <button data-tour="pricing-approvals-approve"
-                                onClick={() => setReviewTarget({ request: req, action: 'approve' })}
-                                className="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs hover:bg-emerald-700"
-                              >
-                                اعتماد
-                              </button>
-                              {req.status === 'pending' && (
-                                <button data-tour="pricing-approvals-reject"
-                                  onClick={() => setReviewTarget({ request: req, action: 'reject' })}
-                                  className="px-3 py-1 rounded-lg bg-red-100 text-red-700 text-xs hover:bg-red-200 border border-red-200"
-                                >
-                                  رفض
-                                </button>
-                              )}
-                            </div>
-                          )}
-                          {req.status === 'softech_changed' && (
-                            <button data-tour="pricing-approvals-reject"
-                              onClick={() => setReviewTarget({ request: req, action: 'reject' })}
-                              title="إغلاق الطلب — قدّم طلباً جديداً إن كان التعديل ما زال مطلوباً"
-                              className="px-3 py-1 rounded-lg bg-gray-100 text-gray-700 text-xs hover:bg-gray-200 border border-gray-200"
-                            >
-                              إغلاق
-                            </button>
-                          )}
-                          {req.status === 'executed' && (
-                            <ConfirmButton data-tour="pricing-approvals-rollback"
-                              onConfirm={() => rollback.mutate(req.id)}
-                              confirmLabel="إنشاء طلب تراجع؟"
-                              title="إنشاء طلب تراجع إلى القيم السابقة"
-                              disabled={rollback.isPending}
-                              className="px-3 py-1 rounded-lg bg-purple-100 text-purple-700 text-xs hover:bg-purple-200 border border-purple-200 disabled:opacity-60"
-                            >
-                              ↩ تراجع
-                            </ConfirmButton>
-                          )}
-                        </td>
-                      )}
+                      {co.ordered.map(c => <td key={c.key} data-tour={c.tour} className={c.td}>{c.cell(req, idx)}</td>)}
                     </tr>
                   ))}
                 </tbody>
