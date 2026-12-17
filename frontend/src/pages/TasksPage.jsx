@@ -2,7 +2,9 @@
  * TasksPage.jsx
  * Main task management page — List, Kanban, and My Tasks views.
  */
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { cloneElement, Fragment, useState, useEffect, useCallback, useMemo } from 'react'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { tasksApi, branchesApi, usersApi } from '../api/client'
 import useAuthStore from '../store/authStore'
@@ -140,14 +142,13 @@ function TaskCard({ task, onClick }) {
 
 // ── TaskRow (List) ─────────────────────────────────────────────────────────────
 
-function TaskRow({ task, onClick }) {
+function TaskRow({ task, onClick, co }) {
   const due = fmtRelative(task.due_date)
-  return (
-    <tr data-tour="tasks-list-row"
-      onClick={() => onClick(task.id)}
-      className="border-b border-gray-50 hover:bg-gray-50 cursor-pointer transition-colors"
-    >
+  const cells = {
+    task_number: (
       <td className="px-3 py-2.5 text-xs font-mono text-gray-400 whitespace-nowrap">{task.task_number}</td>
+    ),
+    title: (
       <td className="px-3 py-2.5 text-sm font-medium text-gray-800 max-w-[320px]">
         <div className="truncate text-right">{task.title}</div>
         {task.tags && (
@@ -158,16 +159,36 @@ function TaskRow({ task, onClick }) {
           </div>
         )}
       </td>
+    ),
+    status: (
       <td className="px-3 py-2.5 whitespace-nowrap"><StatusBadge status={task.status} /></td>
+    ),
+    priority: (
       <td className="px-3 py-2.5 whitespace-nowrap"><PriorityBadge priority={task.priority} /></td>
+    ),
+    task_type: (
       <td className="px-3 py-2.5 text-xs text-gray-500 whitespace-nowrap text-right">
         {TYPE_LABELS[task.task_type] || task.task_type}
       </td>
+    ),
+    branch: (
       <td className="px-3 py-2.5 text-xs text-gray-500 whitespace-nowrap text-right">{task.branch_name || '—'}</td>
+    ),
+    assigned_to: (
       <td className="px-3 py-2.5 text-xs text-gray-500 whitespace-nowrap text-right">{task.assigned_to_name || '—'}</td>
+    ),
+    due_date: (
       <td className="px-3 py-2.5 text-xs whitespace-nowrap text-right">
         {due ? <span className={due.cls}>{due.label}</span> : <span className="text-gray-400">—</span>}
       </td>
+    ),
+  }
+  return (
+    <tr data-tour="tasks-list-row"
+      onClick={() => onClick(task.id)}
+      className="border-b border-gray-50 hover:bg-gray-50 cursor-pointer transition-colors"
+    >
+      {co.ordered.map(c => <Fragment key={c.key}>{cells[c.key]}</Fragment>)}
     </tr>
   )
 }
@@ -384,6 +405,18 @@ export default function TasksPage() {
     return c
   }, [tasks])
 
+  // list view: movable columns (task number first, then the title)
+  const co = useColumnOrder('tasks.list', [{ key: 'task_number' }, { key: 'title' }, { key: 'status' }, { key: 'priority' }, { key: 'task_type' }, { key: 'branch' }, { key: 'assigned_to' }, { key: 'due_date' }])
+  const heads = {
+    task_number: <SortTh {...headerProps('task_number', 'text')} className="px-3 py-2.5">الرقم</SortTh>,
+    title: <SortTh {...headerProps('title', 'text')} className="px-3 py-2.5">العنوان</SortTh>,
+    status: <SortTh {...headerProps('status', 'number')} className="px-3 py-2.5">الحالة</SortTh>,
+    priority: <SortTh {...headerProps('priority', 'number')} className="px-3 py-2.5">الأولوية</SortTh>,
+    task_type: <SortTh {...headerProps('task_type', 'text')} className="px-3 py-2.5">النوع</SortTh>,
+    branch: <SortTh {...headerProps('branch', 'text')} className="px-3 py-2.5">الفرع</SortTh>,
+    assigned_to: <SortTh {...headerProps('assigned_to', 'text')} className="px-3 py-2.5">المُعيَّن إليه</SortTh>,
+    due_date: <SortTh {...headerProps('due_date', 'date')} className="px-3 py-2.5">الموعد</SortTh>,
+  }
   return (
     <div className="h-full flex flex-col bg-gray-50" dir="rtl">
 
@@ -510,24 +543,18 @@ export default function TasksPage() {
         ) : (
           /* ── List view ── */
           <div className="p-4">
+            <div className="flex justify-end"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>
             <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="w-full text-right">
                   <thead>
                     <tr className="bg-gray-50 border-b text-xs text-gray-500 font-semibold">
-                      <SortTh {...headerProps('task_number', 'text')} className="px-3 py-2.5">الرقم</SortTh>
-                      <SortTh {...headerProps('title', 'text')} className="px-3 py-2.5">العنوان</SortTh>
-                      <SortTh {...headerProps('status', 'number')} className="px-3 py-2.5">الحالة</SortTh>
-                      <SortTh {...headerProps('priority', 'number')} className="px-3 py-2.5">الأولوية</SortTh>
-                      <SortTh {...headerProps('task_type', 'text')} className="px-3 py-2.5">النوع</SortTh>
-                      <SortTh {...headerProps('branch', 'text')} className="px-3 py-2.5">الفرع</SortTh>
-                      <SortTh {...headerProps('assigned_to', 'text')} className="px-3 py-2.5">المُعيَّن إليه</SortTh>
-                      <SortTh {...headerProps('due_date', 'date')} className="px-3 py-2.5">الموعد</SortTh>
+                      {co.ordered.map(c => cloneElement(heads[c.key], { key: c.key, colProps: co.colProps(c.key), dropTarget: co.dropTarget }))}
                     </tr>
                   </thead>
                   <tbody>
                     {tasks.map(t => (
-                      <TaskRow key={t.id} task={t} onClick={openTask} />
+                      <TaskRow key={t.id} task={t} onClick={openTask} co={co} />
                     ))}
                   </tbody>
                 </table>

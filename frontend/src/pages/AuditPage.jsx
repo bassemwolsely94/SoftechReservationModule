@@ -11,6 +11,8 @@ import useHelpTab from '../help/useHelpTab'
 import ScreenUsageTab from '../components/ScreenUsageTab'
 import SortTh from '../components/SortTh'
 import useServerSort from '../hooks/useServerSort'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 import MultiSelectFilter from '../components/MultiSelectFilter'
 import QueryState from '../components/QueryState'
 import { notify } from '../components/ui'
@@ -68,33 +70,18 @@ function fmtDate(d) {
 
 // ── Audit Log Row ─────────────────────────────────────────────────────────────
 
-function AuditLogRow({ log, onExpand, expanded }) {
+function AuditLogRow({ log, onExpand, expanded, co }) {
   const icon = ACTION_ICONS[log.action] || ACTION_ICONS.default
   return (
     <>
       <tr
         onClick={() => onExpand(expanded ? null : log.id)}
         className="border-b border-gray-50 hover:bg-gray-50 cursor-pointer transition-colors">
-        <td className="px-4 py-3">
-          <span className="text-lg">{icon}</span>
-        </td>
-        <td className="px-4 py-3">
-          <div className="text-xs font-semibold text-gray-700">{log.action_label}</div>
-          {log.note && <div className="text-xs text-gray-400 mt-0.5 truncate max-w-48">{log.note}</div>}
-        </td>
-        <td className="px-4 py-3 text-xs text-gray-600">
-          {log.user_display || 'النظام'}
-          {log.user_role && (
-            <span className="mr-1 text-gray-400">({log.user_role})</span>
-          )}
-        </td>
-        <td className="px-4 py-3 text-xs text-gray-500">{log.model_name} #{log.object_id}</td>
-        <td className="px-4 py-3 text-xs text-gray-400 tabular-nums">{timeAgo(log.created_at)}</td>
-        <td className="px-4 py-3 text-xs text-gray-300">{expanded ? '▲' : '▼'}</td>
+        {co.ordered.map(c => c.cell(log, icon, expanded))}
       </tr>
       {expanded && (
         <tr className="bg-gray-50 border-b border-gray-100">
-          <td colSpan={6} className="px-6 py-3">
+          <td colSpan={co.ordered.length} className="px-6 py-3">
             <div className="grid grid-cols-2 gap-4 text-xs">
               <div>
                 <div className="font-bold text-gray-500 mb-1">الكيان</div>
@@ -127,6 +114,36 @@ function AuditLogRow({ log, onExpand, expanded }) {
   )
 }
 
+// movable columns: the icon and the expand arrow stay put; the expanded detail row spans them all
+const LOG_TH = 'px-4 py-2 text-right text-xs font-semibold text-gray-500'
+const LOG_COLUMNS = [
+  { key: 'icon', pinned: true, th: 'px-4 py-2 text-right text-xs text-gray-400 w-8',
+    cell: (log, icon) => (
+      <td key="icon" className="px-4 py-3">
+        <span className="text-lg">{icon}</span>
+      </td>) },
+  { key: 'action', label: 'الإجراء', sort: 'action', th: LOG_TH,
+    cell: log => (
+      <td key="action" className="px-4 py-3">
+        <div className="text-xs font-semibold text-gray-700">{log.action_label}</div>
+        {log.note && <div className="text-xs text-gray-400 mt-0.5 truncate max-w-48">{log.note}</div>}
+      </td>) },
+  { key: 'user_name', label: 'المستخدم', sort: 'user_name', th: LOG_TH,
+    cell: log => (
+      <td key="user_name" className="px-4 py-3 text-xs text-gray-600">
+        {log.user_display || 'النظام'}
+        {log.user_role && (
+          <span className="mr-1 text-gray-400">({log.user_role})</span>
+        )}
+      </td>) },
+  { key: 'model_name', label: 'الكيان', sort: 'model_name', th: LOG_TH,
+    cell: log => <td key="model_name" className="px-4 py-3 text-xs text-gray-500">{log.model_name} #{log.object_id}</td> },
+  { key: 'created_at', label: 'التوقيت', sort: 'created_at', type: 'date', th: LOG_TH,
+    cell: log => <td key="created_at" className="px-4 py-3 text-xs text-gray-400 tabular-nums">{timeAgo(log.created_at)}</td> },
+  { key: 'expand', pinned: true, th: 'px-4 py-2 w-6',
+    cell: (log, icon, expanded) => <td key="expand" className="px-4 py-3 text-xs text-gray-300">{expanded ? '▲' : '▼'}</td> },
+]
+
 // ── Audit Logs Tab ────────────────────────────────────────────────────────────
 
 function AuditLogsTab() {
@@ -134,6 +151,7 @@ function AuditLogsTab() {
   const [expanded, setExpanded] = useState(null)
   const [ordering, setOrdering] = useState('')      // server-side: the list is a paged top-100
   const { headerProps } = useServerSort(ordering, setOrdering, { allowed: LOG_SORT_KEYS })
+  const co = useColumnOrder('admin.audit.logs', LOG_COLUMNS)
 
   const logsQ = useQuery({
     queryKey: ['audit-logs', filters, ordering],
@@ -187,16 +205,14 @@ function AuditLogsTab() {
         // a failed read says so instead of «لا توجد سجلات» (FE-7)
         <QueryState q={logsQ} isEmpty={logs.length === 0} className="text-center py-12"
           empty={<><div className="text-4xl mb-2">📋</div><div>لا توجد سجلات</div></>}>
+        <div className="flex justify-end"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>
         <div data-tour="admin-audit-log-table" className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-gray-50 border-b border-gray-100">
               <tr>
-                <th className="px-4 py-2 text-right text-xs text-gray-400 w-8" />
-                <SortTh {...headerProps('action')} className="px-4 py-2 text-right text-xs font-semibold text-gray-500">الإجراء</SortTh>
-                <SortTh {...headerProps('user_name')} className="px-4 py-2 text-right text-xs font-semibold text-gray-500">المستخدم</SortTh>
-                <SortTh {...headerProps('model_name')} className="px-4 py-2 text-right text-xs font-semibold text-gray-500">الكيان</SortTh>
-                <SortTh {...headerProps('created_at', 'date')} className="px-4 py-2 text-right text-xs font-semibold text-gray-500">التوقيت</SortTh>
-                <th className="px-4 py-2 w-6" />
+                {co.ordered.map(c => (
+                  <SortTh key={c.key} {...(c.sort ? headerProps(c.sort, c.type) : {})} className={c.th}
+                          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>))}
               </tr>
             </thead>
             <tbody>
@@ -206,6 +222,7 @@ function AuditLogsTab() {
                   log={log}
                   expanded={expanded === log.id}
                   onExpand={setExpanded}
+                  co={co}
                 />
               ))}
             </tbody>
