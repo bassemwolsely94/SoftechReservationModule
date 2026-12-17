@@ -10,6 +10,8 @@ import { useNavigate } from 'react-router-dom'
 import { insuranceApi } from '../api/client'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 import ItemSearchWidget from '../components/ItemSearchWidget'
 import { confirmBar } from '../components/ui'
 
@@ -48,10 +50,48 @@ const MODES = [
 ]
 const BLANK = { item_code: '', item_name: '', mode: 'force', forced_category: 'local', reason: '', is_active: true }
 
+// Movable columns (grid wave 3): drag a header / Alt+←→; saved per user, «استعادة الترتيب» resets.
+// cell(o, x): x = the page's row actions; the actions column stays last.
+const COLUMNS = [
+  { key: 'item_code', label: 'كود الصنف', cell: o => <td className="px-3 py-2 font-mono">{o.item_code}</td> },
+  { key: 'item_name', label: 'اسم الصنف', cell: o => <td className="px-3 py-2">{o.item_name || <span className="text-gray-400">—</span>}</td> },
+  { key: 'mode', label: 'النوع', cell: o => (
+    <td className="px-3 py-2">
+      <span className={`inline-block rounded px-2 py-0.5 text-xs font-medium ${
+        o.mode === 'review' ? 'bg-indigo-100 text-indigo-700' : 'bg-blue-100 text-blue-700'}`}>
+        {o.mode === 'review' ? 'مراجعة يدوية' : 'فرض موحّد'}
+      </span>
+    </td>) },
+  { key: 'forced_category', label: 'التصنيف', cell: o => (
+    <td className="px-3 py-2">
+      {o.mode === 'review'
+        ? <span className="text-xs text-gray-500">مقترح: <CatBadge value={o.forced_category} /></span>
+        : <CatBadge value={o.forced_category} />}
+    </td>) },
+  { key: 'is_active', label: 'الحالة', type: 'number', cell: (o, x) => (
+    <td className="px-3 py-2">
+      <button onClick={() => x.toggleActive(o)} data-tour="insurance-item-overrides-toggle-active"
+        className={`rounded px-2 py-0.5 text-xs font-medium ${
+          o.is_active ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
+        {o.is_active ? 'مُفعَّل' : 'موقوف'}
+      </button>
+    </td>) },
+  { key: 'reason', label: 'السبب', cell: o => <td className="px-3 py-2 text-gray-500 text-xs">{o.reason}</td> },
+  { key: 'actions', label: '', pinned: true, unsortable: true, cell: (o, x) => (
+    <td className="px-3 py-2">
+      <div data-tour="insurance-item-overrides-actions" className="flex items-center gap-1 justify-end">
+        <Btn variant="secondary" onClick={() => x.toggleAffected(o)} data-tour="insurance-item-overrides-affected">المطالبات المتأثرة</Btn>
+        <Btn data-tour="insurance-item-overrides-edit" variant="secondary" onClick={() => x.openEdit(o)}>تعديل</Btn>
+        <Btn variant="danger" onClick={() => x.remove(o)} data-tour="insurance-item-overrides-delete">حذف</Btn>
+      </div>
+    </td>) },
+]
+
 export default function InsuranceItemOverridesPage() {
   const navigate = useNavigate()
   const [rows, setRows]       = useState([])
   const { sorted: sortedRows, headerProps } = useSortableRows(rows)
+  const co = useColumnOrder('insurance.item_overrides', COLUMNS)
   const [loading, setLoading] = useState(true)
   const [search, setSearch]   = useState('')
   const [form, setForm]       = useState(BLANK)
@@ -118,6 +158,8 @@ export default function InsuranceItemOverridesPage() {
     setAffected(a => ({ ...a, [o.id]: data }))
   }
 
+  const x = { toggleActive, toggleAffected, openEdit, remove }
+
   return (
     <div className="min-h-screen bg-gray-50" dir="rtl">
       <div className="bg-white border-b border-gray-200 px-6 py-4">
@@ -149,63 +191,34 @@ export default function InsuranceItemOverridesPage() {
             value={search} onChange={e => setSearch(e.target.value)}
             onKeyDown={e => e.key === 'Enter' && load()} />
           <Btn variant="secondary" onClick={load}>بحث</Btn>
+          <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="self-center" />
         </div>
 
         <div data-tour="insurance-item-overrides-table" className="bg-white rounded-xl border border-gray-200 overflow-hidden">
           <table className="w-full text-sm">
             <thead className="bg-gray-50 border-b border-gray-200 text-gray-500">
               <tr>
-                <SortTh {...headerProps('item_code')} className="text-right px-3 py-2 text-xs font-semibold">كود الصنف</SortTh>
-                <SortTh {...headerProps('item_name')} className="text-right px-3 py-2 text-xs font-semibold">اسم الصنف</SortTh>
-                <SortTh {...headerProps('mode')} className="text-right px-3 py-2 text-xs font-semibold">النوع</SortTh>
-                <SortTh {...headerProps('forced_category')} className="text-right px-3 py-2 text-xs font-semibold">التصنيف</SortTh>
-                <SortTh {...headerProps('is_active', 'number')} className="text-right px-3 py-2 text-xs font-semibold">الحالة</SortTh>
-                <SortTh {...headerProps('reason')} className="text-right px-3 py-2 text-xs font-semibold">السبب</SortTh>
-                <th className="text-right px-3 py-2 text-xs font-semibold" />
+                {co.ordered.map(c => c.unsortable
+                  ? <th key={c.key} className="text-right px-3 py-2 text-xs font-semibold" {...co.colProps(c.key)} />
+                  : <SortTh key={c.key} {...headerProps(c.key, c.type || 'text')} className="text-right px-3 py-2 text-xs font-semibold"
+                            colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>)}
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {loading ? (
-                <tr><td colSpan={7} className="px-3 py-8 text-center text-gray-400">جارٍ التحميل…</td></tr>
+                <tr><td colSpan={co.ordered.length} className="px-3 py-8 text-center text-gray-400">جارٍ التحميل…</td></tr>
               ) : rows.length === 0 ? (
-                <tr><td colSpan={7} className="px-3 py-8 text-center text-gray-400">
+                <tr><td colSpan={co.ordered.length} className="px-3 py-8 text-center text-gray-400">
                   لا توجد تصويبات — أضف تصويباً لتصحيح صنف مُعرّف خطأً أو تحديد صنف مزدوج المنشأ.
                 </td></tr>
               ) : sortedRows.map(o => (
                 <Fragment key={o.id}>
                   <tr className="hover:bg-gray-50">
-                    <td className="px-3 py-2 font-mono">{o.item_code}</td>
-                    <td className="px-3 py-2">{o.item_name || <span className="text-gray-400">—</span>}</td>
-                    <td className="px-3 py-2">
-                      <span className={`inline-block rounded px-2 py-0.5 text-xs font-medium ${
-                        o.mode === 'review' ? 'bg-indigo-100 text-indigo-700' : 'bg-blue-100 text-blue-700'}`}>
-                        {o.mode === 'review' ? 'مراجعة يدوية' : 'فرض موحّد'}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2">
-                      {o.mode === 'review'
-                        ? <span className="text-xs text-gray-500">مقترح: <CatBadge value={o.forced_category} /></span>
-                        : <CatBadge value={o.forced_category} />}
-                    </td>
-                    <td className="px-3 py-2">
-                      <button onClick={() => toggleActive(o)} data-tour="insurance-item-overrides-toggle-active"
-                        className={`rounded px-2 py-0.5 text-xs font-medium ${
-                          o.is_active ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
-                        {o.is_active ? 'مُفعَّل' : 'موقوف'}
-                      </button>
-                    </td>
-                    <td className="px-3 py-2 text-gray-500 text-xs">{o.reason}</td>
-                    <td className="px-3 py-2">
-                      <div data-tour="insurance-item-overrides-actions" className="flex items-center gap-1 justify-end">
-                        <Btn variant="secondary" onClick={() => toggleAffected(o)} data-tour="insurance-item-overrides-affected">المطالبات المتأثرة</Btn>
-                        <Btn data-tour="insurance-item-overrides-edit" variant="secondary" onClick={() => openEdit(o)}>تعديل</Btn>
-                        <Btn variant="danger" onClick={() => remove(o)} data-tour="insurance-item-overrides-delete">حذف</Btn>
-                      </div>
-                    </td>
+                    {co.ordered.map(c => <Fragment key={c.key}>{c.cell(o, x)}</Fragment>)}
                   </tr>
                   {affected[o.id] && (
                     <tr className="bg-blue-50/40">
-                      <td colSpan={7} className="px-4 py-2">
+                      <td colSpan={co.ordered.length} className="px-4 py-2">
                         {affected[o.id].length === 0 ? (
                           <span className="text-xs text-gray-500">لا توجد مطالبات مفتوحة تحتوي هذا الصنف.</span>
                         ) : (

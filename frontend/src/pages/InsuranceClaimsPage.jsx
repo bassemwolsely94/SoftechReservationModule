@@ -8,9 +8,11 @@
  *   - "Discover from Softech" panel: query Softech by date range → pick & import
  *   - Quick status badge + print button per row
  */
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import { Fragment, useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 import { useNavigate } from 'react-router-dom'
 import { insuranceApi } from '../api/client'
 import DataFreshnessBar from '../components/DataFreshnessBar'
@@ -64,6 +66,124 @@ function Btn({ children, onClick, variant = 'primary', size = 'md', className = 
 }
 
 // ── Discover from Softech panel ────────────────────────────────────────────────
+// ── Movable columns (grid wave 3): drag a header / Alt+←→; saved per user, «استعادة الترتيب» resets ──
+const TH_D = 'px-3 py-2 text-xs font-semibold text-gray-500'
+// Discover results: cell(r, x) — x = the row's flags (imported / configured / selected) + toggleSelect
+const DISCOVER_COLS = [
+  { key: 'sel', pinned: true, head: cp => <th key="sel" className="w-8 px-2 py-2" {...cp}></th>,
+    cell: (r, x) => (
+      <td className="px-2 py-2 text-center">
+        {x.canSelect && (
+          <input type="checkbox" checked={x.isSelected} onChange={() => x.toggleSelect(x.key)}
+            className="rounded" onClick={e => e.stopPropagation()} />
+        )}
+        {x.isImported && <span className="text-green-500 text-xs">✓</span>}
+        {!x.isConfigured && !x.isImported && (
+          <span className="text-amber-500 text-xs" title="عميل غير مُعدّ">!</span>
+        )}
+      </td>) },
+  { key: 'motalbano', label: 'رقم المطالبة', type: 'number',
+    cell: r => <td className="px-3 py-2 font-mono text-blue-700 font-semibold">#{r.motalbano}</td> },
+  { key: 'client_name_short', label: 'العميل / كود', cell: (r, x) => (
+    <td className="px-3 py-2">
+      {x.isConfigured ? (
+        <span className="font-medium text-gray-800">{r.client_name_short}</span>
+      ) : (
+        <div>
+          {r.softech_personname
+            ? <span className="font-medium text-gray-700">{r.softech_personname}</span>
+            : <span className="text-amber-700">عميل غير معروف</span>}
+          <span className="text-amber-600 font-mono text-xs block">كود: {r.personcode}</span>
+        </div>
+      )}
+    </td>) },
+  { key: 'subclient_name', label: 'الفئة', cell: r => (
+    <td className="px-3 py-2 text-gray-600 text-xs">
+      {r.subclient_name || <span className="text-amber-600">غير مُعدّ</span>}
+    </td>) },
+  { key: 'motfromdate', label: 'الفترة', type: 'date', cell: r => (
+    <td className="px-3 py-2 text-gray-500 text-xs whitespace-nowrap">
+      {r.motfromdate} {fa()} {r.mottodate}
+    </td>) },
+  { key: 'rxcount', label: 'الروشتات', type: 'number', cell: r => <td className="px-3 py-2 text-center">{r.rxcount}</td> },
+  { key: 'docvaluetotal', label: 'الإجمالى', type: 'number', align: 'left', cell: r => (
+    <td className="px-3 py-2 text-left font-mono text-gray-700 text-xs">
+      {fmtPlain(r.docvaluetotal)}
+    </td>) },
+  { key: 'status', label: 'الحالة', cell: (r, x) => (
+    <td className="px-3 py-2">
+      {x.isImported ? (
+        <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full whitespace-nowrap">
+          {r.existing_claim?.claim_number || 'مستوردة'}
+        </span>
+      ) : !x.isConfigured ? (
+        <span className="text-xs bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full whitespace-nowrap">
+          يحتاج إعداد
+        </span>
+      ) : (
+        <span className="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full whitespace-nowrap">
+          جاهزة للاستيراد
+        </span>
+      )}
+    </td>) },
+]
+
+// Claims list: cell(claim, x) — x = selection + row actions; checkbox first and actions last stay fixed
+const CLAIM_COLS = [
+  { key: 'sel', pinned: true,
+    head: (x, cp) => (
+      <th key="sel" className="w-8 px-3 py-3" {...cp}>
+        <input type="checkbox" checked={x.allSelected} onChange={x.toggleAll} className="rounded" />
+      </th>),
+    cell: (claim, x) => (
+      <td className="px-3 py-2.5" onClick={e => e.stopPropagation()}>
+        <input type="checkbox" checked={x.selected.has(claim.id)}
+          onChange={() => x.toggleSelect(claim.id)} className="rounded" />
+      </td>) },
+  { key: 'claim_number', label: 'رقم المطالبة', cell: claim => (
+    <td className="px-3 py-2.5">
+      <div className="font-mono text-xs text-blue-700 font-semibold">{claim.claim_number}</div>
+      {claim.softech_motalba_no && (
+        <div className="text-xs text-gray-400">سوفتك #{claim.softech_motalba_no}</div>
+      )}
+    </td>) },
+  { key: 'client_name', label: 'العميل', cell: claim => <td className="px-3 py-2.5 font-medium text-gray-800">{claim.client_name}</td> },
+  { key: 'subclient_name', label: 'الفئة', cell: claim => <td className="px-3 py-2.5 text-gray-600 text-xs">{claim.subclient_name}</td> },
+  { key: 'period_from', label: 'الفترة', type: 'date', cell: claim => (
+    <td className="px-3 py-2.5 text-gray-500 text-xs whitespace-nowrap">
+      {claim.period_from} <span className="text-gray-300 mx-0.5">—</span> {claim.period_to}
+    </td>) },
+  { key: 'final_rx_count', label: 'الروشتات', type: 'number', align: 'center',
+    cell: claim => <td className="px-3 py-2.5 text-center text-gray-700">{claim.final_rx_count}</td> },
+  { key: 'final_gross_before', label: 'الإجمالى', type: 'number', align: 'left',
+    cell: claim => <td className="px-3 py-2.5 text-left font-mono text-gray-700 text-xs">{fmt(claim.final_gross_before)}</td> },
+  { key: 'final_total_discount', label: 'الخصم', type: 'number', align: 'left',
+    cell: claim => <td className="px-3 py-2.5 text-left font-mono text-red-600 text-xs">{fmt(claim.final_total_discount)}</td> },
+  { key: 'final_net_after', label: 'الصافى', type: 'number', align: 'left',
+    cell: claim => <td className="px-3 py-2.5 text-left font-mono font-semibold text-gray-900 text-xs">{fmt(claim.final_net_after)}</td> },
+  { key: 'total_paid', label: 'المُحصَّل', type: 'number', align: 'left',
+    cell: claim => <td className="px-3 py-2.5 text-left font-mono text-green-700 text-xs">{fmt(claim.total_paid)}</td> },
+  { key: 'balance', label: 'الرصيد', type: 'number', align: 'left',
+    cell: claim => <td className="px-3 py-2.5 text-left font-mono text-amber-700 text-xs">{fmt(claim.balance)}</td> },
+  { key: 'status', label: 'الحالة', cell: claim => <td className="px-3 py-2.5"><StatusBadge status={claim.status} /></td> },
+  { key: 'actions', pinned: true, head: (x, cp) => <th key="actions" className="px-3 py-3" {...cp}></th>,
+    cell: (claim, x) => (
+      <td className="px-3 py-2.5 whitespace-nowrap" onClick={e => e.stopPropagation()}>
+        <button
+          onClick={() => x.navigate(`/insurance/claims/${claim.id}/print`)} data-tour="insurance-claims-row-print"
+          className="text-xs text-blue-600 hover:text-blue-800 border border-blue-200 rounded px-2 py-0.5">
+          طباعة
+        </button>
+        <button data-tour="insurance-claims-row-delete"
+          onClick={() => x.deleteClaims([claim.id])} disabled={x.deleting}
+          title="حذف المطالبة (الاستيراد المحلى فقط)"
+          className="text-xs text-red-500 hover:text-white hover:bg-red-500 border border-red-200 rounded px-2 py-0.5 mr-1 disabled:opacity-50">
+          🗑
+        </button>
+      </td>) },
+]
+const alignCls = a => (a === 'left' ? 'text-left' : a === 'center' ? 'text-center' : 'text-right')
+
 function DiscoverPanel({ clients, subclients, onImported, onClose }) {
   const [dateFrom, setDateFrom]     = useState('')
   const [dateTo, setDateTo]         = useState('')
@@ -75,6 +195,7 @@ function DiscoverPanel({ clients, subclients, onImported, onClose }) {
   const [importing, setImporting]   = useState(false)
   const [importLog, setImportLog]   = useState([])
   const { sorted: sortedResults, headerProps: rHead } = useSortableRows(results)
+  const dco = useColumnOrder('insurance.claims.discover', DISCOVER_COLS)
 
   const filteredSubs = subclients.filter(sc =>
     !clientId || String(sc.client_id) === String(clientId)
@@ -230,6 +351,7 @@ function DiscoverPanel({ clients, subclients, onImported, onClose }) {
                       {selected.size === notImportedCount ? 'إلغاء تحديد الكل' : 'تحديد الكل غير المستورد'}
                     </button>
                   )}
+                  <ColumnOrderReset isCustom={dco.isCustom} reset={dco.reset} />
                 </div>
                 {selected.size > 0 && (
                   <Btn onClick={importSelected} disabled={importing} variant="success" size="sm" data-tour="insurance-claims-discover-import">
@@ -269,14 +391,9 @@ function DiscoverPanel({ clients, subclients, onImported, onClose }) {
               <table className="w-full text-sm">
                 <thead className="bg-gray-50 border-b border-gray-200">
                   <tr>
-                    <th className="w-8 px-2 py-2"></th>
-                    <SortTh {...rHead('motalbano', 'number')} className="text-right px-3 py-2 text-xs font-semibold text-gray-500">رقم المطالبة</SortTh>
-                    <SortTh {...rHead('client_name_short')} className="text-right px-3 py-2 text-xs font-semibold text-gray-500">العميل / كود</SortTh>
-                    <SortTh {...rHead('subclient_name')} className="text-right px-3 py-2 text-xs font-semibold text-gray-500">الفئة</SortTh>
-                    <SortTh {...rHead('motfromdate', 'date')} className="text-right px-3 py-2 text-xs font-semibold text-gray-500">الفترة</SortTh>
-                    <SortTh {...rHead('rxcount', 'number')} className="text-right px-3 py-2 text-xs font-semibold text-gray-500">الروشتات</SortTh>
-                    <SortTh {...rHead('docvaluetotal', 'number')} className="text-left px-3 py-2 text-xs font-semibold text-gray-500">الإجمالى</SortTh>
-                    <SortTh {...rHead('status')} className="text-right px-3 py-2 text-xs font-semibold text-gray-500">الحالة</SortTh>
+                    {dco.ordered.map(c => c.head ? c.head(dco.colProps(c.key)) : (
+                      <SortTh key={c.key} {...rHead(c.key, c.type || 'text')} className={`${alignCls(c.align)} ${TH_D}`}
+                              colProps={dco.colProps(c.key)} dropTarget={dco.dropTarget}>{c.label}</SortTh>))}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
@@ -290,54 +407,8 @@ function DiscoverPanel({ clients, subclients, onImported, onClose }) {
                       <tr key={key}
                         className={`${isImported ? 'bg-green-50/40' : !isConfigured ? 'bg-amber-50/40 opacity-70' : 'hover:bg-blue-50/30'} cursor-pointer`}
                         onClick={() => canSelect && toggleSelect(key)}>
-                        <td className="px-2 py-2 text-center">
-                          {canSelect && (
-                            <input type="checkbox" checked={isSelected} onChange={() => toggleSelect(key)}
-                              className="rounded" onClick={e => e.stopPropagation()} />
-                          )}
-                          {isImported && <span className="text-green-500 text-xs">✓</span>}
-                          {!isConfigured && !isImported && (
-                            <span className="text-amber-500 text-xs" title="عميل غير مُعدّ">!</span>
-                          )}
-                        </td>
-                        <td className="px-3 py-2 font-mono text-blue-700 font-semibold">#{r.motalbano}</td>
-                        <td className="px-3 py-2">
-                          {isConfigured ? (
-                            <span className="font-medium text-gray-800">{r.client_name_short}</span>
-                          ) : (
-                            <div>
-                              {r.softech_personname
-                                ? <span className="font-medium text-gray-700">{r.softech_personname}</span>
-                                : <span className="text-amber-700">عميل غير معروف</span>}
-                              <span className="text-amber-600 font-mono text-xs block">كود: {r.personcode}</span>
-                            </div>
-                          )}
-                        </td>
-                        <td className="px-3 py-2 text-gray-600 text-xs">
-                          {r.subclient_name || <span className="text-amber-600">غير مُعدّ</span>}
-                        </td>
-                        <td className="px-3 py-2 text-gray-500 text-xs whitespace-nowrap">
-                          {r.motfromdate} {fa()} {r.mottodate}
-                        </td>
-                        <td className="px-3 py-2 text-center">{r.rxcount}</td>
-                        <td className="px-3 py-2 text-left font-mono text-gray-700 text-xs">
-                          {fmtPlain(r.docvaluetotal)}
-                        </td>
-                        <td className="px-3 py-2">
-                          {isImported ? (
-                            <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full whitespace-nowrap">
-                              {r.existing_claim?.claim_number || 'مستوردة'}
-                            </span>
-                          ) : !isConfigured ? (
-                            <span className="text-xs bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full whitespace-nowrap">
-                              يحتاج إعداد
-                            </span>
-                          ) : (
-                            <span className="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full whitespace-nowrap">
-                              جاهزة للاستيراد
-                            </span>
-                          )}
-                        </td>
+                        {dco.ordered.map(c => (
+                          <Fragment key={c.key}>{c.cell(r, { key, isImported, isConfigured, isSelected, canSelect, toggleSelect })}</Fragment>))}
                       </tr>
                     )
                   })}
@@ -677,6 +748,7 @@ export default function InsuranceClaimsPage() {
   const { sorted: sortedClaims, headerProps } = useSortableRows(filteredClaims, {
     defaultSort: { key: 'claim_number', dir: 'desc', type: 'text' },
   })
+  const cco = useColumnOrder('insurance.claims', CLAIM_COLS)
 
   const filteredSubclients = useMemo(() =>
     subclients.filter(sc => !filters.client_id.length || filters.client_id.includes(sc.client_id)),
@@ -736,6 +808,7 @@ export default function InsuranceClaimsPage() {
   const years = Array.from({ length: 5 }, (_, i) => new Date().getFullYear() - i)
 
   const inp = 'border border-gray-300 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500'
+  const cx = { allSelected, toggleAll, selected, toggleSelect, navigate, deleteClaims, deleting }
 
   return (
     <div className="min-h-screen bg-gray-50" dir="rtl">
@@ -896,6 +969,7 @@ export default function InsuranceClaimsPage() {
 
       {/* Table */}
       <div className="px-6 pb-8">
+        {cco.isCustom && <div className="mb-1 text-left"><ColumnOrderReset isCustom={cco.isCustom} reset={cco.reset} /></div>}
         <div className="bg-white rounded-xl border border-gray-200 overflow-hidden" data-tour="insurance-claims-table">
           {loading ? (
             <div className="py-20 text-center text-gray-400">جارٍ التحميل...</div>
@@ -913,22 +987,11 @@ export default function InsuranceClaimsPage() {
             <table className="w-full text-sm">
               <thead className="bg-gray-50 border-b border-gray-200">
                 <tr>
-                  <th className="w-8 px-3 py-3">
-                    <input type="checkbox" checked={allSelected} onChange={toggleAll} className="rounded" />
-                  </th>
-                  {[
-                    ['claim_number', 'رقم المطالبة', 'text'], ['client_name', 'العميل', 'text'], ['subclient_name', 'الفئة', 'text'],
-                    ['period_from', 'الفترة', 'date'], ['final_rx_count', 'الروشتات', 'number', 'center'],
-                    ['final_gross_before', 'الإجمالى', 'number', 'left'], ['final_total_discount', 'الخصم', 'number', 'left'],
-                    ['final_net_after', 'الصافى', 'number', 'left'], ['total_paid', 'المُحصَّل', 'number', 'left'],
-                    ['balance', 'الرصيد', 'number', 'left'], ['status', 'الحالة', 'text'],
-                  ].map(([key, label, type, align]) => (
-                    <SortTh key={key} {...headerProps(key, type)}
-                      className={`px-3 py-3 text-xs font-semibold whitespace-nowrap ${
-                        align === 'left' ? 'text-left' : align === 'center' ? 'text-center' : 'text-right'
-                      } text-gray-500`}>{label}</SortTh>
+                  {cco.ordered.map(c => c.head ? c.head(cx, cco.colProps(c.key)) : (
+                    <SortTh key={c.key} {...headerProps(c.key, c.type || 'text')}
+                      className={`px-3 py-3 text-xs font-semibold whitespace-nowrap ${alignCls(c.align)} text-gray-500`}
+                      colProps={cco.colProps(c.key)} dropTarget={cco.dropTarget}>{c.label}</SortTh>
                   ))}
-                  <th className="px-3 py-3"></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
@@ -936,41 +999,7 @@ export default function InsuranceClaimsPage() {
                   <tr key={claim.id}
                     className={`hover:bg-gray-50/70 cursor-pointer ${selected.has(claim.id) ? 'bg-blue-50' : ''}`}
                     onClick={() => navigate(`/insurance/claims/${claim.id}`)}>
-                    <td className="px-3 py-2.5" onClick={e => e.stopPropagation()}>
-                      <input type="checkbox" checked={selected.has(claim.id)}
-                        onChange={() => toggleSelect(claim.id)} className="rounded" />
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <div className="font-mono text-xs text-blue-700 font-semibold">{claim.claim_number}</div>
-                      {claim.softech_motalba_no && (
-                        <div className="text-xs text-gray-400">سوفتك #{claim.softech_motalba_no}</div>
-                      )}
-                    </td>
-                    <td className="px-3 py-2.5 font-medium text-gray-800">{claim.client_name}</td>
-                    <td className="px-3 py-2.5 text-gray-600 text-xs">{claim.subclient_name}</td>
-                    <td className="px-3 py-2.5 text-gray-500 text-xs whitespace-nowrap">
-                      {claim.period_from} <span className="text-gray-300 mx-0.5">—</span> {claim.period_to}
-                    </td>
-                    <td className="px-3 py-2.5 text-center text-gray-700">{claim.final_rx_count}</td>
-                    <td className="px-3 py-2.5 text-left font-mono text-gray-700 text-xs">{fmt(claim.final_gross_before)}</td>
-                    <td className="px-3 py-2.5 text-left font-mono text-red-600 text-xs">{fmt(claim.final_total_discount)}</td>
-                    <td className="px-3 py-2.5 text-left font-mono font-semibold text-gray-900 text-xs">{fmt(claim.final_net_after)}</td>
-                    <td className="px-3 py-2.5 text-left font-mono text-green-700 text-xs">{fmt(claim.total_paid)}</td>
-                    <td className="px-3 py-2.5 text-left font-mono text-amber-700 text-xs">{fmt(claim.balance)}</td>
-                    <td className="px-3 py-2.5"><StatusBadge status={claim.status} /></td>
-                    <td className="px-3 py-2.5 whitespace-nowrap" onClick={e => e.stopPropagation()}>
-                      <button
-                        onClick={() => navigate(`/insurance/claims/${claim.id}/print`)} data-tour="insurance-claims-row-print"
-                        className="text-xs text-blue-600 hover:text-blue-800 border border-blue-200 rounded px-2 py-0.5">
-                        طباعة
-                      </button>
-                      <button data-tour="insurance-claims-row-delete"
-                        onClick={() => deleteClaims([claim.id])} disabled={deleting}
-                        title="حذف المطالبة (الاستيراد المحلى فقط)"
-                        className="text-xs text-red-500 hover:text-white hover:bg-red-500 border border-red-200 rounded px-2 py-0.5 mr-1 disabled:opacity-50">
-                        🗑
-                      </button>
-                    </td>
+                    {cco.ordered.map(c => <Fragment key={c.key}>{c.cell(claim, cx)}</Fragment>)}
                   </tr>
                 ))}
               </tbody>

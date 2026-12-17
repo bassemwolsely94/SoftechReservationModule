@@ -6,7 +6,7 @@
  * confirming/rejecting a proposed product-receipt link and acknowledging/resolving an
  * exception — inline, no modals. Authorization is enforced by the API.
  */
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { replacementApi } from '../api/client'
@@ -16,6 +16,8 @@ import WorkflowPanel from './replacement/WorkflowPanel'
 import useHelpTab from '../help/useHelpTab'
 import SortTh from '../components/SortTh'
 import useSortableRows from '../hooks/useSortableRows'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 
 const KIND_ICON = {
   case: '📁', prescription: '📋', item: '💊', contract_sale: '🧾', contract_return: '↩️', contract_void: '🚫',
@@ -139,12 +141,22 @@ function ExceptionRow({ e, onDecide, busy }) {
 
 const TABS = [['workflow', 'سير العمل'], ['docs', 'المستندات'], ['items', 'الأصناف'], ['ledger', 'دفتر الرصيد'], ['exceptions', 'الاستثناءات'], ['recon', 'المطابقة']]
 
+// Movable columns (grid wave 3): code first, then the item name; drag a header / Alt+←→, saved per user
 const ITEM_COLS = [
-  ['الصنف', 'item_name', 'text'], ['الكود', 'itemcode', 'text'], ['الحالة', 'disposition_label', 'text'],
-  ['كمية الروشتة', 'qty_prescribed', 'number'], ['كمية البدل', 'qty_replaced', 'number'],
-  ['سعر الجمهور', 'public_unit_price', 'number'], ['سعر التعاقد', 'contract_unit_price', 'number'],
-  ['سعر الشراء', 'purchase_unit_price', 'number'], ['الخصم', 'applied_deduction_pct', 'number'],
-  ['قيمة الجمهور المؤهلة', 'eligible_public_value', 'number'],
+  { key: 'itemcode', label: 'الكود', cell: i => <td className="px-3 py-2 font-mono text-xs">{i.itemcode}</td> },
+  { key: 'item_name', label: 'الصنف', cell: i => <td className="px-3 py-2">{i.item_name}</td> },
+  { key: 'disposition_label', label: 'الحالة',
+    cell: i => <td className="px-3 py-2"><Chip tone={i.disposition === 'selected_for_replacement' ? 'amber' : 'gray'}>{i.disposition_label}</Chip></td> },
+  { key: 'qty_prescribed', label: 'كمية الروشتة', type: 'number', cell: i => <td className="px-3 py-2 tabular-nums">{i.qty_prescribed ?? '—'}</td> },
+  { key: 'qty_replaced', label: 'كمية البدل', type: 'number',
+    cell: i => <td className="px-3 py-2 tabular-nums">{Number(i.qty_replaced) ? i.qty_replaced : '—'}</td> },
+  { key: 'public_unit_price', label: 'سعر الجمهور', type: 'number', cell: i => <td className="px-3 py-2 tabular-nums">{money(i.public_unit_price)}</td> },
+  { key: 'contract_unit_price', label: 'سعر التعاقد', type: 'number', cell: i => <td className="px-3 py-2 tabular-nums">{money(i.contract_unit_price)}</td> },
+  { key: 'purchase_unit_price', label: 'سعر الشراء', type: 'number', cell: i => <td className="px-3 py-2 tabular-nums">{money(i.purchase_unit_price)}</td> },
+  { key: 'applied_deduction_pct', label: 'الخصم', type: 'number',
+    cell: i => <td className="px-3 py-2 tabular-nums">{i.applied_deduction_pct != null ? `${i.applied_deduction_pct}%` : '—'}</td> },
+  { key: 'eligible_public_value', label: 'قيمة الجمهور المؤهلة', type: 'number',
+    cell: i => <td className="px-3 py-2 tabular-nums">{Number(i.qty_replaced) ? money(i.eligible_public_value) : '—'}</td> },
 ]
 
 export default function ReplacementCaseDetailPage() {
@@ -164,6 +176,7 @@ export default function ReplacementCaseDetailPage() {
 
   // prescription lines: all loaded → sort in the browser (hook before the early returns)
   const lines = useSortableRows(c?.items || [])
+  const ico = useColumnOrder('replacement.case.items', ITEM_COLS)
 
   if (isLoading) return <div className="p-6 text-gray-400">جارٍ التحميل…</div>
   if (error) return <div className="p-6 text-rose-700">{errText(error, 'تعذّر تحميل الحالة')}</div>
@@ -258,25 +271,18 @@ export default function ReplacementCaseDetailPage() {
 
       {activeTab === 'items' && (
         <div className="bg-white border border-gray-200 rounded-xl overflow-x-auto">
+          {ico.isCustom && <div className="px-3 pt-2 text-left"><ColumnOrderReset isCustom={ico.isCustom} reset={ico.reset} /></div>}
           <table className="w-full text-sm">
             <thead className="bg-gray-50 text-[11px] text-gray-500"><tr>
-              {ITEM_COLS.map(([h, key, type]) => (
-                <SortTh key={h} {...lines.headerProps(key, type)} className="px-3 py-2 text-right font-medium">{h}</SortTh>
+              {ico.ordered.map(col => (
+                <SortTh key={col.key} {...lines.headerProps(col.key, col.type || 'text')} className="px-3 py-2 text-right font-medium"
+                        colProps={ico.colProps(col.key)} dropTarget={ico.dropTarget}>{col.label}</SortTh>
               ))}
             </tr></thead>
             <tbody>
               {lines.sorted.map((i) => (
                 <tr key={i.id} className={`border-t border-gray-100 ${i.disposition === 'selected_for_replacement' ? 'bg-amber-50' : ''}`}>
-                  <td className="px-3 py-2">{i.item_name}</td>
-                  <td className="px-3 py-2 font-mono text-xs">{i.itemcode}</td>
-                  <td className="px-3 py-2"><Chip tone={i.disposition === 'selected_for_replacement' ? 'amber' : 'gray'}>{i.disposition_label}</Chip></td>
-                  <td className="px-3 py-2 tabular-nums">{i.qty_prescribed ?? '—'}</td>
-                  <td className="px-3 py-2 tabular-nums">{Number(i.qty_replaced) ? i.qty_replaced : '—'}</td>
-                  <td className="px-3 py-2 tabular-nums">{money(i.public_unit_price)}</td>
-                  <td className="px-3 py-2 tabular-nums">{money(i.contract_unit_price)}</td>
-                  <td className="px-3 py-2 tabular-nums">{money(i.purchase_unit_price)}</td>
-                  <td className="px-3 py-2 tabular-nums">{i.applied_deduction_pct != null ? `${i.applied_deduction_pct}%` : '—'}</td>
-                  <td className="px-3 py-2 tabular-nums">{Number(i.qty_replaced) ? money(i.eligible_public_value) : '—'}</td>
+                  {ico.ordered.map(col => <Fragment key={col.key}>{col.cell(i)}</Fragment>)}
                 </tr>
               ))}
             </tbody>

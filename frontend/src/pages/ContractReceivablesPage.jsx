@@ -16,6 +16,8 @@ import useBranchLabels from '../hooks/useBranchLabels'
 import useSortableRows from '../hooks/useSortableRows'
 import { sortRows } from '../hooks/sortCompare'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 
 const fmt = (n) => (n == null ? '—' : Number(n).toLocaleString('en-US', { maximumFractionDigits: 0 }))
 const BUCKETS = ['0-30', '31-60', '61-90', '91-180', '>180']
@@ -28,6 +30,42 @@ const groupOrContract = (r, key) => {
   if (isGroup && ['agreed_days', 'softech_receivable', 'difference'].includes(key)) return null
   return r[key]
 }
+
+// Movable columns (grid wave 3): drag a header / Alt+←→; saved per user, «استعادة الترتيب» resets.
+// Each column renders its group-row cell (g) and its contract-row cell (c); the name/expand column stays first.
+const sumBucket = (g, b) => g.contracts.reduce((s, c) => s + (c.buckets?.[b] || 0), 0)
+const COLUMNS = [
+  { key: 'name', label: 'الجهة / الحساب', pinned: true,
+    g: (g, x) => <td className="px-2 py-2 font-semibold">{x.open[`g:${g.group_name}`] ? '▾' : '▸'} {g.group_name} <span className="text-xs text-gray-400">({g.contracts.length})</span></td>,
+    c: (c, x) => (
+      <td className="px-2 py-1.5 pr-6 cursor-pointer" onClick={() => x.toggle(c.personcode)}>
+        {x.open[c.personcode] ? '▾' : '▸'} {c.personcode} · {c.name}
+      </td>) },
+  { key: 'net_receivable', label: 'صافي المستحق', type: 'number',
+    g: g => <td className="px-2 py-2 font-semibold">{fmt(g.net_receivable)}</td>,
+    c: c => <td className="px-2 py-1.5">{fmt(c.net_receivable)}</td> },
+  ...BUCKETS.map(b => ({ key: b, label: b, type: 'number',
+    g: g => <td className="px-2 py-2">{fmt(sumBucket(g, b))}</td>,
+    c: c => <td className="px-2 py-1.5">{fmt(c.buckets?.[b])}</td> })),
+  { key: 'overdue', label: 'المتأخر', type: 'number',
+    g: g => <td className="px-2 py-2 text-red-700">{fmt(g.overdue)}</td>,
+    c: c => <td className="px-2 py-1.5 text-red-700">{fmt(c.overdue)}</td> },
+  { key: 'agreed_days', label: 'أيام متفق عليها', type: 'number',
+    g: () => <td className="px-2 py-2" />,
+    c: (c, x) => <td className="px-2 py-1.5"><DaysInput contract={c} onSaved={x.reload} /></td> },
+  { key: 'measured_days', label: 'أيام مقاسة', type: 'number',
+    g: g => <td className="px-2 py-2">{g.measured_days ?? '—'}</td>,
+    c: c => (
+      <td className="px-2 py-1.5" title={`${c.measured_method_label} · تغطية الربط ${c.link_coverage_pct ?? 0}%`}>
+        {c.measured_days ?? '—'}{c.measured_method === 'fifo' && <span className="text-xs text-amber-700"> تقدير</span>}
+      </td>) },
+  { key: 'softech_receivable', label: 'رصيد SOFTECH', type: 'number',
+    g: () => <td className="px-2 py-2" />,
+    c: c => <td className="px-2 py-1.5">{fmt(c.softech_receivable)}</td> },
+  { key: 'difference', label: 'الفرق', type: 'number',
+    g: () => <td className="px-2 py-2" />,
+    c: c => <td className={`px-2 py-1.5 ${Math.abs(c.difference || 0) >= 1 ? 'text-amber-700' : 'text-gray-400'}`}>{fmt(c.difference)}</td> },
+]
 
 function Kpi({ label, value, sub, tone = 'text-gray-900' }) {
   return (
@@ -129,9 +167,11 @@ export default function ContractReceivablesPage() {
   })
 
   const { sorted: groups, sort, headerProps } = useSortableRows(data?.groups, { getValue: groupOrContract })
+  const co = useColumnOrder('contracts.receivables', COLUMNS)
   if (error) return <div className="p-6 text-sm text-red-600">{errOf(error, 'تعذّر تحميل المستحقات')}</div>
   const t = data?.totals || {}
   const toggle = (k) => setOpen(o => ({ ...o, [k]: !o[k] }))
+  const x = { open, toggle, reload }
 
   return (
     <div className="p-6 space-y-4" dir="rtl">
@@ -148,6 +188,7 @@ export default function ContractReceivablesPage() {
       <div className="flex items-center gap-2 text-sm">
         <span className="text-gray-500">«أيام مقاسة»: من ربط SOFTECH لو يغطي {data?.reliable_coverage_pct ?? 70}% من المبيعات، وإلا «تقدير — أقدم فاتورة أولاً».</span>
         <span className="flex-1" />
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         <button data-tour="finance-receivables-export" onClick={exportX} className="px-3 py-1.5 border rounded-lg bg-white hover:bg-gray-50">⬇️ تصدير Excel</button>
       </div>
 
@@ -156,44 +197,23 @@ export default function ContractReceivablesPage() {
           <table className="w-full text-sm whitespace-nowrap">
             <thead className="bg-gray-50 text-gray-600 text-xs">
               <tr>
-                <SortTh {...headerProps('name')} className="text-right px-2 py-2">الجهة / الحساب</SortTh>
-                <SortTh {...headerProps('net_receivable', 'number')} className="text-right px-2 py-2">صافي المستحق</SortTh>
-                {BUCKETS.map(b => <SortTh key={b} {...headerProps(b, 'number')} className="text-right px-2 py-2">{b}</SortTh>)}
-                <SortTh {...headerProps('overdue', 'number')} className="text-right px-2 py-2">المتأخر</SortTh>
-                <SortTh {...headerProps('agreed_days', 'number')} className="text-right px-2 py-2">أيام متفق عليها</SortTh>
-                <SortTh {...headerProps('measured_days', 'number')} className="text-right px-2 py-2">أيام مقاسة</SortTh>
-                <SortTh {...headerProps('softech_receivable', 'number')} className="text-right px-2 py-2">رصيد SOFTECH</SortTh>
-                <SortTh {...headerProps('difference', 'number')} className="text-right px-2 py-2">الفرق</SortTh>
+                {co.ordered.map(c => (
+                  <SortTh key={c.key} {...headerProps(c.key, c.type || 'text')} className="text-right px-2 py-2"
+                          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>))}
               </tr>
             </thead>
             <tbody>
               {groups.map(g => (
                 <Fragment key={g.group_name}>
                   <tr className="border-t bg-gray-50/60 cursor-pointer" onClick={() => toggle(`g:${g.group_name}`)}>
-                    <td className="px-2 py-2 font-semibold">{open[`g:${g.group_name}`] ? '▾' : '▸'} {g.group_name} <span className="text-xs text-gray-400">({g.contracts.length})</span></td>
-                    <td className="px-2 py-2 font-semibold">{fmt(g.net_receivable)}</td>
-                    {BUCKETS.map(b => <td key={b} className="px-2 py-2">{fmt(g.contracts.reduce((s, c) => s + (c.buckets?.[b] || 0), 0))}</td>)}
-                    <td className="px-2 py-2 text-red-700">{fmt(g.overdue)}</td>
-                    <td className="px-2 py-2" /><td className="px-2 py-2">{g.measured_days ?? '—'}</td>
-                    <td className="px-2 py-2" /><td className="px-2 py-2" />
+                    {co.ordered.map(c => <Fragment key={c.key}>{c.g(g, x)}</Fragment>)}
                   </tr>
                   {open[`g:${g.group_name}`] && sortRows(g.contracts, sort, groupOrContract).map(c => (
                     <Fragment key={c.personcode}>
                       <tr className="border-t">
-                        <td className="px-2 py-1.5 pr-6 cursor-pointer" onClick={() => toggle(c.personcode)}>
-                          {open[c.personcode] ? '▾' : '▸'} {c.personcode} · {c.name}
-                        </td>
-                        <td className="px-2 py-1.5">{fmt(c.net_receivable)}</td>
-                        {BUCKETS.map(b => <td key={b} className="px-2 py-1.5">{fmt(c.buckets?.[b])}</td>)}
-                        <td className="px-2 py-1.5 text-red-700">{fmt(c.overdue)}</td>
-                        <td className="px-2 py-1.5"><DaysInput contract={c} onSaved={reload} /></td>
-                        <td className="px-2 py-1.5" title={`${c.measured_method_label} · تغطية الربط ${c.link_coverage_pct ?? 0}%`}>
-                          {c.measured_days ?? '—'}{c.measured_method === 'fifo' && <span className="text-xs text-amber-700"> تقدير</span>}
-                        </td>
-                        <td className="px-2 py-1.5">{fmt(c.softech_receivable)}</td>
-                        <td className={`px-2 py-1.5 ${Math.abs(c.difference || 0) >= 1 ? 'text-amber-700' : 'text-gray-400'}`}>{fmt(c.difference)}</td>
+                        {co.ordered.map(col => <Fragment key={col.key}>{col.c(c, x)}</Fragment>)}
                       </tr>
-                      {open[c.personcode] && <tr><td colSpan={11}><Invoices personcode={c.personcode} /></td></tr>}
+                      {open[c.personcode] && <tr><td colSpan={co.ordered.length}><Invoices personcode={c.personcode} /></td></tr>}
                     </Fragment>
                   ))}
                 </Fragment>
