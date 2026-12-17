@@ -1881,8 +1881,8 @@ class SalesTargetViewSet(_viewsets.ModelViewSet):
         from core import branch_scope
         qs = branch_scope.scope(qs, self.request.user)
         if self.request.query_params.get('active') == 'true':
-            from datetime import date
-            t = date.today()
+            from django.utils import timezone
+            t = timezone.localdate()
             qs = qs.filter(period_start__lte=t, period_end__gte=t)
         scope = self.request.query_params.get('scope')
         if scope:
@@ -1896,7 +1896,8 @@ class SalesTargetViewSet(_viewsets.ModelViewSet):
             rows = list(args[0])
             args = (rows,) + args[1:]
             context = kwargs.setdefault('context', self.get_serializer_context())
-            context['actuals'] = SalesTarget.batch_actuals(rows)
+            context['cutoff'] = SalesTarget.cutoff()
+            context['actuals'] = SalesTarget.batch_actuals(rows, cutoff=context['cutoff'])
         return super().get_serializer(*args, **kwargs)
 
     @action(detail=False, methods=['get'], url_path='crews')

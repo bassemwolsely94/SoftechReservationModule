@@ -411,10 +411,15 @@ def _scheduled_fast_sync():
 SLOW_LANE_START_DELAY_MIN = 2
 
 
-def _last_slow_run_start():
-    """Start time of the latest scheduled-or-manual slow/full run, or None."""
-    return (SyncRun.objects.filter(lane__in=['slow', 'full'])
-            .order_by('-started_at').values_list('started_at', flat=True).first())
+def _last_slow_run_start(skip_failed=False):
+    """Start time of the latest scheduled-or-manual slow/full run, or None.
+
+    skip_failed: ignore runs that failed (the peak throttle uses this, so a run that lost
+    its SOFTECH connection does not start a 3-hour wait; the next tick retries)."""
+    qs = SyncRun.objects.filter(lane__in=['slow', 'full'])
+    if skip_failed:
+        qs = qs.exclude(status='failed')
+    return qs.order_by('-started_at').values_list('started_at', flat=True).first()
 
 
 def _slow_lane_first_run(slow_min, now=None):
@@ -462,7 +467,8 @@ def _in_peak_hours(local_now=None):
 def _slow_tick_throttled(now=None):
     """During peak hours, keep at least SYNC_SLOW_MINUTES_PEAK between slow runs so the heavy
     lane hits SOFTECH less often while employees are busy. Off-peak or unset → never throttles
-    (default behaviour). Manual/full runs are never affected."""
+    (default behaviour). Manual/full runs are never affected. A failed run does not count,
+    so after a lost connection the next tick retries instead of waiting the full gap."""
     import datetime as _d
     from django.conf import settings
     now = now or timezone.now()
@@ -470,7 +476,7 @@ def _slow_tick_throttled(now=None):
         return False
     gap = int(getattr(settings, 'SYNC_SLOW_MINUTES_PEAK', 180))
     try:
-        last = _last_slow_run_start()
+        last = _last_slow_run_start(skip_failed=True)
     except Exception:
         return False
     if last is None or (now - last) >= _d.timedelta(minutes=gap):
