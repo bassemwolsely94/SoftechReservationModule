@@ -1,0 +1,61 @@
+# Selection screens not yet on useRowSelection (table UX wave 2, spec docs/superpowers/specs/2026-12-17-table-ux-design.md). Only shrinks.
+# Only shrinks. Lines with no reason are converted in this wave.
+frontend/src/components/InTransitTab.jsx
+frontend/src/components/NearExpiryWorklistTab.jsx
+frontend/src/components/ReturnWindowTab.jsx
+frontend/src/pages/ApprovalsPage.jsx
+frontend/src/pages/DemandPage.jsx
+frontend/src/pages/DevicesPage.jsx
+frontend/src/pages/DispatchBoard.jsx
+frontend/src/pages/ExceptionCenterPage.jsx
+frontend/src/pages/FollowUpsPage.jsx
+frontend/src/pages/InsuranceClaimsPage.jsx
+frontend/src/pages/MissedSalesPage.jsx
+frontend/src/pages/NotificationsInboxPage.jsx
+frontend/src/pages/ReconciliationPage.jsx
+frontend/src/pages/ReservationsPage.jsx
+frontend/src/pages/StockAuditPage.jsx
+frontend/src/pages/cash/DeadStockTab.jsx
+frontend/src/pages/supply/AvailabilityInboxTab.jsx
+# reason: wave 2b — SOFTECH write (item origin/discount class)
+frontend/src/pages/DiscountAlignmentPage.jsx
+# reason: wave 2b — incentive rules
+frontend/src/pages/IncentivesPage.jsx
+# reason: wave 2b — claim amounts
+frontend/src/pages/InsuranceClaimDetailPage.jsx
+# reason: wave 2b — ERP push
+frontend/src/pages/InvoicePage.jsx
+# reason: wave 2b — GL posting
+frontend/src/pages/finance/gl/ExceptionsTab.jsx
+# reason: wave 2b — GL posting
+frontend/src/pages/finance/gl/JournalPage.jsx
+# reason: wave 2b — GL posting
+frontend/src/pages/finance/gl/PeriodClosePage.jsx
+# reason: wave 2b — SOFTECH restamp
+frontend/src/pages/pricing/ReplicationAuditPanel.jsx
+# reason: wave 2b — ETA tax authority
+frontend/src/pages/taxinvoicing/CodesTab.jsx
+# reason: wave 2b — ETA tax authority
+frontend/src/pages/taxinvoicing/ProductionRequestsPanel.jsx
+# reason: wave 2b — ETA tax authority
+frontend/src/pages/taxinvoicing/QueueTab.jsx
+# reason: not row selection (multi-pick tick shown on item-search results)
+frontend/src/components/ItemSearchWidget.jsx
+# reason: not row selection (form options: which guidance lines go on the card, resend toggle)
+frontend/src/counselling/SendCardDrawer.jsx
+# reason: not row selection (filter toggle: has-pending)
+frontend/src/pages/CatalogIntelligencePage.jsx
+# reason: not row selection (form options: chronic flag, customer types, ingredients)
+frontend/src/pages/ChronicClassifierPage.jsx
+# reason: not row selection (export only: picks claims for a read-only export, plus group-by toggle)
+frontend/src/pages/InsuranceReportsPage.jsx
+# reason: POS checkout — untouched (CLAUDE.md)
+frontend/src/pages/POSOrderPage.jsx
+# reason: later wave — pick source lines for a new replacement case
+frontend/src/pages/ReplacementNewCasePage.jsx
+# reason: not row selection (filter/option toggles: seasonal, from-HQ, needed-only, distribution categories)
+frontend/src/pages/SupplyPage.jsx
+# reason: not row selection (per-row is_active toggle and channel form checkbox)
+frontend/src/pages/marketplace/ChannelsTab.jsx
+# reason: later wave — pick lines of a branch request
+frontend/src/pages/supply/BranchRequestsTab.jsx
