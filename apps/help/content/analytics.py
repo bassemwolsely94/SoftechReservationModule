@@ -843,8 +843,8 @@ SCREENS = [
              'when': T('اضغط اسم المؤشر عشان تشوف الفروع. ده توقع مش أهداف — للأهداف اضغط «+ سيناريو» تحت الشهر.',
                        'Click a KPI to see its branches. It is an outlook, not targets — for targets press "+ Scenario" under the month.'),
              'more': T(
-                 'الشهر الجاري = المحقق لحد دلوقتي محسوب لشهر كامل، ممزوج بالتوقع بنسبة الأيام الباقية (أول الشهر أغلبه توقع).\n• الأشهر الجاية = Model B: الشهر السابق وقبل السابق ونفس الشهر السنة اللي فاتت × النمو المرجعي، وكل شهر مبني على توقع الشهر اللي قبله.\n• من غير موسمية: مع سنتين تاريخ بس الموسمية بتزوّد الخطأ (شوف «الدقة حسب المدى»).',
-                 'Running month = actuals so far scaled to a full month, blended with the projection by the share of days left (early in the month it is mostly projection).\n• Later months = Model B: last month, the month before and the same month last year × benchmark growth, each month built on the projection of the one before.\n• No seasonality: with only two years of history seasonality adds error (see "Accuracy by horizon").')},
+                 'الشهر الجاري = المحقق لحد آخر يوم مكتمل (مش النهارده، زي لوحة المؤشرات) محسوب لشهر كامل، ممزوج بالتوقع بنسبة الأيام الباقية (أول الشهر أغلبه توقع).\n• الأشهر الجاية = Model B: الشهر السابق وقبل السابق ونفس الشهر السنة اللي فاتت × النمو المرجعي، وكل شهر مبني على توقع الشهر اللي قبله.\n• من غير موسمية: مع سنتين تاريخ بس الموسمية بتزوّد الخطأ (شوف «الدقة حسب المدى»).',
+                 'Running month = actuals through the last full day (never today, like the KPI board) scaled to a full month, blended with the projection by the share of days left (early in the month it is mostly projection).\n• Later months = Model B: last month, the month before and the same month last year × benchmark growth, each month built on the projection of the one before.\n• No seasonality: with only two years of history seasonality adds error (see "Accuracy by horizon").')},
             {'target': 'analytics-scenarios-references', 'label': T('📐 القيم المرجعية', '📐 Reference values'),
              'text': T('الموسمية (للشهر الجاري و5 أشهر جاية) والنمو التاريخي والمرجعي وهدف النمو لكل مؤشر، من كل الأشهر المكتملة. بتتحدّث تلقائياً لما شهر يكتمل.',
                        'Seasonality (running month + next 5), historical and benchmark growth and growth goal per KPI, from every complete month. Refreshes when a month closes.'),
@@ -972,8 +972,8 @@ SCREENS = [
              'when': T('الشهر الجاري نفسه مش بيطلّع التنبيه ده لأنه بيتغيّر طول الوقت.', 'The running month itself never raises this, since it changes all the time.'),
              'open_hint': T('افتح سيناريو محسوب (مش معتمد).', 'Open a calculated (not committed) scenario.')},
         ],
-        'updated': '2026-11-20',
-        'change_note': T('الشاشة تتبع موديول «التنبؤ والسيناريوهات» في «الصلاحيات»', 'The screen follows the "Forecast and scenarios" module on Permissions'),
+        'updated': '2026-12-17',
+        'change_note': T('تقدير الشهر الجاري بيقف عند آخر يوم مكتمل من البيانات (نفس قاعدة لوحة المؤشرات) — مش بيحسب جزء النهارده', 'The running-month estimate stops at the last full day of data (the KPI board rule) — today\'s partial sales never count'),
     },
     {
         'key': 'analytics.insights',
