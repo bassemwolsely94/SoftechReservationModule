@@ -19,6 +19,8 @@ import useHelpTab from '../help/useHelpTab'
 import PbxConfigTab, { PbxStatusBadge } from '../components/pbx/PbxConfigTab'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 
 // the ID column shows the last 6 characters of the unique id → sort by what is shown
 const sessionValue = (s, key) => (key === 'id6' ? (s.unique_id || '').slice(-6) : s[key])
@@ -179,18 +181,23 @@ function LiveSessionCard({ session, onClick }) {
 
 
 // ── Session History Row ───────────────────────────────────────────────────────
-function SessionRow({ s }) {
+// the recent call log's columns (the caller number shows as the server sends it)
+const SESSION_COLUMNS = [
+  { key: 'id6', label: 'ID', sort: 'text', td: 'px-3 py-2 font-mono text-xs text-gray-500', cell: s => s.unique_id?.slice(-6) },
+  { key: 'caller_number', label: 'رقم المتصل', sort: 'text', td: 'px-3 py-2', cell: s => s.caller_number || '—' },
+  { key: 'customer_name', label: 'العميل', sort: 'text', td: 'px-3 py-2 text-gray-700', cell: s => s.customer_name || '—' },
+  { key: 'queue_name', label: 'الطابور', sort: 'text', td: 'px-3 py-2', cell: s => s.queue_name || '—' },
+  { key: 'agent_name', label: 'الموظف', sort: 'text', td: 'px-3 py-2', cell: s => s.agent_name || '—' },
+  { key: 'state', label: 'الحالة', sort: 'text', td: 'px-3 py-2', cell: s => <StateBadge state={s.state} /> },
+  { key: 'wait_seconds', label: 'انتظار', sort: 'number', td: 'px-3 py-2 text-gray-500', cell: s => fmtDuration(s.wait_seconds) },
+  { key: 'talk_seconds', label: 'مكالمة', sort: 'number', td: 'px-3 py-2 text-gray-500', cell: s => fmtDuration(s.talk_seconds) },
+  { key: 'started_at', label: 'الوقت', sort: 'date', td: 'px-3 py-2 text-gray-400 text-xs', cell: s => fmtDt(s.started_at) },
+]
+
+function SessionRow({ s, cols }) {
   return (
     <tr className="hover:bg-gray-50 text-sm" dir="rtl">
-      <td className="px-3 py-2 font-mono text-xs text-gray-500">{s.unique_id?.slice(-6)}</td>
-      <td className="px-3 py-2">{s.caller_number || '—'}</td>
-      <td className="px-3 py-2 text-gray-700">{s.customer_name || '—'}</td>
-      <td className="px-3 py-2">{s.queue_name || '—'}</td>
-      <td className="px-3 py-2">{s.agent_name || '—'}</td>
-      <td className="px-3 py-2"><StateBadge state={s.state} /></td>
-      <td className="px-3 py-2 text-gray-500">{fmtDuration(s.wait_seconds)}</td>
-      <td className="px-3 py-2 text-gray-500">{fmtDuration(s.talk_seconds)}</td>
-      <td className="px-3 py-2 text-gray-400 text-xs">{fmtDt(s.started_at)}</td>
+      {cols.map(c => <td key={c.key} className={c.td}>{c.cell(s)}</td>)}
     </tr>
   )
 }
@@ -304,6 +311,7 @@ export default function PbxLivePage() {
   const sessions = historyData?.results || historyData || []
   // the history is the server's most-recent list: header sorting reorders the rows shown
   const { sorted: sortedSessions, headerProps: sessionHeader } = useSortableRows(sessions, { getValue: sessionValue })
+  const co = useColumnOrder('pbx.recent_calls', SESSION_COLUMNS)
 
   return (
     <div className="flex flex-col h-full" dir="rtl">
@@ -364,27 +372,23 @@ export default function PbxLivePage() {
           <h2 className="text-sm font-semibold text-gray-500 uppercase mb-3">
             سجل المكالمات الأخيرة
             <span className="ms-2 normal-case font-normal text-xs text-gray-400">الترتيب على القائمة المعروضة فقط</span>
+            <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="ms-2 normal-case font-normal" />
           </h2>
           <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
             <table className="w-full text-sm">
               <thead>
                 <tr className="bg-gray-50 text-gray-500 text-xs uppercase">
-                  <SortTh {...sessionHeader('id6', 'text')} className="px-3 py-2 text-right">ID</SortTh>
-                  <SortTh {...sessionHeader('caller_number', 'text')} className="px-3 py-2 text-right">رقم المتصل</SortTh>
-                  <SortTh {...sessionHeader('customer_name', 'text')} className="px-3 py-2 text-right">العميل</SortTh>
-                  <SortTh {...sessionHeader('queue_name', 'text')} className="px-3 py-2 text-right">الطابور</SortTh>
-                  <SortTh {...sessionHeader('agent_name', 'text')} className="px-3 py-2 text-right">الموظف</SortTh>
-                  <SortTh {...sessionHeader('state', 'text')} className="px-3 py-2 text-right">الحالة</SortTh>
-                  <SortTh {...sessionHeader('wait_seconds', 'number')} className="px-3 py-2 text-right">انتظار</SortTh>
-                  <SortTh {...sessionHeader('talk_seconds', 'number')} className="px-3 py-2 text-right">مكالمة</SortTh>
-                  <SortTh {...sessionHeader('started_at', 'date')} className="px-3 py-2 text-right">الوقت</SortTh>
+                  {co.ordered.map(c => (
+                    <SortTh key={c.key} {...sessionHeader(c.key, c.sort)} className="px-3 py-2 text-right"
+                            colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                  ))}
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {sortedSessions.map((s) => <SessionRow key={s.id} s={s} />)}
+                {sortedSessions.map((s) => <SessionRow key={s.id} s={s} cols={co.ordered} />)}
                 {sessions.length === 0 && (
                   <tr>
-                    <td colSpan={9} className="px-3 py-8 text-center text-gray-400">لا توجد مكالمات مسجَّلة</td>
+                    <td colSpan={co.ordered.length} className="px-3 py-8 text-center text-gray-400">لا توجد مكالمات مسجَّلة</td>
                   </tr>
                 )}
               </tbody>

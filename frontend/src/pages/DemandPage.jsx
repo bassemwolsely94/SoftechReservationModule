@@ -2,7 +2,7 @@
  * DemandPage.jsx  —  /demand
  * Demand & Lost Sales Engine — list view + create modal
  */
-import { useState, useEffect } from 'react'
+import { Fragment, useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { demandApi, branchesApi, usersApi } from '../api/client'
@@ -20,6 +20,8 @@ import { formatDistanceToNow } from 'date-fns'
 import { ar } from 'date-fns/locale'
 import SortTh from '../components/SortTh'
 import useServerSort from '../hooks/useServerSort'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 import { useToast } from '../components/ui'
 import { ConfirmButton } from '../components/InlineConfirm'
 
@@ -445,39 +447,52 @@ function CreateDemandModal({ branches, userBranchId, onClose, onCreated }) {
 
 // ── Demand Row ────────────────────────────────────────────────────────────────
 
-function DemandRow({ demand, onClick, selected, onToggle }) {
-  const s = STATUS_CFG[demand.status] || STATUS_CFG.new
-  const p = PRIORITY_CFG[demand.priority] || PRIORITY_CFG.normal
-  return (
-    <tr onClick={onClick}
-      className={`cursor-pointer hover:bg-brand-50 transition-colors border-b border-gray-50 last:border-0 ${selected ? 'bg-brand-50/60' : ''}`}>
-      <td className="px-3 py-3" onClick={e => e.stopPropagation()}>
-        <input type="checkbox" className="w-4 h-4 accent-brand-600 cursor-pointer"
-          checked={selected} onChange={() => onToggle(demand.id)} />
-      </td>
-      <td className="px-4 py-3">
-        <div className="font-bold text-brand-700 font-mono text-sm">{demand.demand_number}</div>
-        <div className="text-xs text-gray-400 mt-0.5">{timeAgo(demand.created_at)}</div>
-      </td>
-      <td className="px-4 py-3">
-        <div className="font-semibold text-gray-800 text-sm">{demand.customer_name || '—'}</div>
-        <div className="text-xs text-gray-500 font-mono" dir="ltr">{demand.phone}</div>
-        {demand.phcode && (
-          <div className="text-xs text-blue-400 font-mono mt-0.5">{demand.phcode}</div>
-        )}
-      </td>
-      <td className="px-4 py-3 text-xs text-gray-600">{demand.branch_name}</td>
-      <td className="px-4 py-3 text-xs text-gray-500 tabular-nums">{demand.total_items} صنف</td>
-      <td className="px-4 py-3">
-        <StatusBadge status={demand.status} />
-      </td>
+// cells get (demand, { selected, onToggle }); the checkbox column stays first (pinned)
+const DEMAND_COLS = [
+  { key: 'sel', pinned: true, cell: (demand, x) => (
+    <td className="px-3 py-3" onClick={e => e.stopPropagation()}>
+      <input type="checkbox" className="w-4 h-4 accent-brand-600 cursor-pointer"
+        checked={x.selected} onChange={() => x.onToggle(demand.id)} />
+    </td>) },
+  { key: 'demand_number', label: 'رقم الطلب', type: 'text', cell: demand => (
+    <td className="px-4 py-3">
+      <div className="font-bold text-brand-700 font-mono text-sm">{demand.demand_number}</div>
+      <div className="text-xs text-gray-400 mt-0.5">{timeAgo(demand.created_at)}</div>
+    </td>) },
+  { key: 'customer_name', label: 'العميل', type: 'text', cell: demand => (
+    <td className="px-4 py-3">
+      <div className="font-semibold text-gray-800 text-sm">{demand.customer_name || '—'}</div>
+      <div className="text-xs text-gray-500 font-mono" dir="ltr">{demand.phone}</div>
+      {demand.phcode && (
+        <div className="text-xs text-blue-400 font-mono mt-0.5">{demand.phcode}</div>
+      )}
+    </td>) },
+  { key: 'branch_sort', label: 'الفرع', type: 'text', cell: demand => <td className="px-4 py-3 text-xs text-gray-600">{demand.branch_name}</td> },
+  { key: 'items_count', label: 'الأصناف', type: 'number', cell: demand => <td className="px-4 py-3 text-xs text-gray-500 tabular-nums">{demand.total_items} صنف</td> },
+  { key: 'status_rank', label: 'الحالة', type: 'number', cell: demand => (
+    <td className="px-4 py-3">
+      <StatusBadge status={demand.status} />
+    </td>) },
+  { key: 'priority_rank', label: 'الأولوية', type: 'number', cell: demand => {
+    const p = PRIORITY_CFG[demand.priority] || PRIORITY_CFG.normal
+    return (
       <td className="px-4 py-3">
         <span className={`badge text-xs ${p.cls}`}>{p.label}</span>
       </td>
-      <td className="px-4 py-3">
-        <SlaChip breached={demand.sla_breached} minsRemaining={demand.sla_minutes_remaining} />
-      </td>
-      <td className="px-4 py-3 text-xs text-gray-500">{demand.assigned_name || '—'}</td>
+    )
+  } },
+  { key: 'sla_sort', label: 'SLA', type: 'date', cell: demand => (
+    <td className="px-4 py-3">
+      <SlaChip breached={demand.sla_breached} minsRemaining={demand.sla_minutes_remaining} />
+    </td>) },
+  { key: 'assignee_sort', label: 'مُعيَّن لـ', type: 'text', cell: demand => <td className="px-4 py-3 text-xs text-gray-500">{demand.assigned_name || '—'}</td> },
+]
+
+function DemandRow({ demand, onClick, selected, onToggle, co }) {
+  return (
+    <tr onClick={onClick}
+      className={`cursor-pointer hover:bg-brand-50 transition-colors border-b border-gray-50 last:border-0 ${selected ? 'bg-brand-50/60' : ''}`}>
+      {co.ordered.map(c => <Fragment key={c.key}>{c.cell(demand, { selected, onToggle })}</Fragment>)}
     </tr>
   )
 }
@@ -536,9 +551,7 @@ export default function DemandPage() {
   const { headerProps } = useServerSort(ordering, setOrdering, {
     allowed: ['demand_number', 'customer_name', 'branch_sort', 'items_count', 'status_rank', 'priority_rank', 'sla_sort', 'assignee_sort'],
   })
-  const th = (key, type, label) => (
-    <SortTh {...headerProps(key, type)} className="text-right px-4 py-3 text-xs font-semibold text-gray-500">{label}</SortTh>
-  )
+  const co = useColumnOrder('demand.list', DEMAND_COLS)
 
 // Debounce search
 useEffect(() => {
@@ -766,28 +779,26 @@ useEffect(() => {
                 onClear={() => setSelectedIds([])}
               />
             )}
+          <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="mb-2" />
           <div className="card p-0 overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="bg-gray-50 border-b border-gray-100">
                   <tr>
-                    <th className="px-3 py-3 w-10">
-                      <input type="checkbox" className="w-4 h-4 accent-brand-600 cursor-pointer" data-tour="demand-list-select"
-                        checked={allSelected} onChange={toggleAll} />
-                    </th>
-                    {th('demand_number', 'text', 'رقم الطلب')}
-                    {th('customer_name', 'text', 'العميل')}
-                    {th('branch_sort', 'text', 'الفرع')}
-                    {th('items_count', 'number', 'الأصناف')}
-                    {th('status_rank', 'number', 'الحالة')}
-                    {th('priority_rank', 'number', 'الأولوية')}
-                    {th('sla_sort', 'date', 'SLA')}
-                    {th('assignee_sort', 'text', 'مُعيَّن لـ')}
+                    {co.ordered.map(c => (c.key === 'sel' ? (
+                      <th key={c.key} className="px-3 py-3 w-10" data-col={c.key}>
+                        <input type="checkbox" className="w-4 h-4 accent-brand-600 cursor-pointer" data-tour="demand-list-select"
+                          checked={allSelected} onChange={toggleAll} />
+                      </th>
+                    ) : (
+                      <SortTh key={c.key} {...headerProps(c.key, c.type)} className="text-right px-4 py-3 text-xs font-semibold text-gray-500"
+                              colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                    )))}
                   </tr>
                 </thead>
                 <tbody>
                   {visibleDemands.map(d => (
-                    <DemandRow key={d.id} demand={d}
+                    <DemandRow key={d.id} demand={d} co={co}
                       selected={selectedIds.includes(d.id)}
                       onToggle={toggleId}
                       onClick={() => navigate(`/demand/${d.id}`)} />

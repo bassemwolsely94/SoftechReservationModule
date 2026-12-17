@@ -4,13 +4,15 @@
  * Module 1 + 15: Purchasing Overview KPIs, monthly trend, alerts summary,
  * top suppliers, engine status.
  */
-import { useState, useEffect, useCallback } from 'react'
+import { Fragment, useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { procurementIntelApi } from '../api/client'
 import { useProcurementFilters } from '../components/ProcurementFilters'
 import RefreshButton from '../components/RefreshButton'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 import { useConfirm } from '../components/InlineConfirm'
 import { notify } from '../components/ui'
 
@@ -28,6 +30,37 @@ const SEVERITY_STYLE = {
 }
 
 // ── Sub-components ────────────────────────────────────────────────────────────
+
+// Top-suppliers grid — movable columns (grid wave 1): drag a header / Alt+←→, saved per user
+const TS = 'text-right pb-2 font-medium'
+const TOP_SUPPLIER_COLS = [
+  { key: 'supplier_name', label: 'المورد', type: 'text', cell: s => (
+    <td className="py-2">
+      <p className="font-medium text-gray-800">{s.supplier_name}</p>
+      <p className="text-xs text-gray-400">{s.supplier_code}</p>
+    </td>) },
+  { key: 'total_score', label: 'الدرجة', type: 'number', cell: s => (
+    <td className="py-2">
+      <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-bold ${
+        s.total_score >= 80 ? 'bg-emerald-100 text-emerald-700' :
+        s.total_score >= 60 ? 'bg-blue-100 text-blue-700' :
+        s.total_score >= 40 ? 'bg-amber-100 text-amber-700' :
+        'bg-red-100 text-red-700'
+      }`}>
+        {Number(s.total_score).toFixed(0)} — {s.score_label}
+      </span>
+    </td>) },
+  { key: 'value_30d', label: 'الشراء 30ي', type: 'number', cell: s => <td className="py-2 font-mono text-gray-700">{fmt(s.value_30d)}</td> },
+  { key: 'avg_margin_pct', label: 'هامش%', type: 'number', cell: s => (
+    <td className={`py-2 font-mono ${Number(s.avg_margin_pct) < 10 ? 'text-red-600' : 'text-emerald-600'}`}>
+      {pct(s.avg_margin_pct)}
+    </td>) },
+  { key: 'return_pct', label: 'مرتجع%', type: 'number', cell: s => (
+    <td className={`py-2 font-mono ${Number(s.return_pct) > 15 ? 'text-red-600' : 'text-gray-700'}`}>
+      {pct(s.return_pct)}
+    </td>) },
+  { key: 'distinct_items', label: 'أصناف', type: 'number', cell: s => <td className="py-2 text-gray-600">{s.distinct_items}</td> },
+]
 
 function KpiCard({ label, value, sub, trend, color = 'brand' }) {
   const colors = {
@@ -155,6 +188,7 @@ export default function ProcurementDashboard() {
   useEffect(() => { load() }, [load])
 
   const { sorted: topSuppliers, headerProps: tsH } = useSortableRows(data?.top_suppliers || [], {})
+  const co = useColumnOrder('procurement.dashboard.top_suppliers', TOP_SUPPLIER_COLS)
 
   const handleTrigger = async () => {
     if (!await confirmInline('تشغيل محرك المشتريات الآن؟', { confirmLabel: 'تشغيل' })) return
@@ -332,16 +366,13 @@ export default function ProcurementDashboard() {
           </div>
         )}
         <div className="overflow-x-auto">
-          <p className="text-[11px] text-gray-400 mb-1">الترتيب بالعناوين على القائمة المعروضة فقط.</p>
+          <p className="text-[11px] text-gray-400 mb-1">الترتيب بالعناوين على القائمة المعروضة فقط.
+            <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="ms-2" /></p>
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-gray-200 text-xs text-gray-500">
-                <SortTh {...tsH('supplier_name', 'text')} className="text-right pb-2 font-medium">المورد</SortTh>
-                <SortTh {...tsH('total_score', 'number')} className="text-right pb-2 font-medium">الدرجة</SortTh>
-                <SortTh {...tsH('value_30d', 'number')} className="text-right pb-2 font-medium">الشراء 30ي</SortTh>
-                <SortTh {...tsH('avg_margin_pct', 'number')} className="text-right pb-2 font-medium">هامش%</SortTh>
-                <SortTh {...tsH('return_pct', 'number')} className="text-right pb-2 font-medium">مرتجع%</SortTh>
-                <SortTh {...tsH('distinct_items', 'number')} className="text-right pb-2 font-medium">أصناف</SortTh>
+                {co.ordered.map(c => (
+                  <SortTh key={c.key} {...tsH(c.key, c.type)} className={TS} colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>))}
               </tr>
             </thead>
             <tbody>
@@ -351,28 +382,7 @@ export default function ProcurementDashboard() {
                   className="border-b border-gray-100 hover:bg-gray-50 cursor-pointer"
                   onClick={() => navigate(`/procurement/suppliers/${s.supplier_code}`)}
                 >
-                  <td className="py-2">
-                    <p className="font-medium text-gray-800">{s.supplier_name}</p>
-                    <p className="text-xs text-gray-400">{s.supplier_code}</p>
-                  </td>
-                  <td className="py-2">
-                    <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-bold ${
-                      s.total_score >= 80 ? 'bg-emerald-100 text-emerald-700' :
-                      s.total_score >= 60 ? 'bg-blue-100 text-blue-700' :
-                      s.total_score >= 40 ? 'bg-amber-100 text-amber-700' :
-                      'bg-red-100 text-red-700'
-                    }`}>
-                      {Number(s.total_score).toFixed(0)} — {s.score_label}
-                    </span>
-                  </td>
-                  <td className="py-2 font-mono text-gray-700">{fmt(s.value_30d)}</td>
-                  <td className={`py-2 font-mono ${Number(s.avg_margin_pct) < 10 ? 'text-red-600' : 'text-emerald-600'}`}>
-                    {pct(s.avg_margin_pct)}
-                  </td>
-                  <td className={`py-2 font-mono ${Number(s.return_pct) > 15 ? 'text-red-600' : 'text-gray-700'}`}>
-                    {pct(s.return_pct)}
-                  </td>
-                  <td className="py-2 text-gray-600">{s.distinct_items}</td>
+                  {co.ordered.map(c => <Fragment key={c.key}>{c.cell(s)}</Fragment>)}
                 </tr>
               ))}
               {(data?.top_suppliers || []).length === 0 && (

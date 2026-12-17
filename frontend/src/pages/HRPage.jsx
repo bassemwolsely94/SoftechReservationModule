@@ -11,6 +11,8 @@ import { DateField, IdentityFields, weekdayAr } from '../components/HRForm'
 import useHelpTab from '../help/useHelpTab'
 import usePermission from '../hooks/usePermission'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 import useServerSort from '../hooks/useServerSort'
 
 // Small inline print action used across all request tables
@@ -39,6 +41,46 @@ const STATUS_LABELS = {
 
 // Statuses where the requester may still cancel their request
 const CANCELLABLE = new Set(['draft', 'submitted'])
+
+const TH = 'px-4 py-3 text-right font-semibold text-gray-600'
+const arDate = d => (d ? new Date(d).toLocaleDateString('ar-EG') : '—')
+
+// One request list: each user may drag the columns (saved per grid), the server sorts, and the
+// print / cancel column stays pinned last. columns = [{ key (= server ordering field), type, label, cell }]
+function RequestTable({ gridKey, columns, rows, headerProps, empty, kind, onCancel, rowClass, tour }) {
+  const co = useColumnOrder(gridKey, [...columns, { key: 'actions', pinned: true, label: '', th: 'px-4 py-3' }])
+  return (
+    <div data-tour={tour} className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+      {co.isCustom && <div className="flex justify-end px-4 pt-2"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>}
+      <table className="w-full text-sm">
+        <thead>
+          <tr className={rowClass}>
+            {co.ordered.map(c => c.key === 'actions'
+              ? <SortTh key={c.key} className={c.th} colProps={co.colProps(c.key)} dropTarget={co.dropTarget} />
+              : <SortTh key={c.key} {...headerProps(c.key, c.type)} className={TH}
+                        colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>)}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.length === 0 ? (
+            <tr><td colSpan={co.ordered.length} className="text-center py-10 text-gray-400">{empty}</td></tr>
+          ) : rows.map(r => (
+            <tr key={r.id} className="border-b border-gray-100 hover:bg-gray-50">
+              {co.ordered.map(c => c.key === 'actions' ? (
+                <td key={c.key} className="px-4 py-3 whitespace-nowrap">
+                  <PrintLink kind={kind} row={r} />
+                  {CANCELLABLE.has(r.status) && (
+                    <button data-tour="hr-requests-cancel" onClick={() => onCancel(r.id)} className="text-xs text-red-600 hover:underline mr-2">إلغاء</button>
+                  )}
+                </td>
+              ) : <td key={c.key} className={c.td} dir={c.dir}>{c.cell(r)}</td>)}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
 
 function Badge({ status }) {
   return (
@@ -154,42 +196,19 @@ function LeaveTab() {
       )}
 
       {isLoading ? <div className="text-center py-10 text-gray-400">جاري التحميل...</div> : (
-        <div data-tour="hr-requests-table" className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="bg-gray-50 border-b border-gray-200">
-                <SortTh {...headerProps('staff_sort', 'text')} className="px-4 py-3 text-right font-semibold text-gray-600">الموظف</SortTh>
-                <SortTh {...headerProps('code_sort', 'text')} className="px-4 py-3 text-right font-semibold text-gray-600">كود</SortTh>
-                <SortTh {...headerProps('leave_type__name_ar', 'text')} className="px-4 py-3 text-right font-semibold text-gray-600">النوع</SortTh>
-                <SortTh {...headerProps('start_date', 'date')} className="px-4 py-3 text-right font-semibold text-gray-600">من</SortTh>
-                <SortTh {...headerProps('end_date', 'date')} className="px-4 py-3 text-right font-semibold text-gray-600">إلى</SortTh>
-                <SortTh {...headerProps('days_requested', 'number')} className="px-4 py-3 text-right font-semibold text-gray-600">الأيام</SortTh>
-                <SortTh {...headerProps('status_rank', 'number')} className="px-4 py-3 text-right font-semibold text-gray-600">الحالة</SortTh>
-                <th className="px-4 py-3"></th>
-              </tr>
-            </thead>
-            <tbody>
-              {requests.length === 0 ? (
-                <tr><td colSpan={8} className="text-center py-10 text-gray-400">لا توجد طلبات</td></tr>
-              ) : requests.map(r => (
-                <tr key={r.id} className="border-b border-gray-100 hover:bg-gray-50">
-                  <td className="px-4 py-3 font-medium">{r.staff_name || '—'}</td>
-                  <td className="px-4 py-3 text-gray-500 font-mono text-xs">{r.employee_hr_code || r.staff_code || '—'}</td>
-                  <td className="px-4 py-3 text-gray-500">{r.leave_type_name || '—'}</td>
-                  <td className="px-4 py-3 text-gray-600">{r.start_date ? new Date(r.start_date).toLocaleDateString('ar-EG') : '—'}</td>
-                  <td className="px-4 py-3 text-gray-600">{r.end_date ? new Date(r.end_date).toLocaleDateString('ar-EG') : '—'}</td>
-                  <td className="px-4 py-3">{r.days_requested ?? '—'}</td>
-                  <td className="px-4 py-3"><Badge status={r.status} /></td>
-                  <td className="px-4 py-3 whitespace-nowrap">
-                    <PrintLink kind="leave" row={r} />
-                    {CANCELLABLE.has(r.status) && (
-                      <button data-tour="hr-requests-cancel" onClick={() => cancel.mutate(r.id)} className="text-xs text-red-600 hover:underline mr-2">إلغاء</button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div data-tour="hr-requests-table">
+          <RequestTable gridKey="hr.leave" rowClass="bg-gray-50 border-b border-gray-200"
+            rows={requests} headerProps={headerProps} empty="لا توجد طلبات" kind="leave" onCancel={id => cancel.mutate(id)}
+            columns={[
+              // default: employee code first, then the name (each user may drag their own order)
+              { key: 'code_sort', type: 'text', label: 'كود', td: 'px-4 py-3 text-gray-500 font-mono text-xs', cell: r => r.employee_hr_code || r.staff_code || '—' },
+              { key: 'staff_sort', type: 'text', label: 'الموظف', td: 'px-4 py-3 font-medium', cell: r => r.staff_name || '—' },
+              { key: 'leave_type__name_ar', type: 'text', label: 'النوع', td: 'px-4 py-3 text-gray-500', cell: r => r.leave_type_name || '—' },
+              { key: 'start_date', type: 'date', label: 'من', td: 'px-4 py-3 text-gray-600', cell: r => arDate(r.start_date) },
+              { key: 'end_date', type: 'date', label: 'إلى', td: 'px-4 py-3 text-gray-600', cell: r => arDate(r.end_date) },
+              { key: 'days_requested', type: 'number', label: 'الأيام', td: 'px-4 py-3', cell: r => r.days_requested ?? '—' },
+              { key: 'status_rank', type: 'number', label: 'الحالة', td: 'px-4 py-3', cell: r => <Badge status={r.status} /> },
+            ]} />
         </div>
       )}
     </div>
@@ -267,39 +286,15 @@ function OvertimeTab() {
       )}
 
       {isLoading ? <div className="text-center py-10 text-gray-400">جاري التحميل...</div> : (
-        <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="bg-gray-50 border-b">
-                <SortTh {...headerProps('staff_sort', 'text')} className="px-4 py-3 text-right font-semibold text-gray-600">الموظف</SortTh>
-                <SortTh {...headerProps('code_sort', 'text')} className="px-4 py-3 text-right font-semibold text-gray-600">كود</SortTh>
-                <SortTh {...headerProps('date', 'date')} className="px-4 py-3 text-right font-semibold text-gray-600">التاريخ</SortTh>
-                <SortTh {...headerProps('hours', 'number')} className="px-4 py-3 text-right font-semibold text-gray-600">الساعات</SortTh>
-                <SortTh {...headerProps('status_rank', 'number')} className="px-4 py-3 text-right font-semibold text-gray-600">الحالة</SortTh>
-                <th className="px-4 py-3"></th>
-              </tr>
-            </thead>
-            <tbody>
-              {requests.length === 0 ? (
-                <tr><td colSpan={6} className="text-center py-10 text-gray-400">لا توجد طلبات</td></tr>
-              ) : requests.map(r => (
-                <tr key={r.id} className="border-b border-gray-100 hover:bg-gray-50">
-                  <td className="px-4 py-3 font-medium">{r.staff_name || '—'}</td>
-                  <td className="px-4 py-3 text-gray-500 font-mono text-xs">{r.employee_hr_code || r.staff_code || '—'}</td>
-                  <td className="px-4 py-3 text-gray-600">{r.date ? new Date(r.date).toLocaleDateString('ar-EG') : '—'}</td>
-                  <td className="px-4 py-3">{r.hours ?? '—'}</td>
-                  <td className="px-4 py-3"><Badge status={r.status} /></td>
-                  <td className="px-4 py-3 whitespace-nowrap">
-                    <PrintLink kind="overtime" row={r} />
-                    {CANCELLABLE.has(r.status) && (
-                      <button data-tour="hr-requests-cancel" onClick={() => cancel.mutate(r.id)} className="text-xs text-red-600 hover:underline mr-2">إلغاء</button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <RequestTable gridKey="hr.overtime" rowClass="bg-gray-50 border-b"
+          rows={requests} headerProps={headerProps} empty="لا توجد طلبات" kind="overtime" onCancel={id => cancel.mutate(id)}
+          columns={[
+            { key: 'code_sort', type: 'text', label: 'كود', td: 'px-4 py-3 text-gray-500 font-mono text-xs', cell: r => r.employee_hr_code || r.staff_code || '—' },
+            { key: 'staff_sort', type: 'text', label: 'الموظف', td: 'px-4 py-3 font-medium', cell: r => r.staff_name || '—' },
+            { key: 'date', type: 'date', label: 'التاريخ', td: 'px-4 py-3 text-gray-600', cell: r => arDate(r.date) },
+            { key: 'hours', type: 'number', label: 'الساعات', td: 'px-4 py-3', cell: r => r.hours ?? '—' },
+            { key: 'status_rank', type: 'number', label: 'الحالة', td: 'px-4 py-3', cell: r => <Badge status={r.status} /> },
+          ]} />
       )}
     </div>
   )
@@ -376,39 +371,16 @@ function AdvancesTab() {
       )}
 
       {isLoading ? <div className="text-center py-10 text-gray-400">جاري التحميل...</div> : (
-        <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="bg-gray-50 border-b">
-                <SortTh {...headerProps('staff_sort', 'text')} className="px-4 py-3 text-right font-semibold text-gray-600">الموظف</SortTh>
-                <SortTh {...headerProps('amount', 'number')} className="px-4 py-3 text-right font-semibold text-gray-600">المبلغ</SortTh>
-                <SortTh {...headerProps('repayment_date', 'date')} className="px-4 py-3 text-right font-semibold text-gray-600">تاريخ السداد</SortTh>
-                <SortTh {...headerProps('reason', 'text')} className="px-4 py-3 text-right font-semibold text-gray-600">السبب</SortTh>
-                <SortTh {...headerProps('status_rank', 'number')} className="px-4 py-3 text-right font-semibold text-gray-600">الحالة</SortTh>
-                <th className="px-4 py-3"></th>
-              </tr>
-            </thead>
-            <tbody>
-              {advances.length === 0 ? (
-                <tr><td colSpan={7} className="text-center py-10 text-gray-400">لا توجد طلبات</td></tr>
-              ) : advances.map(a => (
-                <tr key={a.id} className="border-b border-gray-100 hover:bg-gray-50">
-                  <td className="px-4 py-3 font-medium">{a.employee_name || a.staff_name || '—'}<span className="block text-[11px] text-gray-400 font-mono">{a.employee_hr_code || a.staff_code || ''}</span></td>
-                  <td className="px-4 py-3 font-semibold">{a.amount ? Number(a.amount).toLocaleString('ar-EG') + ' ج' : '—'}</td>
-                  <td className="px-4 py-3 text-gray-500">{a.repayment_date ? new Date(a.repayment_date).toLocaleDateString('ar-EG') : '—'}</td>
-                  <td className="px-4 py-3 text-gray-500">{a.reason || '—'}</td>
-                  <td className="px-4 py-3"><Badge status={a.status} /></td>
-                  <td className="px-4 py-3 whitespace-nowrap">
-                    <PrintLink kind="advance" row={a} />
-                    {CANCELLABLE.has(a.status) && (
-                      <button data-tour="hr-requests-cancel" onClick={() => cancel.mutate(a.id)} className="text-xs text-red-600 hover:underline mr-2">إلغاء</button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <RequestTable gridKey="hr.advances" rowClass="bg-gray-50 border-b"
+          rows={advances} headerProps={headerProps} empty="لا توجد طلبات" kind="advance" onCancel={id => cancel.mutate(id)}
+          columns={[
+            { key: 'staff_sort', type: 'text', label: 'الموظف', td: 'px-4 py-3 font-medium', cell: a => (
+              <>{a.employee_name || a.staff_name || '—'}<span className="block text-[11px] text-gray-400 font-mono">{a.employee_hr_code || a.staff_code || ''}</span></>) },
+            { key: 'amount', type: 'number', label: 'المبلغ', td: 'px-4 py-3 font-semibold', cell: a => (a.amount ? Number(a.amount).toLocaleString('ar-EG') + ' ج' : '—') },
+            { key: 'repayment_date', type: 'date', label: 'تاريخ السداد', td: 'px-4 py-3 text-gray-500', cell: a => arDate(a.repayment_date) },
+            { key: 'reason', type: 'text', label: 'السبب', td: 'px-4 py-3 text-gray-500', cell: a => a.reason || '—' },
+            { key: 'status_rank', type: 'number', label: 'الحالة', td: 'px-4 py-3', cell: a => <Badge status={a.status} /> },
+          ]} />
       )}
     </div>
   )
@@ -550,39 +522,16 @@ function ExpensesTab() {
       )}
 
       {isLoading ? <div className="text-center py-10 text-gray-400">جاري التحميل...</div> : (
-        <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="bg-gray-50 border-b">
-                <SortTh {...headerProps('staff_sort', 'text')} className="px-4 py-3 text-right font-semibold text-gray-600">الموظف</SortTh>
-                <SortTh {...headerProps('amount', 'number')} className="px-4 py-3 text-right font-semibold text-gray-600">المبلغ</SortTh>
-                <SortTh {...headerProps('category_sort', 'text')} className="px-4 py-3 text-right font-semibold text-gray-600">الفئة</SortTh>
-                <SortTh {...headerProps('description', 'text')} className="px-4 py-3 text-right font-semibold text-gray-600">الوصف</SortTh>
-                <SortTh {...headerProps('status_rank', 'number')} className="px-4 py-3 text-right font-semibold text-gray-600">الحالة</SortTh>
-                <th className="px-4 py-3"></th>
-              </tr>
-            </thead>
-            <tbody>
-              {claims.length === 0 ? (
-                <tr><td colSpan={6} className="text-center py-10 text-gray-400">لا توجد مطالبات</td></tr>
-              ) : claims.map(c => (
-                <tr key={c.id} className="border-b border-gray-100 hover:bg-gray-50">
-                  <td className="px-4 py-3 font-medium">{c.employee_name || c.staff_name || '—'}<span className="block text-[11px] text-gray-400 font-mono">{c.employee_hr_code || c.staff_code || ''}</span></td>
-                  <td className="px-4 py-3 font-semibold">{c.amount ? Number(c.amount).toLocaleString('ar-EG') + ' ج' : '—'}</td>
-                  <td className="px-4 py-3 text-gray-500">{c.category_display || c.category || '—'}</td>
-                  <td className="px-4 py-3 text-gray-500">{c.description || '—'}</td>
-                  <td className="px-4 py-3"><Badge status={c.status} /></td>
-                  <td className="px-4 py-3 whitespace-nowrap">
-                    <PrintLink kind="expense" row={c} />
-                    {CANCELLABLE.has(c.status) && (
-                      <button data-tour="hr-requests-cancel" onClick={() => cancel.mutate(c.id)} className="text-xs text-red-600 hover:underline mr-2">إلغاء</button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <RequestTable gridKey="hr.expenses" rowClass="bg-gray-50 border-b"
+          rows={claims} headerProps={headerProps} empty="لا توجد مطالبات" kind="expense" onCancel={id => cancel.mutate(id)}
+          columns={[
+            { key: 'staff_sort', type: 'text', label: 'الموظف', td: 'px-4 py-3 font-medium', cell: c => (
+              <>{c.employee_name || c.staff_name || '—'}<span className="block text-[11px] text-gray-400 font-mono">{c.employee_hr_code || c.staff_code || ''}</span></>) },
+            { key: 'amount', type: 'number', label: 'المبلغ', td: 'px-4 py-3 font-semibold', cell: c => (c.amount ? Number(c.amount).toLocaleString('ar-EG') + ' ج' : '—') },
+            { key: 'category_sort', type: 'text', label: 'الفئة', td: 'px-4 py-3 text-gray-500', cell: c => c.category_display || c.category || '—' },
+            { key: 'description', type: 'text', label: 'الوصف', td: 'px-4 py-3 text-gray-500', cell: c => c.description || '—' },
+            { key: 'status_rank', type: 'number', label: 'الحالة', td: 'px-4 py-3', cell: c => <Badge status={c.status} /> },
+          ]} />
       )}
     </div>
   )
@@ -694,43 +643,17 @@ function PermitsTab() {
       )}
 
       {isLoading ? <div className="text-center py-10 text-gray-400">جاري التحميل...</div> : (
-        <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="bg-gray-50 border-b">
-                <SortTh {...headerProps('staff_sort', 'text')} className="px-4 py-3 text-right font-semibold text-gray-600">الموظف</SortTh>
-                <SortTh {...headerProps('code_sort', 'text')} className="px-4 py-3 text-right font-semibold text-gray-600">كود</SortTh>
-                <SortTh {...headerProps('type_sort', 'text')} className="px-4 py-3 text-right font-semibold text-gray-600">النوع</SortTh>
-                <SortTh {...headerProps('date', 'date')} className="px-4 py-3 text-right font-semibold text-gray-600">التاريخ</SortTh>
-                <SortTh {...headerProps('time_from', 'text')} className="px-4 py-3 text-right font-semibold text-gray-600">من - حتى</SortTh>
-                <SortTh {...headerProps('destination', 'text')} className="px-4 py-3 text-right font-semibold text-gray-600">الجهة</SortTh>
-                <SortTh {...headerProps('status_rank', 'number')} className="px-4 py-3 text-right font-semibold text-gray-600">الحالة</SortTh>
-                <th className="px-4 py-3"></th>
-              </tr>
-            </thead>
-            <tbody>
-              {permits.length === 0 ? (
-                <tr><td colSpan={8} className="text-center py-10 text-gray-400">لا توجد أذونات</td></tr>
-              ) : permits.map(p => (
-                <tr key={p.id} className="border-b border-gray-100 hover:bg-gray-50">
-                  <td className="px-4 py-3 font-medium">{p.staff_name || '—'}</td>
-                  <td className="px-4 py-3 text-gray-500 font-mono text-xs">{p.employee_hr_code || p.staff_code || '—'}</td>
-                  <td className="px-4 py-3 text-gray-600">{p.permit_type_display || '—'}</td>
-                  <td className="px-4 py-3 text-gray-600">{p.date ? new Date(p.date).toLocaleDateString('ar-EG') : '—'}</td>
-                  <td className="px-4 py-3 text-gray-600" dir="ltr">{fmtTime(p.time_from)} - {fmtTime(p.time_to)}</td>
-                  <td className="px-4 py-3 text-gray-500">{p.destination || '—'}</td>
-                  <td className="px-4 py-3"><Badge status={p.status} /></td>
-                  <td className="px-4 py-3 whitespace-nowrap">
-                    <PrintLink kind="permit" row={p} />
-                    {CANCELLABLE.has(p.status) && (
-                      <button data-tour="hr-requests-cancel" onClick={() => cancel.mutate(p.id)} className="text-xs text-red-600 hover:underline mr-2">إلغاء</button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <RequestTable gridKey="hr.permits" rowClass="bg-gray-50 border-b"
+          rows={permits} headerProps={headerProps} empty="لا توجد أذونات" kind="permit" onCancel={id => cancel.mutate(id)}
+          columns={[
+            { key: 'code_sort', type: 'text', label: 'كود', td: 'px-4 py-3 text-gray-500 font-mono text-xs', cell: p => p.employee_hr_code || p.staff_code || '—' },
+            { key: 'staff_sort', type: 'text', label: 'الموظف', td: 'px-4 py-3 font-medium', cell: p => p.staff_name || '—' },
+            { key: 'type_sort', type: 'text', label: 'النوع', td: 'px-4 py-3 text-gray-600', cell: p => p.permit_type_display || '—' },
+            { key: 'date', type: 'date', label: 'التاريخ', td: 'px-4 py-3 text-gray-600', cell: p => arDate(p.date) },
+            { key: 'time_from', type: 'text', label: 'من - حتى', td: 'px-4 py-3 text-gray-600', dir: 'ltr', cell: p => <>{fmtTime(p.time_from)} - {fmtTime(p.time_to)}</> },
+            { key: 'destination', type: 'text', label: 'الجهة', td: 'px-4 py-3 text-gray-500', cell: p => p.destination || '—' },
+            { key: 'status_rank', type: 'number', label: 'الحالة', td: 'px-4 py-3', cell: p => <Badge status={p.status} /> },
+          ]} />
       )}
     </div>
   )

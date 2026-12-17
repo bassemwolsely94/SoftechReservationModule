@@ -5,13 +5,14 @@
  * Tabs: المقترحات (candidates) · الاستثناءات (exceptions) · الحصر (parties + ledger).
  * Approve/Reject write only to our PostgreSQL mirror — never to SOFTECH.
  */
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { reconciliationApi } from '../api/client'
 import { wildcardMatch } from '../utils/wildcard'
 import useHelpTab from '../help/useHelpTab'
 import DataFreshnessBar from '../components/DataFreshnessBar'
+import Popover from '../components/Popover'
 import { fa } from '../utils/flowArrow'
 import useSortableRows from '../hooks/useSortableRows'
 import SortHeader from '../components/SortTh'   // shared client-sort header (this file's own SortTh is the server-ordering one)
@@ -1391,6 +1392,7 @@ function UnpaidTab({ scope }) {
 // ── shared filter bar: multi-select suppliers · date range · value range ─────
 function SupplierMultiSelect({ partyType, selected, onChange }) {
   const [open, setOpen] = useState(false)
+  const btnRef = useRef(null)   // anchor of the floating supplier list
   const [q, setQ] = useState('')
   const { data: options = [] } = useQuery({
     queryKey: ['recon', 'supplier-options', partyType],
@@ -1405,14 +1407,14 @@ function SupplierMultiSelect({ partyType, selected, onChange }) {
   const toggle = (code) => onChange(selected.includes(code) ? selected.filter(c => c !== code) : [...selected, code])
   return (
     <div className="relative">
-      <button onClick={() => setOpen(!open)}
+      <button ref={btnRef} onClick={() => setOpen(!open)}
               className="border border-gray-200 rounded-lg px-3 py-1 text-sm bg-white min-w-56 text-right flex items-center gap-2">
         <span className="text-gray-500">الموردون:</span>
         <span className="font-medium text-[#022871]">{selected.length ? `${selected.length} محدد` : 'الكل'}</span>
         <span className="text-gray-400 mr-auto">{open ? '▲' : '▼'}</span>
       </button>
-      {open && (
-        <div className="absolute z-30 mt-1 w-96 max-w-[90vw] bg-white border border-gray-200 rounded-lg shadow-lg p-2" onMouseLeave={() => setOpen(false)}>
+      <Popover open={open} anchorRef={btnRef} onClose={() => setOpen(false)} ariaLabel="الموردون"
+               className="w-96 max-w-[90vw] p-2" onMouseLeave={() => setOpen(false)}>
           <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="ابحث بالكود أو الاسم…"
                  className="w-full border border-gray-200 rounded px-2 py-1 text-sm mb-2" />
           <div className="flex gap-2 text-xs mb-1">
@@ -1430,8 +1432,7 @@ function SupplierMultiSelect({ partyType, selected, onChange }) {
             ))}
             {shown.length === 0 && <div className="text-xs text-gray-400 p-2">لا نتائج</div>}
           </div>
-        </div>
-      )}
+      </Popover>
       {selected.length > 0 && (
         <div className="flex flex-wrap gap-1 mt-1 max-w-xl">
           {selected.map(c => (

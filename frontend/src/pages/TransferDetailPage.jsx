@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from 'react'
+import { Fragment, useState, useRef, useEffect, useCallback } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { transfersApi, itemsApi } from '../api/client'
@@ -17,6 +17,8 @@ import PhoneAlertStatusChip from '../components/PhoneAlertStatusChip'
 import { fa } from '../utils/flowArrow'
 import SortTh from '../components/SortTh'
 import useSortableRows from '../hooks/useSortableRows'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 import RemovedFileNote from '../components/RemovedFileNote'
 import { useToast } from '../components/ui'
 import { ConfirmButton } from '../components/InlineConfirm'
@@ -368,6 +370,30 @@ const SOFTECH_DOCTYPE = {
 const matchedValue = (it, k) => (
   k === 'name' ? (it.itemname || it.itemcode) : k === 'level' ? (MATCH_LEVEL_CFG[it.match_level] || MATCH_LEVEL_CFG.not_found).label : it[k])
 
+const MATCH_TH = 'text-right pb-1.5 text-gray-400 font-semibold'
+const MATCH_COLS = [
+  { key: 'name', label: 'الصنف', type: 'text', cell: it => (
+    <td className="py-2 pr-0 font-semibold text-gray-800">
+      {it.itemname || it.itemcode}
+      {it.itemcode && <span className="font-mono text-gray-400 mr-1 text-[10px]">({it.itemcode})</span>}
+    </td>) },
+  { key: 'requested_qty', label: 'الكمية المطلوبة', type: 'number', cell: it => <td className="py-2 tabular-nums text-gray-700">{it.requested_qty}</td> },
+  { key: 'erp_qty', label: 'كمية ERP', type: 'number', cell: it => (
+    <td className="py-2 tabular-nums text-gray-700">
+      {it.erp_qty != null ? it.erp_qty : <span className="text-gray-300">—</span>}
+    </td>) },
+  { key: 'level', label: 'الحالة', type: 'text', cell: it => {
+    const lv = MATCH_LEVEL_CFG[it.match_level] || MATCH_LEVEL_CFG.not_found
+    return (
+      <td className="py-2">
+        <span className="inline-flex items-center gap-1 font-medium" style={{ color: lv.text }}>
+          {lv.icon} {lv.label}
+        </span>
+      </td>
+    )
+  } },
+]
+
 function ERPMatchPanel({ tr, onRefresh }) {
   const toast = useToast()
   const [checking, setChecking] = useState(false)
@@ -376,6 +402,7 @@ function ERPMatchPanel({ tr, onRefresh }) {
   const status = tr.erp_match_status
   // matched ERP lines: all loaded → sort in the browser (hook before the early returns)
   const matched = useSortableRows(tr.erp_matched_items || [], { getValue: matchedValue })
+  const mco = useColumnOrder('transfers.detail.erp_match', MATCH_COLS)
 
   // Clean up cooldown timer on unmount
   useEffect(() => () => { if (cooldownRef.current) clearInterval(cooldownRef.current) }, [])
@@ -520,37 +547,22 @@ function ERPMatchPanel({ tr, onRefresh }) {
       {/* Matched items table */}
       {items.length > 0 && (
         <div className="mb-4">
-          <div className="text-xs font-bold text-gray-500 mb-2">تفاصيل الأصناف</div>
+          <div className="text-xs font-bold text-gray-500 mb-2">تفاصيل الأصناف <ColumnOrderReset isCustom={mco.isCustom} reset={mco.reset} className="ms-2 font-normal" /></div>
           <table className="w-full text-xs">
             <thead>
               <tr className="border-b border-gray-100">
-                <SortTh {...matched.headerProps('name', 'text')} className="text-right pb-1.5 text-gray-400 font-semibold">الصنف</SortTh>
-                <SortTh {...matched.headerProps('requested_qty', 'number')} className="text-right pb-1.5 text-gray-400 font-semibold">الكمية المطلوبة</SortTh>
-                <SortTh {...matched.headerProps('erp_qty', 'number')} className="text-right pb-1.5 text-gray-400 font-semibold">كمية ERP</SortTh>
-                <SortTh {...matched.headerProps('level', 'text')} className="text-right pb-1.5 text-gray-400 font-semibold">الحالة</SortTh>
+                {mco.ordered.map(c => (
+                  <SortTh key={c.key} {...matched.headerProps(c.key, c.type)} className={MATCH_TH}
+                          colProps={mco.colProps(c.key)} dropTarget={mco.dropTarget}>{c.label}</SortTh>
+                ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-50">
-              {matched.sorted.map((it, i) => {
-                const lv = MATCH_LEVEL_CFG[it.match_level] || MATCH_LEVEL_CFG.not_found
-                return (
-                  <tr key={i} className="hover:bg-gray-50">
-                    <td className="py-2 pr-0 font-semibold text-gray-800">
-                      {it.itemname || it.itemcode}
-                      {it.itemcode && <span className="font-mono text-gray-400 mr-1 text-[10px]">({it.itemcode})</span>}
-                    </td>
-                    <td className="py-2 tabular-nums text-gray-700">{it.requested_qty}</td>
-                    <td className="py-2 tabular-nums text-gray-700">
-                      {it.erp_qty != null ? it.erp_qty : <span className="text-gray-300">—</span>}
-                    </td>
-                    <td className="py-2">
-                      <span className="inline-flex items-center gap-1 font-medium" style={{ color: lv.text }}>
-                        {lv.icon} {lv.label}
-                      </span>
-                    </td>
-                  </tr>
-                )
-              })}
+              {matched.sorted.map((it, i) => (
+                <tr key={i} className="hover:bg-gray-50">
+                  {mco.ordered.map(c => <Fragment key={c.key}>{c.cell(it)}</Fragment>)}
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
@@ -771,10 +783,84 @@ function ItemsTab({ tr, onRefresh }) {
     : k === 'avail' ? (destStock[String(l.item)] ?? l.available_stock ?? null)
     : l[k]), [destStock])
   const lines = useSortableRows(tr.items, { getValue: lineValue })
+  const availOf = line => destStock[String(line.item)] ?? line.available_stock ?? null
+  const lineCols = [
+    { key: 'name', label: 'الصنف', type: 'text', cell: line => (
+      <td className="py-3 px-2">
+        <div className="font-semibold text-gray-800">{line.item_name}</div>
+        <div className="flex items-center gap-2 mt-0.5">
+          <span className="text-xs text-gray-400 font-mono">{line.item_softech_id}</span>
+          {line.item_sale_price > 0 && (
+            <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded">
+              {Number(line.item_sale_price).toFixed(2)} ج.م
+            </span>
+          )}
+        </div>
+        {line.item_scientific && (
+          <div className="text-xs text-gray-400 italic mt-0.5">{line.item_scientific}</div>
+        )}
+      </td>) },
+    { key: 'quantity', label: 'مطلوب', type: 'number', cell: line => (
+      <td className="py-3 px-2 font-bold tabular-nums text-gray-800">
+        {line.quantity}
+      </td>) },
+    { key: 'approved_quantity', label: 'معتمد', type: 'number', cell: line => (
+      <td className="py-3 px-2 tabular-nums">
+        {line.approved_quantity != null ? (
+          <span className={`font-bold ${Number(line.approved_quantity) < Number(line.quantity) ? 'text-orange-600' : 'text-blue-700'}`}>
+            {line.approved_quantity}
+            {Number(line.approved_quantity) < Number(line.quantity) && (
+              <span className="text-[10px] text-orange-400 mr-1">جزئي</span>
+            )}
+          </span>
+        ) : (
+          <span className="text-gray-300 text-xs">—</span>
+        )}
+      </td>) },
+    { key: 'received_quantity', label: 'مستلم', type: 'number', cell: line => (
+      <td className="py-3 px-2 tabular-nums">
+        {line.received_quantity != null ? (
+          <span className={`font-bold ${Number(line.received_quantity) < Number(line.packed_quantity ?? line.approved_quantity ?? line.quantity) ? 'text-red-600' : 'text-green-700'}`}>
+            {line.received_quantity}
+            {Number(line.received_quantity) < Number(line.packed_quantity ?? line.approved_quantity ?? line.quantity) && (
+              <span className="text-[10px] text-red-400 mr-1">نقص</span>
+            )}
+          </span>
+        ) : (
+          <span className="text-gray-300 text-xs">—</span>
+        )}
+      </td>) },
+    { key: 'avail', label: 'متاح بالمصدر', type: 'number', cell: line => {
+      const avail = availOf(line)
+      return (
+        <td className="py-3 px-2">
+          {avail !== null ? (
+            <span className={`font-bold tabular-nums ${
+              avail > 10 ? 'text-green-700' : avail > 0 ? 'text-orange-600' : 'text-red-500'
+            }`}>
+              {avail > 0 ? `${avail}` : 'نفد'}
+            </span>
+          ) : (
+            <span className="text-gray-300 text-xs">—</span>
+          )}
+        </td>
+      )
+    } },
+    { key: 'notes', label: 'ملاحظة', type: 'text', cell: line => <td className="py-3 px-2 text-xs text-gray-500">{line.notes || '—'}</td> },
+    ...(tr.is_editable ? [{ key: 'remove', label: '', pinned: true, plain: true, cell: line => (
+      <td className="py-3 px-2">
+        <button data-tour="transfers-detail-remove-item" onClick={() => removeItem(line.id)}
+          className="text-gray-300 hover:text-red-400 text-lg leading-none transition-colors">
+          ✕
+        </button>
+      </td>) }] : []),
+  ]
+  const lco = useColumnOrder('transfers.detail.items', lineCols)
 
   return (
     <div>
       {/* Items table */}
+      {tr.items.length > 0 && <ColumnOrderReset isCustom={lco.isCustom} reset={lco.reset} className="mb-2" />}
       {tr.items.length === 0 ? (
         <div className="text-center py-10 text-gray-400">
           <div className="text-4xl mb-2">💊</div>
@@ -784,84 +870,18 @@ function ItemsTab({ tr, onRefresh }) {
         <table className="w-full text-sm mb-4">
           <thead>
             <tr className="border-b border-gray-100">
-              <SortTh {...lines.headerProps('name', 'text')} className="text-right pb-2 px-2 text-xs font-semibold text-gray-400">الصنف</SortTh>
-              <SortTh {...lines.headerProps('quantity', 'number')} className="text-right pb-2 px-2 text-xs font-semibold text-gray-400">مطلوب</SortTh>
-              <SortTh {...lines.headerProps('approved_quantity', 'number')} className="text-right pb-2 px-2 text-xs font-semibold text-gray-400">معتمد</SortTh>
-              <SortTh {...lines.headerProps('received_quantity', 'number')} className="text-right pb-2 px-2 text-xs font-semibold text-gray-400">مستلم</SortTh>
-              <SortTh {...lines.headerProps('avail', 'number')} className="text-right pb-2 px-2 text-xs font-semibold text-gray-400">متاح بالمصدر</SortTh>
-              <SortTh {...lines.headerProps('notes', 'text')} className="text-right pb-2 px-2 text-xs font-semibold text-gray-400">ملاحظة</SortTh>
-              {tr.is_editable && <th className="pb-2 px-2" />}
+              {lco.ordered.map(c => (c.plain
+                ? <th key={c.key} className="pb-2 px-2" data-col={c.key} />
+                : <SortTh key={c.key} {...lines.headerProps(c.key, c.type)} className="text-right pb-2 px-2 text-xs font-semibold text-gray-400"
+                          colProps={lco.colProps(c.key)} dropTarget={lco.dropTarget}>{c.label}</SortTh>))}
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-50">
-            {lines.sorted.map(line => {
-              const avail = destStock[String(line.item)] ?? line.available_stock ?? null
-              return (
-                <tr key={line.id} className="hover:bg-gray-50">
-                  <td className="py-3 px-2">
-                    <div className="font-semibold text-gray-800">{line.item_name}</div>
-                    <div className="flex items-center gap-2 mt-0.5">
-                      <span className="text-xs text-gray-400 font-mono">{line.item_softech_id}</span>
-                      {line.item_sale_price > 0 && (
-                        <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded">
-                          {Number(line.item_sale_price).toFixed(2)} ج.م
-                        </span>
-                      )}
-                    </div>
-                    {line.item_scientific && (
-                      <div className="text-xs text-gray-400 italic mt-0.5">{line.item_scientific}</div>
-                    )}
-                  </td>
-                  <td className="py-3 px-2 font-bold tabular-nums text-gray-800">
-                    {line.quantity}
-                  </td>
-                  <td className="py-3 px-2 tabular-nums">
-                    {line.approved_quantity != null ? (
-                      <span className={`font-bold ${Number(line.approved_quantity) < Number(line.quantity) ? 'text-orange-600' : 'text-blue-700'}`}>
-                        {line.approved_quantity}
-                        {Number(line.approved_quantity) < Number(line.quantity) && (
-                          <span className="text-[10px] text-orange-400 mr-1">جزئي</span>
-                        )}
-                      </span>
-                    ) : (
-                      <span className="text-gray-300 text-xs">—</span>
-                    )}
-                  </td>
-                  <td className="py-3 px-2 tabular-nums">
-                    {line.received_quantity != null ? (
-                      <span className={`font-bold ${Number(line.received_quantity) < Number(line.packed_quantity ?? line.approved_quantity ?? line.quantity) ? 'text-red-600' : 'text-green-700'}`}>
-                        {line.received_quantity}
-                        {Number(line.received_quantity) < Number(line.packed_quantity ?? line.approved_quantity ?? line.quantity) && (
-                          <span className="text-[10px] text-red-400 mr-1">نقص</span>
-                        )}
-                      </span>
-                    ) : (
-                      <span className="text-gray-300 text-xs">—</span>
-                    )}
-                  </td>
-                  <td className="py-3 px-2">
-                    {avail !== null ? (
-                      <span className={`font-bold tabular-nums ${
-                        avail > 10 ? 'text-green-700' : avail > 0 ? 'text-orange-600' : 'text-red-500'
-                      }`}>
-                        {avail > 0 ? `${avail}` : 'نفد'}
-                      </span>
-                    ) : (
-                      <span className="text-gray-300 text-xs">—</span>
-                    )}
-                  </td>
-                  <td className="py-3 px-2 text-xs text-gray-500">{line.notes || '—'}</td>
-                  {tr.is_editable && (
-                    <td className="py-3 px-2">
-                      <button data-tour="transfers-detail-remove-item" onClick={() => removeItem(line.id)}
-                        className="text-gray-300 hover:text-red-400 text-lg leading-none transition-colors">
-                        ✕
-                      </button>
-                    </td>
-                  )}
-                </tr>
-              )
-            })}
+            {lines.sorted.map(line => (
+              <tr key={line.id} className="hover:bg-gray-50">
+                {lco.ordered.map(c => <Fragment key={c.key}>{c.cell(line)}</Fragment>)}
+              </tr>
+            ))}
           </tbody>
         </table>
       )}

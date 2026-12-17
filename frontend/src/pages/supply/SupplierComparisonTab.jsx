@@ -10,7 +10,9 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { supplyApi } from '../../api/client'
 import ProgressBar from '../../components/ProgressBar'
 import { wildcardMatch } from '../../utils/wildcard'
-import { Chip, btnGhost, downloadBlob, errText, inputCls, money, q, SortTh, useSort } from './supplyUi'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
+import { Chip, btnGhost, downloadBlob, errText, inputCls, money, q, OrderedHeads, orderedCells, useSort } from './supplyUi'
 
 const STATE = {
   buy: ['اشترِ', 'emerald'], compare: ['قارن يدوياً', 'amber'], not_needed: ['غير مطلوب', 'gray'],
@@ -78,6 +80,19 @@ function OfferCell({ c }) {
   )
 }
 
+const BOUGHT_COLS = [
+  { key: 'name', label: 'المورد', th: 'px-2 py-1 text-right',
+    cell: x => <td className="px-2 py-1">{x.name} <span className="text-content/40">({x.code})</span></td> },
+  { key: 'tier', label: 'النوع', th: 'px-2 py-1',
+    cell: x => <td className="px-2 py-1 text-center">{{ distributor: 'موزع', manufacturer: 'شركة', warehouse: 'مخزن', other: 'مورد' }[x.tier]}</td> },
+  { key: 'last', label: 'آخر شراء', th: 'px-2 py-1',
+    cell: x => <td className="px-2 py-1 text-center tabular-nums">{day(x.last.date)}{x.old_price && <span className="text-rose-600"> · سعر قديم</span>}</td> },
+  { key: 'disc', label: 'الخصم الفعلي', th: 'px-2 py-1', cell: x => <td className="px-2 py-1 text-center tabular-nums">{fmtPct(x.last.discount_pct)}</td> },
+  { key: 'best', label: 'أفضل خصم', th: 'px-2 py-1', cell: x => <td className="px-2 py-1 text-center tabular-nums">{fmtPct(x.best.discount_pct)}</td> },
+  { key: 'cost', label: 'تكلفته اليوم', th: 'px-2 py-1', cell: x => <td className="px-2 py-1 text-center tabular-nums">{money(x.cost_now)}</td> },
+  { key: 'qty', label: 'كمية 12 شهر', th: 'px-2 py-1', cell: x => <td className="px-2 py-1 text-center tabular-nums">{q(x.qty_12m)}</td> },
+]
+
 // Who supplies the item: SOFTECH's main supplier + who we really bought from (12 months).
 function NetworkPanel({ r }) {
   const b = r.network?.bought || []
@@ -85,6 +100,7 @@ function NetworkPanel({ r }) {
     name: x => x.name, tier: x => x.tier, last: x => x.last?.date, disc: x => x.last?.discount_pct,
     best: x => x.best?.discount_pct, cost: x => x.cost_now, qty: x => x.qty_12m,
   })
+  const bco = useColumnOrder('supply.compare.bought', BOUGHT_COLS)
   return (
     <div className="grid md:grid-cols-[16rem_1fr] gap-3 text-xs">
       <div className="space-y-1">
@@ -102,28 +118,17 @@ function NetworkPanel({ r }) {
         {r.uncovered > 0 && <div className="text-rose-600">غير مغطى: {q(r.uncovered)}</div>}
       </div>
       <div>
-        <div className="text-content/60 mb-1">مشتريات آخر 12 شهراً (الخصم الفعلي بعد البونص من سعر الجمهور وقت الشراء)</div>
+        <div className="text-content/60 mb-1">مشتريات آخر 12 شهراً (الخصم الفعلي بعد البونص من سعر الجمهور وقت الشراء)
+          {' '}<ColumnOrderReset isCustom={bco.isCustom} reset={bco.reset} /></div>
         {b.length === 0 ? <div className="text-content/50">لا مشتريات مسجلة.</div> : (
           <table className="w-full bg-surface rounded border border-line">
             <thead className="bg-surface-2 text-content/60">
-              <tr><SortTh k="name" {...bg} className="px-2 py-1 text-right">المورد</SortTh>
-                <SortTh k="tier" {...bg} className="px-2 py-1">النوع</SortTh>
-                <SortTh k="last" {...bg} className="px-2 py-1">آخر شراء</SortTh>
-                <SortTh k="disc" {...bg} className="px-2 py-1">الخصم الفعلي</SortTh>
-                <SortTh k="best" {...bg} className="px-2 py-1">أفضل خصم</SortTh>
-                <SortTh k="cost" {...bg} className="px-2 py-1">تكلفته اليوم</SortTh>
-                <SortTh k="qty" {...bg} className="px-2 py-1">كمية 12 شهر</SortTh></tr>
+              <tr><OrderedHeads co={bco} grid={bg} /></tr>
             </thead>
             <tbody>
               {bg.sorted.map(x => (
                 <tr key={x.code} className="border-t border-line">
-                  <td className="px-2 py-1">{x.name} <span className="text-content/40">({x.code})</span></td>
-                  <td className="px-2 py-1 text-center">{{ distributor: 'موزع', manufacturer: 'شركة', warehouse: 'مخزن', other: 'مورد' }[x.tier]}</td>
-                  <td className="px-2 py-1 text-center tabular-nums">{day(x.last.date)}{x.old_price && <span className="text-rose-600"> · سعر قديم</span>}</td>
-                  <td className="px-2 py-1 text-center tabular-nums">{fmtPct(x.last.discount_pct)}</td>
-                  <td className="px-2 py-1 text-center tabular-nums">{fmtPct(x.best.discount_pct)}</td>
-                  <td className="px-2 py-1 text-center tabular-nums">{money(x.cost_now)}</td>
-                  <td className="px-2 py-1 text-center tabular-nums">{q(x.qty_12m)}</td>
+                  {orderedCells(bco, x)}
                 </tr>))}
             </tbody>
           </table>)}
@@ -158,6 +163,45 @@ export default function SupplierComparisonTab() {
     warehouses: r => (Number.isFinite(bestWh(r)) ? bestWh(r) : null),
     ...Object.fromEntries(sups.map(x => [`sup:${x.key}`, r => cellOf(r, x.key)?.discount_pct])),
   })
+  const hasWh = (d?.warehouses || []).length > 0
+  // «الصنف» stays pinned first: it is the sticky column while the supplier columns scroll
+  const columns = [
+    { key: 'item', label: 'الصنف', pinned: true, th: 'px-2 py-2 text-right min-w-[16rem] sticky right-0 bg-surface-2', cell: r => (
+      <td className="px-2 py-1 align-top sticky right-0 bg-surface">
+        <div className="font-medium text-content">{r.item_name}</div>
+        <div className="text-[10px] text-content/50 font-mono">{r.item_code} · جمهور {money(r.public_price)}</div>
+        <div className="flex flex-wrap gap-1 mt-0.5">
+          {r.flags.map(f => FLAG[f] && <Chip key={f} tone={FLAG[f][1]}>{FLAG[f][0]}</Chip>)}
+        </div>
+      </td>) },
+    { key: 'rate', label: 'المعدل', th: 'px-2 py-2', title: 'معدل البيع الشهري (كل الفروع)',
+      cell: r => <td className="px-2 py-1 text-center tabular-nums align-top">{q(r.monthly_rate)}</td> },
+    { key: 'stock', label: 'الرصيد', th: 'px-2 py-2', cell: r => <td className="px-2 py-1 text-center tabular-nums align-top">{q(r.stock)}</td> },
+    { key: 'transit', label: 'بالطريق', th: 'px-2 py-2', cell: r => <td className="px-2 py-1 text-center tabular-nums align-top">{q(r.in_transit)}</td> },
+    { key: 'need', label: 'الاحتياج', th: 'px-2 py-2 font-bold', title: 'الاحتياج الصافي للشركة بعد التغطية الداخلية من فروع فوق الهدف',
+      cell: r => <td className="px-2 py-1 text-center tabular-nums align-top font-bold">{q(r.need)}</td> },
+    { key: 'decision', label: 'القرار', th: 'px-2 py-2 min-w-[10rem]', title: 'ترتيب بخصم المورد الأفضل', cell: (r, x) => (
+      <td className="px-2 py-1 align-top">
+        <Chip tone={x.tone}>{x.sl}</Chip>
+        {r.best && r.state !== 'not_needed' && (
+          <div className="mt-0.5">{r.best.supplier_name}
+            {r.best.discount_pct != null && <span className="text-content/60"> · {fmtPct(r.best.discount_pct)}</span>}</div>)}
+        {r.allocation?.length > 0 && <div className="text-[10px] text-content/55">
+          {r.allocation.map(a => `${a.supplier_name}: ${q(a.qty)}`).join(' + ')}</div>}
+      </td>) },
+    ...sups.map(sp => ({
+      key: `sup:${sp.key}`, th: 'px-2 py-2 min-w-[9rem]', title: 'ترتيب بخصم هذا المورد',
+      label: <>{sp.name}<div className="text-[10px] font-normal text-content/45">{sp.tier_label} · {sp.items} صنف</div></>,
+      cell: (r, x) => <OfferCell c={x.by[sp.key]} />,
+    })),
+    ...(hasWh ? [{
+      key: 'warehouses', th: 'px-2 py-2 min-w-[10rem]',
+      label: <>المخازن<div className="text-[10px] font-normal text-content/45">{d.warehouses.map(w => w.name).join('، ')}</div></>,
+      cell: (r, x) => (x.wh.length ? <OfferCell c={{ ...x.wh[0], signals: [...(x.wh[0].signals || []), x.wh[0].supplier_name] }} />
+        : <td className="px-2 py-1 text-center text-content/25">—</td>),
+    }] : []),
+  ]
+  const co = useColumnOrder('supply.compare', columns)
   const s = d?.summary || {}
   const whCount = (d?.rows || []).filter(r => r.flags.includes('warehouse_cheaper')).length
 
@@ -172,6 +216,7 @@ export default function SupplierComparisonTab() {
           className={`${inputCls} text-xs w-56`} />
         <button data-tour="purchasing-supply-compare-export" type="button" className={btnGhost} disabled={!d || xl.isPending} onClick={() => xl.mutate()}>
           {xl.isPending ? 'جارٍ التجهيز…' : 'تصدير Excel'}</button>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         <span className="text-[11px] text-content/50 ms-auto">
           التكلفة من مشترياتنا الفعلية (خصم من سعر الجمهور الحالي) + بونص القائمة · الأفضل أرخص بأكثر من {d?.better_pct ?? 1}% أو ببونص
         </span>
@@ -200,18 +245,7 @@ export default function SupplierComparisonTab() {
               <table className="text-xs w-full">
                 <thead className="bg-surface-2 text-content/70 sticky top-0 z-10">
                   <tr>
-                    <SortTh k="item" {...grid} className="px-2 py-2 text-right min-w-[16rem] sticky right-0 bg-surface-2">الصنف</SortTh>
-                    <SortTh k="rate" {...grid} className="px-2 py-2" title="معدل البيع الشهري (كل الفروع)">المعدل</SortTh>
-                    <SortTh k="stock" {...grid} className="px-2 py-2">الرصيد</SortTh>
-                    <SortTh k="transit" {...grid} className="px-2 py-2">بالطريق</SortTh>
-                    <SortTh k="need" {...grid} className="px-2 py-2 font-bold" title="الاحتياج الصافي للشركة بعد التغطية الداخلية من فروع فوق الهدف">الاحتياج</SortTh>
-                    <SortTh k="decision" {...grid} className="px-2 py-2 min-w-[10rem]" title="ترتيب بخصم المورد الأفضل">القرار</SortTh>
-                    {sups.map(x => (
-                      <SortTh key={x.key} k={`sup:${x.key}`} {...grid} className="px-2 py-2 min-w-[9rem]" title="ترتيب بخصم هذا المورد">{x.name}
-                        <div className="text-[10px] font-normal text-content/45">{x.tier_label} · {x.items} صنف</div></SortTh>))}
-                    {(d.warehouses || []).length > 0 && (
-                      <SortTh k="warehouses" {...grid} className="px-2 py-2 min-w-[10rem]">المخازن<div className="text-[10px] font-normal text-content/45">
-                        {d.warehouses.map(w => w.name).join('، ')}</div></SortTh>)}
+                    <OrderedHeads co={co} grid={grid} />
                   </tr>
                 </thead>
                 <tbody>
@@ -224,29 +258,7 @@ export default function SupplierComparisonTab() {
                       <Fragment key={r.item_id}>
                         <tr className="border-t border-line hover:bg-surface-2/50 cursor-pointer"
                           onClick={() => setOpen(o => (o === r.item_id ? null : r.item_id))}>
-                          <td className="px-2 py-1 align-top sticky right-0 bg-surface">
-                            <div className="font-medium text-content">{r.item_name}</div>
-                            <div className="text-[10px] text-content/50 font-mono">{r.item_code} · جمهور {money(r.public_price)}</div>
-                            <div className="flex flex-wrap gap-1 mt-0.5">
-                              {r.flags.map(f => FLAG[f] && <Chip key={f} tone={FLAG[f][1]}>{FLAG[f][0]}</Chip>)}
-                            </div>
-                          </td>
-                          <td className="px-2 py-1 text-center tabular-nums align-top">{q(r.monthly_rate)}</td>
-                          <td className="px-2 py-1 text-center tabular-nums align-top">{q(r.stock)}</td>
-                          <td className="px-2 py-1 text-center tabular-nums align-top">{q(r.in_transit)}</td>
-                          <td className="px-2 py-1 text-center tabular-nums align-top font-bold">{q(r.need)}</td>
-                          <td className="px-2 py-1 align-top">
-                            <Chip tone={tone}>{sl}</Chip>
-                            {r.best && r.state !== 'not_needed' && (
-                              <div className="mt-0.5">{r.best.supplier_name}
-                                {r.best.discount_pct != null && <span className="text-content/60"> · {fmtPct(r.best.discount_pct)}</span>}</div>)}
-                            {r.allocation?.length > 0 && <div className="text-[10px] text-content/55">
-                              {r.allocation.map(a => `${a.supplier_name}: ${q(a.qty)}`).join(' + ')}</div>}
-                          </td>
-                          {sups.map(x => <OfferCell key={x.key} c={by[x.key]} />)}
-                          {(d.warehouses || []).length > 0 && (
-                            wh.length ? <OfferCell c={{ ...wh[0], signals: [...(wh[0].signals || []), wh[0].supplier_name] }} />
-                              : <td className="px-2 py-1 text-center text-content/25">—</td>)}
+                          {orderedCells(co, r, { by, wh, sl, tone })}
                         </tr>
                         {open === r.item_id && (
                           <tr className="bg-surface-2/40"><td colSpan={7 + sups.length} className="px-3 py-2"><NetworkPanel r={r} /></td></tr>)}

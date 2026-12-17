@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 2 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 _CREW_ROW = T('في تبويب «👥 الأطقم» اضغط اسم طاقم في القائمة فيظهر محرره بجانبها.',
               'On the "👥 Crews" tab, click a crew in the list and its editor opens beside it.')
 _EDIT_ONLY = T('يظهر لمن لديه صلاحية تعديل الأطقم فقط.', 'Shows only for people allowed to edit crews.')
@@ -145,6 +150,7 @@ SCREENS = [
                        'everyone selling under their own account.')},
         ],
         'tips': [
+            _COLUMN_DRAG_TIP,
             T('تعديلات الأطقم تبدأ من تاريخ، ولا تبدأ قبل أول الشهر الحالي — السيرفر يرفض غير ذلك.',
               'Crew changes start from a date, never before the first of the current month — the server refuses otherwise.'),
             T('كل الجداول تترتب بالضغط على عنوان العمود.', 'Every table sorts by clicking a column header.'),
@@ -187,6 +193,7 @@ SCREENS = [
                        'The biggest accounts by amount. "Generic account" counts the account as unknown.'),
              'open_hint': _UNATTRIBUTED_TAB},
         ],
-        'updated': '2026-11-18',
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
 ]

@@ -24,6 +24,8 @@ import { ar } from 'date-fns/locale'
 import useHelpTab from '../help/useHelpTab'
 import useServerSort from '../hooks/useServerSort'
 import SortTh from '../components/SortTh'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 
 // header sorting runs on the server (the list is paged / cut at 50, so sorting only the visible rows would lie);
 // the caller's phone number is masked for some roles → only the PBX caller name is sortable
@@ -368,6 +370,47 @@ function KpiTab() {
 
 // ── Tab: Calls Log ────────────────────────────────────────────────────────────
 
+const TH = 'text-right px-4 py-3 font-medium'
+const CALL_COLUMNS = [
+  { key: 'caller_name', label: 'المتصل', sort: 'text', td: 'px-4 py-2.5', cell: call => (<>
+    <div className="font-medium text-gray-800 leading-tight">
+      {call.caller_name || call.phone_number}
+    </div>
+    {call.customer_name && call.caller_name !== call.customer_name && (
+      <div className="text-xs text-gray-400">{call.customer_name}</div>
+    )}
+  </>) },
+  { key: 'called_at', label: 'التوقيت', sort: 'date', td: 'px-4 py-2.5 text-xs text-gray-500', cell: call => fmtDate(call.called_at) },
+  { key: 'purpose', label: 'الغرض', sort: 'text', td: 'px-4 py-2.5', cell: call => {
+    const purpose = PURPOSE_META[call.purpose]
+    return purpose && (
+      <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs ${purpose.cls}`}>
+        {purpose.icon} {purpose.label}
+      </span>
+    )
+  } },
+  { key: 'status', label: 'الحالة', sort: 'text', td: 'px-4 py-2.5', cell: call => <StatusBadge status={call.status} meta={CALL_STATUS_META} /> },
+  { key: 'duration_seconds', label: 'المدة', sort: 'number', td: 'px-4 py-2.5 text-xs text-gray-600 tabular-nums',
+    cell: call => fmtDuration(call.duration_seconds) },
+  { key: 'handled_by_name_key', label: 'المندوب', sort: 'text', td: 'px-4 py-2.5 text-xs text-gray-600',
+    cell: call => call.handled_by_name || '—' },
+  { key: 'ai_sentiment', label: 'المشاعر', sort: 'text', td: 'px-4 py-2.5 text-sm', cell: call => {
+    const sent = SENTIMENT_META[call.ai_sentiment]
+    return sent ? <span title={sent.label}>{sent.icon}</span> : '—'
+  } },
+  { key: 'quality_score', label: 'جودة', sort: 'number', td: 'px-4 py-2.5', cell: call => (
+    call.quality_score !== null && call.quality_score !== undefined ? (
+      <span className={`text-xs font-bold px-1.5 py-0.5 rounded
+        ${call.quality_score >= 80 ? 'bg-green-100 text-green-700'
+        : call.quality_score >= 60 ? 'bg-amber-100 text-amber-700'
+        : 'bg-red-100 text-red-700'}`}>
+        {call.quality_score}
+      </span>
+    ) : (
+      <span className="text-xs text-gray-300">—</span>
+    )) },
+]
+
 function CallsTab() {
   const [search,     setSearch]     = useState('')
   // multi-select list filters — nothing ticked = all
@@ -400,6 +443,19 @@ function CallsTab() {
   })
 
   const rows = data?.results || data || []
+  const co = useColumnOrder('callcenter.calls', [
+    ...CALL_COLUMNS,
+    { key: 'score', label: '', pinned: true, th: `${TH} w-10`, td: 'px-4 py-2.5', cell: call => (
+      <button data-tour="callcenter-analytics-score"
+        onClick={() => setScoringCall(call)}
+        className="text-xs text-indigo-500 hover:text-indigo-700 hover:bg-indigo-50
+                   px-1.5 py-1 rounded transition-colors"
+        title="تقييم جودة المكالمة"
+      >
+        ⭐
+      </button>
+    ) },
+  ])
 
   return (
     <div dir="rtl">
@@ -426,6 +482,7 @@ function CallsTab() {
           ]}
           selected={directionF} onChange={setDirectionF} />
         {isFetching && <span className="text-xs text-indigo-500 animate-pulse">تحميل…</span>}
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       </div>
 
       {/* Table */}
@@ -438,77 +495,19 @@ function CallsTab() {
           <table className="w-full text-sm">
             <thead>
               <tr className="bg-gray-50 border-b border-gray-100 text-gray-500 text-xs">
-                <SortTh {...headerProps('caller_name', 'text')} className="text-right px-4 py-3 font-medium">المتصل</SortTh>
-                <SortTh {...headerProps('called_at', 'date')} className="text-right px-4 py-3 font-medium">التوقيت</SortTh>
-                <SortTh {...headerProps('purpose', 'text')} className="text-right px-4 py-3 font-medium">الغرض</SortTh>
-                <SortTh {...headerProps('status', 'text')} className="text-right px-4 py-3 font-medium">الحالة</SortTh>
-                <SortTh {...headerProps('duration_seconds', 'number')} className="text-right px-4 py-3 font-medium">المدة</SortTh>
-                <SortTh {...headerProps('handled_by_name_key', 'text')} className="text-right px-4 py-3 font-medium">المندوب</SortTh>
-                <SortTh {...headerProps('ai_sentiment', 'text')} className="text-right px-4 py-3 font-medium">المشاعر</SortTh>
-                <SortTh {...headerProps('quality_score', 'number')} className="text-right px-4 py-3 font-medium">جودة</SortTh>
-                <th className="text-right px-4 py-3 font-medium w-10"></th>
+                {co.ordered.map(c => (
+                  <SortTh key={c.key} {...(c.sort ? headerProps(c.key, c.sort) : {})} className={c.th || TH}
+                          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                ))}
               </tr>
             </thead>
             <tbody>
               {rows.map((call, i) => {
-                const purpose = PURPOSE_META[call.purpose]
-                const sent    = SENTIMENT_META[call.ai_sentiment]
                 return (
                   <tr key={call.id}
                     className={`border-b border-gray-50 hover:bg-indigo-50/30 transition-colors
                                 ${i % 2 === 0 ? 'bg-white' : 'bg-gray-50/40'}`}>
-                    <td className="px-4 py-2.5">
-                      <div className="font-medium text-gray-800 leading-tight">
-                        {call.caller_name || call.phone_number}
-                      </div>
-                      {call.customer_name && call.caller_name !== call.customer_name && (
-                        <div className="text-xs text-gray-400">{call.customer_name}</div>
-                      )}
-                    </td>
-                    <td className="px-4 py-2.5 text-xs text-gray-500">
-                      {fmtDate(call.called_at)}
-                    </td>
-                    <td className="px-4 py-2.5">
-                      {purpose && (
-                        <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs ${purpose.cls}`}>
-                          {purpose.icon} {purpose.label}
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-2.5">
-                      <StatusBadge status={call.status} meta={CALL_STATUS_META} />
-                    </td>
-                    <td className="px-4 py-2.5 text-xs text-gray-600 tabular-nums">
-                      {fmtDuration(call.duration_seconds)}
-                    </td>
-                    <td className="px-4 py-2.5 text-xs text-gray-600">
-                      {call.handled_by_name || '—'}
-                    </td>
-                    <td className="px-4 py-2.5 text-sm">
-                      {sent ? <span title={sent.label}>{sent.icon}</span> : '—'}
-                    </td>
-                    <td className="px-4 py-2.5">
-                      {call.quality_score !== null && call.quality_score !== undefined ? (
-                        <span className={`text-xs font-bold px-1.5 py-0.5 rounded
-                          ${call.quality_score >= 80 ? 'bg-green-100 text-green-700'
-                          : call.quality_score >= 60 ? 'bg-amber-100 text-amber-700'
-                          : 'bg-red-100 text-red-700'}`}>
-                          {call.quality_score}
-                        </span>
-                      ) : (
-                        <span className="text-xs text-gray-300">—</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-2.5">
-                      <button data-tour="callcenter-analytics-score"
-                        onClick={() => setScoringCall(call)}
-                        className="text-xs text-indigo-500 hover:text-indigo-700 hover:bg-indigo-50
-                                   px-1.5 py-1 rounded transition-colors"
-                        title="تقييم جودة المكالمة"
-                      >
-                        ⭐
-                      </button>
-                    </td>
+                    {co.ordered.map(c => <td key={c.key} className={c.td}>{c.cell(call)}</td>)}
                   </tr>
                 )
               })}
@@ -580,6 +579,32 @@ function AgentTab() {
 
 // ── Tab: Cases Board ──────────────────────────────────────────────────────────
 
+const CASE_COLUMNS = [
+  { key: 'case_number', label: 'رقم الحالة', sort: 'text', td: 'px-4 py-2.5',
+    cell: c => <span className="text-xs font-mono text-indigo-600">{c.case_number}</span> },
+  { key: 'customer__name', label: 'العميل', sort: 'text', td: 'px-4 py-2.5',
+    cell: c => <div className="font-medium text-gray-800 leading-tight">{c.customer_name}</div> },
+  { key: 'title', label: 'الموضوع', sort: 'text', td: 'px-4 py-2.5',
+    cell: c => <div className="text-gray-700 text-xs leading-tight max-w-48 truncate">{c.title}</div> },
+  { key: 'category', label: 'التصنيف', sort: 'text', td: 'px-4 py-2.5 text-xs text-gray-600', cell: c => c.category_label || c.category },
+  { key: 'priority_rank', label: 'الأولوية', sort: 'number', td: 'px-4 py-2.5', cell: c => (
+    <span className={`text-xs font-semibold ${
+      c.priority === 'urgent' ? 'text-red-600'
+      : c.priority === 'high' ? 'text-orange-600'
+      : 'text-gray-500'
+    }`}>
+      {c.priority === 'urgent' ? 'عاجلة 🔴'
+       : c.priority === 'high' ? 'مرتفعة'
+       : c.priority === 'normal' ? 'عادية'
+       : 'منخفضة'}
+    </span>
+  ) },
+  { key: 'status', label: 'الحالة', sort: 'text', td: 'px-4 py-2.5', cell: c => <StatusBadge status={c.status} meta={CASE_STATUS_META} /> },
+  { key: 'assigned_to_name_key', label: 'المعيَّن له', sort: 'text', td: 'px-4 py-2.5 text-xs text-gray-600',
+    cell: c => c.assigned_to_name || <span className="text-gray-300">—</span> },
+  { key: 'created_at', label: 'منذ', sort: 'date', td: 'px-4 py-2.5 text-xs text-gray-400', cell: c => timeAgo(c.created_at) },
+]
+
 function CasesBoardTab() {
   const [statusF, setStatusF] = useState('open')
   const [ordering, setOrdering] = useState('-created_at')
@@ -596,6 +621,7 @@ function CasesBoardTab() {
   })
 
   const rows = data?.results || data || []
+  const co = useColumnOrder('callcenter.cases', CASE_COLUMNS)
 
   return (
     <div dir="rtl">
@@ -614,6 +640,7 @@ function CasesBoardTab() {
           الكل
         </button>
         {isFetching && <span className="text-xs text-indigo-500 animate-pulse">تحميل…</span>}
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       </div>
 
       {/* Cases table */}
@@ -626,14 +653,10 @@ function CasesBoardTab() {
           <table className="w-full text-sm">
             <thead>
               <tr className="bg-gray-50 border-b border-gray-100 text-gray-500 text-xs">
-                <SortTh {...headerProps('case_number', 'text')} className="text-right px-4 py-3 font-medium">رقم الحالة</SortTh>
-                <SortTh {...headerProps('customer__name', 'text')} className="text-right px-4 py-3 font-medium">العميل</SortTh>
-                <SortTh {...headerProps('title', 'text')} className="text-right px-4 py-3 font-medium">الموضوع</SortTh>
-                <SortTh {...headerProps('category', 'text')} className="text-right px-4 py-3 font-medium">التصنيف</SortTh>
-                <SortTh {...headerProps('priority_rank', 'number')} className="text-right px-4 py-3 font-medium">الأولوية</SortTh>
-                <SortTh {...headerProps('status', 'text')} className="text-right px-4 py-3 font-medium">الحالة</SortTh>
-                <SortTh {...headerProps('assigned_to_name_key', 'text')} className="text-right px-4 py-3 font-medium">المعيَّن له</SortTh>
-                <SortTh {...headerProps('created_at', 'date')} className="text-right px-4 py-3 font-medium">منذ</SortTh>
+                {co.ordered.map(c => (
+                  <SortTh key={c.key} {...(c.sort ? headerProps(c.key, c.sort) : {})} className={c.th || TH}
+                          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                ))}
               </tr>
             </thead>
             <tbody>
@@ -642,37 +665,7 @@ function CasesBoardTab() {
                   className={`border-b border-gray-50 hover:bg-indigo-50/30 transition-colors
                               ${i % 2 === 0 ? 'bg-white' : 'bg-gray-50/40'}
                               ${c.status === 'escalated' ? 'ring-inset ring-1 ring-red-200' : ''}`}>
-                  <td className="px-4 py-2.5">
-                    <span className="text-xs font-mono text-indigo-600">{c.case_number}</span>
-                  </td>
-                  <td className="px-4 py-2.5">
-                    <div className="font-medium text-gray-800 leading-tight">{c.customer_name}</div>
-                  </td>
-                  <td className="px-4 py-2.5">
-                    <div className="text-gray-700 text-xs leading-tight max-w-48 truncate">{c.title}</div>
-                  </td>
-                  <td className="px-4 py-2.5 text-xs text-gray-600">{c.category_label || c.category}</td>
-                  <td className="px-4 py-2.5">
-                    <span className={`text-xs font-semibold ${
-                      c.priority === 'urgent' ? 'text-red-600'
-                      : c.priority === 'high' ? 'text-orange-600'
-                      : 'text-gray-500'
-                    }`}>
-                      {c.priority === 'urgent' ? 'عاجلة 🔴'
-                       : c.priority === 'high' ? 'مرتفعة'
-                       : c.priority === 'normal' ? 'عادية'
-                       : 'منخفضة'}
-                    </span>
-                  </td>
-                  <td className="px-4 py-2.5">
-                    <StatusBadge status={c.status} meta={CASE_STATUS_META} />
-                  </td>
-                  <td className="px-4 py-2.5 text-xs text-gray-600">
-                    {c.assigned_to_name || <span className="text-gray-300">—</span>}
-                  </td>
-                  <td className="px-4 py-2.5 text-xs text-gray-400">
-                    {timeAgo(c.created_at)}
-                  </td>
+                  {co.ordered.map(col => <td key={col.key} className={col.td}>{col.cell(c)}</td>)}
                 </tr>
               ))}
             </tbody>

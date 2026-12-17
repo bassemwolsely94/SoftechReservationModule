@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 2 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 MODULE = {
     'key': 'analytics', 'group': 'analytics', 'icon': '📈',
     'brief': T('تقارير المبيعات والأداء والتارجت والتحقيق لكل فرع.',
@@ -248,7 +253,7 @@ SCREENS = [
             {'key': 'contribution', 'title': T('🏦 مساهمة الفروع', '🏦 Branch contribution'), 'body': T('هامش المساهمة لكل فرع = إجمالي الربح − مصروفات الفرع.', 'Each branch\'s contribution margin = gross profit − branch expenses.')},
             {'key': 'churn', 'title': T('👻 العملاء الغائبون', '👻 Lapsed customers'), 'body': T('عملاء انقطعوا عن الشراء مع الخسارة السنوية المقدّرة — قائمة للتواصل.', 'Customers who stopped buying with the estimated annual loss — a contact list.')},
         ],
-        'tips': [T('موظف الفرع بيشوف مبيعات فروعه بس، حتى لو اختار فرع تاني في الفلتر. تبويب «مساهمة الفروع» (أرباح كل الفروع) للإدارة ومدير الجودة والمركز الرئيسي. البحث عن عميل بالاسم بيلاقي عملاء فرعك؛ برقم الموبايل كامل بيلاقي أي عميل والرقم مخفي.', 'A branch user sees their own branches\' sales only, even if they pick another branch in the filter. The "branch contribution" tab (every branch\'s profit) is for management, the quality manager and HQ. Searching a customer by name finds your branch\'s customers; by full mobile number it finds anyone, with the number hidden.'),
+        'tips': [_COLUMN_DRAG_TIP, T('موظف الفرع بيشوف مبيعات فروعه بس، حتى لو اختار فرع تاني في الفلتر. تبويب «مساهمة الفروع» (أرباح كل الفروع) للإدارة ومدير الجودة والمركز الرئيسي. البحث عن عميل بالاسم بيلاقي عملاء فرعك؛ برقم الموبايل كامل بيلاقي أي عميل والرقم مخفي.', 'A branch user sees their own branches\' sales only, even if they pick another branch in the filter. The "branch contribution" tab (every branch\'s profit) is for management, the quality manager and HQ. Searching a customer by name finds your branch\'s customers; by full mobile number it finds anyone, with the number hidden.'),
                  _FILTERS,
                  T('فلتر «العميل» = حساب البيع في SOFTECH (تعاقد، نقابة…). الفاتورة بتتنسب للعميل صاحب الـPIC؛ '
                    'الفاتورة اللي من غير PIC (نقدي، أغلب التعاقدات) بتتسجّل على سجل الحساب نفسه — وده مش شخص، '
@@ -339,8 +344,8 @@ SCREENS = [
              'when': T('لما الشريط يقول إن المبيعات قديمة.', 'When the bar says sales are old.'),
              'open_hint': T('للمدير ومسؤول النظام بس.', 'Admins and system staff only.')},
         ],
-        'updated': '2026-11-20',
-        'change_note': T('تبويب جديد «💹 الهامش: قناة × فرع» بالهامش من غير ضريبة القيمة المضافة، والهامش من غير ضريبة تحت «صافي الربح».', 'New «💹 Margin: channel × branch» tab with margin without VAT, and the margin without VAT under «Net profit».'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'analytics.performance',
@@ -354,7 +359,7 @@ SCREENS = [
             {'key': 'branches', 'title': T('🏪 الفروع', '🏪 Branches'), 'body': T('عدد الموظفين وتوزيع الإيراد عليهم لكل فرع.', 'Number of employees and revenue distribution per branch.')},
             {'key': 'time', 'title': T('🕐 التوزيع الزمني', '🕐 Time distribution'), 'body': T('الإيراد بالساعة ويوم الأسبوع.', 'Revenue by hour and weekday.')},
         ],
-        'tips': [T('موظف الفرع بيشوف أداء فروعه بس.', "A branch user sees their own branches' performance only."),
+        'tips': [_COLUMN_DRAG_TIP, T('موظف الفرع بيشوف أداء فروعه بس.', "A branch user sees their own branches' performance only."),
                  _FILTERS],
         'related': ['incentives.programs', 'analytics.targets'],
         'tour': [
@@ -410,11 +415,12 @@ SCREENS = [
              'text': T('يشيل كل الفلاتر المتقدمة ويسيب الفترة زي ما هي.', 'Removes every advanced filter and keeps the date range as it is.'),
              'open_hint': T('يظهر لما يكون فيه فلتر متقدم شغال.', 'Shown when an advanced filter is on.')},
         ],
-        'updated': '2026-11-01',
-        'change_note': T('شرح أوضح لكل زر في جولة «اعرض لي»', 'Clearer explanation of every button in the "Show me" tour'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'analytics.reservations',
+        'tips': [_COLUMN_DRAG_TIP],
         'routes': ['/analytics/reservations'],
         'title': T('تحليلات الحجوزات', 'Reservation analytics'),
         'summary': T('إجمالي الحجوزات ومعدل التسليم ومتوسط وقت التسليم والطلب المفقود (ملغي/منتهي)، معدل التسليم بالفرع، أكثر 20 صنفاً محجوزاً، التحويل حسب القناة، والطلب المفقود حسب الصنف.',
@@ -471,8 +477,8 @@ SCREENS = [
             {'target': 'analytics-reservations-clear', 'label': T('مسح', 'Clear'),
              'text': T('يمسح التواريخ والفرع ويرجّع كل الحجوزات.', 'Clears the dates and branch and brings back all reservations.')},
         ],
-        'updated': '2026-11-13',
-        'change_note': T('خانة «إظهار الفروع المغلقة» بجانب فلتر الفرع تضيف الفروع المغلقة للقائمة (للمدير).', 'A "Show closed branches" box beside the branch filter adds closed branches to the list (admins).'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'analytics.transfers',
@@ -526,8 +532,9 @@ SCREENS = [
                        'The latest 200 completed lines: approved, received and the difference. Click a row to open the transfer.'),
              'open_hint': T('تبويب «⚠️ تقرير التباينات» — للأدمن والمشتريات والمشرفين.', 'The "⚠️ Discrepancy report" tab — admin, purchasing and supervisors.')},
         ],
-        'updated': '2026-11-19',
-        'change_note': T('التقرير يحتاج صلاحية التحليلات؛ صلاحية التحويلات وحدها لا تكفي', 'The report needs analytics access; transfers access alone is not enough'),
+        'tips': [_COLUMN_DRAG_TIP],
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'analytics.forecasting',
@@ -597,8 +604,8 @@ SCREENS = [
         'key': 'analytics.targets',
         'routes': ['/targets'],
         'title': T('الأهداف البيعية', 'Sales targets'),
-        'summary': T('تحديد هدف (للشبكة أو فرع أو مندوب بكوده في SOFTECH أو طاقم الكول سنتر) بقيمة صافي المبيعات أو عدد الفواتير (ولطاقم الكول سنتر: مؤشرات الطاقم في لوحة المؤشرات)، ومتابعة التحقيق لحظياً: المحقق، الباقي، المتوقع حتى اليوم، وهل الأداء متقدّم أم متأخّر.',
-                     'Set a target (for the network, a branch, a salesperson by SOFTECH code or the call-center crew) as net sales or invoice count (for the call-center crew: the crew\'s KPI-board metrics), and follow attainment live: achieved, remaining, expected by today, and whether performance is ahead or behind.'),
+        'summary': T('تحديد هدف (للشبكة أو فرع أو مندوب بكوده في SOFTECH أو طاقم الكول سنتر) بقيمة صافي المبيعات أو عدد الفواتير (ولطاقم الكول سنتر: مؤشرات الطاقم في لوحة المؤشرات)، ومتابعة التحقيق لحظياً: المحقق، الباقي، المستهدف حتى آخر يوم مكتمل من البيانات (زي لوحة المؤشرات — مش النهارده)، وهل الأداء متقدّم أم متأخّر.',
+                     'Set a target (for the network, a branch, a salesperson by SOFTECH code or the call-center crew) as net sales or invoice count (for the call-center crew: the crew\'s KPI-board metrics), and follow attainment live: achieved, remaining, the target to the last full day of data (like the KPI board — never today), and whether performance is ahead or behind.'),
         'audience': T('الإدارة والمشرفون والمشتريات والصيادلة.', 'Management, supervisors, purchasing and pharmacists.'),
         'tips': [T('موظف الفرع بيشوف أهداف فرعه بس؛ أهداف السلسلة والفئات والمندوبين للإدارة.', "A branch user sees their own branch's targets only; chain, category and salesperson targets are for management.")],
         'related': ['analytics.kpi_board', 'analytics.scenarios'],
@@ -640,22 +647,27 @@ SCREENS = [
              'label': T('كارت الهدف', 'Target card'),
              'text': T('كل كارت: الاسم، النطاق، المؤشر، الفترة والأيام الباقية. الرقم الكبير = المحقق، و«من» = الهدف ونسبة التحقيق من الهدف كله.',
                        'Each card: name, scope, metric, period and days left. The big figure = achieved; "of" = the target and % of the full target.'),
-             'when': T('المحقق محسوب لحظياً من فواتير SOFTECH المُزامنة.', 'Achieved is computed live from the synced SOFTECH invoices.')},
+             'when': T('المحقق من فواتير SOFTECH المُزامنة لحد آخر يوم مكتمل — جزء النهارده مش بيتحسب.', 'Achieved comes from the synced SOFTECH invoices up to the last full day — today\'s partial sales never count.')},
+            {'target': 'analytics-targets-through', 'label': T('المستهدف حتى …', 'Target to …'),
+             'text': T('المستهدف حتى آخر يوم مكتمل من البيانات (عادةً امبارح). المحقق والنسبة والوتيرة كلهم لنفس اليوم، زي لوحة المؤشرات.',
+                       'The target to the last full day of data (usually yesterday). Achieved, % and pace are all for that day, like the KPI board.'),
+             'more': T('لو المزامنة وقفت امبارح، الأرقام بتفضل عند اليوم اللي قبله لحد ما ترجع — فمفيش يوم ناقص بيتحسب.\n• أول يوم في الفترة: لسه مفيش يوم مكتمل، فالمستهدف حتى الآن = 0.',
+                       'If the sync stopped yesterday, the figures stay at the day before until it is back — so a partial day never counts.\n• On the first day of a period there is no full day yet, so the to-date target is 0.')},
             {'target': 'analytics-targets-progress',
              'label': T('شريط التحقيق', 'Achievement bar'),
              'when': T('للمتابعة اليومية: لو الشريط ورا الخط الرمادي، الهدف متأخر ومحتاج تحرّك.',
                        'For daily follow-up: if the bar is behind the grey line, the target is behind pace and needs action.'),
-             'text': T('الشريط = نسبة التحقيق، والخط الرمادي = المتوقع حتى اليوم (الهدف موزّع بالتساوي على أيام الفترة).',
-                       'The bar = achievement; the grey line = expected by today (the target spread evenly over the days).'),
+             'text': T('الشريط = نسبة التحقيق، والخط الرمادي = المستهدف حتى آخر يوم مكتمل (الهدف موزّع بالتساوي على أيام الفترة).',
+                       'The bar = achievement; the grey line = the target to the last full day (spread evenly over the days).'),
              'more': T(
-                 'المتوقع حتى اليوم = الهدف × الأيام اللي فاتت ÷ أيام الفترة كلها.\n• الشريط أخضر لو متقدّم أو متحقق، وبرتقالي لو متأخر أو لم يتحقق.\n• لو الشريط عدّى الخط الرمادي يبقى إنت سابق الوتيرة.',
-                 'Expected to date = target × days elapsed ÷ total days in the period.\n• The bar is green when ahead or met, and amber when behind or missed.\n• If the bar passes the grey line you are ahead of pace.')},
+                 'المستهدف حتى آخر يوم مكتمل = الهدف × الأيام المكتملة ÷ أيام الفترة كلها.\n• الشريط أخضر لو متقدّم أو متحقق، وبرتقالي لو متأخر أو لم يتحقق.\n• لو الشريط عدّى الخط الرمادي يبقى إنت سابق الوتيرة.',
+                 'Target to date = target × full days of data ÷ total days in the period.\n• The bar is green when ahead or met, and amber when behind or missed.\n• If the bar passes the grey line you are ahead of pace.')},
             {'target': 'analytics-targets-pace', 'label': T('متقدّم · متأخّر · تحقّق · لم يتحقق', 'Ahead · Behind · Met · Missed'),
-             'text': T('متقدّم = المحقق وصل للمتوقع حتى اليوم أو عدّاه. بعد نهاية الفترة: تحقّق أو لم يتحقق.',
-                       'Ahead = achieved has reached the expected-by-today value. After the period ends: met or missed.'),
+             'text': T('متقدّم = المحقق وصل للمستهدف حتى آخر يوم مكتمل أو عدّاه. بعد اكتمال آخر يوم: تحقّق أو لم يتحقق.',
+                       'Ahead = achieved has reached the target to the last full day. Once its last day is complete: met or missed.'),
              'more': T(
-                 '• أثناء الفترة: «متقدّم» لو المحقق ≥ المتوقع حتى اليوم، وإلا «متأخّر».\n• بعد نهاية الفترة: «تحقّق» لو المحقق ≥ الهدف، وإلا «لم يتحقق».\n• «متأخّر» بدري في الشهر إشارة تتحرك فيها قبل ما الشهر يخلص.',
-                 '• During the period: "Ahead" if achieved ≥ expected to date, otherwise "Behind".\n• After the period ends: "Met" if achieved ≥ target, otherwise "Missed".\n• "Behind" early in the month is a signal to act before the month ends.')},
+                 '• أثناء الفترة: «متقدّم» لو المحقق ≥ المستهدف حتى آخر يوم مكتمل، وإلا «متأخّر».\n• بعد نهاية الفترة: «تحقّق» لو المحقق ≥ الهدف، وإلا «لم يتحقق».\n• «متأخّر» بدري في الشهر إشارة تتحرك فيها قبل ما الشهر يخلص.',
+                 '• During the period: "Ahead" if achieved ≥ the target to date, otherwise "Behind".\n• After the period ends: "Met" if achieved ≥ target, otherwise "Missed".\n• "Behind" early in the month is a signal to act before the month ends.')},
             {'target': 'analytics-targets-delete', 'label': T('✕', '✕'),
              'text': T('يحذف الهدف.', 'Deletes the target.'),
              'warn': T('الحذف فوري من غير سؤال تأكيد. بيتسجل في سجل المراجعة لكن مفيش تراجع من الشاشة.',
@@ -678,8 +690,8 @@ SCREENS = [
                  'كل بطاقة فيها المحقق «من» الهدف والنسبة، والمتوقع حتى اليوم.\n• ✕ في ركن البطاقة بيحذف الهدف على طول من غير سؤال تأكيد — اتأكد قبل ما تضغط.\n• الحذف متاح للمدير والمشرف والمشتريات بس.',
                  'Each card shows the achieved value "of" the target, the percentage, and the expected-to-date value.\n• The ✕ in the card corner deletes the target straight away without a confirmation — be sure before pressing.\n• Deleting is for admin, supervisor and purchasing only.')},
         ],
-        'updated': '2026-12-14',
-        'change_note': T('لوحة المؤشرات: المحقق حتى آخر يوم مكتمل والأهداف المعتمدة — والإكسل بنفس الأرقام', 'KPI board: achieved up to the last complete day against the approved targets — the Excel holds the same numbers'),
+        'updated': '2026-12-17',
+        'change_note': T('المحقق والنسبة والوتيرة بقوا لحد آخر يوم مكتمل من البيانات (نفس قاعدة لوحة المؤشرات)', 'Achieved, % and pace now run to the last full day of data (the KPI board rule)'),
     },
     {
         'key': 'analytics.kpi_board',
@@ -843,8 +855,8 @@ SCREENS = [
              'when': T('اضغط اسم المؤشر عشان تشوف الفروع. ده توقع مش أهداف — للأهداف اضغط «+ سيناريو» تحت الشهر.',
                        'Click a KPI to see its branches. It is an outlook, not targets — for targets press "+ Scenario" under the month.'),
              'more': T(
-                 'الشهر الجاري = المحقق لحد دلوقتي محسوب لشهر كامل، ممزوج بالتوقع بنسبة الأيام الباقية (أول الشهر أغلبه توقع).\n• الأشهر الجاية = Model B: الشهر السابق وقبل السابق ونفس الشهر السنة اللي فاتت × النمو المرجعي، وكل شهر مبني على توقع الشهر اللي قبله.\n• من غير موسمية: مع سنتين تاريخ بس الموسمية بتزوّد الخطأ (شوف «الدقة حسب المدى»).',
-                 'Running month = actuals so far scaled to a full month, blended with the projection by the share of days left (early in the month it is mostly projection).\n• Later months = Model B: last month, the month before and the same month last year × benchmark growth, each month built on the projection of the one before.\n• No seasonality: with only two years of history seasonality adds error (see "Accuracy by horizon").')},
+                 'الشهر الجاري = المحقق لحد آخر يوم مكتمل (مش النهارده، زي لوحة المؤشرات) محسوب لشهر كامل، ممزوج بالتوقع بنسبة الأيام الباقية (أول الشهر أغلبه توقع).\n• الأشهر الجاية = Model B: الشهر السابق وقبل السابق ونفس الشهر السنة اللي فاتت × النمو المرجعي، وكل شهر مبني على توقع الشهر اللي قبله.\n• من غير موسمية: مع سنتين تاريخ بس الموسمية بتزوّد الخطأ (شوف «الدقة حسب المدى»).',
+                 'Running month = actuals through the last full day (never today, like the KPI board) scaled to a full month, blended with the projection by the share of days left (early in the month it is mostly projection).\n• Later months = Model B: last month, the month before and the same month last year × benchmark growth, each month built on the projection of the one before.\n• No seasonality: with only two years of history seasonality adds error (see "Accuracy by horizon").')},
             {'target': 'analytics-scenarios-references', 'label': T('📐 القيم المرجعية', '📐 Reference values'),
              'text': T('الموسمية (للشهر الجاري و5 أشهر جاية) والنمو التاريخي والمرجعي وهدف النمو لكل مؤشر، من كل الأشهر المكتملة. بتتحدّث تلقائياً لما شهر يكتمل.',
                        'Seasonality (running month + next 5), historical and benchmark growth and growth goal per KPI, from every complete month. Refreshes when a month closes.'),
@@ -972,8 +984,8 @@ SCREENS = [
              'when': T('الشهر الجاري نفسه مش بيطلّع التنبيه ده لأنه بيتغيّر طول الوقت.', 'The running month itself never raises this, since it changes all the time.'),
              'open_hint': T('افتح سيناريو محسوب (مش معتمد).', 'Open a calculated (not committed) scenario.')},
         ],
-        'updated': '2026-11-20',
-        'change_note': T('الشاشة تتبع موديول «التنبؤ والسيناريوهات» في «الصلاحيات»', 'The screen follows the "Forecast and scenarios" module on Permissions'),
+        'updated': '2026-12-17',
+        'change_note': T('تقدير الشهر الجاري بيقف عند آخر يوم مكتمل من البيانات (نفس قاعدة لوحة المؤشرات) — مش بيحسب جزء النهارده', 'The running-month estimate stops at the last full day of data (the KPI board rule) — today\'s partial sales never count'),
     },
     {
         'key': 'analytics.insights',

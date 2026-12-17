@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 3 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 MODULE = {
     'key': 'insurance', 'group': 'finance', 'icon': '🏥',
     'brief': T('مطالبات التأمين والتعاقدات: من استيرادها من SOFTECH لحد طباعتها وتقديمها.',
@@ -266,6 +271,7 @@ MODULE = {
 SCREENS = [
     {
         'key': 'insurance.claims',
+        'tips': [_COLUMN_DRAG_TIP],
         'routes': ['/insurance'],
         'title': T('مطالبات التأمين', 'Insurance claims'),
         'summary': T('قائمة المطالبات بفلاتر (العميل، الفئة، الفترة، الحالة، السنة) وإجراءات جماعية، واستعراض المطالبات الجاهزة في SOFTECH واستيرادها.', 'The claims list with filters (client, category, period, status, year) and bulk actions, and discovering ready claims in SOFTECH to import them.'),
@@ -405,9 +411,9 @@ SCREENS = [
              'text': T('يفتح قوالب الطباعة: رأس الصفحة والخطوط والعلامة المائية لكل جهة.', 'Opens the print templates: page header, fonts and watermark per payer.'),
              'when': T('قبل أول طباعة لجهة جديدة، أو لو الجهة طلبت شكل مختلف.', 'Before the first print for a new payer, or if the payer asks for another layout.')},
         ],
-        'updated': '2026-12-02',
+        'updated': '2026-12-17',
 
-        'change_note': T('جديد: «📑 تقرير إعادة التوزيع» — ملف Excel للمالية بكل روشتة اتنقلت/اتشالت/اتضافت بين المطالبات وكل تعديل سوفتك في فترة؛ «🖨 كشف الموطلبة» بقى يطبع كل روشتات الموطلبة مرتّبة بالتاريخ والمعدّلة مميّزة «يحتاج استبدال»؛ من ليس له صلاحية هذه الشاشة يرجع للوحة الرئيسية بدل شاشة فاضية', 'New: "📑 Re-allocation report" — an Excel file for finance of every receipt moved/removed/added between claims and every SOFTECH edit in a period; "🖨 Motalba checklist" now prints the whole motalba in date order with re-priced rows flagged "needs replacement"; without access to this screen you go back to the dashboard instead of an empty screen'),
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'insurance.claim',
@@ -435,7 +441,7 @@ SCREENS = [
             T('ابدأ بالروشتات والأسماء، ثم الأصناف والفروقات، ثم الملاحق والإضافات اليدوية وفصل الأسماء.', 'Start with prescriptions and names, then items and differences, then supplements, manual additions and name separation.'),
             T('افتح «الجاهزية للإصدار» حتى لا يبقى خطأ، ثم اطبع من «طباعة وتصدير».', 'Open "Readiness to issue" until no error remains, then print from "Print & export".'),
         ],
-        'tips': [T('تغيير صنف البند: اكتب الكود ثم «بحث»، أو «بالاسم» واختار الصنف فيتملى الكود؛ «حفظ» بيطلب تأكيد زي الأول.', "Change a line's item: type the code then «Search», or «By name» and pick it to fill the code; «Save» still asks to confirm."),
+        'tips': [_COLUMN_DRAG_TIP, T('تغيير صنف البند: اكتب الكود ثم «بحث»، أو «بالاسم» واختار الصنف فيتملى الكود؛ «حفظ» بيطلب تأكيد زي الأول.', "Change a line's item: type the code then «Search», or «By name» and pick it to fill the code; «Save» still asks to confirm."),
                  T('التعديلات تؤثر على إجمالي المطالبة — التأكيد بيظهر في شريط صغير تحت الشاشة (Enter يأكّد، Esc يلغي)، وكلها قابلة للتراجع ومسجّلة.', 'Edits change the claim total — the confirmation shows in a small bar at the bottom (Enter confirms, Esc cancels); all are reversible and logged.')],
         'related': ['insurance.print', 'insurance.item_overrides', 'insurance.separation_lists', 'tax_invoicing.main'],
         'tour': [
@@ -939,9 +945,8 @@ SCREENS = [
              'when': T('بعد ما تختار الصفوف والأعمدة.', 'After choosing the rows and columns.'),
              'open_hint': T('تبويب «تحليل البيانات»، بعد ظهور نتيجة.', 'The "Data analysis" tab, once a result shows.')},
         ],
-        'updated': '2026-12-16',
-        'change_note': T('بطاقة «✎ تعديل بنود الإيصال»: حذف بند وإضافة صنف متوقفان — سوفتك يسجّل أى بند يُدخل كبيع ويخصمه من المخزون؛ الاستبدال وتعديل الكمية/السعر كما هى. تعديلات سوفتك بقت ترفض الإيصال المسدّد أو المرتجع أو المُرسل إلكترونياً أو إيصال التحمّل (نقدى + آجل)، وتعديل التاريخ بحد 3 أيام للخلف، والإيصالات غير المفتوحة فى سوفتك تبقى فى المطالبة بتنبيه.',
-                         'The "✎ Edit receipt lines" card: omitting a line and adding an item are switched off — SOFTECH posts any inserted line as a sale and takes it out of stock; replace and quantity/price changes work as before. SOFTECH edits now refuse a paid, returned, e-invoiced or co-pay (cash + credit) receipt, date edits go back 3 days at most, and receipts no longer open in SOFTECH stay in the claim with a warning.'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'insurance.print',
@@ -1197,10 +1202,10 @@ SCREENS = [
              'when': T('لو التصنيف اتحدد غلط أو السبب محتاج توضيح.', 'If the classification was set wrong or the reason needs clarifying.'),
              'warn': T('التعديل بيأثر على المطالبات اللي بتتطبّق عليها بعد كده — شوف «المطالبات المتأثرة».', 'The change affects the claims it is applied to from now on — check "Affected claims".')},
         ],
-        'tips': [T('تصويب جديد: اكتب الكود، أو ابحث بالاسم واختار الصنف فيتملى الكود ويتعمل «بحث بالكتالوج» لوحده.', 'New override: type the code, or search by name and pick the item; the code is filled and «Catalog lookup» runs by itself.')],
-        'updated': '2026-11-19',
+        'tips': [_COLUMN_DRAG_TIP, T('تصويب جديد: اكتب الكود، أو ابحث بالاسم واختار الصنف فيتملى الكود ويتعمل «بحث بالكتالوج» لوحده.', 'New override: type the code, or search by name and pick the item; the code is filled and «Catalog lookup» runs by itself.')],
+        'updated': '2026-12-17',
     
-        'change_note': T('من ليس له صلاحية هذه الشاشة يرجع للوحة الرئيسية بدل شاشة فاضية', 'Without access to this screen you go back to the dashboard instead of an empty screen'),
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'insurance.reports',
@@ -1209,7 +1214,7 @@ SCREENS = [
         'summary': T('لوحة وتقارير لكل المطالبات التى تتقاطع فترتها مع التواريخ المختارة: عدد الروشتات، محلى/مستورد/ترسية، الخصم والصافى، نصيب المريض، التكلفة ومجمل الربح لكل مطالبة ولكل فئة مالية، الفروع، البائعين، جسر القيمة (من الاستيراد إلى النهائى) والتحويلات بين المطالبات، مع تصدير Excel شامل. للعرض فقط.',
                      'A dashboard and reports for every claim whose period overlaps the chosen dates: receipts, local/imported/tender, discount and net, patient share, cost and gross profit per claim and per financial category, branches, salespeople, the value bridge (import to final) and receipts moved between claims, with a full Excel export. Read only.'),
         'audience': T('الإدارة وفريق التأمين والمالية — من يرى كل الفروع فقط، لأن التقرير يقارن الفروع ومجمل الربح.', 'Management, the insurance team and finance — all-branch users only, because the report compares branches and gross profit.'),
-        'tips': [T('التكلفة = سعر التكلفة وقت البيع فى سوفتك × الكمية؛ الإيراد = صافى المطالبة + نصيب المريض (إجمالى الإيصال فى سوفتك ناقص نصيب الجهة).',
+        'tips': [_COLUMN_DRAG_TIP, T('التكلفة = سعر التكلفة وقت البيع فى سوفتك × الكمية؛ الإيراد = صافى المطالبة + نصيب المريض (إجمالى الإيصال فى سوفتك ناقص نصيب الجهة).',
                    'Cost = SOFTECH cost at the time of sale × quantity; revenue = claim net + patient share (receipt total in SOFTECH minus the payer part).')],
         'related': ['insurance.claims', 'insurance.claim'],
         'tour': [
@@ -1236,11 +1241,12 @@ SCREENS = [
              'text': T('حدّد مطالبات (أو لا شىء = كل المعروض) — ورقة «مجمع» صف لكل صنف عبر المطالبات، و«تفصيلى» صنف × مطالبة.', 'Tick claims (or none = all listed) — sheet "Combined" has one row per item across the claims, "Detail" has item × claim.'),
              'open_hint': T('تبويب «المطالبات».', 'The "Claims" tab.')},
         ],
-        'updated': '2026-11-19',
-        'change_note': T('من ليس له صلاحية هذه الشاشة يرجع للوحة الرئيسية بدل شاشة فاضية', 'Without access to this screen you go back to the dashboard instead of an empty screen'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'insurance.rosters',
+        'tips': [_COLUMN_DRAG_TIP],
         'routes': ['/insurance/rosters'],
         'title': T('سجل مرضى الجهات', 'Payer patient rosters'),
         'summary': T('سجل تراكمى لكل جهة (وفئة): كل اسم فُوتر عليها فى مطالبات سابقة أو فى قائمة فصل تتبعها أو أكّده مراجع، مع آخر فوترة وأين فُوتر أيضاً. للعرض فقط — القرارات تُؤخذ من تبويب «فصل الأسماء» بكل مطالبة.',
@@ -1274,8 +1280,8 @@ SCREENS = [
                        'Names recorded as not belonging to the payer (a reviewer decision or a "patient not ours" deduction).'),
              'open_hint': T('يظهر عند وجود أسماء مستبعدة.', 'Appears when names were ruled out.')},
         ],
-        'updated': '2026-11-19',
-        'change_note': T('من ليس له صلاحية هذه الشاشة يرجع للوحة الرئيسية بدل شاشة فاضية', 'Without access to this screen you go back to the dashboard instead of an empty screen'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'insurance.separation_lists',

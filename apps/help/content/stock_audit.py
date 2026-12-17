@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 2 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 MODULE = {
     'key': 'stock_audit', 'group': 'inventory', 'icon': '🔎',
     'brief': T('فحوص تلقائية على كل حركة مخزون في SOFTECH تطلّع الحركات اللي محتاجة مراجعة.',
@@ -186,6 +191,7 @@ SCREENS = [
                        'Admin and quality edit them, and every change is logged before and after. Only admin grants or removes named branch managers.')},
         ],
         'tips': [
+            _COLUMN_DRAG_TIP,
             T('القيم بالتكلفة قبل الضريبة. سعر البيع في SOFTECH يشمل الضريبة، فيُخصم قبل المقارنة.',
               'Values are at cost before VAT. The SOFTECH sale price includes VAT, so it is removed before comparing.'),
             T('تكرار نفس السطر داخل فاتورة واحدة متوقف افتراضياً: هو طريقة SOFTECH في حفظ الصنف الممسوح وحدة وحدة.',
@@ -310,8 +316,7 @@ SCREENS = [
              'when': T('لمدير الفرع اللي عايزه يتابع ملاحظات فرعه بنفسه.', 'For a branch manager who should follow up his branch’s findings himself.'),
              'open_hint': T('ابحث عن الموظف بالاسم أو الكود (حرفين على الأقل). للإدارة.', 'Search the employee by name or code (2+ letters). Admin.')},
         ],
-        'updated': '2026-11-20',
-        'change_note': T('جديد: تبويب «💸 خصم فوق السياسة (غير معتمد)» للمراجعة فقط — الفحص 12 متوقف لحد اعتماد المالية',
-                         'New: a "💸 Discount above policy (unvalidated)" tab, review only — check 12 stays off until finance validates it'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
 ]

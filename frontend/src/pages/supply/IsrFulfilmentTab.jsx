@@ -12,7 +12,9 @@ import { Fragment, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { supplyApi } from '../../api/client'
-import { Chip, q, money, inputCls, btnPrimary, btnGhost, SortTh, useSort, txt, ROLE_LABELS } from './supplyUi'
+import { Chip, q, money, inputCls, btnPrimary, btnGhost, OrderedHeads, orderedCells, useSort, txt, ROLE_LABELS } from './supplyUi'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
 import useBranchLabels from '../../hooks/useBranchLabels'
 import ProgressBar from '../../components/ProgressBar'
 import ExportJobStatus from '../../components/ExportJobStatus'
@@ -180,6 +182,25 @@ function RecentPicker({ selected, onToggle, collapsed }) {
     isr: txt(r => r.isr), branch: txt(r => r.branch), date: r => r.date, lines: r => r.lines, qty: r => r.qty,
     value: r => r.value, user: r => r.user_name || r.user, status: r => (r.approved ? 1 : 0),
   })
+  const RC = 'px-2 py-1.5 font-medium text-center'
+  const columns = [
+    { key: 'sel', label: '', th: 'px-2 py-1.5', sort: false, pinned: true,
+      cell: (r, on) => <td className="px-2 py-1"><input type="checkbox" readOnly checked={on} /></td> },
+    { key: 'isr', label: 'رقم الطلب', th: RC, cell: r => <td className="px-2 py-1 font-mono">{r.isr}</td> },
+    { key: 'branch', label: 'الفرع', th: RC,
+      cell: r => <td className="px-2 py-1 whitespace-nowrap">{bl(r.branch)}{r.for_branch !== r.branch ? ` ${fa()} ${bl(r.for_branch)}` : ''}</td> },
+    { key: 'date', label: 'التاريخ', th: RC, cell: r => <td className="px-2 py-1">{r.date}</td> },
+    { key: 'lines', label: 'الأصناف', th: RC, cell: r => <td className="px-2 py-1">{r.lines}</td> },
+    { key: 'qty', label: 'الكمية', th: RC, cell: r => <td className="px-2 py-1">{q(r.qty)}</td> },
+    { key: 'value', label: 'القيمة', th: RC, cell: r => <td className="px-2 py-1">{money(Math.round(r.value))}</td> },
+    { key: 'user', label: 'المستخدم', th: RC, cell: r => <td className="px-2 py-1 text-xs whitespace-nowrap">{userLabel(r.user, r.user_name)}</td> },
+    { key: 'status', label: 'الحالة', th: RC, cell: r => (
+      <td className="px-2 py-1">
+        <Chip tone={r.approved ? 'emerald' : 'amber'}>{r.approved ? 'معتمد' : 'غير معتمد'}</Chip>
+        {r.ours && <Chip tone="violet" title="طلب أنشأه النظام">من النظام</Chip>}
+      </td>) },
+  ]
+  const co = useColumnOrder('supply.isrfill.recent', columns)
   return (
     <div className="rounded-lg border border-line">
       <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-surface-2">
@@ -187,6 +208,7 @@ function RecentPicker({ selected, onToggle, collapsed }) {
           {show ? '▾' : '▸'} طلبات الفروع الأخيرة من SOFTECH
         </button>
         {selected.length > 0 && <span className="text-xs text-content/60">المختار: {selected.length}</span>}
+        {show && <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />}
         {show && (
           <label className="ms-auto text-xs text-content/70 flex items-center gap-1">
             آخر
@@ -209,10 +231,7 @@ function RecentPicker({ selected, onToggle, collapsed }) {
             <table className="w-full text-sm">
               <thead className="text-xs text-content/60 sticky top-0 bg-surface">
                 <tr>
-                  <th className="px-2 py-1.5" />
-                  {[['isr', 'رقم الطلب'], ['branch', 'الفرع'], ['date', 'التاريخ'], ['lines', 'الأصناف'], ['qty', 'الكمية'],
-                    ['value', 'القيمة'], ['user', 'المستخدم'], ['status', 'الحالة']].map(([k, h]) =>
-                    <SortTh key={k} k={k} {...grid} className="px-2 py-1.5 font-medium text-center">{h}</SortTh>)}
+                  <OrderedHeads co={co} grid={grid} />
                 </tr>
               </thead>
               <tbody>
@@ -221,18 +240,7 @@ function RecentPicker({ selected, onToggle, collapsed }) {
                   return (
                     <tr key={r.isr} onClick={() => onToggle(r.isr)}
                       className={`border-t border-line text-center cursor-pointer hover:bg-surface-2 ${on ? 'bg-primary/5' : ''}`}>
-                      <td className="px-2 py-1"><input type="checkbox" readOnly checked={on} /></td>
-                      <td className="px-2 py-1 font-mono">{r.isr}</td>
-                      <td className="px-2 py-1 whitespace-nowrap">{bl(r.branch)}{r.for_branch !== r.branch ? ` ${fa()} ${bl(r.for_branch)}` : ''}</td>
-                      <td className="px-2 py-1">{r.date}</td>
-                      <td className="px-2 py-1">{r.lines}</td>
-                      <td className="px-2 py-1">{q(r.qty)}</td>
-                      <td className="px-2 py-1">{money(Math.round(r.value))}</td>
-                      <td className="px-2 py-1 text-xs whitespace-nowrap">{userLabel(r.user, r.user_name)}</td>
-                      <td className="px-2 py-1">
-                        <Chip tone={r.approved ? 'emerald' : 'amber'}>{r.approved ? 'معتمد' : 'غير معتمد'}</Chip>
-                        {r.ours && <Chip tone="violet" title="طلب أنشأه النظام">من النظام</Chip>}
-                      </td>
+                      {orderedCells(co, r, on)}
                     </tr>
                   )
                 })}
@@ -264,6 +272,38 @@ export function PlanView({ plan, setPlan, isrText, coverageChanged, onCreateNeed
     shortage: T('shortage'), full_branches: T('full_branches'), full_all: T('full_all'),
     over_ceiling: T('over_ceiling'), value_branches: T('value_branches'), value_shortage: T('value_shortage'),
   })
+  // each column: its cell and its totals-row cell, so the totals row follows the user's order
+  const PC = 'px-2 py-2 text-center font-medium whitespace-nowrap'
+  const td = (cls, v) => <td className={`px-2 py-1.5${cls ? ` ${cls}` : ''}`}>{v}</td>
+  const donorText = r => Object.entries(r.from_by_donor).map(([b, v]) => `${bl(b)}: ${q(v)}`).join(' · ')
+  const columns = [
+    { key: 'isr', label: 'الطلب', th: PC, cell: r => td('font-mono', r.isr), foot: () => td('', 'الإجمالي') },
+    { key: 'branch', label: 'الفرع', th: PC,
+      cell: r => td('', <>{r.branch} <span className="text-content/50 text-xs">{r.branch_name || bl.nameOf(r.branch)}</span></>), foot: () => td('', '') },
+    { key: 'items', label: 'الأصناف', th: PC, cell: r => td('', r.totals.items), foot: () => td('', t.items) },
+    { key: 'requested', label: 'المطلوب', th: PC, cell: r => td('', q(r.totals.requested)), foot: () => td('', q(t.requested)) },
+    { key: 'recommended', label: 'الموصى بها', th: PC, cell: r => td('', q(r.totals.recommended)), foot: () => td('', q(t.recommended)) },
+    { key: 'planned', label: plan.plan_label, th: PC, cell: r => td('font-semibold', q(r.totals.planned)), foot: () => td('', q(t.planned)) },
+    { key: 'from_branches', label: 'من فائض الفروع', th: PC, cell: r => (
+      <td className="px-2 py-1.5" title={donorText(r)}>
+        {q(r.totals.from_branches)}
+        {Object.keys(r.from_by_donor).length > 0 && (
+          <div className="text-[11px] text-content/50">{donorText(r)}</div>)}
+      </td>), foot: () => td('', q(t.from_branches)) },
+    { key: 'from_hq', label: 'من الرئيسي', th: PC, cell: r => td('', q(r.totals.from_hq)), foot: () => td('', q(t.from_hq)) },
+    { key: 'shortage', label: 'نقص (شراء)', th: PC, cell: r => td('font-semibold text-rose-700', q(r.totals.shortage)),
+      foot: () => td('text-rose-700', q(t.shortage)) },
+    { key: 'full_branches', label: 'مغطى من الفروع', th: PC, cell: r => td('', `${r.totals.full_branches} / ${r.totals.items}`),
+      foot: () => td('', `${t.full_branches} / ${t.items}`) },
+    { key: 'full_all', label: 'مغطى بالكامل', th: PC, cell: r => td('', `${r.totals.full_all} / ${r.totals.items}`),
+      foot: () => td('', `${t.full_all} / ${t.items}`) },
+    { key: 'over_ceiling', label: 'يتجاوز الحد', th: PC, cell: r => td('', r.totals.over_ceiling), foot: () => td('', t.over_ceiling) },
+    { key: 'value_branches', label: 'قيمة المنقول', th: PC, cell: r => td('', money(Math.round(r.totals.value_branches))),
+      foot: () => td('', money(Math.round(t.value_branches))) },
+    { key: 'value_shortage', label: 'قيمة النقص', th: PC, cell: r => td('', money(Math.round(r.totals.value_shortage))),
+      foot: () => td('', money(Math.round(t.value_shortage))) },
+  ]
+  const co = useColumnOrder('supply.isrfill.plan', columns)
   return (
     <div className="space-y-4">
       <div className="text-xs text-content/60 flex flex-wrap gap-x-4 gap-y-1">
@@ -295,57 +335,22 @@ export function PlanView({ plan, setPlan, isrText, coverageChanged, onCreateNeed
       )}
 
       <div className="overflow-x-auto rounded-lg border border-line">
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="m-1" />
         <table className="w-full text-sm">
           <thead className="bg-surface-2 text-content/70 text-xs">
             <tr>
-              {[['isr', 'الطلب'], ['branch', 'الفرع'], ['items', 'الأصناف'], ['requested', 'المطلوب'],
-                ['recommended', 'الموصى بها'], ['planned', plan.plan_label], ['from_branches', 'من فائض الفروع'],
-                ['from_hq', 'من الرئيسي'], ['shortage', 'نقص (شراء)'], ['full_branches', 'مغطى من الفروع'],
-                ['full_all', 'مغطى بالكامل'], ['over_ceiling', 'يتجاوز الحد'], ['value_branches', 'قيمة المنقول'],
-                ['value_shortage', 'قيمة النقص']].map(([k, h]) =>
-                <SortTh key={k} k={k} {...grid} className="px-2 py-2 text-center font-medium whitespace-nowrap">{h}</SortTh>)}
+              <OrderedHeads co={co} grid={grid} />
             </tr>
           </thead>
           <tbody>
             {grid.sorted.map(r => (
               <tr key={r.isr} className="border-t border-line text-center">
-                <td className="px-2 py-1.5 font-mono">{r.isr}</td>
-                <td className="px-2 py-1.5">{r.branch} <span className="text-content/50 text-xs">{r.branch_name || bl.nameOf(r.branch)}</span></td>
-                <td className="px-2 py-1.5">{r.totals.items}</td>
-                <td className="px-2 py-1.5">{q(r.totals.requested)}</td>
-                <td className="px-2 py-1.5">{q(r.totals.recommended)}</td>
-                <td className="px-2 py-1.5 font-semibold">{q(r.totals.planned)}</td>
-                <td className="px-2 py-1.5" title={Object.entries(r.from_by_donor).map(([b, v]) => `${bl(b)}: ${q(v)}`).join(' · ')}>
-                  {q(r.totals.from_branches)}
-                  {Object.keys(r.from_by_donor).length > 0 && (
-                    <div className="text-[11px] text-content/50">
-                      {Object.entries(r.from_by_donor).map(([b, v]) => `${bl(b)}: ${q(v)}`).join(' · ')}
-                    </div>)}
-                </td>
-                <td className="px-2 py-1.5">{q(r.totals.from_hq)}</td>
-                <td className="px-2 py-1.5 font-semibold text-rose-700">{q(r.totals.shortage)}</td>
-                <td className="px-2 py-1.5">{r.totals.full_branches} / {r.totals.items}</td>
-                <td className="px-2 py-1.5">{r.totals.full_all} / {r.totals.items}</td>
-                <td className="px-2 py-1.5">{r.totals.over_ceiling}</td>
-                <td className="px-2 py-1.5">{money(Math.round(r.totals.value_branches))}</td>
-                <td className="px-2 py-1.5">{money(Math.round(r.totals.value_shortage))}</td>
+                {orderedCells(co, r)}
               </tr>
             ))}
             {plan.isrs.length > 1 && (
               <tr className="border-t border-line text-center font-semibold bg-surface-2">
-                <td className="px-2 py-1.5" colSpan={2}>الإجمالي</td>
-                <td className="px-2 py-1.5">{t.items}</td>
-                <td className="px-2 py-1.5">{q(t.requested)}</td>
-                <td className="px-2 py-1.5">{q(t.recommended)}</td>
-                <td className="px-2 py-1.5">{q(t.planned)}</td>
-                <td className="px-2 py-1.5">{q(t.from_branches)}</td>
-                <td className="px-2 py-1.5">{q(t.from_hq)}</td>
-                <td className="px-2 py-1.5 text-rose-700">{q(t.shortage)}</td>
-                <td className="px-2 py-1.5">{t.full_branches} / {t.items}</td>
-                <td className="px-2 py-1.5">{t.full_all} / {t.items}</td>
-                <td className="px-2 py-1.5">{t.over_ceiling}</td>
-                <td className="px-2 py-1.5">{money(Math.round(t.value_branches))}</td>
-                <td className="px-2 py-1.5">{money(Math.round(t.value_shortage))}</td>
+                {co.ordered.map(c => <Fragment key={c.key}>{c.foot()}</Fragment>)}
               </tr>
             )}
           </tbody>
@@ -440,6 +445,62 @@ function IsrSection({ r, returns, canWrite, isrText, settings, setPlan, fallback
     from_hq: l => l.from_hq, shortage: l => l.shortage, network: l => l.network.rate,
     value_shortage: l => l.value_shortage,
   })
+  const LC = 'px-2 py-2 font-medium'
+  const columns = [
+    { key: 'name', label: 'الصنف', th: 'px-2 py-2 text-start font-medium', cell: (l, x) => (
+      <td className="px-2 py-1.5 text-start">
+        <span className="text-content/40 me-1">{x.isOpen ? '▾' : '▸'}</span>
+        <span className="font-mono text-xs text-content/60 me-1">{l.code}</span>{l.name}
+      </td>) },
+    { key: 'qty', label: 'المطلوب', th: LC, cell: l => <td className="px-2 py-1.5">{q(l.qty)}</td> },
+    { key: 'recommended', label: 'الموصى بها', th: LC,
+      title: `شهور التغطية المستهدفة × معدل بيع الفرع الطالب − رصيده − بالطريق؛ موجب ${fa()} مقرّب لأعلى (عبوة على الأقل)، وإلا صفر`, cell: l => (
+      <td className="px-2 py-1.5" title={noSalesTitle(l) || `حتى ${q(l.fill_ceiling)} (${q(l.req.rate)}/شهر)`}>
+        {q(l.recommended)}
+        {l.no_sales_basis && <div><Chip tone="amber">بدون مبيعات — {l.no_sales_basis === 'network' ? 'حسب الشبكة' : 'بذرة'}</Chip></div>}
+      </td>) },
+    { key: 'plan_qty', label: planLabel, th: LC, title: 'الكمية التي تُوزَّع على الفروع / الرئيسي / النقص',
+      cell: l => <td className={`px-2 py-1.5 font-semibold ${l.plan_qty !== l.qty ? 'text-primary' : ''}`}>{q(l.plan_qty)}</td> },
+    { key: 'stock', label: 'رصيد الطالب', th: LC, title: 'رصيد الفرع الطالب الحالي', cell: l => (
+      <td className="px-2 py-1.5">
+        {q(l.req.stock)}
+        {l.req.transit > 0 && (
+          <div className="text-[11px] text-sky-700" title="تحويلات صُرفت للفرع ولم تُستلم بعد — محسوبة مع الرصيد">
+            + بالطريق {q(l.req.transit)}</div>)}
+      </td>) },
+    { key: 'rate', label: 'معدل البيع', th: LC, cell: l => <td className="px-2 py-1.5">{q(l.req.rate)}</td> },
+    { key: 'ceiling', label: 'الحد الأقصى', th: LC, cell: l => <td className="px-2 py-1.5">{q(l.req.ceiling)}</td> },
+    { key: 'after', label: 'بعد التوريد', th: LC, cell: l => (
+      <td className="px-2 py-1.5">
+        {q(l.req.after)}
+        {l.req.over_ceiling && <Chip tone="amber" title="الرصيد بعد التوريد أعلى من الحد الأقصى للفرع">فوق الحد</Chip>}
+      </td>) },
+    { key: 'excess', label: 'فائض الفروع', th: LC, title: 'فائض الفروع الأخرى فوق حدها الأقصى',
+      cell: l => <td className="px-2 py-1.5">{q(l.network.excess)}</td> },
+    { key: 'from_branches', label: 'من الفروع', th: LC, cell: (l, x) => (
+      <td className="px-2 py-1.5">
+        {q(l.from_branches)}
+        {x.gives.length > 0 && (
+          <div className="text-[11px] text-content/50">{x.gives.map(d => `${bl(d.branch)}: ${q(d.give)}`).join(' · ')}</div>)}
+      </td>) },
+    { key: 'hq_stock', label: 'رصيد الرئيسي', th: LC, cell: l => <td className="px-2 py-1.5">{q(l.hq_stock)}</td> },
+    { key: 'from_hq', label: 'من الرئيسي', th: LC, cell: l => (
+      <td className="px-2 py-1.5">
+        {q(l.from_hq)}
+        {l.hq_first && <div><Chip tone="emerald" title="رصيد الرئيسي يغطي الطلب كاملاً — شحنة واحدة بلا تحويل من الفروع">الرئيسي يكفي</Chip></div>}
+      </td>) },
+    { key: 'shortage', label: 'نقص', th: LC, cell: l => (
+      <td className={`px-2 py-1.5 font-semibold ${l.shortage > 0 ? 'text-rose-700' : 'text-emerald-700'}`}>
+        {l.shortage > 0 ? q(l.shortage) : '✓'}
+      </td>) },
+    { key: 'network', label: 'الشبكة', th: LC, title: 'معدل بيع كل الفروع / شهور تغطية رصيد الفروع', cell: l => (
+      <td className="px-2 py-1.5 text-xs text-content/70">
+        {q(l.network.rate)} / {l.network.months == null ? '—' : `${q(l.network.months)} ش`}
+      </td>) },
+    { key: 'value_shortage', label: 'قيمة النقص', th: LC,
+      cell: l => <td className="px-2 py-1.5">{l.value_shortage ? money(Math.round(l.value_shortage)) : '—'}</td> },
+  ]
+  const co = useColumnOrder('supply.isrfill.lines', columns)
 
   return (
     <section className="rounded-lg border border-line">
@@ -454,7 +515,8 @@ function IsrSection({ r, returns, canWrite, isrText, settings, setPlan, fallback
           </Chip>
         )}
         <span className="text-xs text-content/60">{r.date} · قيمة الطلب {money(Math.round(r.value))} ج · المستخدم {userLabel(r.user, r.user_name)}</span>
-        <div className="flex gap-1 ms-auto flex-wrap">
+        <div className="flex gap-1 ms-auto flex-wrap items-center">
+          <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="me-1" />
           {FILTERS.map(([k, l]) => (
             <button data-tour="purchasing-supply-isrfill-filter" key={k} onClick={() => setFilter(k)}
               className={`text-xs px-2 py-1 rounded border ${filter === k
@@ -472,21 +534,7 @@ function IsrSection({ r, returns, canWrite, isrText, settings, setPlan, fallback
         <table className="w-full text-sm">
           <thead className="text-content/70 text-xs">
             <tr className="border-b border-line">
-              <SortTh k="name" {...grid} className="px-2 py-2 text-start font-medium">الصنف</SortTh>
-              <SortTh k="qty" {...grid} className="px-2 py-2 font-medium">المطلوب</SortTh>
-              <SortTh k="recommended" {...grid} className="px-2 py-2 font-medium" title={`شهور التغطية المستهدفة × معدل بيع الفرع الطالب − رصيده − بالطريق؛ موجب ${fa()} مقرّب لأعلى (عبوة على الأقل)، وإلا صفر`}>الموصى بها</SortTh>
-              <SortTh k="plan_qty" {...grid} className="px-2 py-2 font-medium" title="الكمية التي تُوزَّع على الفروع / الرئيسي / النقص">{planLabel}</SortTh>
-              <SortTh k="stock" {...grid} className="px-2 py-2 font-medium" title="رصيد الفرع الطالب الحالي">رصيد الطالب</SortTh>
-              <SortTh k="rate" {...grid} className="px-2 py-2 font-medium">معدل البيع</SortTh>
-              <SortTh k="ceiling" {...grid} className="px-2 py-2 font-medium">الحد الأقصى</SortTh>
-              <SortTh k="after" {...grid} className="px-2 py-2 font-medium">بعد التوريد</SortTh>
-              <SortTh k="excess" {...grid} className="px-2 py-2 font-medium" title="فائض الفروع الأخرى فوق حدها الأقصى">فائض الفروع</SortTh>
-              <SortTh k="from_branches" {...grid} className="px-2 py-2 font-medium">من الفروع</SortTh>
-              <SortTh k="hq_stock" {...grid} className="px-2 py-2 font-medium">رصيد الرئيسي</SortTh>
-              <SortTh k="from_hq" {...grid} className="px-2 py-2 font-medium">من الرئيسي</SortTh>
-              <SortTh k="shortage" {...grid} className="px-2 py-2 font-medium">نقص</SortTh>
-              <SortTh k="network" {...grid} className="px-2 py-2 font-medium" title="معدل بيع كل الفروع / شهور تغطية رصيد الفروع">الشبكة</SortTh>
-              <SortTh k="value_shortage" {...grid} className="px-2 py-2 font-medium">قيمة النقص</SortTh>
+              <OrderedHeads co={co} grid={grid} />
             </tr>
           </thead>
           <tbody>
@@ -497,46 +545,7 @@ function IsrSection({ r, returns, canWrite, isrText, settings, setPlan, fallback
                 <Fragment key={l.code}>
                   <tr onClick={() => toggle(l.code)}
                     className={`border-b border-line text-center cursor-pointer hover:bg-surface-2 ${isOpen ? 'bg-surface-2' : ''}`}>
-                    <td className="px-2 py-1.5 text-start">
-                      <span className="text-content/40 me-1">{isOpen ? '▾' : '▸'}</span>
-                      <span className="font-mono text-xs text-content/60 me-1">{l.code}</span>{l.name}
-                    </td>
-                    <td className="px-2 py-1.5">{q(l.qty)}</td>
-                    <td className="px-2 py-1.5" title={noSalesTitle(l) || `حتى ${q(l.fill_ceiling)} (${q(l.req.rate)}/شهر)`}>
-                      {q(l.recommended)}
-                      {l.no_sales_basis && <div><Chip tone="amber">بدون مبيعات — {l.no_sales_basis === 'network' ? 'حسب الشبكة' : 'بذرة'}</Chip></div>}
-                    </td>
-                    <td className={`px-2 py-1.5 font-semibold ${l.plan_qty !== l.qty ? 'text-primary' : ''}`}>{q(l.plan_qty)}</td>
-                    <td className="px-2 py-1.5">
-                      {q(l.req.stock)}
-                      {l.req.transit > 0 && (
-                        <div className="text-[11px] text-sky-700" title="تحويلات صُرفت للفرع ولم تُستلم بعد — محسوبة مع الرصيد">
-                          + بالطريق {q(l.req.transit)}</div>)}
-                    </td>
-                    <td className="px-2 py-1.5">{q(l.req.rate)}</td>
-                    <td className="px-2 py-1.5">{q(l.req.ceiling)}</td>
-                    <td className="px-2 py-1.5">
-                      {q(l.req.after)}
-                      {l.req.over_ceiling && <Chip tone="amber" title="الرصيد بعد التوريد أعلى من الحد الأقصى للفرع">فوق الحد</Chip>}
-                    </td>
-                    <td className="px-2 py-1.5">{q(l.network.excess)}</td>
-                    <td className="px-2 py-1.5">
-                      {q(l.from_branches)}
-                      {gives.length > 0 && (
-                        <div className="text-[11px] text-content/50">{gives.map(d => `${bl(d.branch)}: ${q(d.give)}`).join(' · ')}</div>)}
-                    </td>
-                    <td className="px-2 py-1.5">{q(l.hq_stock)}</td>
-                    <td className="px-2 py-1.5">
-                      {q(l.from_hq)}
-                      {l.hq_first && <div><Chip tone="emerald" title="رصيد الرئيسي يغطي الطلب كاملاً — شحنة واحدة بلا تحويل من الفروع">الرئيسي يكفي</Chip></div>}
-                    </td>
-                    <td className={`px-2 py-1.5 font-semibold ${l.shortage > 0 ? 'text-rose-700' : 'text-emerald-700'}`}>
-                      {l.shortage > 0 ? q(l.shortage) : '✓'}
-                    </td>
-                    <td className="px-2 py-1.5 text-xs text-content/70">
-                      {q(l.network.rate)} / {l.network.months == null ? '—' : `${q(l.network.months)} ش`}
-                    </td>
-                    <td className="px-2 py-1.5">{l.value_shortage ? money(Math.round(l.value_shortage)) : '—'}</td>
+                    {orderedCells(co, l, { isOpen, gives })}
                   </tr>
                   {isOpen && (
                     <tr className="border-b border-line bg-surface-2/50">

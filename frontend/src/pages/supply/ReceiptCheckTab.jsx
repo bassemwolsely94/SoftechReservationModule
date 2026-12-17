@@ -12,7 +12,9 @@ import { supplyApi } from '../../api/client'
 import useBranchLabels from '../../hooks/useBranchLabels'
 import useGridKeyboard, { GRID_KEYS_HINT } from '../../hooks/useGridKeyboard'
 import ProgressBar from '../../components/ProgressBar'
-import { Chip, q, money, errText, inputCls, btnPrimary, btnGhost, SortTh, useSort, txt } from './supplyUi'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
+import { Chip, q, money, errText, inputCls, btnPrimary, btnGhost, OrderedHeads, orderedCells, useSort, txt } from './supplyUi'
 
 const STATUS = [['open', 'مفتوح'], ['return_requested', 'مرتجع مطلوب'], ['accepted', 'مقبول'], ['returned', 'تم الإرجاع'], ['all', 'الكل']]
 const FLAG_TONE = { overstocked: 'amber', unordered: 'rose', over: 'amber' }
@@ -56,6 +58,50 @@ export default function ReceiptCheckTab() {
     rows: grid.sorted, getKey: r => r.id,
     onConfirm: (r) => r.status === 'open' && decide.mutate({ id: r.id, action: 'return' }),
   })
+  const TH = 'px-2 py-2 text-right'
+  const columns = [
+    { key: 'date', label: 'التاريخ', th: TH, cell: r => <td className="px-2 py-1.5">{r.doc_date}</td> },
+    { key: 'supplier', label: 'المورد', th: TH, cell: r => <td className="px-2 py-1.5">{r.supplier_name || r.supplier_code}</td> },
+    { key: 'doc', label: 'الفرع / المستند', th: TH, cell: r => <td className="px-2 py-1.5 text-xs">{bl(r.branch_code)} · #{r.doc_number}</td> },
+    { key: 'item', label: 'الصنف', th: TH,
+      cell: r => <td className="px-2 py-1.5">{r.item_name || r.item_code} <span className="text-xs text-content/50">{r.item_code}</span></td> },
+    { key: 'qty', label: 'الكمية', th: TH, cell: r => <td className="px-2 py-1.5">{q(r.qty)}</td> },
+    { key: 'value', label: 'القيمة', th: TH, cell: r => <td className="px-2 py-1.5">{money(r.value)}</td> },
+    { key: 'flag', label: 'الملاحظة', th: TH, cell: r => <td className="px-2 py-1.5"><Chip tone={FLAG_TONE[r.flag]}>{r.flag_label}</Chip></td> },
+    { key: 'cover', label: 'التغطية في الشيت', th: TH, cell: r => (
+      <td className="px-2 py-1.5 text-xs">
+        <span className="font-semibold">{coverText(r.sheet_cover)}</span>
+        {r.sheet_date && <span className="text-content/60"> · شيت {r.sheet_date}</span>}
+        {r.sheet_supplier_code && r.sheet_supplier_code !== r.supplier_code &&
+          <div className="text-content/60">المورد بالشيت: {r.sheet_supplier_name || r.sheet_supplier_code}</div>}
+      </td>) },
+    { key: 'age', label: 'منذ', th: TH, cell: r => <td className="px-2 py-1.5">{r.age_days} يوم</td> },
+    { key: 'decision', label: 'القرار', th: TH, sort: false, pinned: true, cell: r => (
+      <td className="px-2 py-1.5">
+        {r.status === 'open' ? (
+          <span className="flex items-center gap-1">
+            <button data-tour="purchasing-supply-receipts-return" className={btnPrimary} disabled={decide.isPending}
+                    onClick={() => decide.mutate({ id: r.id, action: 'return' })}>مرتجع مطلوب</button>
+            <select className={inputCls} value={reasons[r.id] || data?.accept_reasons?.[0] || ''}
+                    onChange={e => setReasons(x => ({ ...x, [r.id]: e.target.value }))}>
+              {(data?.accept_reasons || []).map(x => <option key={x} value={x}>{x}</option>)}
+            </select>
+            <button data-tour="purchasing-supply-receipts-accept" className={btnGhost} disabled={decide.isPending} onClick={() => accept(r)}>مقبول</button>
+          </span>
+        ) : (
+          <span className="flex items-center gap-1">
+            <Chip tone={r.status === 'returned' ? 'emerald' : 'gray'}>{r.status_label}</Chip>
+            {r.decision_reason && <span className="text-xs text-content/60">{r.decision_reason}</span>}
+            {r.status === 'returned' && <span className="text-xs">{money(r.returned_value)}</span>}
+            {r.status !== 'returned' && (
+              <button data-tour="purchasing-supply-receipts-reopen" className="text-xs underline text-content/60"
+                      onClick={() => decide.mutate({ id: r.id, action: 'reopen' })}>إعادة فتح</button>
+            )}
+          </span>
+        )}
+      </td>) },
+  ]
+  const co = useColumnOrder('supply.receipts', columns)
   const totals = useMemo(() => ({ n: rows.length, value: rows.reduce((s, r) => s + r.value, 0) }), [rows])
 
   return (
@@ -73,6 +119,7 @@ export default function ReceiptCheckTab() {
         </select>
         <span className="text-content/70">{totals.n} سطر · {money(totals.value)}</span>
         <span className="flex-1" />
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         <button data-tour="purchasing-supply-receipts-refresh" onClick={() => refresh.mutate()} disabled={refresh.isPending} className={btnGhost}>⟳ المشتريات من SOFTECH</button>
       </div>
       {refresh.isPending && <ProgressBar label="تحديث المشتريات" since={since} />}
@@ -86,16 +133,7 @@ export default function ReceiptCheckTab() {
           <table className="w-full text-sm whitespace-nowrap">
             <thead className="bg-surface-2 text-content/70 text-xs">
               <tr>
-                <SortTh k="date" {...grid} className="px-2 py-2 text-right">التاريخ</SortTh>
-                <SortTh k="supplier" {...grid} className="px-2 py-2 text-right">المورد</SortTh>
-                <SortTh k="doc" {...grid} className="px-2 py-2 text-right">الفرع / المستند</SortTh>
-                <SortTh k="item" {...grid} className="px-2 py-2 text-right">الصنف</SortTh>
-                <SortTh k="qty" {...grid} className="px-2 py-2 text-right">الكمية</SortTh>
-                <SortTh k="value" {...grid} className="px-2 py-2 text-right">القيمة</SortTh>
-                <SortTh k="flag" {...grid} className="px-2 py-2 text-right">الملاحظة</SortTh>
-                <SortTh k="cover" {...grid} className="px-2 py-2 text-right">التغطية في الشيت</SortTh>
-                <SortTh k="age" {...grid} className="px-2 py-2 text-right">منذ</SortTh>
-                <th className="px-2 py-2 text-right">القرار</th>
+                <OrderedHeads co={co} grid={grid} />
               </tr>
             </thead>
             <tbody>
@@ -103,43 +141,7 @@ export default function ReceiptCheckTab() {
                 const rp = kb.rowProps(r)
                 return (
                   <tr key={r.id} {...rp} className={`border-t border-line ${rp.className}`}>
-                    <td className="px-2 py-1.5">{r.doc_date}</td>
-                    <td className="px-2 py-1.5">{r.supplier_name || r.supplier_code}</td>
-                    <td className="px-2 py-1.5 text-xs">{bl(r.branch_code)} · #{r.doc_number}</td>
-                    <td className="px-2 py-1.5">{r.item_name || r.item_code} <span className="text-xs text-content/50">{r.item_code}</span></td>
-                    <td className="px-2 py-1.5">{q(r.qty)}</td>
-                    <td className="px-2 py-1.5">{money(r.value)}</td>
-                    <td className="px-2 py-1.5"><Chip tone={FLAG_TONE[r.flag]}>{r.flag_label}</Chip></td>
-                    <td className="px-2 py-1.5 text-xs">
-                      <span className="font-semibold">{coverText(r.sheet_cover)}</span>
-                      {r.sheet_date && <span className="text-content/60"> · شيت {r.sheet_date}</span>}
-                      {r.sheet_supplier_code && r.sheet_supplier_code !== r.supplier_code &&
-                        <div className="text-content/60">المورد بالشيت: {r.sheet_supplier_name || r.sheet_supplier_code}</div>}
-                    </td>
-                    <td className="px-2 py-1.5">{r.age_days} يوم</td>
-                    <td className="px-2 py-1.5">
-                      {r.status === 'open' ? (
-                        <span className="flex items-center gap-1">
-                          <button data-tour="purchasing-supply-receipts-return" className={btnPrimary} disabled={decide.isPending}
-                                  onClick={() => decide.mutate({ id: r.id, action: 'return' })}>مرتجع مطلوب</button>
-                          <select className={inputCls} value={reasons[r.id] || data?.accept_reasons?.[0] || ''}
-                                  onChange={e => setReasons(x => ({ ...x, [r.id]: e.target.value }))}>
-                            {(data?.accept_reasons || []).map(x => <option key={x} value={x}>{x}</option>)}
-                          </select>
-                          <button data-tour="purchasing-supply-receipts-accept" className={btnGhost} disabled={decide.isPending} onClick={() => accept(r)}>مقبول</button>
-                        </span>
-                      ) : (
-                        <span className="flex items-center gap-1">
-                          <Chip tone={r.status === 'returned' ? 'emerald' : 'gray'}>{r.status_label}</Chip>
-                          {r.decision_reason && <span className="text-xs text-content/60">{r.decision_reason}</span>}
-                          {r.status === 'returned' && <span className="text-xs">{money(r.returned_value)}</span>}
-                          {r.status !== 'returned' && (
-                            <button data-tour="purchasing-supply-receipts-reopen" className="text-xs underline text-content/60"
-                                    onClick={() => decide.mutate({ id: r.id, action: 'reopen' })}>إعادة فتح</button>
-                          )}
-                        </span>
-                      )}
-                    </td>
+                    {orderedCells(co, r)}
                   </tr>
                 )
               })}

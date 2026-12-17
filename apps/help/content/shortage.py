@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 2 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 CHANGE_NOTE = T('شرح أوضح لكل زر في جولة «اعرض لي»', 'Clearer explanation of every button in the "Show me" tour')
 
 MODULE = {
@@ -265,7 +270,7 @@ SCREENS = [
             {'text': T('المشتريات: «مصفوفة الموردين» (كود كل مورد رئيسي + آخر شراء وأقل سعر) أو «أمر شراء لمورد» بأكواد مورد محدد.', 'Purchasing: "Supplier matrix" (each main supplier\'s code + last purchase and lowest price) or "Purchase order for a supplier" with that supplier\'s codes.'),
              'roles': ['admin', 'purchasing']},
         ],
-        'tips': [T('تصحيح صنف في مراجعة الاستيراد: ابحث بالاسم أو الكود أو الباركود، أو Ctrl+F1 للبحث المتقدم.', 'Correct an item in the import review: search by name, code or barcode, or Ctrl+F1 for advanced search.'),
+        'tips': [_COLUMN_DRAG_TIP, T('تصحيح صنف في مراجعة الاستيراد: ابحث بالاسم أو الكود أو الباركود، أو Ctrl+F1 للبحث المتقدم.', 'Correct an item in the import review: search by name, code or barcode, or Ctrl+F1 for advanced search.'),
                  T('موظف الفرع بيشوف قوائم نواقص فرعه بس، والعرض المجمّع بيجمع فروعه هو. «فحص المخزون» لسه بيوريك رصيد الفروع التانية علشان التحويل.', 'A branch user sees their own branch\'s shortage lists only, and the aggregated view adds up their branches only. "Check stock" still shows other branches\' stock so you can transfer.'),
                  T('لا تؤكد مطابقة لست متأكداً منها — اختيار صنف خطأ يعني طلب صنف خطأ.', 'Never confirm a match you are unsure of — a wrong item means ordering the wrong item.'),
                  T('في «فحص المخزون»: «تحليل التحويل» ثم «إنشاء مقترحات التحويل» يعمل نفس تحويلات «طلبات واتساب»: لكل فرع مانح طلب توريد منه للرئيسي ومن الرئيسي لفرعك، من فائضه بعد تغطيته (وليس من رصيده كله). المشتريات تعتمدها وترسلها لـ SOFTECH من «طلبات التوريد». القائمة القادمة من طلب واتساب تُحوَّل مرة واحدة فقط مهما كانت الشاشة. في «إنشاء مقترحات للفروع المحتاجة»: الصنف الذي للفرع طلب مفتوح عليه في SOFTECH (خلال مدة التحديث) يُتخطى ويظهر في «تم تخطي»؛ ولو تعذّرت قراءة طلبات الفروع من سيرفر الرئيسي لا يُنشأ شيء ويمكنك إعادة المحاولة.',
@@ -444,9 +449,8 @@ SCREENS = [
              'text': T('يلغي الصنف المختار ويرجّع خانة البحث عشان تختار صنف تاني.', 'Clears the chosen item and brings the search box back so you can pick another.'),
              'when': T('لو اخترت صنف غلط أو العميل غيّر رأيه.', 'When you picked the wrong item or the customer changed their mind.')},
         ],
-        'updated': '2026-12-04',
-        'change_note': T('«فحص المخزون»: زر «إنشاء مقترحات للفروع المحتاجة» في بطاقة «احتياج الشبكة» (طلبات توريد مقترحة وتحويلات مسودة؛ لا يُرسل شيء قبل الاعتماد)',
-                         '"Check stock": a «إنشاء مقترحات للفروع المحتاجة» button on the «احتياج الشبكة» card (proposed supply requests and draft transfers; nothing is sent before approval)'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'shortage.market',
@@ -454,7 +458,7 @@ SCREENS = [
         'title': T('نواقص السوق', 'Market shortages'),
         'summary': T('محرك يكتشف الأصناف الناقصة من السوق (تغطية منخفضة، أيام نفاد، انخفاض مبيعات آخر 30 يوماً عن المعدل) مع مراجعة بشرية: تأكيد أو استبعاد بسبب (مع البديل المتاح)، وتقدير الخسارة الشهرية.',
                      'An engine that detects items short in the market (low coverage, stock-out days, last-30-day sales below the yearly rate) with human review: confirm or dismiss with a reason (and the available alternative), plus the estimated monthly loss.'),
-        'tips': [T('الكتابة فى سوفتك (صنف نواقص / التحذير / أوامر التوريد) تُقرأ قيمها قبل أول تعديل لنا وتُعاد كما كانت عند الإلغاء أو الاسترجاع — فلا يُمسح علم وُضع يدوياً فى سوفتك. صنف غير موجود فى سوفتك لا يُعتبر مُزامَناً.',
+        'tips': [_COLUMN_DRAG_TIP, T('الكتابة فى سوفتك (صنف نواقص / التحذير / أوامر التوريد) تُقرأ قيمها قبل أول تعديل لنا وتُعاد كما كانت عند الإلغاء أو الاسترجاع — فلا يُمسح علم وُضع يدوياً فى سوفتك. صنف غير موجود فى سوفتك لا يُعتبر مُزامَناً.',
                    'SOFTECH writes (shortage flag / warning / supply orders) read the values before our first change and put them back on undo or retrieve — a flag set by hand in SOFTECH is never wiped. An item missing in SOFTECH is not counted as synced.'),
                  T('التأكيد والإلغاء والاستبعاد والاسترجاع بيتطلبوا إن دورك مسموح له يكتب في SOFTECH من المكان ده. لو لأ هتظهر «الكتابة في SOFTECH غير متاحة لدورك من هذا المكان» والصنف مش هيتغير.',
                    'Confirm, unflag, dismiss and restore need your role to be allowed to write to SOFTECH from this place. If not, a refusal shows and the item does not change.'),
@@ -585,8 +589,8 @@ SCREENS = [
              'text': T('يعرض المستبعدة بسبب واحد بس، والرقم = عددها.', 'Shows dismissed items with one reason only; the number = their count.'),
              'open_hint': T('في تبويب «المستبعدة».', 'In the "Dismissed" tab.')},
         ],
-        'updated': '2026-11-19',
-        'change_note': T('الشاشة بتفتح في أقل من ثانيتين، وتحت العنوان «الأرقام كما في HH:MM» = وقت حساب أرقام المبيعات والمخزون (بتتحدث كل 10 دقائق على الأكثر ومع كل تشغيل للمحرك)', 'Opens in under two seconds; under the title «الأرقام كما في HH:MM» (figures as of) = when the sales and stock figures were worked out (refreshed at most every 10 minutes and on every engine run)'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'shortage.phantom',
@@ -661,9 +665,9 @@ SCREENS = [
                  '• «تأكيد»: الحالة تبقى «مؤكَّد» والتخفيض يفضل مطبّق.\n• «ليست وهمية»: بيسألك عن سبب (اختياري) وينقله للمستبعدة.\n• «إرجاع للتلقائي»: يلغي قرارك ويرجّع الحكم للمحرك.',
                  '• "Confirm": the status becomes "Confirmed" and the reduction stays applied.\n• "Not phantom": asks for an (optional) reason and moves it to Excluded.\n• "Back to automatic": cancels your decision and hands it back to the engine.')},
         ],
-        'updated': '2026-11-20',
-        'change_note': T('تبويب جديد «🗓 جديد الشهر»: الأصناف اللي اتعلّمت وهمية لأول مرة في الشهر، وإشعار شهري للمالك.',
-                         'New "🗓 New this month" tab: items first flagged phantom in a month, plus a monthly notification to the owner.'),
+        'tips': [_COLUMN_DRAG_TIP],
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'shortage.mobile',

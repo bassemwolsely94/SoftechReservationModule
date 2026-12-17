@@ -7,7 +7,7 @@
  * auto-detectable flags.
  */
 import MultiSelectFilter from '../components/MultiSelectFilter'
-import { useState, useEffect, useRef, useMemo } from 'react'
+import { Fragment, useState, useEffect, useRef, useMemo } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { exportJobsApi, purchasingApi } from '../api/client'
 import useExportJob from '../hooks/useExportJob'
@@ -16,6 +16,8 @@ import { wildcardMatch } from '../utils/wildcard'
 import useHelpTab from '../help/useHelpTab'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 import { notify } from '../components/ui'
 
 const daysBehind = (d) => { if (!d) return null; const ms = Date.now() - new Date(d).getTime(); return Math.max(0, Math.floor(ms / 86400000)) }
@@ -278,54 +280,65 @@ function Toolbar({ med, setMed, q, setQ, view }) {
   )
 }
 
+/* ── Movable columns: shared header + cell renderers ──────────────────────── */
+const MS_TH = 'px-3 py-2 font-semibold whitespace-nowrap'
+const MS_TH_C = 'px-3 py-2 font-semibold whitespace-nowrap text-center'
+const MS_TH_PLAIN = 'px-3 py-2 font-semibold'
+const msHeads = (co, hp) => co.ordered.map(c => (
+  <SortTh key={c.key} {...(c.type ? hp(c.key, c.type) : {})} className={c.th}
+          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>))
+const msCells = (co, row) => co.ordered.map(c => <Fragment key={c.key}>{c.cell(row)}</Fragment>)
+
 /* ── Candidate table (shared by candidates + delta sections) ─────────────── */
+// default order: code, then the item name (owner 2026-12-17); each user may drag their own
+const candidateCols = ({ onConfirm, onDismiss, onNotShortage, confirming }) => [
+  { key: 'code', label: 'الكود', type: 'text', th: MS_TH, cell: c => <td className="px-3 py-2 font-mono text-xs text-gray-500">{c.code}</td> },
+  { key: 'name', label: 'الصنف', type: 'text', th: MS_TH, cell: c => <td className="px-3 py-2 font-medium text-gray-800">{c.name}</td> },
+  { key: 'tier', label: 'التصنيف', type: 'text', th: MS_TH, cell: c => <td className="px-3 py-2"><TierBadge tier={c.tier} /></td> },
+  { key: 'med_type', label: 'التصنيف العام', type: 'text', th: MS_TH, cell: c => <td className="px-3 py-2 text-xs text-gray-500">{c.med_type}</td> },
+  { key: 'lost_monthly', label: 'خسارة/شهر (ج.م)', type: 'number', th: MS_TH_C, cell: c => <td className="px-3 py-2 text-center tabular-nums font-bold text-red-600">{egp(c.lost_monthly)}</td> },
+  { key: 'coverage', label: 'تغطية', type: 'number', th: MS_TH_C, cell: c => <td className="px-3 py-2 text-center tabular-nums font-semibold text-red-600">{c.coverage.toFixed(2)}</td> },
+  { key: 'suppression', label: 'قمع', type: 'number', th: MS_TH_C, cell: c => <td className="px-3 py-2 text-center tabular-nums">{Math.round(c.suppression * 100)}%</td> },
+  { key: 'stockout_days', label: 'أيام نفاد', type: 'number', th: MS_TH_C, cell: c => <td className="px-3 py-2 text-center tabular-nums text-gray-500">{c.stockout_days || '—'}</td> },
+  { key: 'action', label: 'إجراء', pinned: true, th: MS_TH_PLAIN, cell: c => (
+    <td className="px-3 py-2">
+      {c.already_flagged ? <span className="text-xs text-emerald-600 font-semibold">✓ مؤكَّد</span> : (
+        <div className="flex items-center gap-1">
+          <button data-tour="shortage-market-confirm" onClick={() => onConfirm(c.item_id)} disabled={confirming}
+            className="px-3 py-1 text-xs bg-brand-600 text-white rounded hover:opacity-90 disabled:opacity-50 whitespace-nowrap">تأكيد</button>
+          <button data-tour="shortage-market-not-shortage" onClick={() => onNotShortage(c.item_id)}
+            className="px-3 py-1 text-xs text-amber-700 border border-amber-300 rounded hover:bg-amber-50 whitespace-nowrap" title="ليس نقص سوق — ينتقل لقائمة المُراجعة">ليس نقصًا</button>
+          <button data-tour="shortage-market-dismiss" onClick={() => onDismiss(c)}
+            className="px-3 py-1 text-xs text-gray-500 border border-gray-300 rounded hover:bg-gray-100 whitespace-nowrap">استبعاد</button>
+        </div>
+      )}
+    </td>) },
+]
+
 function CandidateTable({ rows, onConfirm, onDismiss, onNotShortage, confirming }) {
   const { sorted, headerProps: hp } = useSortableRows(rows, {})
+  const co = useColumnOrder('shortage.market.candidates', candidateCols({ onConfirm, onDismiss, onNotShortage, confirming }))
   return (
+    <>
+    <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="mb-1" />
     <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto" data-tour="shortage-market-table">
       <table className="w-full text-sm min-w-[900px]">
         <thead>
           <tr className="text-xs text-gray-500 bg-gray-50 text-right">
-            <SortTh {...hp('tier', 'text')} className="px-3 py-2 font-semibold whitespace-nowrap">التصنيف</SortTh>
-            <SortTh {...hp('code', 'text')} className="px-3 py-2 font-semibold whitespace-nowrap">الكود</SortTh>
-            <SortTh {...hp('name', 'text')} className="px-3 py-2 font-semibold whitespace-nowrap">الصنف</SortTh>
-            <SortTh {...hp('med_type', 'text')} className="px-3 py-2 font-semibold whitespace-nowrap">التصنيف العام</SortTh>
-            <SortTh {...hp('lost_monthly', 'number')} className="px-3 py-2 font-semibold whitespace-nowrap text-center">خسارة/شهر (ج.م)</SortTh>
-            <SortTh {...hp('coverage', 'number')} className="px-3 py-2 font-semibold whitespace-nowrap text-center">تغطية</SortTh>
-            <SortTh {...hp('suppression', 'number')} className="px-3 py-2 font-semibold whitespace-nowrap text-center">قمع</SortTh>
-            <SortTh {...hp('stockout_days', 'number')} className="px-3 py-2 font-semibold whitespace-nowrap text-center">أيام نفاد</SortTh>
-            <th className="px-3 py-2 font-semibold">إجراء</th>
+            {msHeads(co, hp)}
           </tr>
         </thead>
         <tbody>
-          {!sorted.length && <tr><td colSpan={9} className="px-3 py-8 text-center text-gray-400">لا توجد أصناف</td></tr>}
+          {!sorted.length && <tr><td colSpan={co.ordered.length} className="px-3 py-8 text-center text-gray-400">لا توجد أصناف</td></tr>}
           {sorted.map(c => (
             <tr key={c.item_id} className={`border-t border-gray-100 ${c.already_flagged ? 'bg-emerald-50/40' : 'hover:bg-gray-50'}`}>
-              <td className="px-3 py-2"><TierBadge tier={c.tier} /></td>
-              <td className="px-3 py-2 font-mono text-xs text-gray-500">{c.code}</td>
-              <td className="px-3 py-2 font-medium text-gray-800">{c.name}</td>
-              <td className="px-3 py-2 text-xs text-gray-500">{c.med_type}</td>
-              <td className="px-3 py-2 text-center tabular-nums font-bold text-red-600">{egp(c.lost_monthly)}</td>
-              <td className="px-3 py-2 text-center tabular-nums font-semibold text-red-600">{c.coverage.toFixed(2)}</td>
-              <td className="px-3 py-2 text-center tabular-nums">{Math.round(c.suppression * 100)}%</td>
-              <td className="px-3 py-2 text-center tabular-nums text-gray-500">{c.stockout_days || '—'}</td>
-              <td className="px-3 py-2">
-                {c.already_flagged ? <span className="text-xs text-emerald-600 font-semibold">✓ مؤكَّد</span> : (
-                  <div className="flex items-center gap-1">
-                    <button data-tour="shortage-market-confirm" onClick={() => onConfirm(c.item_id)} disabled={confirming}
-                      className="px-3 py-1 text-xs bg-brand-600 text-white rounded hover:opacity-90 disabled:opacity-50 whitespace-nowrap">تأكيد</button>
-                    <button data-tour="shortage-market-not-shortage" onClick={() => onNotShortage(c.item_id)}
-                      className="px-3 py-1 text-xs text-amber-700 border border-amber-300 rounded hover:bg-amber-50 whitespace-nowrap" title="ليس نقص سوق — ينتقل لقائمة المُراجعة">ليس نقصًا</button>
-                    <button data-tour="shortage-market-dismiss" onClick={() => onDismiss(c)}
-                      className="px-3 py-1 text-xs text-gray-500 border border-gray-300 rounded hover:bg-gray-100 whitespace-nowrap">استبعاد</button>
-                  </div>
-                )}
-              </td>
+              {msCells(co, c)}
             </tr>
           ))}
         </tbody>
       </table>
     </div>
+    </>
   )
 }
 
@@ -468,6 +481,29 @@ function ManualAdd() {
 }
 
 /* ── Tab: Confirmed ──────────────────────────────────────────────────────── */
+const confirmedCols = ({ data, clear, setDismissItem }) => [
+  { key: 'code', label: 'الكود', type: 'text', th: MS_TH, cell: it => <td className="px-3 py-2 font-mono text-xs text-gray-500">{it.code}</td> },
+  { key: 'name', label: 'الصنف', type: 'text', th: MS_TH, cell: it => <td className="px-3 py-2 font-medium text-gray-800">{it.name}</td> },
+  { key: 'med_type', label: 'التصنيف العام', type: 'text', th: MS_TH, cell: it => <td className="px-3 py-2 text-xs text-gray-500">{it.med_type}</td> },
+  { key: 'lost_monthly', label: 'خسارة/شهر', type: 'number', th: MS_TH_C, cell: it => <td className="px-3 py-2 text-center tabular-nums font-bold text-red-600">{it.lost_monthly ? egp(it.lost_monthly) : '—'}</td> },
+  { key: 'source', label: 'المصدر', type: 'text', th: MS_TH, cell: it => <td className="px-3 py-2"><span className={`text-xs px-2 py-0.5 rounded-full ${it.source === 'manual' ? 'bg-sky-100 text-sky-700' : 'bg-gray-100 text-gray-600'}`}>{it.source === 'manual' ? 'يدوي' : 'من المحرك'}</span></td> },
+  { key: 'state', label: 'الحالة', th: MS_TH_PLAIN, cell: it => (
+    <td className="px-3 py-2">
+      {it.possibly_resolved && <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 whitespace-nowrap">🔄 قد يكون توفّر</span>}
+      {it.autodetectable > 0 && <span className="text-xs px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 whitespace-nowrap block mt-0.5">أصبح قابلاً للاكتشاف</span>}
+      {data?.softech_write_enabled && !it.softech_synced && <span data-tour="shortage-market-softech-pending" className="text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 whitespace-nowrap block mt-0.5" title="لم يصل بعد إلى سوفتك — سيُعاد المحاولة">⏳ بانتظار سوفتك</span>}
+      {it.waiting_customers > 0 && <span className="text-xs px-2 py-0.5 rounded-full bg-purple-100 text-purple-700 whitespace-nowrap block mt-0.5" title="حجوزات قيد الانتظار لهذا الصنف">👥 {it.waiting_customers} عميل منتظر</span>}
+    </td>) },
+  { key: 'note', label: 'ملاحظة', th: MS_TH_PLAIN, cell: it => <td className="px-3 py-2 text-gray-500 text-xs">{it.note || '—'}</td> },
+  { key: 'action', label: 'إجراء', pinned: true, th: MS_TH_PLAIN, cell: it => (
+    <td className="px-3 py-2">
+      <div className="flex gap-1">
+        <button data-tour="shortage-market-revert" onClick={() => clear.mutate(it.item_id)} className="px-3 py-1 text-xs text-red-600 border border-red-200 rounded hover:bg-red-50 whitespace-nowrap">تراجع</button>
+        <button data-tour="shortage-market-dismiss" onClick={() => setDismissItem({ item_id: it.item_id, code: it.code, name: it.name })} className="px-3 py-1 text-xs text-gray-500 border border-gray-300 rounded hover:bg-gray-100 whitespace-nowrap">استبعاد</button>
+      </div>
+    </td>) },
+]
+
 function ConfirmedTab({ med, q }) {
   const qc = useQueryClient()
   const [dismissItem, setDismissItem] = useState(null)
@@ -476,44 +512,24 @@ function ConfirmedTab({ med, q }) {
   const clear = useMutation({ mutationFn: (id) => purchasingApi.shortageUnflag(id), onSuccess: () => invalidate(qc), onError: onErr })
   const filtered = useMemo(() => (data?.items || []).filter(r => matchFilter(r, med, q)), [data, med, q])
   const { sorted: items, headerProps: hp } = useSortableRows(filtered, {})
+  const co = useColumnOrder('shortage.market.confirmed', confirmedCols({ data, clear, setDismissItem }))
   return (
     <div>
       <ManualAdd />
+      <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="mb-1" />
       <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto">
         <table className="w-full text-sm min-w-[760px]">
           <thead>
             <tr className="text-xs text-gray-500 bg-gray-50 text-right">
-              <SortTh {...hp('code', 'text')} className="px-3 py-2 font-semibold whitespace-nowrap">الكود</SortTh><SortTh {...hp('name', 'text')} className="px-3 py-2 font-semibold whitespace-nowrap">الصنف</SortTh>
-              <SortTh {...hp('med_type', 'text')} className="px-3 py-2 font-semibold whitespace-nowrap">التصنيف العام</SortTh>
-              <SortTh {...hp('lost_monthly', 'number')} className="px-3 py-2 font-semibold whitespace-nowrap text-center">خسارة/شهر</SortTh>
-              <SortTh {...hp('source', 'text')} className="px-3 py-2 font-semibold whitespace-nowrap">المصدر</SortTh>
-              <th className="px-3 py-2 font-semibold">الحالة</th><th className="px-3 py-2 font-semibold">ملاحظة</th>
-              <th className="px-3 py-2 font-semibold">إجراء</th>
+              {msHeads(co, hp)}
             </tr>
           </thead>
           <tbody>
-            {isLoading && <tr><td colSpan={8} className="px-3 py-8 text-center text-gray-400">جارٍ…</td></tr>}
-            {!isLoading && !items.length && <tr><td colSpan={8} className="px-3 py-8 text-center text-gray-400">لا توجد أصناف مؤكدة</td></tr>}
+            {isLoading && <tr><td colSpan={co.ordered.length} className="px-3 py-8 text-center text-gray-400">جارٍ…</td></tr>}
+            {!isLoading && !items.length && <tr><td colSpan={co.ordered.length} className="px-3 py-8 text-center text-gray-400">لا توجد أصناف مؤكدة</td></tr>}
             {items.map(it => (
               <tr key={it.item_id} className="border-t border-gray-100 hover:bg-gray-50">
-                <td className="px-3 py-2 font-mono text-xs text-gray-500">{it.code}</td>
-                <td className="px-3 py-2 font-medium text-gray-800">{it.name}</td>
-                <td className="px-3 py-2 text-xs text-gray-500">{it.med_type}</td>
-                <td className="px-3 py-2 text-center tabular-nums font-bold text-red-600">{it.lost_monthly ? egp(it.lost_monthly) : '—'}</td>
-                <td className="px-3 py-2"><span className={`text-xs px-2 py-0.5 rounded-full ${it.source === 'manual' ? 'bg-sky-100 text-sky-700' : 'bg-gray-100 text-gray-600'}`}>{it.source === 'manual' ? 'يدوي' : 'من المحرك'}</span></td>
-                <td className="px-3 py-2">
-                  {it.possibly_resolved && <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 whitespace-nowrap">🔄 قد يكون توفّر</span>}
-                  {it.autodetectable > 0 && <span className="text-xs px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 whitespace-nowrap block mt-0.5">أصبح قابلاً للاكتشاف</span>}
-                  {data?.softech_write_enabled && !it.softech_synced && <span data-tour="shortage-market-softech-pending" className="text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 whitespace-nowrap block mt-0.5" title="لم يصل بعد إلى سوفتك — سيُعاد المحاولة">⏳ بانتظار سوفتك</span>}
-                  {it.waiting_customers > 0 && <span className="text-xs px-2 py-0.5 rounded-full bg-purple-100 text-purple-700 whitespace-nowrap block mt-0.5" title="حجوزات قيد الانتظار لهذا الصنف">👥 {it.waiting_customers} عميل منتظر</span>}
-                </td>
-                <td className="px-3 py-2 text-gray-500 text-xs">{it.note || '—'}</td>
-                <td className="px-3 py-2">
-                  <div className="flex gap-1">
-                    <button data-tour="shortage-market-revert" onClick={() => clear.mutate(it.item_id)} className="px-3 py-1 text-xs text-red-600 border border-red-200 rounded hover:bg-red-50 whitespace-nowrap">تراجع</button>
-                    <button data-tour="shortage-market-dismiss" onClick={() => setDismissItem({ item_id: it.item_id, code: it.code, name: it.name })} className="px-3 py-1 text-xs text-gray-500 border border-gray-300 rounded hover:bg-gray-100 whitespace-nowrap">استبعاد</button>
-                  </div>
-                </td>
+                {msCells(co, it)}
               </tr>
             ))}
           </tbody>
@@ -525,6 +541,30 @@ function ConfirmedTab({ med, q }) {
 }
 
 /* ── Tab: Dismissed ──────────────────────────────────────────────────────── */
+const dismissedCols = ({ retrieve }) => [
+  { key: 'code', label: 'الكود', type: 'text', th: MS_TH, cell: it => <td className="px-3 py-2 font-mono text-xs text-gray-500">{it.code}</td> },
+  { key: 'name', label: 'الصنف', type: 'text', th: MS_TH, cell: it => <td className="px-3 py-2 font-medium text-gray-800">{it.name}</td> },
+  { key: 'reason_label', label: 'السبب', type: 'text', th: MS_TH, cell: it => <td className="px-3 py-2"><span className="text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">{it.reason_label}</span></td> },
+  { key: 'matching', label: 'المنتج البديل', th: MS_TH_PLAIN, cell: it => (
+    <td className="px-3 py-2 text-xs">
+      {!it.matching?.length ? <span className="text-gray-400">—</span> : (
+        <div className="space-y-0.5">
+          {it.matching.map(m => (
+            <div key={m.item_id} className="flex items-center gap-1">
+              <span className="text-gray-600"><span className="font-mono text-gray-400">{m.code}</span> {m.name}</span>
+              {m.availability?.ok
+                ? <span className="text-emerald-600" title="متوفر بكل الفروع">✓</span>
+                : <span className="text-red-600" title={`ناقص بفروع: ${(m.availability?.missing || []).join('، ')}`}>⚠ {(m.availability?.missing || []).length} فرع</span>}
+            </div>
+          ))}
+        </div>
+      )}
+    </td>) },
+  { key: 'note', label: 'ملاحظة', th: MS_TH_PLAIN, cell: it => <td className="px-3 py-2 text-xs text-gray-500">{it.note || '—'}</td> },
+  { key: 'action', label: 'إجراء', pinned: true, th: MS_TH_PLAIN, cell: it => (
+    <td className="px-3 py-2"><button data-tour="shortage-market-retrieve" onClick={() => retrieve.mutate(it.item_id)} className="px-3 py-1 text-xs text-brand-600 border border-brand-200 rounded hover:bg-brand-50 whitespace-nowrap">استرجاع</button></td>) },
+]
+
 function DismissedTab({ med, q }) {
   const qc = useQueryClient()
   const [reason, setReason] = useState('')
@@ -534,6 +574,7 @@ function DismissedTab({ med, q }) {
   const filtered = useMemo(() => (data?.items || []).filter(r => (!reason || r.reason === reason) && matchFilter(r, med, q)), [data, reason, med, q])
   const { sorted: items, headerProps: hp } = useSortableRows(filtered, {})
   const reasonCounts = (data?.items || []).reduce((a, r) => { a[r.reason] = (a[r.reason] || 0) + 1; return a }, {})
+  const co = useColumnOrder('shortage.market.dismissed', dismissedCols({ retrieve }))
   return (
     <div>
     <div className="flex flex-wrap gap-2 mb-3">
@@ -541,40 +582,21 @@ function DismissedTab({ med, q }) {
       {(data?.reasons || []).map(([v, l]) => (
         <button data-tour="shortage-market-reason-filter" key={v} onClick={() => setReason(v)} className={`px-3 py-1.5 text-sm rounded-lg border ${reason === v ? 'bg-brand-600 text-white border-brand-600' : 'bg-white text-gray-600'}`}>{l} ({reasonCounts[v] || 0})</button>
       ))}
+      <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="self-center" />
     </div>
     <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto">
       <table className="w-full text-sm min-w-[820px]">
         <thead>
           <tr className="text-xs text-gray-500 bg-gray-50 text-right">
-            <SortTh {...hp('code', 'text')} className="px-3 py-2 font-semibold whitespace-nowrap">الكود</SortTh><SortTh {...hp('name', 'text')} className="px-3 py-2 font-semibold whitespace-nowrap">الصنف</SortTh>
-            <SortTh {...hp('reason_label', 'text')} className="px-3 py-2 font-semibold whitespace-nowrap">السبب</SortTh><th className="px-3 py-2 font-semibold">المنتج البديل</th>
-            <th className="px-3 py-2 font-semibold">ملاحظة</th><th className="px-3 py-2 font-semibold">إجراء</th>
+            {msHeads(co, hp)}
           </tr>
         </thead>
         <tbody>
-          {isLoading && <tr><td colSpan={6} className="px-3 py-8 text-center text-gray-400">جارٍ…</td></tr>}
-          {!isLoading && !items.length && <tr><td colSpan={6} className="px-3 py-8 text-center text-gray-400">لا توجد أصناف مُستبعدة</td></tr>}
+          {isLoading && <tr><td colSpan={co.ordered.length} className="px-3 py-8 text-center text-gray-400">جارٍ…</td></tr>}
+          {!isLoading && !items.length && <tr><td colSpan={co.ordered.length} className="px-3 py-8 text-center text-gray-400">لا توجد أصناف مُستبعدة</td></tr>}
           {items.map(it => (
             <tr key={it.item_id} className="border-t border-gray-100 hover:bg-gray-50">
-              <td className="px-3 py-2 font-mono text-xs text-gray-500">{it.code}</td>
-              <td className="px-3 py-2 font-medium text-gray-800">{it.name}</td>
-              <td className="px-3 py-2"><span className="text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">{it.reason_label}</span></td>
-              <td className="px-3 py-2 text-xs">
-                {!it.matching?.length ? <span className="text-gray-400">—</span> : (
-                  <div className="space-y-0.5">
-                    {it.matching.map(m => (
-                      <div key={m.item_id} className="flex items-center gap-1">
-                        <span className="text-gray-600"><span className="font-mono text-gray-400">{m.code}</span> {m.name}</span>
-                        {m.availability?.ok
-                          ? <span className="text-emerald-600" title="متوفر بكل الفروع">✓</span>
-                          : <span className="text-red-600" title={`ناقص بفروع: ${(m.availability?.missing || []).join('، ')}`}>⚠ {(m.availability?.missing || []).length} فرع</span>}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </td>
-              <td className="px-3 py-2 text-xs text-gray-500">{it.note || '—'}</td>
-              <td className="px-3 py-2"><button data-tour="shortage-market-retrieve" onClick={() => retrieve.mutate(it.item_id)} className="px-3 py-1 text-xs text-brand-600 border border-brand-200 rounded hover:bg-brand-50 whitespace-nowrap">استرجاع</button></td>
+              {msCells(co, it)}
             </tr>
           ))}
         </tbody>

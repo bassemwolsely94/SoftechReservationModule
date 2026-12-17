@@ -236,7 +236,7 @@ export default function PerformanceDashboard() {
             <div data-tour="analytics-performance-table">
 
               {activeTab === 'employees' && (
-                <DataTable
+                <DataTable gridKey="performance.employees"
                   columns={buildEmpCols(maxRev, maxTrx)}
                   rows={empRows}
                   defaultSort={{ key: 'revenue', dir: 'desc' }}
@@ -248,7 +248,7 @@ export default function PerformanceDashboard() {
 
               {activeTab === 'branches' && (
                 <div className="p-5">
-                  <DataTable
+                  <DataTable gridKey="performance.branches"
                     columns={BRANCH_COLS}
                     rows={branchRows}
                     defaultSort={{ key: 'revenue', dir: 'desc' }}

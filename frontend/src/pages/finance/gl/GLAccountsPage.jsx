@@ -13,6 +13,8 @@ import { glApi } from '../../../api/client'
 import { usePermissions } from '../../../hooks/usePermission'
 import useSortableRows from '../../../hooks/useSortableRows'
 import SortTh from '../../../components/SortTh'
+import ColumnOrderReset from '../../../components/ColumnOrderReset'
+import useColumnOrder from '../../../hooks/useColumnOrder'
 import MultiSelectFilter from '../../../components/MultiSelectFilter'
 import { SkeletonTable, EmptyState } from '../../../components/ui'
 import {
@@ -94,8 +96,69 @@ function ImportBox({ onDone }) {
   )
 }
 
+// ── Columns (default: code, then the account name; each user may drag their own order) ──
+const CELL = 'px-3 py-1.5'
+const TH_R = 'text-right px-3 py-2'
+// view(a, ctx) / edit(a, form, set) return the <td>; the actions column stays last
+const COLUMNS = [
+  { key: 'code', label: 'الكود', sort: ['code', 'text'], th: TH_R,
+    view: (a) => <td className={`${CELL} font-mono`}>{a.code}</td>,
+    edit: (a) => <td className={`${CELL} font-mono`}>{a.code}</td> },
+  { key: 'name', label: 'اسم الحساب', sort: ['name'], th: TH_R,
+    view: (a) => (
+      <td className={CELL}>
+        {a.name}
+        {a.is_system && <span className="ms-1 text-[10px] text-blue-600">(نظام)</span>}
+        {a.is_posting === false && <span className="ms-1 text-[10px] text-gray-500">(تجميعي)</span>}
+      </td>),
+    edit: (a, form, set) => <td className={CELL}><input className={`${inputCls} w-full`} value={form.name} onChange={set('name')} /></td> },
+  { key: 'group', label: 'المجموعة', sort: ['group'], th: TH_R,
+    view: (a) => <td className={CELL}>{groupOf(a).name}</td>,
+    edit: (a) => <td className={CELL}>{groupOf(a).name}</td> },
+  { key: 'nature', label: 'الطبيعة', sort: ['nature'], th: TH_R,
+    view: (a) => <td className={CELL}>{NATURE[a.nature] || a.nature}</td>,
+    edit: (a) => <td className={CELL}>{NATURE[a.nature] || a.nature}</td> },
+  { key: 'statement_line', label: 'بند القائمة', sort: ['statement_line'], th: TH_R,
+    view: (a) => <td className={`${CELL} text-xs font-mono text-gray-500`}>{a.statement_line || '—'}</td>,
+    edit: (a, form, set) => <td className={CELL}><input className={`${inputCls} w-28`} value={form.statement_line} onChange={set('statement_line')} /></td> },
+  { key: 'party_type', label: 'الطرف', sort: ['party_type'], th: TH_R,
+    view: (a) => (
+      <td className={`${CELL} text-xs`}>
+        {PARTY[a.party_type || 'none']}{a.requires_branch && <span className="block text-gray-500">يتطلب فرعاً</span>}
+      </td>),
+    edit: (a, form, set) => (
+      <td className={CELL}>
+        <select className={inputCls} value={form.party_type} onChange={set('party_type')}>
+          {Object.entries(PARTY).map(([k, l]) => <option key={k} value={k}>{k === 'none' ? 'بدون' : l}</option>)}
+        </select>
+        <label className="block text-xs mt-1"><input type="checkbox" checked={form.requires_branch} onChange={set('requires_branch')} /> يتطلب فرعاً</label>
+      </td>) },
+  { key: 'is_active', label: 'نشط', sort: ['is_active'], th: TH_R,
+    view: (a) => <td className={CELL}>{a.is_active ? '✓' : '✗'}</td>,
+    edit: (a, form, set) => <td className={CELL}><input type="checkbox" checked={form.is_active} onChange={set('is_active')} /></td> },
+  { key: 'balance', label: 'الرصيد حتى اليوم', sort: ['balance', 'number'], th: 'text-left px-3 py-2',
+    view: (a, { onStatement }) => {
+      const bal = a._balance
+      return (
+        <td className={`${CELL} text-left font-mono tabular-nums ${bal < 0 ? 'text-red-600' : ''}`} dir="ltr">
+          {bal === undefined ? '—' : (
+            <button type="button" className="hover:underline" onClick={() => onStatement(a.code)} title="كشف حساب">
+              {money(unsigned(a._balanceText))} {bal === 0 ? '' : bal > 0 ? 'Dr' : 'Cr'}
+            </button>
+          )}
+        </td>
+      )
+    },
+    edit: () => <td className={CELL} /> },
+  { key: 'actions', label: '', pinned: true, th: 'px-3 py-2',
+    view: (a, { canEdit, onEdit }) => (
+      <td className={CELL}>
+        {canEdit && <button type="button" className="text-xs text-green-700 hover:underline" onClick={onEdit}>تعديل</button>}
+      </td>) },
+]
+
 // ── One account row (view or inline edit) ─────────────────────────────────────
-function AccountRow({ a, canEdit, editing, onEdit, onCancel, onStatement }) {
+function AccountRow({ a, cols, canEdit, editing, onEdit, onCancel, onStatement }) {
   const qc = useQueryClient()
   const [form, setForm] = useState(null)
   const [err, setErr] = useState('')
@@ -110,60 +173,46 @@ function AccountRow({ a, canEdit, editing, onEdit, onCancel, onStatement }) {
     onSuccess: () => { setErr(''); qc.invalidateQueries({ queryKey: ['gl', 'accounts'] }); onCancel() },
     onError: (e) => setErr(errOf(e, 'تعذّر الحفظ')),
   })
-  const bal = a._balance
-  const cell = 'px-3 py-1.5'
   if (editing && form) {
     const set = (k) => (e) => setForm(f => ({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }))
-    return (
-      <tr className="bg-green-50/40">
-        <td className={`${cell} font-mono`}>{a.code}</td>
-        <td className={cell}><input className={`${inputCls} w-full`} value={form.name} onChange={set('name')} /></td>
-        <td className={cell}>{groupOf(a).name}</td>
-        <td className={cell}>{NATURE[a.nature] || a.nature}</td>
-        <td className={cell}><input className={`${inputCls} w-28`} value={form.statement_line} onChange={set('statement_line')} /></td>
-        <td className={cell}>
-          <select className={inputCls} value={form.party_type} onChange={set('party_type')}>
-            {Object.entries(PARTY).map(([k, l]) => <option key={k} value={k}>{k === 'none' ? 'بدون' : l}</option>)}
-          </select>
-          <label className="block text-xs mt-1"><input type="checkbox" checked={form.requires_branch} onChange={set('requires_branch')} /> يتطلب فرعاً</label>
-        </td>
-        <td className={cell}><input type="checkbox" checked={form.is_active} onChange={set('is_active')} /></td>
-        <td className={cell} colSpan={2}>
-          <div className="flex gap-1">
-            <button type="button" className={btnPrimary} disabled={save.isPending} onClick={() => save.mutate()}>حفظ</button>
-            <button type="button" className={btnPlain} onClick={onCancel}>إلغاء</button>
-          </div>
-          {err && <div className="text-xs text-red-600 mt-1">{err}</div>}
-        </td>
-      </tr>
+    const buttons = (span) => (
+      <td key="actions" className={CELL} colSpan={span}>
+        <div className="flex gap-1">
+          <button type="button" className={btnPrimary} disabled={save.isPending} onClick={() => save.mutate()}>حفظ</button>
+          <button type="button" className={btnPlain} onClick={onCancel}>إلغاء</button>
+        </div>
+        {err && <div className="text-xs text-red-600 mt-1">{err}</div>}
+      </td>
     )
+    const cells = []
+    cols.forEach((c, i) => {
+      if (c.key === 'actions') { if (cols[i - 1]?.key !== 'balance') cells.push(buttons(1)); return }
+      // balance right before the actions: one cell for both (the save / cancel buttons)
+      if (c.key === 'balance' && cols[i + 1]?.key === 'actions') { cells.push(buttons(2)); return }
+      cells.push(<Fragment key={c.key}>{c.edit(a, form, set)}</Fragment>)
+    })
+    return <tr className="bg-green-50/40">{cells}</tr>
   }
+  const ctx = { canEdit, onEdit, onStatement }
   return (
     <tr className={`border-t border-gray-100 hover:bg-gray-50 ${a.is_active ? '' : 'text-gray-400'}`}>
-      <td className={`${cell} font-mono`}>{a.code}</td>
-      <td className={cell}>
-        {a.name}
-        {a.is_system && <span className="ms-1 text-[10px] text-blue-600">(نظام)</span>}
-        {a.is_posting === false && <span className="ms-1 text-[10px] text-gray-500">(تجميعي)</span>}
-      </td>
-      <td className={cell}>{groupOf(a).name}</td>
-      <td className={cell}>{NATURE[a.nature] || a.nature}</td>
-      <td className={`${cell} text-xs font-mono text-gray-500`}>{a.statement_line || '—'}</td>
-      <td className={`${cell} text-xs`}>
-        {PARTY[a.party_type || 'none']}{a.requires_branch && <span className="block text-gray-500">يتطلب فرعاً</span>}
-      </td>
-      <td className={cell}>{a.is_active ? '✓' : '✗'}</td>
-      <td className={`${cell} text-left font-mono tabular-nums ${bal < 0 ? 'text-red-600' : ''}`} dir="ltr">
-        {bal === undefined ? '—' : (
-          <button type="button" className="hover:underline" onClick={() => onStatement(a.code)} title="كشف حساب">
-            {money(unsigned(a._balanceText))} {bal === 0 ? '' : bal > 0 ? 'Dr' : 'Cr'}
-          </button>
-        )}
-      </td>
-      <td className={cell}>
-        {canEdit && <button type="button" className="text-xs text-green-700 hover:underline" onClick={onEdit}>تعديل</button>}
-      </td>
+      {cols.map(c => <Fragment key={c.key}>{c.view(a, ctx)}</Fragment>)}
     </tr>
+  )
+}
+
+/** A group's header row in the tree: its name across the columns, its balance under «الرصيد». */
+function groupHeadCells(cols, label, balance) {
+  const b = cols.findIndex(c => c.key === 'balance')
+  const before = b < 0 ? cols.length : b
+  const after = b < 0 ? 0 : cols.length - b - 1
+  const head = <td className="px-3 py-2 font-bold text-gray-800" colSpan={before || after}>{label}</td>
+  return (
+    <>
+      {before > 0 && head}
+      {b >= 0 && balance}
+      {after > 0 && (before > 0 ? <td colSpan={after} /> : head)}
+    </>
   )
 }
 
@@ -233,9 +282,10 @@ export default function GLAccountsPage() {
     })
   }, [sorted, groupsQ.data])
 
+  const co = useColumnOrder('gl.accounts', COLUMNS)
   const toStatement = (code) => navigate(`/finance/ledger?code=${encodeURIComponent(code)}`)
   const rowFor = (a) => (
-    <AccountRow key={a.code} a={a} canEdit={!!perms.edit} editing={editing === a.code}
+    <AccountRow key={a.code} a={a} cols={co.ordered} canEdit={!!perms.edit} editing={editing === a.code}
                 onEdit={() => setEditing(a.code)} onCancel={() => setEditing(null)} onStatement={toStatement} />
   )
 
@@ -257,7 +307,8 @@ export default function GLAccountsPage() {
           <option value="false">الموقوفة</option>
           <option value="">الكل</option>
         </select>
-        <span className="text-xs text-gray-500 ms-auto">
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="ms-auto" />
+        <span className={`text-xs text-gray-500 ${co.isCustom ? '' : 'ms-auto'}`}>
           {accountsQ.data ? `${accountsQ.data.length} حساب` : ''} · الرصيد حتى {today}
         </span>
       </div>
@@ -278,15 +329,10 @@ export default function GLAccountsPage() {
           <table className="w-full text-sm">
             <thead className="bg-gray-50 text-gray-600 text-xs">
               <tr>
-                <SortTh {...headerProps('code', 'text')} className="text-right px-3 py-2">الكود</SortTh>
-                <SortTh {...headerProps('name')} className="text-right px-3 py-2">اسم الحساب</SortTh>
-                <SortTh {...headerProps('group')} className="text-right px-3 py-2">المجموعة</SortTh>
-                <SortTh {...headerProps('nature')} className="text-right px-3 py-2">الطبيعة</SortTh>
-                <SortTh {...headerProps('statement_line')} className="text-right px-3 py-2">بند القائمة</SortTh>
-                <SortTh {...headerProps('party_type')} className="text-right px-3 py-2">الطرف</SortTh>
-                <SortTh {...headerProps('is_active')} className="text-right px-3 py-2">نشط</SortTh>
-                <SortTh {...headerProps('balance', 'number')} className="text-left px-3 py-2">الرصيد حتى اليوم</SortTh>
-                <th className="px-3 py-2" />
+                {co.ordered.map(c => (
+                  <SortTh key={c.key} {...(c.sort ? headerProps(...c.sort) : {})} className={c.th}
+                          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                ))}
               </tr>
             </thead>
             <tbody>
@@ -299,17 +345,19 @@ export default function GLAccountsPage() {
                   <Fragment key={key}>
                     <tr className="bg-gray-50 border-t border-gray-200 cursor-pointer select-none"
                         onClick={() => setCollapsed(c => ({ ...c, [key]: !c[key] }))}>
-                      <td className="px-3 py-2 font-bold text-gray-800" colSpan={7}>
-                        <span className="inline-block w-4 text-gray-400">{closed ? '◂' : '▾'}</span>
-                        {g.name}
-                        <span className="ms-2 text-xs font-normal text-gray-500">
-                          {SECTION[g.section] || ''} · {accounts.length} حساب
-                        </span>
-                      </td>
-                      <td className="px-3 py-2 text-left font-mono tabular-nums font-bold" dir="ltr">
-                        {tbGroupQ.data ? `${money(unsigned(gbText))} ${gb === 0 ? '' : gb > 0 ? 'Dr' : 'Cr'}` : ''}
-                      </td>
-                      <td />
+                      {groupHeadCells(co.ordered, (
+                        <>
+                          <span className="inline-block w-4 text-gray-400">{closed ? '◂' : '▾'}</span>
+                          {g.name}
+                          <span className="ms-2 text-xs font-normal text-gray-500">
+                            {SECTION[g.section] || ''} · {accounts.length} حساب
+                          </span>
+                        </>
+                      ), (
+                        <td className="px-3 py-2 text-left font-mono tabular-nums font-bold" dir="ltr">
+                          {tbGroupQ.data ? `${money(unsigned(gbText))} ${gb === 0 ? '' : gb > 0 ? 'Dr' : 'Cr'}` : ''}
+                        </td>
+                      ))}
                     </tr>
                     {!closed && accounts.map(rowFor)}
                   </Fragment>

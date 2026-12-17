@@ -3,7 +3,7 @@
  * Display only: every number shown here was computed by the backend engine.
  * Latin digits throughout (module-wide convention — no Arabic-Indic numerals).
  */
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { guessType, nextSort, sortRows } from '../../hooks/sortCompare'
 import SharedSortTh from '../../components/SortTh'
 
@@ -41,13 +41,29 @@ export function useSort(rows, getters, initial = null) {
   return { sorted, sort, onSort }
 }
 
-export function SortTh({ k, sort, onSort, className = '', title, children }) {
+export function SortTh({ k, sort, onSort, className = '', title, children, colProps, dropTarget }) {
   const on = sort?.key === k
   return (
     <SharedSortTh active={on} dir={on ? sort.dir : undefined} onSort={() => onSort(k)}
-                  className={className} title={title}>{children}</SharedSortTh>
+                  className={className} title={title} colProps={colProps} dropTarget={dropTarget}>{children}</SharedSortTh>
   )
 }
+
+// ── Movable columns (grid wave 1): drag a header (or Alt+← / Alt+→) to move it; saved per user ──
+//   const cols = [{ key, label, th?: className, title?, sort?: getterKey | false, pinned?, cell: row => <td>…</td> }]
+//   const co = useColumnOrder('supply.<tab>', cols)      // hooks/useColumnOrder
+//   <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
+//   <tr><OrderedHeads co={co} grid={grid} /></tr>   …   <tr>{orderedCells(co, r)}</tr>
+// `sort: false` (or no grid) = a plain header; otherwise it sorts on the getter `sort || key`.
+export function OrderedHeads({ co, grid }) {
+  return co.ordered.map(c => (!grid || c.sort === false)
+    ? <SharedSortTh key={c.key} className={c.th} title={c.title}
+                    colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SharedSortTh>
+    : <SortTh key={c.key} k={c.sort || c.key} sort={grid.sort} onSort={grid.onSort} className={c.th} title={c.title}
+              colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>)
+}
+
+export const orderedCells = (co, row, ...rest) => co.ordered.map(c => <Fragment key={c.key}>{c.cell(row, ...rest)}</Fragment>)
 
 const TONES = {
   gray:    'bg-gray-100 text-gray-700 border-gray-200',

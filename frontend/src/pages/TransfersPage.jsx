@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { Fragment, useState, useEffect } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { transfersApi, branchesApi } from '../api/client'
@@ -12,6 +12,8 @@ import { ar } from 'date-fns/locale'
 import { fa } from '../utils/flowArrow'
 import SortTh from '../components/SortTh'
 import useServerSort from '../hooks/useServerSort'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 
 const toLatinDigits = s => s ? s.replace(/[٠-٩]/g, d => String.fromCharCode(d.charCodeAt(0) - 0x660)) : s
 
@@ -116,48 +118,51 @@ function KanbanView({ requests, navigate }) {
 
 // ── List View ─────────────────────────────────────────────────────────────────
 
+const LIST_TH = 'text-right px-4 py-3 text-xs font-semibold text-gray-500'
+const LIST_COLS = [
+  { key: 'request_number', label: 'رقم الطلب', type: 'text', cell: r => (
+    <td className="px-4 py-3">
+      <div className="font-bold text-brand-700 font-mono text-sm">{r.request_number}</div>
+    </td>) },
+  { key: 'requesting_sort', label: 'الفرع الطالب', type: 'text', cell: r => (
+    <td className="px-4 py-3">
+      <span className="bg-brand-50 text-brand-700 px-2 py-0.5 rounded text-xs font-medium">
+        {r.requesting_branch_name}
+      </span>
+    </td>) },
+  { key: 'supplying_sort', label: 'الفرع المصدر', type: 'text', cell: r => (
+    <td className="px-4 py-3">
+      <span className="bg-gray-100 text-gray-600 px-2 py-0.5 rounded text-xs">
+        {r.supplying_branch_name || '—'}
+      </span>
+    </td>) },
+  { key: 'items_count', label: 'الأصناف', type: 'number', cell: r => <td className="px-4 py-3 text-xs text-gray-500 tabular-nums">{r.total_items} صنف</td> },
+  { key: 'status_rank', label: 'الحالة', type: 'number', cell: r => <td className="px-4 py-3"><StatusBadge status={r.status} /></td> },
+  { key: 'created_by_sort', label: 'بواسطة', type: 'text', cell: r => <td className="px-4 py-3 text-xs text-gray-500">{r.created_by_name}</td> },
+  { key: 'notes', label: 'ملاحظات', type: 'text', cell: r => <td className="px-4 py-3 text-xs text-gray-400 max-w-[160px] truncate">{r.notes || '—'}</td> },
+  { key: 'created_at', label: 'التاريخ', type: 'date', cell: r => <td className="px-4 py-3 text-xs text-gray-400">{timeAgo(r.created_at)}</td> },
+]
+
 function ListView({ requests, navigate, headerProps }) {
-  const th = (key, type, label) => (
-    <SortTh {...headerProps(key, type)} className="text-right px-4 py-3 text-xs font-semibold text-gray-500">{label}</SortTh>
-  )
+  const co = useColumnOrder('transfers.list', LIST_COLS)
   return (
     <div className="px-6 py-4" data-tour="transfers-list-table">
+      <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="mb-2" />
       <div className="card p-0 overflow-hidden">
         <table className="w-full text-sm">
           <thead className="bg-gray-50 border-b border-gray-100">
             <tr>
-              {th('request_number', 'text', 'رقم الطلب')}
-              {th('requesting_sort', 'text', 'الفرع الطالب')}
-              {th('supplying_sort', 'text', 'الفرع المصدر')}
-              {th('items_count', 'number', 'الأصناف')}
-              {th('status_rank', 'number', 'الحالة')}
-              {th('created_by_sort', 'text', 'بواسطة')}
-              {th('notes', 'text', 'ملاحظات')}
-              {th('created_at', 'date', 'التاريخ')}
+              {co.ordered.map(c => (
+                <SortTh key={c.key} {...headerProps(c.key, c.type)} className={LIST_TH}
+                        colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+              ))}
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-50">
             {requests.map(r => (
               <tr key={r.id} onClick={() => navigate(`/transfers/${r.id}`)}
                 className="cursor-pointer hover:bg-brand-50 transition-colors">
-                <td className="px-4 py-3">
-                  <div className="font-bold text-brand-700 font-mono text-sm">{r.request_number}</div>
-                </td>
-                <td className="px-4 py-3">
-                  <span className="bg-brand-50 text-brand-700 px-2 py-0.5 rounded text-xs font-medium">
-                    {r.requesting_branch_name}
-                  </span>
-                </td>
-                <td className="px-4 py-3">
-                  <span className="bg-gray-100 text-gray-600 px-2 py-0.5 rounded text-xs">
-                    {r.supplying_branch_name || '—'}
-                  </span>
-                </td>
-                <td className="px-4 py-3 text-xs text-gray-500 tabular-nums">{r.total_items} صنف</td>
-                <td className="px-4 py-3"><StatusBadge status={r.status} /></td>
-                <td className="px-4 py-3 text-xs text-gray-500">{r.created_by_name}</td>
-                <td className="px-4 py-3 text-xs text-gray-400 max-w-[160px] truncate">{r.notes || '—'}</td>
-                <td className="px-4 py-3 text-xs text-gray-400">{timeAgo(r.created_at)}</td>
+                {co.ordered.map(c => <Fragment key={c.key}>{c.cell(r)}</Fragment>)}
               </tr>
             ))}
           </tbody>

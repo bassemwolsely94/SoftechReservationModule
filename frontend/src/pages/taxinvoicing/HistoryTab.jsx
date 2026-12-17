@@ -2,12 +2,14 @@
  * What ETA holds for us (the history mirror), per ETA system. Display only: the server filters, sorts, pages,
  * masks personal IDs, asks ETA for a document's lines and official PDF, and audits PDFs and exports.
  */
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { exportJobsApi, taxInvoicingApi } from '../../api/client'
 import useExportJob from '../../hooks/useExportJob'
 import ExportJobStatus from '../../components/ExportJobStatus'
 import SortTh from '../../components/SortTh'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
 import ReconSection from './ReconSection'
 import useServerSort from '../../hooks/useServerSort'
 import { ActionMsg, Badge, Btn, Failed, Field, fmt, fmtInt, fmtTime, INPUT, Loading, Notice, Section, useAction } from './ui'
@@ -21,6 +23,34 @@ const TONE = { valid: 'bg-emerald-50 text-emerald-700 border-emerald-200', cance
 const DOC_SORT = ['issued_at', 'total_amount', 'status', 'internal_id', 'receiver_name', 'issuer_name', 'doc_type']
 const RECEIPT_SORT = ['issued_at', 'total_amount', 'status', 'receipt_number', 'pos_serial']
 const TH = 'px-2 py-1.5 text-right text-xs font-semibold text-gray-500 whitespace-nowrap'
+
+// one list per kind; each user may drag their own order (the server sorts, pages and filters)
+const DATE_COL = { key: 'issued_at', label: 'تاريخ الإصدار', sort: 'issued_at',
+  cell: r => <td className="px-2 py-1.5 whitespace-nowrap">{fmtTime(r.issued_at)}</td> }
+const TAIL_COLS = [
+  { key: 'status', label: 'الحالة', sort: 'status',
+    cell: r => <td className="px-2 py-1.5"><Badge tone={TONE[r.status]}>{STATUS[r.status] || r.status}</Badge></td> },
+  { key: 'total_amount', label: 'الإجمالي', sort: 'total_amount',
+    cell: r => <td className="px-2 py-1.5 font-bold">{fmt(r.total_amount)}</td> },
+]
+const DOC_COLS = [
+  DATE_COL,
+  { key: 'doc_type', label: 'النوع', sort: 'doc_type', cell: r => <td className="px-2 py-1.5">{DOC_TYPES[r.doc_type] || r.doc_type}</td> },
+  { key: 'internal_id', label: 'الرقم الداخلي', sort: 'internal_id', cell: r => <td className="px-2 py-1.5 whitespace-nowrap">{r.internal_id || '—'}</td> },
+  { key: 'direction', label: 'الاتجاه', cell: r => <td className="px-2 py-1.5">{r.direction === 'sent' ? 'صادرة' : 'واردة'}</td> },
+  { key: 'issuer_name', label: 'المُصدر', sort: 'issuer_name',
+    cell: r => <td className="px-2 py-1.5 max-w-[200px] truncate" title={r.issuer_name}>{r.issuer_name || r.issuer_rin}</td> },
+  { key: 'receiver_name', label: 'المستلم', sort: 'receiver_name',
+    cell: r => <td className="px-2 py-1.5 max-w-[200px] truncate" title={r.receiver_name}>{r.receiver_name || r.receiver_id || '—'}</td> },
+  ...TAIL_COLS,
+]
+const RECEIPT_COLS = [
+  DATE_COL,
+  { key: 'receipt_number', label: 'رقم الإيصال', sort: 'receipt_number', cell: r => <td className="px-2 py-1.5">{r.receipt_number}</td> },
+  { key: 'pos_serial', label: 'الجهاز', sort: 'pos_serial', cell: r => <td className="px-2 py-1.5 font-mono text-xs" dir="ltr">{r.pos_serial}</td> },
+  { key: 'submitter', label: 'البرنامج المرسل', cell: r => <td className="px-2 py-1.5 text-xs">{r.submitter || '—'}</td> },
+  ...TAIL_COLS,
+]
 
 function save(blob, name) {
   const url = URL.createObjectURL(blob)
@@ -112,6 +142,8 @@ export default function HistoryTab({ me }) {
   const { headerProps } = useServerSort(ordering, o => { setOrdering(o); setPage(1) },
     { allowed: kind === 'documents' ? DOC_SORT : RECEIPT_SORT, defaultOrdering: '-issued_at' })
   const data = list.data
+  const co = useColumnOrder(kind === 'receipts' ? 'tax.history.receipts' : 'tax.history.documents',
+    kind === 'receipts' ? RECEIPT_COLS : DOC_COLS)
   // Stage 4: the file is built as a background job (start → progress → download)
   const exp = useExportJob({
     storageKey: 'export-job:eta-history',
@@ -179,32 +211,21 @@ export default function HistoryTab({ me }) {
       </div>
       {kind === 'recon' ? <ReconSection system={system} me={me} /> : list.isLoading ? <Loading /> : list.error ? <Failed error={list.error} /> : (
         <>
-          <div className="text-xs text-gray-600 mb-2">{fmtInt(data.count)} {kind === 'documents' ? 'مستند' : 'إيصال'} · الإجمالي {fmt(data.total_amount)}</div>
+          <div className="flex flex-wrap items-center gap-3 text-xs text-gray-600 mb-2">
+            <span>{fmtInt(data.count)} {kind === 'documents' ? 'مستند' : 'إيصال'} · الإجمالي {fmt(data.total_amount)}</span>
+            <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead><tr>
-                <SortTh {...headerProps('issued_at')} className={TH}>تاريخ الإصدار</SortTh>
-                {kind === 'documents' ? (
-                  <>
-                    <SortTh {...headerProps('doc_type')} className={TH}>النوع</SortTh>
-                    <SortTh {...headerProps('internal_id')} className={TH}>الرقم الداخلي</SortTh>
-                    <th className={TH}>الاتجاه</th>
-                    <SortTh {...headerProps('issuer_name')} className={TH}>المُصدر</SortTh>
-                    <SortTh {...headerProps('receiver_name')} className={TH}>المستلم</SortTh>
-                  </>
-                ) : (
-                  <>
-                    <SortTh {...headerProps('receipt_number')} className={TH}>رقم الإيصال</SortTh>
-                    <SortTh {...headerProps('pos_serial')} className={TH}>الجهاز</SortTh>
-                    <th className={TH}>البرنامج المرسل</th>
-                  </>
-                )}
-                <SortTh {...headerProps('status')} className={TH}>الحالة</SortTh>
-                <SortTh {...headerProps('total_amount')} className={TH}>الإجمالي</SortTh>
+                {co.ordered.map(c => (
+                  <SortTh key={c.key} {...(c.sort ? headerProps(c.sort) : {})} className={TH}
+                    colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                ))}
               </tr></thead>
               <tbody>
                 {data.rows.map(r => (
-                  <FragmentRow key={r.id} r={r} kind={kind} open={open === r.id} onToggle={() => setOpen(o => (o === r.id ? null : r.id))} />
+                  <FragmentRow key={r.id} r={r} kind={kind} cols={co.ordered} open={open === r.id} onToggle={() => setOpen(o => (o === r.id ? null : r.id))} />
                 ))}
               </tbody>
             </table>
@@ -222,31 +243,14 @@ export default function HistoryTab({ me }) {
   )
 }
 
-function FragmentRow({ r, kind, open, onToggle }) {
+function FragmentRow({ r, kind, cols, open, onToggle }) {
   return (
     <>
       <tr className={`border-t border-gray-100 cursor-pointer hover:bg-gray-50 ${open ? 'bg-gray-50' : ''}`} onClick={onToggle}>
-        <td className="px-2 py-1.5 whitespace-nowrap">{fmtTime(r.issued_at)}</td>
-        {kind === 'documents' ? (
-          <>
-            <td className="px-2 py-1.5">{DOC_TYPES[r.doc_type] || r.doc_type}</td>
-            <td className="px-2 py-1.5 whitespace-nowrap">{r.internal_id || '—'}</td>
-            <td className="px-2 py-1.5">{r.direction === 'sent' ? 'صادرة' : 'واردة'}</td>
-            <td className="px-2 py-1.5 max-w-[200px] truncate" title={r.issuer_name}>{r.issuer_name || r.issuer_rin}</td>
-            <td className="px-2 py-1.5 max-w-[200px] truncate" title={r.receiver_name}>{r.receiver_name || r.receiver_id || '—'}</td>
-          </>
-        ) : (
-          <>
-            <td className="px-2 py-1.5">{r.receipt_number}</td>
-            <td className="px-2 py-1.5 font-mono text-xs" dir="ltr">{r.pos_serial}</td>
-            <td className="px-2 py-1.5 text-xs">{r.submitter || '—'}</td>
-          </>
-        )}
-        <td className="px-2 py-1.5"><Badge tone={TONE[r.status]}>{STATUS[r.status] || r.status}</Badge></td>
-        <td className="px-2 py-1.5 font-bold">{fmt(r.total_amount)}</td>
+        {cols.map(c => <Fragment key={c.key}>{c.cell(r)}</Fragment>)}
       </tr>
       {open && (
-        <tr><td colSpan={kind === 'documents' ? 8 : 6} className="px-2 py-3 bg-gray-50"><HistoryDetail kind={kind} id={r.id} /></td></tr>
+        <tr><td colSpan={cols.length} className="px-2 py-3 bg-gray-50"><HistoryDetail kind={kind} id={r.id} /></td></tr>
       )}
     </>
   )

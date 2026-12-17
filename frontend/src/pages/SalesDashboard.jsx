@@ -139,10 +139,11 @@ const MEDICINE_COLS = [
   { key: 'item_count',  label: 'الأصناف',    type: 'integer', width: 80,  render: v => <span className="font-mono text-gray-500">{fmt(v)}</span> },
 ]
 
+// code before the item name (owner 2026-12-17)
 const ITEM_COLS = [
   { key: '_rank',       label: '#',          type: 'integer', width: 45,  sortable: false, render: (_, __, i) => <span className="text-gray-400 text-xs">{i + 1}</span> },
-  { key: 'item_name',   label: 'الصنف',      type: 'text',    width: 260 },
   { key: 'item_code',   label: 'الكود',      type: 'text',    width: 80,  render: v => <span className="font-mono text-xs text-gray-400">{v}</span> },
+  { key: 'item_name',   label: 'الصنف',      type: 'text',    width: 260 },
   { key: 'medicine_type',label:'نوع الدواء', type: 'text',    width: 170 },
   { key: 'supplier',    label: 'المورد',     type: 'text',    width: 200 },
   { key: 'producer',    label: 'المنتج',     type: 'text',    width: 200 },
@@ -354,7 +355,7 @@ export default function SalesDashboard() {
               )}
 
               {activeTab === 'branches' && (
-                <DataTable
+                <DataTable gridKey="sales.dashboard.branches"
                   columns={BRANCH_COLS}
                   rows={data.by_branch || []}
                   defaultSort={{ key: 'revenue', dir: 'desc' }}
@@ -364,7 +365,7 @@ export default function SalesDashboard() {
               )}
 
               {activeTab === 'users' && (
-                <DataTable
+                <DataTable gridKey="sales.dashboard.users"
                   columns={USER_COLS}
                   rows={data.by_user || []}
                   defaultSort={{ key: 'revenue', dir: 'desc' }}
@@ -397,7 +398,7 @@ export default function SalesDashboard() {
               )}
 
               {activeTab === 'medicine' && (
-                <DataTable
+                <DataTable gridKey="sales.dashboard.medicines"
                   columns={MEDICINE_COLS}
                   rows={data.by_medicine_type || []}
                   defaultSort={{ key: 'revenue', dir: 'desc' }}
@@ -408,7 +409,7 @@ export default function SalesDashboard() {
               )}
 
               {activeTab === 'items' && (
-                <DataTable
+                <DataTable gridKey="sales.dashboard.items"
                   columns={ITEM_COLS}
                   rows={data.top_items || []}
                   defaultSort={{ key: 'revenue', dir: 'desc' }}
@@ -444,7 +445,7 @@ export default function SalesDashboard() {
                       </div>
 
                       {/* Branch-level table */}
-                      <DataTable
+                      <DataTable gridKey="sales.dashboard.branch_share"
                         theadClass="bg-blue-50 text-xs text-blue-700"
                         defaultSort={{ key: 'net_revenue', dir: 'desc' }}
                         maxHeight="calc(100vh - 460px)"
@@ -516,7 +517,7 @@ export default function SalesDashboard() {
                           <h3 className="text-sm font-semibold text-gray-700">أعلى 20 عميلاً بالخسارة المتوقعة</h3>
                           <span className="text-xs text-gray-400">مرتبة تنازلياً حسب الخسارة السنوية</span>
                         </div>
-                        <DataTable
+                        <DataTable gridKey="sales.dashboard.lost"
                           theadClass="bg-red-50 text-xs text-red-700"
                           defaultSort={{ key: 'estimated_annual_loss', dir: 'desc' }}
                           maxHeight="calc(100vh - 560px)"

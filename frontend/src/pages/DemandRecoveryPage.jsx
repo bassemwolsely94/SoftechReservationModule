@@ -3,7 +3,7 @@
  * Phase 1 — Back-in-stock recovery queue + ROI tiles.
  * Worklist of named customers whose wanted item is back in stock, sorted by value.
  */
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { demandApi } from '../api/client'
@@ -14,6 +14,8 @@ import { formatDistanceToNow } from 'date-fns'
 import { ar } from 'date-fns/locale'
 import SortTh from '../components/SortTh'
 import useServerSort from '../hooks/useServerSort'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 
 const BRAND = 'rgb(var(--c-brand-600))'
 const GREEN = '#10b981'
@@ -116,70 +118,87 @@ function RecoverModal({ row, onConfirm, onClose, busy }) {
 }
 
 // ── Recovery row ──────────────────────────────────────────────────────────────
-function RecoveryRow({ row, onAction }) {
-  const value = row.line_value
-  const stock = row.stock_at_branch
-  return (
-    <tr className="border-b border-gray-50 last:border-0 hover:bg-brand-50/40 transition-colors">
-      <td className="px-4 py-3">
-        <div className="font-semibold text-gray-800 text-sm">{row.customer_name || '—'}</div>
-        <div className="text-xs text-gray-500 font-mono" dir="ltr">{row.phone}</div>
-        <div className="text-xs text-brand-600 font-mono mt-0.5">{row.demand_number}</div>
-      </td>
-      <td className="px-4 py-3">
-        <div className="font-semibold text-gray-800 text-sm">{row.display_name}</div>
-        <div className="text-xs text-gray-400">الكمية: {toLatin(row.quantity)}</div>
-      </td>
-      <td className="px-4 py-3 text-xs text-gray-600">{row.branch_name}</td>
+const REC_TH = 'text-right px-4 py-3 text-xs font-semibold text-gray-500'
+const recoveryCols = onAction => [
+  { key: 'customer_name', label: 'العميل', type: 'text', cell: row => (
+    <td className="px-4 py-3">
+      <div className="font-semibold text-gray-800 text-sm">{row.customer_name || '—'}</div>
+      <div className="text-xs text-gray-500 font-mono" dir="ltr">{row.phone}</div>
+      <div className="text-xs text-brand-600 font-mono mt-0.5">{row.demand_number}</div>
+    </td>) },
+  { key: 'item', label: 'الصنف', type: 'text', cell: row => (
+    <td className="px-4 py-3">
+      <div className="font-semibold text-gray-800 text-sm">{row.display_name}</div>
+      <div className="text-xs text-gray-400">الكمية: {toLatin(row.quantity)}</div>
+    </td>) },
+  { key: 'branch', label: 'الفرع', type: 'text', cell: row => <td className="px-4 py-3 text-xs text-gray-600">{row.branch_name}</td> },
+  { key: 'stock', label: 'المخزون', type: 'number', cell: row => {
+    const stock = row.stock_at_branch
+    return (
       <td className="px-4 py-3 text-xs">
         <span className={stock > 0 ? 'text-green-600 font-semibold' : 'text-gray-400'}>
           {stock != null ? `${toLatin(stock)} متاح` : '—'}
         </span>
       </td>
+    )
+  } },
+  { key: 'value', label: 'القيمة', type: 'number', cell: row => {
+    const value = row.line_value
+    return (
       <td className="px-4 py-3 text-sm font-bold tabular-nums" style={{ color: BRAND }}>
         {value != null ? `${egp(value)} ج.م` : '—'}
       </td>
-      <td className="px-4 py-3 text-xs text-gray-500">
-        <div>{toLatin(row.days_waiting)} يوم</div>
-        {row.notified_customer_at && (
-          <div className="text-[11px] text-gray-400">تواصل {timeAgo(row.notified_customer_at)}</div>
-        )}
-      </td>
-      <td className="px-4 py-3">
-        <div className="flex items-center gap-1.5 justify-end flex-wrap">
-          {row.wa_link && (
-            <button onClick={() => onAction('whatsapp', row)} data-tour="demand-recovery-whatsapp"
-              className="px-2.5 py-1 rounded-lg text-xs font-semibold text-white"
-              style={{ background: GREEN }} title="فتح واتساب وتسجيل التواصل">
-              واتساب
-            </button>
-          )}
-          <button onClick={() => onAction('recover', row)} data-tour="demand-recovery-recover"
+    )
+  } },
+  { key: 'waiting', label: 'الانتظار', type: 'number', cell: row => (
+    <td className="px-4 py-3 text-xs text-gray-500">
+      <div>{toLatin(row.days_waiting)} يوم</div>
+      {row.notified_customer_at && (
+        <div className="text-[11px] text-gray-400">تواصل {timeAgo(row.notified_customer_at)}</div>
+      )}
+    </td>) },
+  { key: 'actions', label: 'إجراءات', pinned: true, cell: row => (
+    <td className="px-4 py-3">
+      <div className="flex items-center gap-1.5 justify-end flex-wrap">
+        {row.wa_link && (
+          <button onClick={() => onAction('whatsapp', row)} data-tour="demand-recovery-whatsapp"
             className="px-2.5 py-1 rounded-lg text-xs font-semibold text-white"
-            style={{ background: BRAND }} title="تأكيد استرداد البيعة">
-            استرداد
+            style={{ background: GREEN }} title="فتح واتساب وتسجيل التواصل">
+            واتساب
           </button>
-          <CanDo module="reservations" action="create">
-            <button onClick={() => onAction('reserve', row)} data-tour="demand-recovery-reserve"
-              className="px-2.5 py-1 rounded-lg text-xs font-semibold text-white"
-              style={{ background: BLUE }} title="تحويل إلى حجز للعميل">
-              حجز
-            </button>
-          </CanDo>
-          <button onClick={() => onAction('opt_out', row)} data-tour="demand-recovery-opt-out"
-            className="px-2 py-1 rounded-lg text-xs font-semibold bg-gray-100 text-gray-600"
-            title="رفض العميل التواصل بخصوص هذا الصنف">
-            🔕
+        )}
+        <button onClick={() => onAction('recover', row)} data-tour="demand-recovery-recover"
+          className="px-2.5 py-1 rounded-lg text-xs font-semibold text-white"
+          style={{ background: BRAND }} title="تأكيد استرداد البيعة">
+          استرداد
+        </button>
+        <CanDo module="reservations" action="create">
+          <button onClick={() => onAction('reserve', row)} data-tour="demand-recovery-reserve"
+            className="px-2.5 py-1 rounded-lg text-xs font-semibold text-white"
+            style={{ background: BLUE }} title="تحويل إلى حجز للعميل">
+            حجز
           </button>
-          <CanDo module="demand" action="approve">
-            <button onClick={() => onAction('disqualify', row)} data-tour="demand-recovery-disqualify"
-              className="px-2 py-1 rounded-lg text-xs font-semibold bg-red-50 text-red-600"
-              title="استبعاد من قائمة الاسترداد (يتطلب اعتماد)">
-              🚫
-            </button>
-          </CanDo>
-        </div>
-      </td>
+        </CanDo>
+        <button onClick={() => onAction('opt_out', row)} data-tour="demand-recovery-opt-out"
+          className="px-2 py-1 rounded-lg text-xs font-semibold bg-gray-100 text-gray-600"
+          title="رفض العميل التواصل بخصوص هذا الصنف">
+          🔕
+        </button>
+        <CanDo module="demand" action="approve">
+          <button onClick={() => onAction('disqualify', row)} data-tour="demand-recovery-disqualify"
+            className="px-2 py-1 rounded-lg text-xs font-semibold bg-red-50 text-red-600"
+            title="استبعاد من قائمة الاسترداد (يتطلب اعتماد)">
+            🚫
+          </button>
+        </CanDo>
+      </div>
+    </td>) },
+]
+
+function RecoveryRow({ row, co }) {
+  return (
+    <tr className="border-b border-gray-50 last:border-0 hover:bg-brand-50/40 transition-colors">
+      {co.ordered.map(c => <Fragment key={c.key}>{c.cell(row)}</Fragment>)}
     </tr>
   )
 }
@@ -210,6 +229,8 @@ export default function DemandRecoveryPage() {
     refetchInterval: 60_000,
     placeholderData: keepPreviousData,
   })
+  // handleAction is a function declaration below (hoisted): the action column calls it per click
+  const co = useColumnOrder('demand.recovery', recoveryCols((type, row) => handleAction(type, row)))
 
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ['demand-recovery-queue'] })
@@ -307,6 +328,7 @@ export default function DemandRecoveryPage() {
             <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between">
               <span className="text-sm font-bold text-gray-700">
                 {toLatin(queue.length)} فرصة استرداد
+                <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="ms-2 font-normal" />
               </span>
               <span className="text-xs text-gray-500">
                 إجمالي القيمة: <b style={{ color: BRAND }}>{egp(totalValue)} ج.م</b>
@@ -316,18 +338,15 @@ export default function DemandRecoveryPage() {
               <table className="w-full text-sm">
                 <thead className="bg-gray-50 border-b border-gray-100">
                   <tr>
-                    <SortTh {...headerProps('customer_name', 'text')} className="text-right px-4 py-3 text-xs font-semibold text-gray-500">العميل</SortTh>
-                    <SortTh {...headerProps('item', 'text')} className="text-right px-4 py-3 text-xs font-semibold text-gray-500">الصنف</SortTh>
-                    <SortTh {...headerProps('branch', 'text')} className="text-right px-4 py-3 text-xs font-semibold text-gray-500">الفرع</SortTh>
-                    <SortTh {...headerProps('stock', 'number')} className="text-right px-4 py-3 text-xs font-semibold text-gray-500">المخزون</SortTh>
-                    <SortTh {...headerProps('value', 'number')} className="text-right px-4 py-3 text-xs font-semibold text-gray-500">القيمة</SortTh>
-                    <SortTh {...headerProps('waiting', 'number')} className="text-right px-4 py-3 text-xs font-semibold text-gray-500">الانتظار</SortTh>
-                    <th className="text-right px-4 py-3 text-xs font-semibold text-gray-500">إجراءات</th>
+                    {co.ordered.map(c => (c.type
+                      ? <SortTh key={c.key} {...headerProps(c.key, c.type)} className={REC_TH}
+                                colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                      : <SortTh key={c.key} className={REC_TH} colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>))}
                   </tr>
                 </thead>
                 <tbody>
                   {queue.map(row => (
-                    <RecoveryRow key={row.id} row={row} onAction={handleAction} />
+                    <RecoveryRow key={row.id} row={row} co={co} />
                   ))}
                 </tbody>
               </table>

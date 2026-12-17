@@ -31,7 +31,9 @@ import OutHereTab from './supply/OutHereTab'
 import { wildcardMatch } from '../utils/wildcard'
 import useBranchLabels from '../hooks/useBranchLabels'
 import useHelpTab from '../help/useHelpTab'
-import { SortTh, useSort, downloadBlob, txt } from './supply/supplyUi'
+import { OrderedHeads, orderedCells, useSort, downloadBlob, txt } from './supply/supplyUi'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 import { IsrRulePanel, IsrParamsSummary, useIsrRuleSettings } from './supply/IsrRuleControls'
 import { fa } from '../utils/flowArrow'
 
@@ -383,6 +385,28 @@ function PushDetail({ push, gated, canWrite, onApprove, onExecute, approving, ex
     base: l => Number(l.base ?? NaN), factor: l => Number(l.factor ?? NaN),
     verified: l => (l.verified ? 2 : l.error ? 1 : 0),
   })
+  const RT = 'text-center px-3 py-2'
+  const RD = 'px-3 py-1.5 text-center text-content/60'
+  const columns = [
+    { key: 'itemcode', label: 'الكود', th: 'text-right px-3 py-2', cell: l => <td className="px-3 py-1.5 text-content/80">{l.itemcode}</td> },
+    { key: 'item_name', label: 'الصنف', th: 'text-right px-3 py-2', cell: l => <td className="px-3 py-1.5 text-content">{l.item_name}</td> },
+    { key: 'branch', label: 'الفرع/المخزن', th: RT,
+      cell: l => <td className="px-3 py-1.5 text-center text-content/70">{bl(l.branchcode)} / {l.storecode}</td> },
+    { key: 'old', label: push.target === 'hq' ? 'الحالي (الرئيسي)' : 'الحالي (الفرع)', th: RT, cell: l => <td className={RD}>{n(l.old)}</td> },
+    ...(push.target === 'both' ? [{ key: 'old_hq', label: 'الحالي (الرئيسي)', th: RT, cell: l => <td className={RD}>{n(l.old_hq)}</td> }] : []),
+    ...(seasonalPush ? [
+      { key: 'base', label: 'المعدل الأساسي', th: RT, cell: l => <td className={RD}>{l.factor != null ? n(l.base) : '—'}</td> },
+      { key: 'factor', label: 'معامل الموسمية', th: RT, cell: l => (
+        <td className={`px-3 py-1.5 text-center ${l.factor == null ? 'text-content/40'
+          : Number(l.factor) > 1 ? 'text-emerald-700' : Number(l.factor) < 1 ? 'text-amber-700' : 'text-content/60'}`}>
+          {l.factor != null ? `×${Number(l.factor).toFixed(2)}` : '—'}
+        </td>) },
+    ] : []),
+    { key: 'new', label: 'المعدل الجديد', th: RT, cell: l => <td className="px-3 py-1.5 text-center font-medium text-primary">{n(l.new)}</td> },
+    ...(push.status === 'executed' ? [{ key: 'verified', label: 'مؤكّد', th: RT,
+      cell: l => <td className="px-3 py-1.5 text-center">{l.verified ? '✓' : (l.error ? '⚠️' : '—')}</td> }] : []),
+  ]
+  const co = useColumnOrder('supply.rates.push', columns)
   return (
     <div className="rounded-lg border border-line bg-surface">
       <div className="p-3 border-b border-line flex flex-wrap items-center justify-between gap-2">
@@ -448,46 +472,20 @@ function PushDetail({ push, gated, canWrite, onApprove, onExecute, approving, ex
           ['all', 'كل الاتجاهات'], ['up', 'ارتفاع ▲'], ['down', 'انخفاض ▼'], ['new', 'جديد من صفر']]} />
         <MiniSelect value={sort} onChange={setSort} title="ترتيب" options={[
           ['delta', 'الأكبر تغيّراً'], ['code', 'الكود'], ['name', 'الاسم']]} />
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       </GridToolbar>
 
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="text-xs text-content/60 border-b border-line">
-              <SortTh k="itemcode" {...grid} className="text-right px-3 py-2">الكود</SortTh>
-              <SortTh k="item_name" {...grid} className="text-right px-3 py-2">الصنف</SortTh>
-              <SortTh k="branch" {...grid} className="text-center px-3 py-2">الفرع/المخزن</SortTh>
-              <SortTh k="old" {...grid} className="text-center px-3 py-2">
-                {push.target === 'hq' ? 'الحالي (الرئيسي)' : 'الحالي (الفرع)'}
-              </SortTh>
-              {push.target === 'both' && <SortTh k="old_hq" {...grid} className="text-center px-3 py-2">الحالي (الرئيسي)</SortTh>}
-              {seasonalPush && <SortTh k="base" {...grid} className="text-center px-3 py-2">المعدل الأساسي</SortTh>}
-              {seasonalPush && <SortTh k="factor" {...grid} className="text-center px-3 py-2">معامل الموسمية</SortTh>}
-              <SortTh k="new" {...grid} className="text-center px-3 py-2">المعدل الجديد</SortTh>
-              {push.status === 'executed' && <SortTh k="verified" {...grid} className="text-center px-3 py-2">مؤكّد</SortTh>}
+              <OrderedHeads co={co} grid={grid} />
             </tr>
           </thead>
           <tbody>
             {grid.sorted.map(l => (
               <tr key={l.id} className="border-b border-line/60">
-                <td className="px-3 py-1.5 text-content/80">{l.itemcode}</td>
-                <td className="px-3 py-1.5 text-content">{l.item_name}</td>
-                <td className="px-3 py-1.5 text-center text-content/70">{bl(l.branchcode)} / {l.storecode}</td>
-                <td className="px-3 py-1.5 text-center text-content/60">{n(l.old)}</td>
-                {push.target === 'both' && (
-                  <td className="px-3 py-1.5 text-center text-content/60">{n(l.old_hq)}</td>
-                )}
-                {seasonalPush && <td className="px-3 py-1.5 text-center text-content/60">{l.factor != null ? n(l.base) : '—'}</td>}
-                {seasonalPush && (
-                  <td className={`px-3 py-1.5 text-center ${l.factor == null ? 'text-content/40'
-                    : Number(l.factor) > 1 ? 'text-emerald-700' : Number(l.factor) < 1 ? 'text-amber-700' : 'text-content/60'}`}>
-                    {l.factor != null ? `×${Number(l.factor).toFixed(2)}` : '—'}
-                  </td>
-                )}
-                <td className="px-3 py-1.5 text-center font-medium text-primary">{n(l.new)}</td>
-                {push.status === 'executed' && (
-                  <td className="px-3 py-1.5 text-center">{l.verified ? '✓' : (l.error ? '⚠️' : '—')}</td>
-                )}
+                {orderedCells(co, l)}
               </tr>
             ))}
           </tbody>
@@ -784,6 +782,28 @@ function IsrDetail({ push, gated, canWrite, onApprove, onPush, onCancel, approvi
     hq: l => Number(l.hq_stock ?? NaN), need: l => Number(l.need ?? NaN),
   })
   const rich = push.params?.rule === 'softech'      // SOFTECH-rule lines carry the why
+  const IT = 'text-center px-3 py-2'
+  const ID = 'px-3 py-1.5 text-center text-content/60'
+  const columns = [
+    { key: 'itemcode', label: 'الكود', th: 'text-right px-3 py-2', cell: l => <td className="px-3 py-1.5 text-content/80">{l.itemcode}</td> },
+    { key: 'item_name', label: 'الصنف', th: 'text-right px-3 py-2', cell: l => <td className="px-3 py-1.5 text-content">{l.item_name}</td> },
+    { key: 'itemqty', label: 'المطلوب', th: IT, cell: l => (
+      <td className="px-3 py-1.5 text-center font-medium text-primary">
+        {l.itemqty}
+        {l.capped && <span className="ms-1 text-[10px] px-1 rounded bg-amber-100 text-amber-800"
+          title={`الاحتياج ${l.need} لكن رصيد الرئيسي ${l.hq_stock} — خُفِّض`}>رصيد الرئيسي</span>}
+      </td>) },
+    { key: 'nowqty', label: 'رصيد الفرع', th: IT, cell: l => <td className={ID}>{n(l.nowqty, 0)}</td> },
+    ...(rich ? [
+      { key: 'transit', label: 'بالطريق', th: IT, cell: l => <td className={ID}>{l.transit ? n(l.transit, 0) : '—'}</td> },
+      { key: 'rate', label: 'المعدل/شهر', th: IT, cell: l => <td className={ID}>{n(l.rate, 1)}</td> },
+      { key: 'target', label: 'الهدف', th: IT, cell: l => <td className={ID}>{n(l.target, 1)}</td> },
+      { key: 'need', label: 'الاحتياج', th: IT, cell: l => <td className={ID}>{l.need}</td> },
+      { key: 'hq', label: 'رصيد الرئيسي', th: IT, cell: l => <td className={ID}>{n(l.hq_stock, 0)}</td> },
+    ] : []),
+    { key: 'suppcode', label: 'المورد', th: IT, cell: l => <td className={ID}>{l.suppcode}</td> },
+  ]
+  const co = useColumnOrder('supply.isr.lines', columns)
   return (
     <div className="rounded-lg border border-line bg-surface">
       <div className="p-3 border-b border-line flex flex-wrap items-center justify-between gap-2">
@@ -933,45 +953,20 @@ function IsrDetail({ push, gated, canWrite, onApprove, onPush, onCancel, approvi
           <input type="checkbox" checked={neededOnly} onChange={e => setNeededOnly(e.target.checked)} />
           المطلوب فقط
         </label>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       </GridToolbar>
 
       <div className="overflow-x-auto max-h-[70vh]">
         <table className="w-full text-sm">
           <thead className="sticky top-0 bg-surface">
             <tr className="text-xs text-content/60 border-b border-line">
-              <SortTh k="itemcode" {...grid} className="text-right px-3 py-2">الكود</SortTh>
-              <SortTh k="item_name" {...grid} className="text-right px-3 py-2">الصنف</SortTh>
-              <SortTh k="itemqty" {...grid} className="text-center px-3 py-2">المطلوب</SortTh>
-              <SortTh k="nowqty" {...grid} className="text-center px-3 py-2">رصيد الفرع</SortTh>
-              {rich && <>
-                <SortTh k="transit" {...grid} className="text-center px-3 py-2">بالطريق</SortTh>
-                <SortTh k="rate" {...grid} className="text-center px-3 py-2">المعدل/شهر</SortTh>
-                <SortTh k="target" {...grid} className="text-center px-3 py-2">الهدف</SortTh>
-                <SortTh k="need" {...grid} className="text-center px-3 py-2">الاحتياج</SortTh>
-                <SortTh k="hq" {...grid} className="text-center px-3 py-2">رصيد الرئيسي</SortTh>
-              </>}
-              <SortTh k="suppcode" {...grid} className="text-center px-3 py-2">المورد</SortTh>
+              <OrderedHeads co={co} grid={grid} />
             </tr>
           </thead>
           <tbody>
             {grid.sorted.slice(0, 500).map((l, i) => (
               <tr key={i} className="border-b border-line/60">
-                <td className="px-3 py-1.5 text-content/80">{l.itemcode}</td>
-                <td className="px-3 py-1.5 text-content">{l.item_name}</td>
-                <td className="px-3 py-1.5 text-center font-medium text-primary">
-                  {l.itemqty}
-                  {l.capped && <span className="ms-1 text-[10px] px-1 rounded bg-amber-100 text-amber-800"
-                    title={`الاحتياج ${l.need} لكن رصيد الرئيسي ${l.hq_stock} — خُفِّض`}>رصيد الرئيسي</span>}
-                </td>
-                <td className="px-3 py-1.5 text-center text-content/60">{n(l.nowqty, 0)}</td>
-                {rich && <>
-                  <td className="px-3 py-1.5 text-center text-content/60">{l.transit ? n(l.transit, 0) : '—'}</td>
-                  <td className="px-3 py-1.5 text-center text-content/60">{n(l.rate, 1)}</td>
-                  <td className="px-3 py-1.5 text-center text-content/60">{n(l.target, 1)}</td>
-                  <td className="px-3 py-1.5 text-center text-content/60">{l.need}</td>
-                  <td className="px-3 py-1.5 text-center text-content/60">{n(l.hq_stock, 0)}</td>
-                </>}
-                <td className="px-3 py-1.5 text-center text-content/60">{l.suppcode}</td>
+                {orderedCells(co, l)}
               </tr>
             ))}
           </tbody>
@@ -1073,6 +1068,46 @@ function DistributionTab() {
     </span>) : null
   const SHOW = 500
   const th = 'px-3 py-2'
+  // default order: code, then the item name (owner 2026-12-17), then the plan's rank
+  const moveCols = [
+    { key: 'itemcode', label: 'الكود', th: `text-right ${th}`, cell: m => <td className="px-3 py-1.5 text-content/80">{m.itemcode}</td> },
+    { key: 'item_name', label: 'الصنف', th: `text-right ${th}`, cell: m => <td className="px-3 py-1.5 text-content">{m.item_name}</td> },
+    { key: 'rank', label: '#', th: `text-center ${th}`, cell: m => <td className="px-3 py-1.5 text-center text-content/50">{m.rank}</td> },
+    { key: 'category', label: 'السبب', th: `text-right ${th}`, cell: m => (
+      <td className="px-3 py-1.5 text-content/70">
+        {catLabel(m.category)}
+        {(m.reasons || []).includes('hq_covers') && <span className="text-[10px] bg-sky-100 text-sky-700 rounded px-1 ms-1">الرئيسي يغطيه</span>}
+        {(m.reasons || []).includes('new_code') && <span className="text-[10px] bg-emerald-100 text-emerald-700 rounded px-1 ms-1">جديد</span>}
+      </td>) },
+    { key: 'from', label: 'من', th: `text-right ${th}`,
+      cell: m => <td className="px-3 py-1.5 text-content/70"><div>{bl(m.from_code)}</div>{pos(m.position?.from)}</td> },
+    { key: 'to', label: 'إلى', th: `text-right ${th}`,
+      cell: m => <td className="px-3 py-1.5 text-content/70"><div>{bl(m.to_code)}</div>{pos(m.position?.to)}</td> },
+    { key: 'qty', label: 'الكمية', th: `text-center ${th}`, cell: m => <td className="px-3 py-1.5 text-center font-medium text-primary">{m.qty}</td> },
+    { key: 'value', label: 'القيمة', th: `text-center ${th}`, cell: m => <td className="px-3 py-1.5 text-center text-content/70">{egp(m.value)}</td> },
+    { key: 'status', label: 'الحالة', th: `text-right ${th}`, cell: m => (
+      <td className="px-3 py-1.5 text-content/70">
+        <span className={`text-[11px] rounded px-1.5 py-0.5 ${STATUS_TONE[m.status] || ''}`}>
+          {plan.status_labels?.[m.status] || m.status}</span>
+        {m.status_note && <div className="text-[11px] text-content/55 mt-0.5">{m.status_note}</div>}
+        {(m.conflicts || []).length > 1 && (
+          <div className="text-[11px] text-content/45">{m.conflicts.slice(1).map(c => c.label).join(' · ')}</div>
+        )}
+      </td>) },
+  ]
+  const mco = useColumnOrder('supply.dist.moves', moveCols)
+  const docCols = [
+    { key: 'part', label: 'الجزء', th: `text-right ${th}`, cell: d => <td className="px-3 py-1.5 text-content">{PART_LABEL[d.part] || d.part}</td> },
+    { key: 'from', label: 'من', th: `text-right ${th}`, cell: d => <td className="px-3 py-1.5 text-content/70">{bl(d.source)}</td> },
+    { key: 'to', label: 'إلى', th: `text-right ${th}`, cell: d => <td className="px-3 py-1.5 text-content/70">{bl(d.dest)}</td> },
+    { key: 'waits', label: 'ينتظر', th: `text-right ${th}`, sort: false,
+      cell: d => <td className="px-3 py-1.5 text-content/60">{d.waits_for ? `استلام الرئيسي من ${bl(d.waits_for)}` : '—'}</td> },
+    { key: 'lines', label: 'أصناف', th: `text-center ${th}`, cell: d => <td className="px-3 py-1.5 text-center text-content/70">{d.lines}</td> },
+    { key: 'value', label: 'القيمة', th: `text-center ${th}`, cell: d => <td className="px-3 py-1.5 text-center text-content/70">{egp(d.value)}</td> },
+    { key: 'push', label: 'طلب التوريد', th: `text-center ${th}`, sort: false,
+      cell: d => <td className="px-3 py-1.5 text-center text-primary">{d.push_id ? `#${d.push_id}` : '—'}</td> },
+  ]
+  const dco = useColumnOrder('supply.dist.docs', docCols)
   const inp = plan?.inputs || {}
   const thr = inp.thresholds || {}
   const tab = (k, label, n, extra = '') => (
@@ -1160,44 +1195,18 @@ function DistributionTab() {
             <input value={search} onChange={e => setSearch(e.target.value)} placeholder="بحث بالصنف أو الكود… (* أو %)"
               className="border border-line rounded px-2 py-1 text-xs bg-surface text-content w-56" />
             <span className="text-xs text-content/50 ms-2">{rows.length} حركة</span>
+            <ColumnOrderReset isCustom={mco.isCustom} reset={mco.reset} className="ms-2" />
           </div>
           <table className="w-full text-sm">
             <thead className="sticky top-0 bg-surface">
               <tr className="text-xs text-content/60 border-b border-line">
-                <SortTh k="rank" sort={sort} onSort={onSort} className={`text-center ${th}`}>#</SortTh>
-                <SortTh k="itemcode" sort={sort} onSort={onSort} className={`text-right ${th}`}>الكود</SortTh>
-                <SortTh k="item_name" sort={sort} onSort={onSort} className={`text-right ${th}`}>الصنف</SortTh>
-                <SortTh k="category" sort={sort} onSort={onSort} className={`text-right ${th}`}>السبب</SortTh>
-                <SortTh k="from" sort={sort} onSort={onSort} className={`text-right ${th}`}>من</SortTh>
-                <SortTh k="to" sort={sort} onSort={onSort} className={`text-right ${th}`}>إلى</SortTh>
-                <SortTh k="qty" sort={sort} onSort={onSort} className={`text-center ${th}`}>الكمية</SortTh>
-                <SortTh k="value" sort={sort} onSort={onSort} className={`text-center ${th}`}>القيمة</SortTh>
-                <SortTh k="status" sort={sort} onSort={onSort} className={`text-right ${th}`}>الحالة</SortTh>
+                <OrderedHeads co={mco} grid={{ sort, onSort }} />
               </tr>
             </thead>
             <tbody>
               {sorted.slice(0, SHOW).map(m => (
                 <tr key={m.id} className="border-b border-line/60 align-top">
-                  <td className="px-3 py-1.5 text-center text-content/50">{m.rank}</td>
-                  <td className="px-3 py-1.5 text-content/80">{m.itemcode}</td>
-                  <td className="px-3 py-1.5 text-content">{m.item_name}</td>
-                  <td className="px-3 py-1.5 text-content/70">
-                    {catLabel(m.category)}
-                    {(m.reasons || []).includes('hq_covers') && <span className="text-[10px] bg-sky-100 text-sky-700 rounded px-1 ms-1">الرئيسي يغطيه</span>}
-                    {(m.reasons || []).includes('new_code') && <span className="text-[10px] bg-emerald-100 text-emerald-700 rounded px-1 ms-1">جديد</span>}
-                  </td>
-                  <td className="px-3 py-1.5 text-content/70"><div>{bl(m.from_code)}</div>{pos(m.position?.from)}</td>
-                  <td className="px-3 py-1.5 text-content/70"><div>{bl(m.to_code)}</div>{pos(m.position?.to)}</td>
-                  <td className="px-3 py-1.5 text-center font-medium text-primary">{m.qty}</td>
-                  <td className="px-3 py-1.5 text-center text-content/70">{egp(m.value)}</td>
-                  <td className="px-3 py-1.5 text-content/70">
-                    <span className={`text-[11px] rounded px-1.5 py-0.5 ${STATUS_TONE[m.status] || ''}`}>
-                      {plan.status_labels?.[m.status] || m.status}</span>
-                    {m.status_note && <div className="text-[11px] text-content/55 mt-0.5">{m.status_note}</div>}
-                    {(m.conflicts || []).length > 1 && (
-                      <div className="text-[11px] text-content/45">{m.conflicts.slice(1).map(c => c.label).join(' · ')}</div>
-                    )}
-                  </td>
+                  {orderedCells(mco, m)}
                 </tr>
               ))}
             </tbody>
@@ -1212,29 +1221,18 @@ function DistributionTab() {
           <div className="p-2 border-b border-line text-xs text-content/60">
             طلب واحد من كل فرع للرئيسي، وطلب «جاهز الآن» من الرئيسي لكل فرع، وجزء «بعد الاستلام» لكل فرع مصدر —
             لا يُرحَّل إلا بعد أن يستلم الرئيسي إذن صرف ذلك الفرع (يتحقق السيرفر).
+            <ColumnOrderReset isCustom={dco.isCustom} reset={dco.reset} className="ms-2" />
           </div>
           <table className="w-full text-sm">
             <thead>
               <tr className="text-xs text-content/60 border-b border-line">
-                <SortTh k="part" {...docGrid} className={`text-right ${th}`}>الجزء</SortTh>
-                <SortTh k="from" {...docGrid} className={`text-right ${th}`}>من</SortTh>
-                <SortTh k="to" {...docGrid} className={`text-right ${th}`}>إلى</SortTh>
-                <th className={`text-right ${th}`}>ينتظر</th>
-                <SortTh k="lines" {...docGrid} className={`text-center ${th}`}>أصناف</SortTh>
-                <SortTh k="value" {...docGrid} className={`text-center ${th}`}>القيمة</SortTh>
-                <th className={`text-center ${th}`}>طلب التوريد</th>
+                <OrderedHeads co={dco} grid={docGrid} />
               </tr>
             </thead>
             <tbody>
               {docGrid.sorted.map(d => (
                 <tr key={d.key} className="border-b border-line/60">
-                  <td className="px-3 py-1.5 text-content">{PART_LABEL[d.part] || d.part}</td>
-                  <td className="px-3 py-1.5 text-content/70">{bl(d.source)}</td>
-                  <td className="px-3 py-1.5 text-content/70">{bl(d.dest)}</td>
-                  <td className="px-3 py-1.5 text-content/60">{d.waits_for ? `استلام الرئيسي من ${bl(d.waits_for)}` : '—'}</td>
-                  <td className="px-3 py-1.5 text-center text-content/70">{d.lines}</td>
-                  <td className="px-3 py-1.5 text-center text-content/70">{egp(d.value)}</td>
-                  <td className="px-3 py-1.5 text-center text-primary">{d.push_id ? `#${d.push_id}` : '—'}</td>
+                  {orderedCells(dco, d)}
                 </tr>
               ))}
             </tbody>

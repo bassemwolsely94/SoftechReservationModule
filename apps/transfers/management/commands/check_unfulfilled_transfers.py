@@ -1,54 +1,87 @@
 """
 apps/transfers/management/commands/check_unfulfilled_transfers.py
 
-Run daily at 6PM via Windows Task Scheduler:
+Run daily via Windows Task Scheduler (ElRezeiky_Transfer_Flag_Check, 17:00):
   python manage.py check_unfulfilled_transfers
+  python manage.py check_unfulfilled_transfers --dry-run
 
-Flags any transfer that was accepted/partial more than 14 days ago
-but has no matching PurchaseHistory sale for that item at that branch.
+Flags completed transfers whose items have not sold at the requesting branch since
+the transfer completed. A transfer is looked at once it is --days old (default 14)
+and for --window more days (default 30), so the first run after a gap does not flag
+the whole history. Each transfer is flagged at most once: the notification's
+dedup key is permanent (dedup_once), so a daily run never repeats it.
+
+Read-only apart from the notifications it sends; never touches SOFTECH.
+Rebuilt 2026-12-17 for the multi-item TransferRequest (the 2026-04 version used
+fields that no longer exist and crashed on every run).
 """
+from datetime import timedelta
+
 from django.core.management.base import BaseCommand
 from django.utils import timezone
-from datetime import timedelta
+
+SALE_DOC = '115'
+
+
+def unsold_lines(transfer):
+    """The transfer's received lines with no sale of that item at the requesting
+    branch since the transfer completed."""
+    from apps.customers.models import PurchaseHistoryLine
+
+    lines = [ln for ln in transfer.items.all()
+             if ln.item_id and (ln.received_quantity
+                                if ln.received_quantity is not None
+                                else ln.effective_qty) > 0]
+    if not lines:
+        return []
+    sold = set(
+        PurchaseHistoryLine.objects.filter(
+            purchase__branch_id=transfer.requesting_branch_id,
+            purchase__doc_code=SALE_DOC,
+            purchase__invoice_date__gte=transfer.completed_at,
+            item_id__in=[ln.item_id for ln in lines],
+        ).values_list('item_id', flat=True).distinct()
+    )
+    return [ln for ln in lines if ln.item_id not in sold]
 
 
 class Command(BaseCommand):
-    help = 'Flag accepted transfers with no recorded sale after 14 days'
+    help = 'Flag completed transfers whose items have not sold at the requesting branch'
+
+    def add_arguments(self, parser):
+        parser.add_argument('--days', type=int, default=14,
+                            help='Days after completion before a transfer is checked (default 14)')
+        parser.add_argument('--window', type=int, default=30,
+                            help='Days a transfer stays eligible after --days (default 30)')
+        parser.add_argument('--dry-run', action='store_true',
+                            help='List what would be flagged; send nothing')
 
     def handle(self, *args, **options):
         from apps.transfers.models import TransferRequest
-        from apps.customers.models import PurchaseHistory
         from apps.transfers.notifications import notify_unfulfilled_flag
 
-        cutoff = timezone.now() - timedelta(days=14)
-
-        # Find accepted/partial transfers older than 14 days, not yet flagged
-        candidates = TransferRequest.objects.filter(
-            status__in=('accepted', 'partial', 'fulfilled'),
-            responded_at__lte=cutoff,
-            flagged_no_sale=False,
-        ).select_related('item', 'requesting_branch', 'requested_by')
+        now = timezone.now()
+        newest = now - timedelta(days=options['days'])
+        oldest = newest - timedelta(days=options['window'])
+        candidates = (
+            TransferRequest.objects
+            .filter(status='completed', completed_at__lte=newest, completed_at__gt=oldest)
+            .select_related('requesting_branch')
+            .prefetch_related('items__item')
+            .order_by('completed_at')
+        )
 
         flagged = 0
         for transfer in candidates:
-            # Check if there's any sale of this item at the requesting branch
-            # in the period after the transfer was accepted
-            has_sale = PurchaseHistory.objects.filter(
-                branch=transfer.requesting_branch,
-                invoice_date__gte=transfer.responded_at.date() if transfer.responded_at else None,
-                lines__item=transfer.item,
-            ).exists()
+            unsold = unsold_lines(transfer)
+            if not unsold:
+                continue
+            flagged += 1
+            names = ', '.join(ln.item.name for ln in unsold[:5])
+            self.stdout.write(f'  Transfer #{transfer.id} @ {transfer.requesting_branch}: '
+                              f'{len(unsold)} item(s) unsold - {names}')
+            if not options['dry_run']:
+                notify_unfulfilled_flag(transfer, unsold)
 
-            if not has_sale:
-                notify_unfulfilled_flag(transfer)
-                flagged += 1
-                self.stdout.write(
-                    self.style.WARNING(
-                        f'  ⚠ Transfer #{transfer.id} — {transfer.item.name} @ '
-                        f'{transfer.requesting_branch} — no sale in 14 days'
-                    )
-                )
-
-        self.stdout.write(
-            self.style.SUCCESS(f'✅ Check complete — {flagged} transfers flagged')
-        )
+        mode = 'would be flagged (dry run)' if options['dry_run'] else 'flagged'
+        self.stdout.write(self.style.SUCCESS(f'Check complete - {flagged} transfers {mode}'))

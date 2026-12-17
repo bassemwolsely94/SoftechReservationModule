@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 3 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 MODULE = {
     'key': 'delivery', 'group': 'operations', 'icon': '🚚',
     'brief': T('طلبات التوصيل من التجهيز للمندوب للتسليم وتحصيل الفلوس.',
@@ -302,7 +307,7 @@ SCREENS = [
             T('لو اتكتب «0» على طلب كاش أو مختلط بيتسجّل عجز بالمبلغ كله على المندوب؛ الطلب المدفوع مسبقاً (فيزا، محفظة، تأمين) مالوش تحصيل. الطلب المختلط بيتحسب متوقّعه بالإجمالي كله، والإدارة بتسوّي الجزء المدفوع يدوي.',
               'Entering "0" on a cash or mixed order records a shortage of the full amount against the rider; a prepaid order (visa, wallet, insurance) has nothing to collect. A mixed order expects the full total, and the office settles the paid part by hand.'),
         ],
-        'tips': [
+        'tips': [_COLUMN_DRAG_TIP,
             T('إلغاء الطلب وإغلاقه من صلاحيات المشرف/مسؤول التوزيع — السائق لا يستطيع ذلك حتى على طلبه.',
               'Cancelling and closing belong to the supervisor/dispatcher — a driver cannot, even on their own order.'),
             T('لو السائق لم يسجل حالة من تطبيقه يمكنك تسجيلها يدوياً من هنا، وتظهر «إدخال يدوي» في السجل.',
@@ -464,9 +469,8 @@ SCREENS = [
                        'Saved under your name with no location check, and moves the order to "On the way" or "Delivered" at once.'),
              'open_hint': T('افتح طلب واضغط «✍️ إدخال يدوي».', 'Open an order and press "✍️ Manual entry".')},
         ],
-        'updated': '2026-12-14',
-        'change_note': T('«0» في المبلغ المحصَّل على طلب كاش بقى عجز بالمبلغ كله (كان بيتحسب محصَّل بالكامل) · جديد: شريط «طلبات مفتوحة أقدم من 24 ساعة» بحالتها في SOFTECH، والإغلاق التلقائي للي SOFTECH خلّصها (مطفأ لحد قرار الإدارة) · الشاشة تفتح لكل دور يملك موديولها في «الصلاحيات»',
-                         '"0" collected on a cash order is now a full shortage (it used to count as fully collected) · New: an "Orders open over 24 hours" bar with their SOFTECH status, and auto-close for those SOFTECH finished (off until management decides) · The screen opens for every role that holds its module on Permissions'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'delivery.dispatch',
@@ -656,6 +660,7 @@ SCREENS = [
     },
     {
         'key': 'delivery.analytics',
+        'tips': [_COLUMN_DRAG_TIP],
         'routes': ['/delivery/analytics'],
         'title': T('تحليلات التوصيل', 'Delivery analytics'),
         'summary': T('أداء التوصيل خلال فترة (اليوم، 7، 30، 90 يوماً) ولكل فرع أو كل الفروع.', 'Delivery performance over a period (today, 7, 30, 90 days) for one or all branches.'),
@@ -735,9 +740,8 @@ SCREENS = [
                  'شاشة قراءة بس — مفيش فيها أي تعديل على الطلبات.\n• استخدمها في مراجعة الأسبوع أو الشهر: مين من السائقين محتاج متابعة، وأي منطقة أو ساعة محتاجة سائقين أكتر.',
                  'A read-only screen — it changes nothing on the orders.\n• Use it in the weekly or monthly review: which drivers need follow-up, and which area or hour needs more drivers.')},
         ],
-        'updated': '2026-11-20',
-        'change_note': T('تبويبان جديدان: «💸 طلبات صغيرة وبدون رسوم» و«💵 أجور الطيارين» (أجر كل رحلة وفترات شهرية تُعتمد وتتقفل).',
-                         'Two new tabs: "💸 Small and fee-less orders" and "💵 Rider payouts" (pay per ride, monthly periods finalized and locked).'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'delivery.mobile_board',

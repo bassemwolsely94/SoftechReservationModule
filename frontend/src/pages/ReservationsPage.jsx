@@ -12,6 +12,8 @@ import { format } from 'date-fns'
 import { ar } from 'date-fns/locale'
 import SortTh from '../components/SortTh'
 import useServerSort from '../hooks/useServerSort'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 
 const toLatinDigits = s => s ? s.replace(/[٠-٩]/g, d => String.fromCharCode(d.charCodeAt(0) - 0x660)) : s
 
@@ -240,13 +242,66 @@ export default function ReservationsPage() {
   const { headerProps } = useServerSort(filters.ordering, o => setFilters(f => ({ ...f, ordering: o, page: 1 })), {
     allowed: ['id', 'customer_sort', 'item_sort', 'branch__name', 'status_rank', 'priority_rank', 'follow_up_date', 'created_at'],
   })
-  const th = (key, type, label) => (
-    <SortTh {...headerProps(key, type)} className="text-right px-4 py-3 font-semibold text-gray-600">{label}</SortTh>
-  )
   const totalCount = data?.count || 0
   const totalPages = Math.ceil(totalCount / 50)
   const allPageIds = reservations.map(r => r.id)
   const allSelected = allPageIds.length > 0 && allPageIds.every(id => selectedIds.includes(id))
+  // every column but the checkbox opens the reservation (built here: selection + navigation)
+  const columns = [
+    { key: 'select', pinned: true, th: 'px-3 py-3', td: 'px-3 py-3', noLink: true,
+      label: (
+        <span data-tour="reservations-list-select">
+          <input
+            type="checkbox"
+            checked={allSelected}
+            onChange={toggleAll}
+            className="rounded border-gray-300 text-brand-600 focus:ring-brand-500"
+          />
+        </span>
+      ),
+      cell: r => (
+        <input
+          type="checkbox"
+          checked={selectedIds.includes(r.id)}
+          onChange={() => toggleSelect(r.id)}
+          className="rounded border-gray-300 text-brand-600 focus:ring-brand-500"
+        />
+      ) },
+    { key: 'id', sort: 'number', label: '#', td: 'px-4 py-3 text-gray-400 font-mono text-xs cursor-pointer', cell: r => r.id },
+    { key: 'customer_sort', sort: 'text', label: 'العميل', td: 'px-4 py-3 cursor-pointer', cell: r => (<>
+      <div className="font-semibold text-gray-800">{r.customer_name || r.contact_name}</div>
+      <div className="text-xs text-gray-400">{r.customer_phone || r.contact_phone}</div>
+    </>) },
+    { key: 'item_sort', sort: 'text', label: 'الصنف', td: 'px-4 py-3 cursor-pointer', cell: r => {
+      const primary = { name: r.item_name || r.manual_item_name || '—', code: r.item_softech_id }
+      const extras = (r.lines || []).map(l => ({ name: l.item_name, code: l.item_softech_id }))
+      const allItems = [primary, ...extras]
+      return (
+        <div className="space-y-0.5">
+          {allItems.map((item, idx) => (
+            <div key={idx} className="flex items-start gap-1">
+              <span className="text-[10px] font-mono text-gray-400 shrink-0 mt-px">{idx + 1}.</span>
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-gray-900 leading-snug break-words">{item.name}</div>
+                {item.code && <div className="text-[10px] font-mono text-gray-400">كود: {item.code}</div>}
+              </div>
+            </div>
+          ))}
+        </div>
+      )
+    } },
+    { key: 'branch__name', sort: 'text', label: 'الفرع', td: 'px-4 py-3 text-gray-600 text-xs cursor-pointer', cell: r => r.branch_name },
+    { key: 'status_rank', sort: 'number', label: 'الحالة', td: 'px-4 py-3 cursor-pointer', cell: r => <StatusBadge status={r.status} /> },
+    { key: 'priority_rank', sort: 'number', label: 'الأولوية', td: 'px-4 py-3 cursor-pointer', cell: r => <PriorityBadge priority={r.priority} /> },
+    { key: 'follow_up_date', sort: 'date', label: 'المتابعة', td: 'px-4 py-3 text-xs text-gray-500 cursor-pointer', cell: r => (
+      r.follow_up_date
+        ? toLatinDigits(format(new Date(r.follow_up_date), 'd MMM', { locale: ar }))
+        : '—'
+    ) },
+    { key: 'created_at', sort: 'date', label: 'تاريخ الإنشاء', td: 'px-4 py-3 text-xs text-gray-400 cursor-pointer',
+      cell: r => toLatinDigits(format(new Date(r.created_at), 'd MMM yyyy', { locale: ar })) },
+  ]
+  const co = useColumnOrder('reservations.list', columns)
 
   function toggleSelect(id) {
     setSelectedIds(prev =>
@@ -320,6 +375,7 @@ export default function ReservationsPage() {
           {bulkMsg}
         </div>
       )}
+      {co.isCustom && <div className="mb-2 text-left"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>}
 
       {/* Table */}
       <div data-tour="reservations-list-table" className={`card p-0 overflow-hidden transition-opacity ${isFetching ? 'opacity-70' : ''}`}>
@@ -340,22 +396,11 @@ export default function ReservationsPage() {
           <table className="w-full text-sm" data-tour="reservations-list-table">
             <thead className="bg-gray-50 border-b border-gray-100">
               <tr>
-                <th className="px-3 py-3" data-tour="reservations-list-select">
-                  <input
-                    type="checkbox"
-                    checked={allSelected}
-                    onChange={toggleAll}
-                    className="rounded border-gray-300 text-brand-600 focus:ring-brand-500"
-                  />
-                </th>
-                {th('id', 'number', '#')}
-                {th('customer_sort', 'text', 'العميل')}
-                {th('item_sort', 'text', 'الصنف')}
-                {th('branch__name', 'text', 'الفرع')}
-                {th('status_rank', 'number', 'الحالة')}
-                {th('priority_rank', 'number', 'الأولوية')}
-                {th('follow_up_date', 'date', 'المتابعة')}
-                {th('created_at', 'date', 'تاريخ الإنشاء')}
+                {co.ordered.map(c => (
+                  <SortTh key={c.key} {...(c.sort ? headerProps(c.key, c.sort) : {})}
+                          className={c.th || 'text-right px-4 py-3 font-semibold text-gray-600'}
+                          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-50">
@@ -364,74 +409,12 @@ export default function ReservationsPage() {
                   key={r.id}
                   className={`hover:bg-brand-50 transition-colors duration-100 ${selectedIds.includes(r.id) ? 'bg-brand-50' : ''}`}
                 >
-                  <td className="px-3 py-3" onClick={e => e.stopPropagation()}>
-                    <input
-                      type="checkbox"
-                      checked={selectedIds.includes(r.id)}
-                      onChange={() => toggleSelect(r.id)}
-                      className="rounded border-gray-300 text-brand-600 focus:ring-brand-500"
-                    />
-                  </td>
-                  <td
-                    className="px-4 py-3 text-gray-400 font-mono text-xs cursor-pointer"
-                    onClick={() => navigate(`/reservations/${r.id}`)}
-                  >{r.id}</td>
-                  <td
-                    className="px-4 py-3 cursor-pointer"
-                    onClick={() => navigate(`/reservations/${r.id}`)}
-                  >
-                    <div className="font-semibold text-gray-800">{r.customer_name || r.contact_name}</div>
-                    <div className="text-xs text-gray-400">{r.customer_phone || r.contact_phone}</div>
-                  </td>
-                  <td
-                    className="px-4 py-3 cursor-pointer"
-                    onClick={() => navigate(`/reservations/${r.id}`)}
-                  >
-                    {(() => {
-                      const primary = { name: r.item_name || r.manual_item_name || '—', code: r.item_softech_id }
-                      const extras = (r.lines || []).map(l => ({ name: l.item_name, code: l.item_softech_id }))
-                      const allItems = [primary, ...extras]
-                      return (
-                        <div className="space-y-0.5">
-                          {allItems.map((item, idx) => (
-                            <div key={idx} className="flex items-start gap-1">
-                              <span className="text-[10px] font-mono text-gray-400 shrink-0 mt-px">{idx + 1}.</span>
-                              <div className="min-w-0">
-                                <div className="text-xs font-medium text-gray-900 leading-snug break-words">{item.name}</div>
-                                {item.code && <div className="text-[10px] font-mono text-gray-400">كود: {item.code}</div>}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )
-                    })()}
-                  </td>
-                  <td
-                    className="px-4 py-3 text-gray-600 text-xs cursor-pointer"
-                    onClick={() => navigate(`/reservations/${r.id}`)}
-                  >{r.branch_name}</td>
-                  <td
-                    className="px-4 py-3 cursor-pointer"
-                    onClick={() => navigate(`/reservations/${r.id}`)}
-                  ><StatusBadge status={r.status} /></td>
-                  <td
-                    className="px-4 py-3 cursor-pointer"
-                    onClick={() => navigate(`/reservations/${r.id}`)}
-                  ><PriorityBadge priority={r.priority} /></td>
-                  <td
-                    className="px-4 py-3 text-xs text-gray-500 cursor-pointer"
-                    onClick={() => navigate(`/reservations/${r.id}`)}
-                  >
-                    {r.follow_up_date
-                      ? toLatinDigits(format(new Date(r.follow_up_date), 'd MMM', { locale: ar }))
-                      : '—'}
-                  </td>
-                  <td
-                    className="px-4 py-3 text-xs text-gray-400 cursor-pointer"
-                    onClick={() => navigate(`/reservations/${r.id}`)}
-                  >
-                    {toLatinDigits(format(new Date(r.created_at), 'd MMM yyyy', { locale: ar }))}
-                  </td>
+                  {co.ordered.map(c => (
+                    <td key={c.key} className={c.td}
+                        onClick={c.noLink ? e => e.stopPropagation() : () => navigate(`/reservations/${r.id}`)}>
+                      {c.cell(r)}
+                    </td>
+                  ))}
                 </tr>
               ))}
             </tbody>

@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 2 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 # Longer explanations ("more") shared by the screen tours and the module tours.
 SC_MORE_TABS = T(
     'الجرد ماشي في 4 خطوات بالترتيب، وكل خطوة تبويب:\n'
@@ -421,7 +426,7 @@ SCREENS = [
             T('في «العد» حمّل الورقة، عُدّ، وارفع النتائج — أو عُدّ من الموبايل.', 'In "Count" download the sheet, count and upload — or count on the phone.'),
             T('في «الفروق» راجع، أعد عدّ الأصناف ذات الفروق الكبيرة، صدّر للتسوية، ثم أغلق.', 'In "Variance" review, recount big differences, export for adjustment, then close.'),
         ],
-        'tips': [T('جلسة اسمها «جرد ملاحظات تدقيق» اتعملت من تدقيق حركات المخزون («📋 مهمة + جرد مستهدف»): إغلاقها بيقفل '
+        'tips': [_COLUMN_DRAG_TIP, T('جلسة اسمها «جرد ملاحظات تدقيق» اتعملت من تدقيق حركات المخزون («📋 مهمة + جرد مستهدف»): إغلاقها بيقفل '
                    'الملاحظة لو كل أصنافها مطابقة، ولو فيه فرق الملاحظة بتفضل مفتوحة والفرق مكتوب عليها، والمهمة بتكتمل.',
                    'A session named «جرد ملاحظات تدقيق» was made from the stock transactions audit ("📋 Task + targeted count"): '
                    'closing it closes the finding when all its items matched; with a difference the finding stays open with the '
@@ -541,9 +546,8 @@ SCREENS = [
              'when': T('قبل ما تدوّر على نقص: شوف الأول هل كان بيع أثناء الجرد.', 'Before chasing a shortage: first check whether it was a sale during the count.'),
              'open_hint': T('في «📉 الفروق» لجلسة فيها عدّ.', 'In "📉 Variance" for a session with counts.')},
         ],
-        'updated': '2026-11-20',
-        'change_note': T('«الفروق»: قيمة النقص والزيادة بالجنيه، والبيع أثناء الجرد بيتخصم من الفارق الصافي. · الشاشة تفتح لكل دور يملك موديولها في «الصلاحيات»',
-                         '"Variance": deficit and surplus in EGP, and sales during the count are netted out of the net difference. · The screen opens for every role that holds its module on Permissions'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'stockcount.mobile',

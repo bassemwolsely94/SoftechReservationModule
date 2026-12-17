@@ -6,7 +6,7 @@
  * keyboard (↑↓ Space Enter Ctrl+A), «اعتماد المحدد» → bulk approve with each refusal
  * shown on its row. A row opens EntryEditor in a side panel; «قيد جديد» opens a blank one.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { glApi } from '../../../api/client'
@@ -15,6 +15,8 @@ import useSortableRows from '../../../hooks/useSortableRows'
 import useGridKeyboard from '../../../hooks/useGridKeyboard'
 import useHelpTab from '../../../help/useHelpTab'
 import SortTh from '../../../components/SortTh'
+import ColumnOrderReset from '../../../components/ColumnOrderReset'
+import useColumnOrder from '../../../hooks/useColumnOrder'
 import DataFreshnessBar from '../../../components/DataFreshnessBar'
 import ProgressBar from '../../../components/ProgressBar'
 import BranchMultiSelect from '../../../components/BranchMultiSelect'
@@ -35,6 +37,42 @@ const SOURCE_OPTIONS = [...Object.entries(SOURCE_TYPES).map(([code, name]) => ({
 const csv = (v) => (v || '').split(',').filter(Boolean)
 
 const KEYS_HINT = '⌨ ↑↓ تنقل · مسافة تحديد · Enter فتح القيد · Ctrl+A تحديد الكل'
+
+const TH_R = 'text-right px-3 py-2'
+// entries grid columns; cell(r, ctx) returns the <td>. The tick box stays first.
+const ENTRY_COLUMNS = [
+  { key: 'sel', label: null, pinned: true, th: 'px-2 py-2 w-8',
+    head: ({ drafts, selected, selectAll }) => (
+      <input type="checkbox" checked={!!drafts.length && selected.size === drafts.length}
+             onChange={selectAll} title="تحديد كل المسودات" />),
+    cell: (r, { selected, toggle }) => (
+      <td className="px-2 py-1.5" onClick={e => e.stopPropagation()}>
+        {r.status === 'draft' && <input type="checkbox" checked={selected.has(r.id)} onChange={() => toggle(r)} />}
+      </td>) },
+  { key: 'number', label: 'رقم القيد', sort: ['number'], th: TH_R,
+    cell: r => <td className="px-3 py-1.5 font-mono">{r.number || <span className="text-gray-400">مسودة #{r.id}</span>}</td> },
+  { key: 'entry_date', label: 'التاريخ', sort: ['entry_date', 'date'], th: TH_R, cell: r => <td className="px-3 py-1.5">{r.entry_date}</td> },
+  { key: 'book', label: 'الدفتر', sort: ['book'], th: TH_R, cell: r => <td className="px-3 py-1.5">{BOOKS[r.book] || r.book}</td> },
+  { key: 'branch_name', label: 'الفرع', sort: ['branch_name'], th: TH_R,
+    cell: (r, { labelOf }) => <td className="px-3 py-1.5">{labelOf(r.branch_id ?? r.branch, r.branch_name) || '—'}</td> },
+  { key: 'description', label: 'البيان', sort: ['description'], th: TH_R,
+    cell: (r, { rowResult }) => {
+      const res = rowResult[String(r.id)]
+      return (
+        <td className="px-3 py-1.5">
+          {r.description}
+          {res && !res.ok && <div className="text-xs text-red-600">{res.detail || 'رُفض'}</div>}
+          {res?.ok && <div className="text-xs text-green-700">اعتُمد {res.number || ''}</div>}
+        </td>
+      )
+    } },
+  { key: 'total', label: 'المبلغ', sort: ['total', 'number'], th: 'text-left px-3 py-2',
+    cell: r => <td className="px-3 py-1.5 text-left font-mono tabular-nums" dir="ltr">{totalOf(r) === null ? '—' : money(totalOf(r))}</td> },
+  { key: 'status', label: 'الحالة', sort: ['status'], th: TH_R, cell: r => <td className="px-3 py-1.5"><StatusPill status={r.status} /></td> },
+  { key: 'created_by_name', label: 'أنشأه', sort: ['created_by_name'], th: TH_R,
+    cell: r => <td className="px-3 py-1.5 text-xs text-gray-500">{r.created_by_name || ''}</td> },
+]
+const ENTRY_COLUMNS_NO_SEL = ENTRY_COLUMNS.filter(c => c.key !== 'sel')
 
 const totalOf = (e) => e.total_debit ?? e.total ?? e.amount ?? null
 
@@ -167,6 +205,8 @@ export default function JournalPage() {
     setSelected(s => { const n = new Set(s); n.has(r.id) ? n.delete(r.id) : n.add(r.id); return n })
   }
   const selectAll = () => setSelected(s => (s.size === drafts.length ? new Set() : new Set(drafts.map(r => r.id))))
+  const co = useColumnOrder('gl.journal', perms.approve ? ENTRY_COLUMNS : ENTRY_COLUMNS_NO_SEL)
+  const ctx = { drafts, selected, selectAll, toggle, labelOf, rowResult }
   const kb = useGridKeyboard({
     rows: sorted, getKey: r => r.id,
     onToggle: perms.approve ? toggle : undefined,
@@ -264,6 +304,7 @@ export default function JournalPage() {
                        onBusy={() => setRunNote('يعمل بالفعل — هناك ترحيل جارٍ الآن')} />
       ) : (
         <>
+      <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       {perms.approve && (
         <div className="flex items-center gap-3" data-tour="finance-gl-journal-approve">
           <button type="button" className={btnPrimary} disabled={!selected.size || bulk.isPending}
@@ -282,47 +323,20 @@ export default function JournalPage() {
           <table className="w-full text-sm">
             <thead className="bg-gray-50 text-gray-600 text-xs">
               <tr>
-                {perms.approve && (
-                  <th className="px-2 py-2 w-8">
-                    <input type="checkbox" checked={!!drafts.length && selected.size === drafts.length}
-                           onChange={selectAll} title="تحديد كل المسودات" />
-                  </th>
-                )}
-                <SortTh {...headerProps('number')} className="text-right px-3 py-2">رقم القيد</SortTh>
-                <SortTh {...headerProps('entry_date', 'date')} className="text-right px-3 py-2">التاريخ</SortTh>
-                <SortTh {...headerProps('book')} className="text-right px-3 py-2">الدفتر</SortTh>
-                <SortTh {...headerProps('branch_name')} className="text-right px-3 py-2">الفرع</SortTh>
-                <SortTh {...headerProps('description')} className="text-right px-3 py-2">البيان</SortTh>
-                <SortTh {...headerProps('total', 'number')} className="text-left px-3 py-2">المبلغ</SortTh>
-                <SortTh {...headerProps('status')} className="text-right px-3 py-2">الحالة</SortTh>
-                <SortTh {...headerProps('created_by_name')} className="text-right px-3 py-2">أنشأه</SortTh>
+                {co.ordered.map(c => (
+                  <SortTh key={c.key} {...(c.sort ? headerProps(...c.sort) : {})} className={c.th}
+                          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.head ? c.head(ctx) : c.label}</SortTh>
+                ))}
               </tr>
             </thead>
             <tbody>
               {sorted.map(r => {
-                const res = rowResult[String(r.id)]
                 const kbp = kb.rowProps(r)
                 return (
                   <tr key={r.id} {...kbp}
                       className={`border-t border-gray-100 cursor-pointer hover:bg-gray-50 ${selected.has(r.id) ? 'bg-green-50/60' : ''} ${String(openId) === String(r.id) ? 'bg-blue-50/60' : ''} ${kbp.className}`}
                       onClick={() => open(r.id)}>
-                    {perms.approve && (
-                      <td className="px-2 py-1.5" onClick={e => e.stopPropagation()}>
-                        {r.status === 'draft' && <input type="checkbox" checked={selected.has(r.id)} onChange={() => toggle(r)} />}
-                      </td>
-                    )}
-                    <td className="px-3 py-1.5 font-mono">{r.number || <span className="text-gray-400">مسودة #{r.id}</span>}</td>
-                    <td className="px-3 py-1.5">{r.entry_date}</td>
-                    <td className="px-3 py-1.5">{BOOKS[r.book] || r.book}</td>
-                    <td className="px-3 py-1.5">{labelOf(r.branch_id ?? r.branch, r.branch_name) || '—'}</td>
-                    <td className="px-3 py-1.5">
-                      {r.description}
-                      {res && !res.ok && <div className="text-xs text-red-600">{res.detail || 'رُفض'}</div>}
-                      {res?.ok && <div className="text-xs text-green-700">اعتُمد {res.number || ''}</div>}
-                    </td>
-                    <td className="px-3 py-1.5 text-left font-mono tabular-nums" dir="ltr">{totalOf(r) === null ? '—' : money(totalOf(r))}</td>
-                    <td className="px-3 py-1.5"><StatusPill status={r.status} /></td>
-                    <td className="px-3 py-1.5 text-xs text-gray-500">{r.created_by_name || ''}</td>
+                    {co.ordered.map(c => <Fragment key={c.key}>{c.cell(r, ctx)}</Fragment>)}
                   </tr>
                 )
               })}

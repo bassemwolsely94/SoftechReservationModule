@@ -13,6 +13,8 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { reservationsApi, branchesApi } from '../api/client'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 import BranchMultiSelect from '../components/BranchMultiSelect'
 import useSortableRows from '../hooks/useSortableRows'
 import useClosedBranches from '../hooks/useClosedBranches'
@@ -26,6 +28,24 @@ const CHANNEL_LABELS = {
   insurance:     'تأمين',
   inquiry:       'استفسار',
 }
+
+const HC = 'text-center px-2 py-2 text-gray-500 font-semibold'
+const CHANNEL_COLUMNS = [
+  { key: 'name', label: 'القناة', sort: 'text', th: 'text-right px-3 py-2 text-gray-500 font-semibold',
+    td: 'px-3 py-2 font-medium text-gray-700', cell: c => c.channel_label || CHANNEL_LABELS[c.channel] || c.channel || '—' },
+  { key: 'total', label: 'الإجمالي', sort: 'number', th: HC, td: 'px-2 py-2 text-center font-mono text-gray-600', cell: c => fmt(c.total) },
+  { key: 'fulfilled', label: 'مُسلَّم', sort: 'number', th: HC, td: 'px-2 py-2 text-center font-mono text-green-700 font-semibold',
+    cell: c => fmt(c.fulfilled) },
+  { key: 'rate', label: 'النسبة', sort: 'number', th: HC, td: 'px-2 py-2 text-center', cell: c => (
+    <span className={`px-1.5 py-0.5 rounded-full font-semibold ${
+      c.rate >= 70 ? 'bg-green-100 text-green-700'
+      : c.rate >= 40 ? 'bg-amber-100 text-amber-700'
+      : 'bg-red-100 text-red-600'
+    }`}>
+      {fmtPct(c.rate)}
+    </span>
+  ) },
+]
 
 function KpiCard({ label, value, sub, icon, color = 'brand' }) {
   const cls = {
@@ -105,6 +125,7 @@ export default function ReservationsAnalyticsPage() {
   })
   const maxLostCount    = Math.max(...lostItems.map(i => i.count), 1)
 
+  const channelCo = useColumnOrder('reservations.analytics.channels', CHANNEL_COLUMNS)
   return (
     <div className="p-6 max-w-6xl mx-auto space-y-6" dir="rtl">
 
@@ -213,7 +234,10 @@ export default function ReservationsAnalyticsPage() {
 
             {/* Conversion by channel */}
             <div className="card" data-tour="analytics-reservations-channels">
-              <h2 className="font-bold text-gray-700 mb-4 text-sm">معدل التحويل حسب القناة</h2>
+              <div className="flex items-center justify-between gap-2 mb-4">
+                <h2 className="font-bold text-gray-700 text-sm">معدل التحويل حسب القناة</h2>
+                <ColumnOrderReset isCustom={channelCo.isCustom} reset={channelCo.reset} />
+              </div>
               {byChannel.length === 0 ? (
                 <div className="text-xs text-gray-400 py-4 text-center">لا توجد بيانات</div>
               ) : (
@@ -221,29 +245,16 @@ export default function ReservationsAnalyticsPage() {
                   <table className="w-full text-xs">
                     <thead>
                       <tr className="bg-gray-50 border-b border-gray-100">
-                        <SortTh {...channels.headerProps('name', 'text')} className="text-right px-3 py-2 text-gray-500 font-semibold">القناة</SortTh>
-                        <SortTh {...channels.headerProps('total', 'number')} className="text-center px-2 py-2 text-gray-500 font-semibold">الإجمالي</SortTh>
-                        <SortTh {...channels.headerProps('fulfilled', 'number')} className="text-center px-2 py-2 text-gray-500 font-semibold">مُسلَّم</SortTh>
-                        <SortTh {...channels.headerProps('rate', 'number')} className="text-center px-2 py-2 text-gray-500 font-semibold">النسبة</SortTh>
+                        {channelCo.ordered.map(col => (
+                          <SortTh key={col.key} {...channels.headerProps(col.key, col.sort)} className={col.th}
+                                  colProps={channelCo.colProps(col.key)} dropTarget={channelCo.dropTarget}>{col.label}</SortTh>
+                        ))}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-50">
                       {channels.sorted.map(c => (
                         <tr key={c.channel} className="hover:bg-gray-50">
-                          <td className="px-3 py-2 font-medium text-gray-700">
-                            {c.channel_label || CHANNEL_LABELS[c.channel] || c.channel || '—'}
-                          </td>
-                          <td className="px-2 py-2 text-center font-mono text-gray-600">{fmt(c.total)}</td>
-                          <td className="px-2 py-2 text-center font-mono text-green-700 font-semibold">{fmt(c.fulfilled)}</td>
-                          <td className="px-2 py-2 text-center">
-                            <span className={`px-1.5 py-0.5 rounded-full font-semibold ${
-                              c.rate >= 70 ? 'bg-green-100 text-green-700'
-                              : c.rate >= 40 ? 'bg-amber-100 text-amber-700'
-                              : 'bg-red-100 text-red-600'
-                            }`}>
-                              {fmtPct(c.rate)}
-                            </span>
-                          </td>
+                          {channelCo.ordered.map(col => <td key={col.key} className={col.td}>{col.cell(c)}</td>)}
                         </tr>
                       ))}
                     </tbody>

@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 3 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 MODULE = {
     'key': 'vouchers', 'group': 'customers', 'icon': '🎫',
     'brief': T('قسائم الخصم وكوبونات الهدايا: التحقق بالكود (OTP) والاستخدام عند البيع.',
@@ -236,7 +241,7 @@ SCREENS = [
             T('لصرف قسيمة: تبويب «استرداد» أو زر «استرداد» بجانب القسيمة.', 'To redeem: the "Redeem" tab or the "Redeem" button next to the voucher.'),
             {'text': T('لإنشاء قسيمة: تبويب «القسائم» ← «قسيمة جديدة».', 'To create one: the "Vouchers" tab → "New voucher".'), 'roles': ['admin', 'supervisor', 'purchasing']},
         ],
-        'tips': [
+        'tips': [_COLUMN_DRAG_TIP,
             T('بعد «إرسال الرمز» بتظهر حالة الرسالة تلقائيًا: لو ما وصلتش للعميل اعرض QR. تقرير يومي بيبلّغ المدير بالرموز اللي ما وصلتش.',
               'After "Send code" the message status shows by itself: if it did not reach the customer, show the QR. A daily report tells managers which codes did not arrive.'),
             T('تقدر تضيف كذا صنف مرة واحدة: Ctrl+مسافة يعلّم الصنف المظلّل ثم Enter، أو Ctrl+F1 وعلّم الأصناف ثم «إضافة المحدد».', 'Add several items at once: Ctrl+Space ticks the highlighted row, then Enter; or Ctrl+F1, tick the rows, then «Add selected».'),
@@ -422,8 +427,8 @@ SCREENS = [
              'text': T('يلغي الصنف المختار ويرجّع خانة البحث عشان تختار صنف تاني.', 'Clears the chosen item and brings the search box back so you can pick another.'),
              'when': T('لو اخترت صنف غلط أو العميل غيّر رأيه.', 'When you picked the wrong item or the customer changed their mind.')},
         ],
-        'updated': '2026-11-25',
-        'change_note': T('حالة رسالة رمز OTP: وصلت للعميل ولا لأ', 'OTP message status: did it reach the customer'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'vouchers.mobile',

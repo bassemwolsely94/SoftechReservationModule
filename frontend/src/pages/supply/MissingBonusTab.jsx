@@ -11,7 +11,9 @@ import { exportJobsApi, supplyApi } from '../../api/client'
 import useBranchLabels from '../../hooks/useBranchLabels'
 import useExportJob from '../../hooks/useExportJob'
 import ExportJobStatus from '../../components/ExportJobStatus'
-import { Chip, q, money, errText, inputCls, btnGhost, SortTh, useSort, txt } from './supplyUi'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
+import { Chip, q, money, errText, inputCls, btnGhost, OrderedHeads, orderedCells, useSort, txt } from './supplyUi'
 
 const DAYS = [7, 14, 30, 60, 90]
 
@@ -31,6 +33,28 @@ export default function MissingBonusTab() {
     date: r => r.doc_date, supplier: txt(r => r.supplier_name), item: txt(r => r.item_name),
     paid: r => r.paid_qty, missing: r => r.missing_free, value: r => r.missing_value,
   })
+  const TH = 'px-2 py-2 text-right'
+  const columns = [
+    { key: 'date', label: 'التاريخ', th: TH, cell: r => <td className="px-2 py-1.5">{r.doc_date}</td> },
+    { key: 'supplier', label: 'المورد', th: TH, cell: r => <td className="px-2 py-1.5">{r.supplier_name || r.supplier_code}</td> },
+    { key: 'doc', label: 'الفرع / المستند', th: TH, sort: false,
+      cell: r => <td className="px-2 py-1.5 text-xs">{bl(r.branch_code)} · #{r.doc_number}</td> },
+    { key: 'item', label: 'الصنف', th: TH,
+      cell: r => <td className="px-2 py-1.5">{r.item_name || r.item_code} <span className="text-xs text-content/50">{r.item_code}</span></td> },
+    { key: 'paid', label: 'مدفوع + بونص', th: TH, cell: r => <td className="px-2 py-1.5">{q(r.paid_qty)} + <b>{q(r.free_qty)}</b></td> },
+    { key: 'missing', label: 'المتوقع / الناقص', th: TH, cell: r => (
+      <td className="px-2 py-1.5">
+        {q(r.expected_free)} / <b className="text-rose-700">{q(r.missing_free)}</b>{' '}
+        <Chip tone={r.kind === 'none' ? 'rose' : 'amber'}>{r.kind === 'none' ? 'بدون بونص' : 'بونص ناقص'}</Chip>
+        {r.deal_changed && <Chip tone="gray">صفقة تغيّرت</Chip>}
+      </td>) },
+    { key: 'refs', label: 'آخر التوريدات', th: TH, sort: false, cell: r => (
+      <td className="px-2 py-1.5 text-xs text-content/70">
+        {r.refs.map(x => <div key={`${x.doc_date}-${x.doc_number}-${x.branch_code}`}>{x.doc_date}: {q(x.paid)}+{q(x.free)}</div>)}
+      </td>) },
+    { key: 'value', label: 'قيمة الناقص', th: TH, cell: r => <td className="px-2 py-1.5">{money(r.missing_value)}</td> },
+  ]
+  const co = useColumnOrder('supply.bonus', columns)
   const total = useMemo(() => rows.reduce((s, r) => s + r.missing_value, 0), [rows])
   // Stage 4: built as a background job (start → progress → download)
   const exp = useExportJob({
@@ -60,6 +84,7 @@ export default function MissingBonusTab() {
         </label>
         <span className="text-content/70">{rows.length} سطر · {money(total)}</span>
         <span className="flex-1" />
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         <button data-tour="purchasing-supply-bonus-export" onClick={() => exp.run()} disabled={exp.busy} className={btnGhost}>
           {exp.busy ? '… جارٍ تجهيز الملف' : '⬇ Excel'}
         </button>
@@ -74,33 +99,13 @@ export default function MissingBonusTab() {
           <table className="w-full text-sm whitespace-nowrap">
             <thead className="bg-surface-2 text-content/70 text-xs">
               <tr>
-                <SortTh k="date" {...grid} className="px-2 py-2 text-right">التاريخ</SortTh>
-                <SortTh k="supplier" {...grid} className="px-2 py-2 text-right">المورد</SortTh>
-                <th className="px-2 py-2 text-right">الفرع / المستند</th>
-                <SortTh k="item" {...grid} className="px-2 py-2 text-right">الصنف</SortTh>
-                <SortTh k="paid" {...grid} className="px-2 py-2 text-right">مدفوع + بونص</SortTh>
-                <SortTh k="missing" {...grid} className="px-2 py-2 text-right">المتوقع / الناقص</SortTh>
-                <th className="px-2 py-2 text-right">آخر التوريدات</th>
-                <SortTh k="value" {...grid} className="px-2 py-2 text-right">قيمة الناقص</SortTh>
+                <OrderedHeads co={co} grid={grid} />
               </tr>
             </thead>
             <tbody>
               {grid.sorted.map(r => (
                 <tr key={r.id} className="border-t border-line">
-                  <td className="px-2 py-1.5">{r.doc_date}</td>
-                  <td className="px-2 py-1.5">{r.supplier_name || r.supplier_code}</td>
-                  <td className="px-2 py-1.5 text-xs">{bl(r.branch_code)} · #{r.doc_number}</td>
-                  <td className="px-2 py-1.5">{r.item_name || r.item_code} <span className="text-xs text-content/50">{r.item_code}</span></td>
-                  <td className="px-2 py-1.5">{q(r.paid_qty)} + <b>{q(r.free_qty)}</b></td>
-                  <td className="px-2 py-1.5">
-                    {q(r.expected_free)} / <b className="text-rose-700">{q(r.missing_free)}</b>{' '}
-                    <Chip tone={r.kind === 'none' ? 'rose' : 'amber'}>{r.kind === 'none' ? 'بدون بونص' : 'بونص ناقص'}</Chip>
-                    {r.deal_changed && <Chip tone="gray">صفقة تغيّرت</Chip>}
-                  </td>
-                  <td className="px-2 py-1.5 text-xs text-content/70">
-                    {r.refs.map(x => <div key={`${x.doc_date}-${x.doc_number}-${x.branch_code}`}>{x.doc_date}: {q(x.paid)}+{q(x.free)}</div>)}
-                  </td>
-                  <td className="px-2 py-1.5">{money(r.missing_value)}</td>
+                  {orderedCells(co, r)}
                 </tr>
               ))}
             </tbody>

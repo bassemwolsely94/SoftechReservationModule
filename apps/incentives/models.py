@@ -636,11 +636,26 @@ class SalesTarget(models.Model):
     def __str__(self):
         return f'{self.get_scope_type_display()} | {self.label or self.metric} | {self.period_start}→{self.period_end}'
 
-    def _actuals_qs(self):
+    @staticmethod
+    def cutoff():
+        """The KPI board's last full day of sales data (kpi_board.last_full_day): actuals and the
+        to-date pacing stop there, never at a partial today. Read once per request and pass it on."""
+        from apps.forecasting.kpi_board import last_full_day
+        return last_full_day()
+
+    def data_through(self, cutoff=None):
+        """Last day of the period with full data: period_end once the cut-off has passed it, the
+        cut-off while it runs, None when the period has no full day yet."""
+        cutoff = self.cutoff() if cutoff is None else cutoff
+        if cutoff < self.period_start:
+            return None
+        return min(self.period_end, cutoff)
+
+    def _actuals_qs(self, end=None):
         from apps.customers.models import PurchaseHistory
         qs = PurchaseHistory.objects.filter(
             invoice_date__date__gte=self.period_start,
-            invoice_date__date__lte=self.period_end,
+            invoice_date__date__lte=end or self.period_end,
         )
         if self.scope_type == self.SCOPE_BRANCH and self.branch_id:
             qs = qs.filter(branch_id=self.branch_id)
@@ -648,8 +663,10 @@ class SalesTarget(models.Model):
             qs = qs.filter(softech_user=self.softech_user)
         return qs
 
-    def actual_value(self, resolver=None):
-        """`resolver`: a KpiResolver to reuse (a list of targets shares one; see batch_actuals)."""
+    def actual_value(self, resolver=None, cutoff=None):
+        """`resolver`: a KpiResolver to reuse (a list of targets shares one; see batch_actuals).
+        `cutoff`: kpi_board.last_full_day() already read. Live reads stop at the last full day
+        (data_through); the rollup-based figures (crew, call_count) already stop there."""
         from django.db.models import Sum
         from apps.customers.models import PurchaseHistoryLine
 
@@ -663,14 +680,17 @@ class SalesTarget(models.Model):
 
         # Branch-KPI metrics (doc 16) resolve via the channel-bucket engine.
         # Scopes: branch (branch_ids), salesperson (softech_user), category (category_id).
+        through = self.data_through(cutoff)
         if self.metric in self.KPI_RESOLVER_METRICS:
+            if through is None:
+                return 0.0
             from apps.forecasting.kpi import KpiResolver
             branch_ids = [self.branch_id] if (self.scope_type == self.SCOPE_BRANCH and self.branch_id) else None
             softech_user = self.softech_user if (self.scope_type == self.SCOPE_SALESPERSON and self.softech_user) else None
             category_id = self.category_id if (self.scope_type == self.SCOPE_CATEGORY and self.category_id) else None
             return float((resolver or KpiResolver()).resolve(
                 self.metric, branch_ids=branch_ids,
-                start=self.period_start, end=self.period_end,
+                start=self.period_start, end=through,
                 softech_user=softech_user, category_id=category_id,
             ))
         if self.metric in self.ROLLUP_ONLY_METRICS:
@@ -693,7 +713,9 @@ class SalesTarget(models.Model):
             hi = (self.period_end.year, self.period_end.month)
             return float(sum(r.value for r in qs if lo <= (r.year, r.month) <= hi))
 
-        ph = self._actuals_qs()
+        if through is None:
+            return 0
+        ph = self._actuals_qs(end=through)
         if self.metric == self.METRIC_ORDERS:
             return ph.filter(doc_code='115').count()
         if self.scope_type == self.SCOPE_CATEGORY and self.category_id:
@@ -706,13 +728,15 @@ class SalesTarget(models.Model):
         return float(sales) - float(rets)
 
     @classmethod
-    def batch_actuals(cls, targets):
+    def batch_actuals(cls, targets, cutoff=None):
         """{target.id: actual_value()} for a list of targets (perf Stage 3: the targets list ran 4–6
         queries per target). One KpiResolver serves them all, and branch targets on a resolver metric
         are summed per branch in one grouped query per (metric, period). Same numbers as calling
         actual_value() on each target; anything without a grouped form still goes target by target."""
         from collections import defaultdict
         targets = list(targets)
+        if cutoff is None:
+            cutoff = cls.cutoff()
         resolver = None
         if any(t.scope_type != cls.SCOPE_CREW and t.metric in cls.KPI_RESOLVER_METRICS for t in targets):
             from apps.forecasting.kpi import KpiResolver
@@ -721,10 +745,13 @@ class SalesTarget(models.Model):
         for t in targets:
             if t.scope_type != cls.SCOPE_BRANCH or not t.branch_id:
                 continue
+            through = t.data_through(cutoff)
+            if through is None:
+                continue                      # no full day yet: actual_value() answers 0
             if t.metric in cls.KPI_RESOLVER_METRICS:
-                groups[(t.metric, t.period_start, t.period_end)].append(t)
+                groups[(t.metric, t.period_start, through)].append(t)
             elif t.metric in (cls.METRIC_REVENUE, cls.METRIC_ORDERS):
-                legacy[(t.period_start, t.period_end)].append(t)
+                legacy[(t.period_start, through)].append(t)
         out = {}
         for (metric, start, end), group in groups.items():
             by_branch = resolver.resolve_by_branch(metric, sorted({t.branch_id for t in group}), start, end)
@@ -734,7 +761,7 @@ class SalesTarget(models.Model):
             out.update(cls._legacy_branch_actuals(group, start, end))
         for t in targets:
             if t.id not in out:
-                out[t.id] = t.actual_value(resolver=resolver)
+                out[t.id] = t.actual_value(resolver=resolver, cutoff=cutoff)
         return out
 
     @classmethod
@@ -760,19 +787,21 @@ class SalesTarget(models.Model):
                 out[t.id] = float(r.get('sale') or 0) - float(r.get('ret') or 0)
         return out
 
-    def attainment(self, actual=None):
-        """Returns {actual, target, pct, expected_to_date, pace, days_total, days_left}.
-        `actual`: an already computed actual_value() (batch_actuals), else it is computed here."""
-        from datetime import date
-        actual = self.actual_value() if actual is None else actual
+    def attainment(self, actual=None, cutoff=None):
+        """Returns {actual, target, pct, expected_to_date, pace, days_total, days_left, data_through}.
+        `actual`: an already computed actual_value() (batch_actuals), else it is computed here.
+        Like the KPI board, the actual and the to-date target both run to the last FULL day of data
+        (data_through), never to a partial today; days_left counts from the day after it."""
+        cutoff = self.cutoff() if cutoff is None else cutoff
+        actual = self.actual_value(cutoff=cutoff) if actual is None else actual
         target = float(self.target_value or 0)
-        today  = date.today()
+        through = self.data_through(cutoff)
         days_total = max((self.period_end - self.period_start).days + 1, 1)
-        elapsed    = min(max((today - self.period_start).days + 1, 0), days_total)
+        elapsed    = min(((through - self.period_start).days + 1) if through else 0, days_total)
         frac       = elapsed / days_total
         expected   = target * frac
         pct        = (actual / target * 100) if target else 0
-        if today > self.period_end:
+        if through is not None and through >= self.period_end:
             pace = 'met' if actual >= target else 'missed'
         elif actual >= expected:
             pace = 'ahead'
@@ -782,4 +811,5 @@ class SalesTarget(models.Model):
             'actual': round(actual, 2), 'target': round(target, 2),
             'pct': round(pct, 1), 'expected_to_date': round(expected, 2),
             'pace': pace, 'days_total': days_total, 'days_left': max(days_total - elapsed, 0),
+            'data_through': through.isoformat() if through else None,
         }

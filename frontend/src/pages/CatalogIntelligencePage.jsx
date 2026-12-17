@@ -7,13 +7,15 @@
  *  3. FBT Pairs        — read-only view of Frequently Bought Together data
  *  4. AI Enrichment    — batch enrichment management + catalog quality dashboard
  */
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { catalogIntelApi, recommendationsApi, enrichmentApi } from '../api/client'
 import ItemSearchWidget from '../components/ItemSearchWidget'
 import useHelpTab from '../help/useHelpTab'
 import useServerSort from '../hooks/useServerSort'
 import SortTh from '../components/SortTh'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 import { fa } from '../utils/flowArrow'
 import { newBundleItems } from '../utils/bundleItems'
 import { confirmBar } from '../components/ui'
@@ -446,6 +448,39 @@ export function BundlesTab() {
 }
 
 // ── FBT Pairs Tab ─────────────────────────────────────────────────────────────
+// FBT pairs — movable columns (grid wave 2), saved per user
+const FBT_COLS = [
+  { key: 'item_a__name', type: 'text', label: 'الصنف A', th: 'px-4 py-2.5 text-right', cell: p => (
+    <td className="px-4 py-2.5">
+      <div className="font-medium text-gray-800 break-words max-w-[180px]">
+        {p.item_a_name || p.item_a}
+      </div>
+    </td>) },
+  { key: 'item_b__name', type: 'text', label: 'الصنف B', th: 'px-4 py-2.5 text-right', cell: p => (
+    <td className="px-4 py-2.5">
+      <div className="font-medium text-gray-800 break-words max-w-[180px]">
+        {p.item_b_name || p.item_b}
+      </div>
+    </td>) },
+  { key: 'co_occurrences', type: 'number', label: 'تكرار معاً', th: 'px-4 py-2.5 text-center', cell: p => <td className="px-4 py-2.5 text-center text-gray-600">{p.co_occurrences}</td> },
+  { key: 'confidence', type: 'number', label: 'الثقة', th: 'px-4 py-2.5 text-center', cell: p => (
+    <td className="px-4 py-2.5 text-center">
+      <span className="text-blue-600 font-medium">
+        {p.confidence != null ? `${Math.round(p.confidence * 100)}%` : '—'}
+      </span>
+    </td>) },
+  { key: 'lift', type: 'number', label: 'Lift', th: 'px-4 py-2.5 text-center', cell: p => (
+    <td className="px-4 py-2.5 text-center text-gray-600">
+      {p.lift != null ? p.lift.toFixed(2) : '—'}
+    </td>) },
+  { key: 'score', type: 'number', label: 'النقاط', th: 'px-4 py-2.5 text-center', cell: p => (
+    <td className="px-4 py-2.5 text-center">
+      <span className="font-semibold text-green-700">
+        {p.score != null ? p.score.toFixed(3) : '—'}
+      </span>
+    </td>) },
+]
+
 function FBTPairsTab() {
   const [filterItem, setFilterItem] = useState(null)
   const [ordering, setOrdering] = useState('')   // server sorts the whole result (page of 50), '' = by score
@@ -464,6 +499,7 @@ function FBTPairsTab() {
   })
 
   const pairs = Array.isArray(data) ? data : (data?.results ?? [])
+  const co = useColumnOrder('catalog.intelligence.fbt', FBT_COLS)
 
   return (
     <div dir="rtl">
@@ -477,6 +513,7 @@ function FBTPairsTab() {
             </p>
           )}
         </div>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="ms-auto me-3" />
         {filterItem && (
           <button onClick={() => setFilterItem(null)}
             className="text-xs text-gray-500 hover:text-gray-700 bg-gray-100 px-2 py-1 rounded">
@@ -511,41 +548,15 @@ function FBTPairsTab() {
           <table className="w-full text-sm" dir="rtl">
             <thead className="bg-gray-50 text-xs text-gray-500">
               <tr>
-                <SortTh {...headerProps('item_a__name', 'text')} className="px-4 py-2.5 text-right">الصنف A</SortTh>
-                <SortTh {...headerProps('item_b__name', 'text')} className="px-4 py-2.5 text-right">الصنف B</SortTh>
-                <SortTh {...headerProps('co_occurrences', 'number')} className="px-4 py-2.5 text-center">تكرار معاً</SortTh>
-                <SortTh {...headerProps('confidence', 'number')} className="px-4 py-2.5 text-center">الثقة</SortTh>
-                <SortTh {...headerProps('lift', 'number')} className="px-4 py-2.5 text-center">Lift</SortTh>
-                <SortTh {...headerProps('score', 'number')} className="px-4 py-2.5 text-center">النقاط</SortTh>
+                {co.ordered.map(c => (
+                  <SortTh key={c.key} {...headerProps(c.key, c.type)} className={c.th}
+                          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>))}
               </tr>
             </thead>
             <tbody>
               {pairs.slice(0, 50).map((p, i) => (
                 <tr key={i} className="border-t border-gray-100 hover:bg-gray-50">
-                  <td className="px-4 py-2.5">
-                    <div className="font-medium text-gray-800 break-words max-w-[180px]">
-                      {p.item_a_name || p.item_a}
-                    </div>
-                  </td>
-                  <td className="px-4 py-2.5">
-                    <div className="font-medium text-gray-800 break-words max-w-[180px]">
-                      {p.item_b_name || p.item_b}
-                    </div>
-                  </td>
-                  <td className="px-4 py-2.5 text-center text-gray-600">{p.co_occurrences}</td>
-                  <td className="px-4 py-2.5 text-center">
-                    <span className="text-blue-600 font-medium">
-                      {p.confidence != null ? `${Math.round(p.confidence * 100)}%` : '—'}
-                    </span>
-                  </td>
-                  <td className="px-4 py-2.5 text-center text-gray-600">
-                    {p.lift != null ? p.lift.toFixed(2) : '—'}
-                  </td>
-                  <td className="px-4 py-2.5 text-center">
-                    <span className="font-semibold text-green-700">
-                      {p.score != null ? p.score.toFixed(3) : '—'}
-                    </span>
-                  </td>
+                  {co.ordered.map(c => <Fragment key={c.key}>{c.cell(p)}</Fragment>)}
                 </tr>
               ))}
             </tbody>
@@ -748,6 +759,72 @@ function EnrichmentManagementTab() {
     })
   }
 
+  // queue — movable columns (grid wave 2); «إجراءات» stays last
+  const queueCols = [
+    { key: 'item__name', type: 'text', label: 'الصنف', cell: item => (
+      <td className="px-4 py-3">
+        <div className="font-medium text-gray-800">{item.item_name}</div>
+        <div className="text-xs text-gray-400 font-mono">{item.item_code}</div>
+      </td>) },
+    { key: 'completeness_score', type: 'number', label: 'الاكتمال', th: 'w-36', cell: item => {
+      const pct   = Math.round(item.completeness_score || 0)
+      const color = pct >= 80 ? 'bg-green-500' : pct >= 40 ? 'bg-yellow-400' : 'bg-red-400'
+      return (
+        <td className="px-4 py-3">
+          <div className="flex items-center gap-2">
+            <div className="flex-1 h-2 bg-gray-200 rounded-full overflow-hidden">
+              <div className={`h-full ${color} rounded-full`} style={{ width: `${pct}%` }} />
+            </div>
+            <span className="text-xs font-bold text-gray-600 w-8 text-left">{pct}%</span>
+          </div>
+        </td>
+      ) } },
+    { key: 'pending_count_ann', type: 'number', label: 'معلّق', th: 'text-center w-20', cell: item => (
+      <td className="px-4 py-3 text-center">
+        {item.pending_count > 0 ? (
+          <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-orange-100 text-orange-700 text-xs font-bold">
+            {item.pending_count}
+          </span>
+        ) : (
+          <span className="text-gray-300">—</span>
+        )}
+      </td>) },
+    { key: 'is_published', type: 'number', label: 'منشور', th: 'text-center w-20', cell: item => (
+      <td className="px-4 py-3 text-center">
+        <span className={`text-xs font-medium ${item.is_published ? 'text-green-600' : 'text-gray-400'}`}>
+          {item.is_published ? '✓ منشور' : '—'}
+        </span>
+      </td>) },
+    { key: 'actions', pinned: true, label: 'إجراءات', th: 'w-56 text-center', cell: item => (
+      <td className="px-4 py-3">
+        <div className="flex items-center justify-center gap-1.5">
+          {/* Generate suggestions */}
+          {canWrite && <button
+            data-tour="catalog-intelligence-generate"
+            onClick={() => generate.mutate({ itemPk: item.item_id })}
+            disabled={generate.isPending}
+            className="px-2.5 py-1 bg-blue-50 text-blue-700 rounded-lg text-xs font-medium hover:bg-blue-100 disabled:opacity-40 transition-colors border border-blue-200"
+            title="استخراج اقتراحات"
+          >
+            🔍 استخراج
+          </button>}
+          {/* Bulk approve ≥80% */}
+          {canWrite && item.pending_count > 0 && (
+            <button
+              data-tour="catalog-intelligence-approve-80"
+              onClick={() => bulkApprove.mutate({ itemId: item.item_id, conf: 0.80 })}
+              disabled={bulkApprove.isPending}
+              className="px-2.5 py-1 bg-green-50 text-green-700 rounded-lg text-xs font-medium hover:bg-green-100 disabled:opacity-40 transition-colors border border-green-200"
+              title="قبول كل الاقتراحات ≥80% ثقة"
+            >
+              ✓ قبول ≥80%
+            </button>
+          )}
+        </div>
+      </td>) },
+  ]
+  const qco = useColumnOrder('catalog.intelligence.enrichment_queue', queueCols)
+
   return (
     <div className="flex gap-5 h-full overflow-hidden">
 
@@ -934,7 +1011,7 @@ function EnrichmentManagementTab() {
         <div className="bg-white rounded-xl border border-gray-200 px-4 py-3 flex-shrink-0 space-y-2">
           <div className="flex items-center justify-between gap-3">
             <h3 className="font-bold text-gray-800 text-sm">📋 قائمة الأصناف بحاجة للإثراء</h3>
-            <span className="text-xs text-gray-400">{queueTotal} صنف</span>
+            <span className="text-xs text-gray-400"><ColumnOrderReset isCustom={qco.isCustom} reset={qco.reset} className="me-2" />{queueTotal} صنف</span>
           </div>
           <div className="flex gap-2 flex-wrap items-center">
             <input
@@ -980,74 +1057,18 @@ function EnrichmentManagementTab() {
             <table className="w-full text-sm">
               <thead className="bg-gray-50 sticky top-0 z-10">
                 <tr className="text-right">
-                  <SortTh {...qSort.headerProps('item__name', 'text')} className="px-4 py-2.5 text-xs font-semibold text-gray-500 border-b border-gray-100">الصنف</SortTh>
-                  <SortTh {...qSort.headerProps('completeness_score', 'number')} className="px-4 py-2.5 text-xs font-semibold text-gray-500 border-b border-gray-100 w-36">الاكتمال</SortTh>
-                  <SortTh {...qSort.headerProps('pending_count_ann', 'number')} className="px-4 py-2.5 text-xs font-semibold text-gray-500 border-b border-gray-100 text-center w-20">معلّق</SortTh>
-                  <SortTh {...qSort.headerProps('is_published', 'number')} className="px-4 py-2.5 text-xs font-semibold text-gray-500 border-b border-gray-100 text-center w-20">منشور</SortTh>
-                  <th className="px-4 py-2.5 text-xs font-semibold text-gray-500 border-b border-gray-100 w-56 text-center">إجراءات</th>
+                  {qco.ordered.map(c => (
+                    <SortTh key={c.key} {...(c.type ? qSort.headerProps(c.key, c.type) : {})}
+                            className={`px-4 py-2.5 text-xs font-semibold text-gray-500 border-b border-gray-100${c.th ? ` ${c.th}` : ''}`}
+                            colProps={qco.colProps(c.key)} dropTarget={qco.dropTarget}>{c.label}</SortTh>))}
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-50">
-                {queueItems.map(item => {
-                  const pct   = Math.round(item.completeness_score || 0)
-                  const color = pct >= 80 ? 'bg-green-500' : pct >= 40 ? 'bg-yellow-400' : 'bg-red-400'
-                  return (
-                    <tr key={item.id} className="hover:bg-gray-50 transition-colors">
-                      <td className="px-4 py-3">
-                        <div className="font-medium text-gray-800">{item.item_name}</div>
-                        <div className="text-xs text-gray-400 font-mono">{item.item_code}</div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
-                          <div className="flex-1 h-2 bg-gray-200 rounded-full overflow-hidden">
-                            <div className={`h-full ${color} rounded-full`} style={{ width: `${pct}%` }} />
-                          </div>
-                          <span className="text-xs font-bold text-gray-600 w-8 text-left">{pct}%</span>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-center">
-                        {item.pending_count > 0 ? (
-                          <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-orange-100 text-orange-700 text-xs font-bold">
-                            {item.pending_count}
-                          </span>
-                        ) : (
-                          <span className="text-gray-300">—</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-center">
-                        <span className={`text-xs font-medium ${item.is_published ? 'text-green-600' : 'text-gray-400'}`}>
-                          {item.is_published ? '✓ منشور' : '—'}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex items-center justify-center gap-1.5">
-                          {/* Generate suggestions */}
-                          {canWrite && <button
-                            data-tour="catalog-intelligence-generate"
-                            onClick={() => generate.mutate({ itemPk: item.item_id })}
-                            disabled={generate.isPending}
-                            className="px-2.5 py-1 bg-blue-50 text-blue-700 rounded-lg text-xs font-medium hover:bg-blue-100 disabled:opacity-40 transition-colors border border-blue-200"
-                            title="استخراج اقتراحات"
-                          >
-                            🔍 استخراج
-                          </button>}
-                          {/* Bulk approve ≥80% */}
-                          {canWrite && item.pending_count > 0 && (
-                            <button
-                              data-tour="catalog-intelligence-approve-80"
-                              onClick={() => bulkApprove.mutate({ itemId: item.item_id, conf: 0.80 })}
-                              disabled={bulkApprove.isPending}
-                              className="px-2.5 py-1 bg-green-50 text-green-700 rounded-lg text-xs font-medium hover:bg-green-100 disabled:opacity-40 transition-colors border border-green-200"
-                              title="قبول كل الاقتراحات ≥80% ثقة"
-                            >
-                              ✓ قبول ≥80%
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  )
-                })}
+                {queueItems.map(item => (
+                  <tr key={item.id} className="hover:bg-gray-50 transition-colors">
+                    {qco.ordered.map(c => <Fragment key={c.key}>{c.cell(item)}</Fragment>)}
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>

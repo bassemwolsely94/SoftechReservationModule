@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 2 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 # Longer explanations ("more") shared by the screen tours and the module tours.
 TR_MORE_NEW_BTN = T(
     'استخدمه لما فرعك محتاج صنف موجود في فرع تاني (لحجز عميل أو نقص عندك).\n'
@@ -623,7 +628,7 @@ SCREENS = [
             T('«تم التجهيز» = الفرع المصدر جهّز الشحنة وتنتظر الإدخال في SOFTECH؛ وزر «🛣 مسارات التحويل» يفتح جدول مسار كل زوج فروع.',
               '"Packed" = the supplying branch has packed the shipment and it waits for entry in SOFTECH; the "🛣 Transfer routes" button opens the route table for each branch pair.'),
         ],
-        'tips': [T('الفرع بيشوف التحويل لو هو الطالب أو المورّد. المشرف ومدير الجودة بيشوفوا كل التحويلات، لكن الموافقة والإرسال والاستلام بتفضل لموظفي الفرعين والإدارة. تعديل أو حذف الطلب للفرع الطالب بس.', "A branch sees a transfer when it is the requesting or the supplying side. Supervisors and the quality manager see every transfer, but approving, sending and receiving stay with the two branches' staff and HQ. Only the requesting branch edits or deletes the request."),
+        'tips': [_COLUMN_DRAG_TIP, T('الفرع بيشوف التحويل لو هو الطالب أو المورّد. المشرف ومدير الجودة بيشوفوا كل التحويلات، لكن الموافقة والإرسال والاستلام بتفضل لموظفي الفرعين والإدارة. تعديل أو حذف الطلب للفرع الطالب بس.', "A branch sees a transfer when it is the requesting or the supplying side. Supervisors and the quality manager see every transfer, but approving, sending and receiving stay with the two branches' staff and HQ. Only the requesting branch edits or deletes the request."),
             T('الطلب لا يؤثر على المخزون حتى يُصدر فعلاً في SOFTECH.', 'A request does not affect stock until it is actually issued in SOFTECH.'),
         ],
         'related': ['transfers.new', 'transfers.detail', 'transfers.transits'],
@@ -689,8 +694,8 @@ SCREENS = [
              'when': T('لما الشريط يقول إن البيانات قديمة وإنت محتاج أرقام دلوقتي.', 'When the bar says the data is old and you need current figures.'),
              'open_hint': T('للمدير ومسؤول النظام بس.', 'Admins and system staff only.')},
         ],
-        'updated': '2026-12-08',
-        'change_note': T('تبويبا «جارٍ الإدخال في سوفتك» و«تعذّر الإدخال — يحتاج شخصاً» · الحالات التالية لكل حالة إدخال، ورجوع الإدخال المرفوض إلى «معتمد»', 'The "Entering in SOFTECH" and "Entry failed — needs a person" tabs · the next states of each entry status, and a refused entry coming back to "Approved"'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'transfers.new',
@@ -808,6 +813,7 @@ SCREENS = [
               'The "ERP document match" section shows whether the SOFTECH document is matched, partial or missing; it is checked every 30 minutes.'),
         ],
         'tips': [
+            _COLUMN_DRAG_TIP,
             T('الملف اللي عدّى مدة الاحتفاظ بيظهر مكانه «أُزيل وفق سياسة الاحتفاظ» ومعاه التاريخ.',
               'A file past its keep period shows "removed under retention" with the date.'),
             T('لو الطلب مرتبط بشحنة «قيد النقل» يظهر رابط «قيد النقل ←» لفتحها مباشرة.', 'If the request is linked to an in-transit shipment, a "In transit ←" link opens it.'),
@@ -1035,9 +1041,8 @@ SCREENS = [
              'text': T('يلغي الصنف المختار ويرجّع خانة البحث عشان تختار صنف تاني.', 'Clears the chosen item and brings the search box back so you can pick another.'),
              'when': T('لو اخترت صنف غلط أو العميل غيّر رأيه.', 'When you picked the wrong item or the customer changed their mind.')},
         ],
-        'updated': '2026-12-16',
-        'change_note': T('الإدخال المباشر: الأصناف بلا صلاحية تُراجع على الرصيد فقط، التشغيلة بتاريخ الصلاحية وحده، رفض إذا كان نفس الإذن في قائمة الروبوت، ولا حفظ إذا تغيّرت التكلفة أثناء الإدخال · «تحقق وأعد المحاولة» يظهر أيضاً لطلب مباشر «تم التجهيز» لم تبدأ كتابته · رفض الإدخال المباشر يرجع إلى «معتمد» بالسبب و«حوّل إلى إدخال يدوي» منه ومن «تم التجهيز» المباشر · سبب التعذّر على الموبايل · الإدخال المباشر في سوفتك: اختيار «يدوي/مباشر»، معاينة إذن الصرف، نتيجة التجهيز، «تحقق وأعد المحاولة» و«حوّل إلى إدخال يدوي» · لوحة «تجهيز التحويل» والتجهيز بدل نافذة الاعتماد: قاعدة الشخصين (من جهّز لا يعتمد)، الاعتماد لمدير صيدلية المصدر أو المشتريات/الإدارة، والتجهيز بعد الاعتماد.',
-                         'Direct entry: non-expiry items checked on stock only, lots matched on expiry alone, refused when the same issue is in the robot queue, nothing saved if the cost changes during the entry · "Verify and retry" also shows for a packed direct request whose write never started · A refused direct entry comes back to "Approved" with the reason, and "Switch to manual entry" from it and from a packed direct request · the failure reason on the phone · Direct SOFTECH entry: the manual/direct choice, the issue-document preview, the pack result, verify-and-retry and switch-to-manual · The "Transfer preparation" panel and packing replace the approval window: two-person rule (the preparer never approves), approval by the source pharmacy manager or purchasing/admin, packing after approval.'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'transfers.transits',
@@ -1313,9 +1318,9 @@ SCREENS = [
              'when': T('لما الصنف اتنقل مكانه والقواعد بقت بتصنّفه صح.', 'When the item moved and the rules classify it correctly now.'),
              'warn': T('الصنف ممكن يروح لمنطقة تانية في ورقة التجميع الجاية — جرّبه في الاختبار الأول.', 'The item may land in another zone on the next picking sheet — test it first.')},
         ],
-        'tips': [T('تخصيص صنف: ابحث بالاسم أو الكود أو الباركود (* أو % لأي حروف)، أو Ctrl+F1 للبحث المتقدم.', 'Assign an item: search by name, code or barcode (* or % for any characters), or Ctrl+F1 for advanced search.')],
-        'updated': '2026-11-17',
-        'change_note': T('خانة البحث عن الصنف بقت نفس خانة باقي الشاشات (Ctrl+F1 للبحث المتقدم)', 'The item search box is now the same as on other screens (Ctrl+F1 for advanced search)'),
+        'tips': [_COLUMN_DRAG_TIP, T('تخصيص صنف: ابحث بالاسم أو الكود أو الباركود (* أو % لأي حروف)، أو Ctrl+F1 للبحث المتقدم.', 'Assign an item: search by name, code or barcode (* or % for any characters), or Ctrl+F1 for advanced search.')],
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'transfers.mobile_list',

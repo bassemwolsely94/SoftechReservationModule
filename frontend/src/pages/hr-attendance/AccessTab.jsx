@@ -5,9 +5,23 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { hrAttendanceApi } from '../../api/client'
+import SortTh from '../../components/SortTh'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
+import useSortableRows from '../../hooks/useSortableRows'
 import { BTN, Empty, Notice, TH, errText, stamp } from './shared'
 
 const LEVEL = { view: 'عرض', manage: 'إدارة' }
+
+// each user may drag the columns; the revoke column stays pinned last
+const COLUMNS = [
+  { key: 'staff', type: 'text', label: 'المستخدم', cell: g => <td key="staff" className="px-3 py-2 font-medium">{g.staff?.name || '—'}</td> },
+  { key: 'level', type: 'text', label: 'المستوى', cell: g => <td key="level" className="px-3 py-2">{LEVEL[g.level] || g.level}</td> },
+  { key: 'granted_at', type: 'date', label: 'مُنحت', cell: g => <td key="granted_at" className="px-3 py-2 text-gray-600">{stamp(g.granted_at)}</td> },
+  { key: 'granted_by', type: 'text', label: 'بواسطة', cell: g => <td key="granted_by" className="px-3 py-2 text-gray-600">{g.granted_by || '—'}</td> },
+  { key: 'action', pinned: true, label: '' },
+]
+const sortValue = (g, key) => (key === 'staff' ? g.staff?.name : key === 'level' ? LEVEL[g.level] || g.level : g[key])
 
 export default function AccessTab() {
   const qc = useQueryClient()
@@ -26,6 +40,8 @@ export default function AccessTab() {
   })
   const revoke = useMutation({ mutationFn: id => hrAttendanceApi.revokeGrant(id), onSuccess: refresh })
   const rows = list.data || []
+  const { sorted, headerProps } = useSortableRows(rows, { getValue: sortValue })
+  const co = useColumnOrder('attendance.access', COLUMNS)
 
   return (
     <div data-tour="hr-attendance-access">
@@ -58,27 +74,28 @@ export default function AccessTab() {
         )}
       </div>
 
+      {co.isCustom && <div className="flex justify-end mb-1"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>}
       <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="bg-gray-50 border-b border-gray-200 text-gray-600 text-xs">
-              <th className={TH}>المستخدم</th><th className={TH}>المستوى</th><th className={TH}>مُنحت</th>
-              <th className={TH}>بواسطة</th><th className={TH}></th>
+              {co.ordered.map(c => (
+                <SortTh key={c.key} className={TH} {...(c.type ? headerProps(c.key, c.type) : {})}
+                        colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+              ))}
             </tr>
           </thead>
           <tbody>
-            {rows.map(g => (
+            {sorted.map(g => (
               <tr key={g.id} className={`border-b border-gray-100 ${g.revoked_at ? 'opacity-50' : ''}`}>
-                <td className="px-3 py-2 font-medium">{g.staff?.name || '—'}</td>
-                <td className="px-3 py-2">{LEVEL[g.level] || g.level}</td>
-                <td className="px-3 py-2 text-gray-600">{stamp(g.granted_at)}</td>
-                <td className="px-3 py-2 text-gray-600">{g.granted_by || '—'}</td>
-                <td className="px-3 py-2">
-                  {g.revoked_at
-                    ? <span className="text-xs text-gray-400">أُلغيت {stamp(g.revoked_at)}</span>
-                    : <button type="button" disabled={revoke.isPending} onClick={() => revoke.mutate(g.id)}
-                        className={`${BTN} bg-white border border-red-200 text-red-700 hover:bg-red-50`}>إلغاء</button>}
-                </td>
+                {co.ordered.map(c => c.key !== 'action' ? c.cell(g) : (
+                  <td key="action" className="px-3 py-2">
+                    {g.revoked_at
+                      ? <span className="text-xs text-gray-400">أُلغيت {stamp(g.revoked_at)}</span>
+                      : <button type="button" disabled={revoke.isPending} onClick={() => revoke.mutate(g.id)}
+                          className={`${BTN} bg-white border border-red-200 text-red-700 hover:bg-red-50`}>إلغاء</button>}
+                  </td>
+                ))}
               </tr>
             ))}
           </tbody>
