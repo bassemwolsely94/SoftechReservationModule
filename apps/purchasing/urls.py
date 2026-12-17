@@ -55,6 +55,9 @@ urlpatterns = [
     path('transfer-recs/<int:pk>/status/',
          views.transfer_rec_update_status,
          name='purchasing-transfer-rec-status'),
+    path('transfer-recs/<int:pk>/undo/',
+         views.transfer_rec_undo,
+         name='purchasing-transfer-recs-undo'),
 
     # ── Market shortage detector (نواقص السوق) ───────────────────────────────
     path('shortage/candidates/', shortage_views.shortage_candidates, name='shortage-candidates'),

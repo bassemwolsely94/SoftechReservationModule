@@ -1,6 +1,9 @@
 """
 apps/purchasing/serializers.py
 """
+import datetime
+
+from django.utils import timezone
 from rest_framework import serializers
 from .models import (
     DemandCalculationRun,
@@ -277,7 +280,30 @@ class TransferRecommendationRunSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+# One source of truth for the approve/reject undo window (the undo view and `undo_until` both use it).
+TRANSFER_UNDO_MINUTES = 10
+
+
+def transfer_undo_deadline(rec):
+    """When an approve/reject may still be taken back, or None when it may not (time-independent checks)."""
+    if rec.status not in ('approved', 'rejected') or not rec.reviewed_at:
+        return None
+    try:
+        if rec.transfer_requests.exists():
+            return None
+    except Exception:
+        return None
+    return rec.reviewed_at + datetime.timedelta(minutes=TRANSFER_UNDO_MINUTES)
+
+
+def transfer_undo_open(rec):
+    """True while the undo window is still open for this recommendation's decision."""
+    until = transfer_undo_deadline(rec)
+    return until is not None and timezone.now() <= until
+
+
 class TransferRecommendationSerializer(serializers.ModelSerializer):
+    undo_until = serializers.SerializerMethodField()
     # Adoption tracking — how many TransferRequests were created from this recommendation
     actioned_requests_count = serializers.SerializerMethodField()
     is_actioned             = serializers.SerializerMethodField()
@@ -335,8 +361,14 @@ class TransferRecommendationSerializer(serializers.ModelSerializer):
             'status', 'status_display', 'notes', 'reviewed_at',
             # Adoption tracking (linked TransferRequests)
             'actioned_requests_count', 'is_actioned',
+            # Undo window (ISO datetime or null) — the server decides, the screen only shows it
+            'undo_until',
         ]
         read_only_fields = [f for f in fields if f != 'notes']
+
+    def get_undo_until(self, obj):
+        until = transfer_undo_deadline(obj)
+        return until.isoformat() if until and timezone.now() <= until else None
 
     def get_from_branch_name(self, obj):
         return obj.from_branch.name_ar or obj.from_branch.name
