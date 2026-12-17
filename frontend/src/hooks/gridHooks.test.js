@@ -183,6 +183,71 @@ describe('useGridKeyboard', () => {
     expect(hook.result.current.containerProps.tabIndex).toBe(0)
   })
 
+  describe('onExtend (Shift+↑/↓ ranges)', () => {
+    it('Shift+↓ moves the active row and reports the from/to keys', () => {
+      const onExtend = vi.fn()
+      const { press, active } = setup({ onExtend })
+      press('ArrowDown')
+      press('ArrowDown', { shiftKey: true })
+      expect(active()).toBe(2)
+      expect(onExtend).toHaveBeenCalledOnce()
+      expect(onExtend).toHaveBeenCalledWith(1, 2)
+    })
+
+    it('Shift+↑ moves up and reports the keys in that order', () => {
+      const onExtend = vi.fn()
+      const { press, active } = setup({ onExtend })
+      press('End')
+      press('ArrowUp', { shiftKey: true })
+      expect(active()).toBe(4)
+      expect(onExtend).toHaveBeenCalledWith(5, 4)
+    })
+
+    it('Shift+↑ on the first row moves nothing and does not call onExtend', () => {
+      const onExtend = vi.fn()
+      const { press, active } = setup({ onExtend })
+      press('ArrowDown')
+      press('ArrowUp', { shiftKey: true })
+      expect(active()).toBe(1)
+      expect(onExtend).not.toHaveBeenCalled()
+    })
+
+    it('Shift+↓ on the last row moves nothing and does not call onExtend', () => {
+      const onExtend = vi.fn()
+      const { press, active } = setup({ onExtend })
+      press('End')
+      press('ArrowDown', { shiftKey: true })
+      expect(active()).toBe(5)
+      expect(onExtend).not.toHaveBeenCalled()
+    })
+
+    it('with no active row, Shift+↓ activates row 0 and does not call onExtend', () => {
+      const onExtend = vi.fn()
+      const { press, active } = setup({ onExtend })
+      press('ArrowDown', { shiftKey: true })
+      expect(active()).toBe(1)
+      expect(onExtend).not.toHaveBeenCalled()
+    })
+
+    it('plain arrows and Shift+J / Shift+K never call onExtend', () => {
+      const onExtend = vi.fn()
+      const { press, active } = setup({ onExtend })
+      press('ArrowDown')
+      press('ArrowDown')
+      press('KeyJ', { shiftKey: true })
+      press('KeyK', { shiftKey: true })
+      expect(active()).toBe(2)
+      expect(onExtend).not.toHaveBeenCalled()
+    })
+
+    it('without onExtend, Shift+↓ only moves, as before', () => {
+      const { press, active } = setup()
+      press('ArrowDown')
+      press('ArrowDown', { shiftKey: true })
+      expect(active()).toBe(2)
+    })
+  })
+
   it('Escape calls onClose when given', () => {
     const onClose = vi.fn()
     const { press } = setup({ onClose })
