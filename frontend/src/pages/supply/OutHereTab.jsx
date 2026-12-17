@@ -12,7 +12,9 @@ import { exportJobsApi, supplyApi } from '../../api/client'
 import useBranchLabels from '../../hooks/useBranchLabels'
 import useExportJob from '../../hooks/useExportJob'
 import ExportJobStatus from '../../components/ExportJobStatus'
-import { Chip, q, money, errText, inputCls, btnGhost, SortTh, useSort, txt } from './supplyUi'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
+import { Chip, q, money, errText, inputCls, btnGhost, OrderedHeads, orderedCells, useSort, txt } from './supplyUi'
 
 export default function OutHereTab() {
   const bl = useBranchLabels()
@@ -29,6 +31,31 @@ export default function OutHereTab() {
     branch: txt(r => r.branch_code), item: txt(r => r.item_name), abc: txt(r => r.abc_class),
     rate: r => r.monthly_avg, need: r => r.need, qty: r => r.transfer_qty, value: r => r.value,
   })
+  const TH = 'px-2 py-2 text-right'
+  const columns = [
+    { key: 'branch', label: 'الفرع (ناقص)', th: TH, cell: r => <td className="px-2 py-1.5">{bl(r.branch_code)}</td> },
+    { key: 'item', label: 'الصنف', th: TH,
+      cell: r => <td className="px-2 py-1.5">{r.item_name} <span className="text-xs text-content/50">{r.item_code}</span></td> },
+    { key: 'abc', label: 'الفئة', th: TH,
+      cell: r => <td className="px-2 py-1.5"><Chip tone={r.abc_class === 'A' ? 'emerald' : 'gray'}>{r.abc_class}</Chip></td> },
+    { key: 'rate', label: 'المعدل/شهر', th: TH, cell: r => <td className="px-2 py-1.5">{q(r.monthly_avg)}</td> },
+    { key: 'need', label: 'الاحتياج', th: TH, cell: r => <td className="px-2 py-1.5">{q(r.need)}</td> },
+    { key: 'qty', label: 'المقترح', th: TH, cell: r => (
+      <td className="px-2 py-1.5 font-semibold">
+        {q(r.transfer_qty)}
+        {r.short_after > 0 && <span className="text-xs text-content/60"> (يتبقى {q(r.short_after)})</span>}
+      </td>) },
+    { key: 'from', label: 'من', th: TH, sort: false, cell: r => (
+      <td className="px-2 py-1.5 text-xs">
+        {r.sources.map(s => (
+          <div key={s.branch_code} title={`الرصيد ${q(s.stock_now)} · الأمان ${q(s.safety)}`}>
+            {bl(s.branch_code)}: <b>{q(s.qty)}</b>
+          </div>
+        ))}
+      </td>) },
+    { key: 'value', label: 'القيمة', th: TH, cell: r => <td className="px-2 py-1.5">{money(r.value)}</td> },
+  ]
+  const co = useColumnOrder('supply.outhere', columns)
   const totals = useMemo(() => ({ n: rows.length, value: rows.reduce((s, r) => s + r.value, 0) }), [rows])
   // Stage 4: built as a background job (start → progress → download)
   const exp = useExportJob({
@@ -57,6 +84,7 @@ export default function OutHereTab() {
         </select>
         <span className="text-content/70">{totals.n} صنف · {money(totals.value)}</span>
         <span className="flex-1" />
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         <button data-tour="purchasing-supply-outhere-export" onClick={() => exp.run()} disabled={exp.busy} className={btnGhost}>
           {exp.busy ? '… جارٍ تجهيز الملف' : '⬇ Excel'}
         </button>
@@ -82,36 +110,13 @@ export default function OutHereTab() {
           <table className="w-full text-sm whitespace-nowrap">
             <thead className="bg-surface-2 text-content/70 text-xs">
               <tr>
-                <SortTh k="branch" {...grid} className="px-2 py-2 text-right">الفرع (ناقص)</SortTh>
-                <SortTh k="item" {...grid} className="px-2 py-2 text-right">الصنف</SortTh>
-                <SortTh k="abc" {...grid} className="px-2 py-2 text-right">الفئة</SortTh>
-                <SortTh k="rate" {...grid} className="px-2 py-2 text-right">المعدل/شهر</SortTh>
-                <SortTh k="need" {...grid} className="px-2 py-2 text-right">الاحتياج</SortTh>
-                <SortTh k="qty" {...grid} className="px-2 py-2 text-right">المقترح</SortTh>
-                <th className="px-2 py-2 text-right">من</th>
-                <SortTh k="value" {...grid} className="px-2 py-2 text-right">القيمة</SortTh>
+                <OrderedHeads co={co} grid={grid} />
               </tr>
             </thead>
             <tbody>
               {grid.sorted.map(r => (
                 <tr key={`${r.branch_code}-${r.item_id}`} className="border-t border-line">
-                  <td className="px-2 py-1.5">{bl(r.branch_code)}</td>
-                  <td className="px-2 py-1.5">{r.item_name} <span className="text-xs text-content/50">{r.item_code}</span></td>
-                  <td className="px-2 py-1.5"><Chip tone={r.abc_class === 'A' ? 'emerald' : 'gray'}>{r.abc_class}</Chip></td>
-                  <td className="px-2 py-1.5">{q(r.monthly_avg)}</td>
-                  <td className="px-2 py-1.5">{q(r.need)}</td>
-                  <td className="px-2 py-1.5 font-semibold">
-                    {q(r.transfer_qty)}
-                    {r.short_after > 0 && <span className="text-xs text-content/60"> (يتبقى {q(r.short_after)})</span>}
-                  </td>
-                  <td className="px-2 py-1.5 text-xs">
-                    {r.sources.map(s => (
-                      <div key={s.branch_code} title={`الرصيد ${q(s.stock_now)} · الأمان ${q(s.safety)}`}>
-                        {bl(s.branch_code)}: <b>{q(s.qty)}</b>
-                      </div>
-                    ))}
-                  </td>
-                  <td className="px-2 py-1.5">{money(r.value)}</td>
+                  {orderedCells(co, r)}
                 </tr>
               ))}
             </tbody>

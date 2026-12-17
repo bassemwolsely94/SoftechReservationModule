@@ -12,8 +12,10 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { supplyApi } from '../../api/client'
 import OrderPanel from './OrderPanel'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
 import { CASE_STATUS_TONE, Chip, TRANSITION_LABEL, btnGhost, btnPrimary, errText, fmtDate,
-         downloadBlob, inputCls, newKey, q, SortTh, useSort } from './supplyUi'
+         downloadBlob, inputCls, newKey, q, OrderedHeads, orderedCells, useSort } from './supplyUi'
 
 const BUCKETS = [
   ['', 'كل المفتوح', 'total'], ['urgent', 'عاجل', 'urgent'], ['zero_stock', 'رصيد صفر', 'zero_stock'],
@@ -36,6 +38,30 @@ const LEDGER_ROWS = [
 ]
 
 const RECEIPT_LABEL = { open: 'بانتظار الاستلام', received: 'تم الاستلام', cancelled: 'ملغى' }
+
+const CASE_COLS = [
+  { key: 'item', label: 'الصنف', th: 'text-right py-2 px-2', cell: c => (
+    <td className="py-1.5 px-2">
+      <div className="flex items-center gap-1.5">
+        {c.is_urgent && <span title="عاجل" className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />}
+        <span className="truncate text-content" title={c.item_name}>{c.item_name}</span>
+        {c.has_availability && <span title="يوجد عرض مورد">📦</span>}
+      </div>
+      <div className="text-[11px] text-content/50">{c.item_softech_id}</div>
+    </td>) },
+  { key: 'branch', label: 'الفرع', th: 'text-right py-2 px-2', cell: c => <td className="py-1.5 px-2 text-content/80">{c.branch_name}</td> },
+  { key: 'status', label: 'الحالة', th: 'text-right py-2 px-2',
+    cell: c => <td className="py-1.5 px-2"><Chip tone={CASE_STATUS_TONE[c.status]}>{c.status_display}</Chip></td> },
+  { key: 'required', label: 'الاحتياج', th: 'py-2 px-2', cell: c => <td className="py-1.5 px-2 text-center">{q(c.required_qty)}</td> },
+  { key: 'buy', label: 'للشراء', th: 'py-2 px-2', cell: c => <td className="py-1.5 px-2 text-center font-bold text-primary">{q(c.residual_gap)}</td> },
+  { key: 'internal', label: 'داخلي', th: 'py-2 px-2',
+    cell: c => <td className="py-1.5 px-2 text-center">{Number(c.internal_cover) ? q(c.internal_cover) : '—'}</td> },
+  { key: 'waiting', label: 'منتظرون', th: 'py-2 px-2',
+    cell: c => <td className="py-1.5 px-2 text-center">{Number(c.customer_demand) ? q(c.customer_demand) : '—'}</td> },
+  { key: 'stock', label: 'الرصيد', th: 'py-2 px-2', cell: c => <td className="py-1.5 px-2 text-center">{q(c.current_stock)}</td> },
+  { key: 'days', label: 'أيام', th: 'py-2 px-2',
+    cell: c => <td className={`py-1.5 px-2 text-center ${c.days_open >= 3 ? 'text-rose-600 font-medium' : ''}`}>{c.days_open}</td> },
+]
 
 function rows(data) { return Array.isArray(data) ? data : (data?.results || []) }
 
@@ -70,6 +96,7 @@ export default function SupplyCasesTab() {
     required: c => Number(c.required_qty), buy: c => Number(c.residual_gap), internal: c => Number(c.internal_cover),
     waiting: c => Number(c.customer_demand), stock: c => Number(c.current_stock), days: c => c.days_open,
   })
+  const co = useColumnOrder('supply.cases', CASE_COLS)
   const total = listQ.data?.count ?? list.length
   const s = summaryQ.data || {}
 
@@ -88,6 +115,7 @@ export default function SupplyCasesTab() {
           title="يحدّث إشارات الطلب ثم يقيّم كل الحالات الآن (يعمل تلقائياً يومياً 08:00)">
           {sweepM.isPending ? 'جارٍ التقييم…' : '↻ تقييم الآن'}
         </button>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         <button data-tour="purchasing-supply-cases-export" type="button" onClick={() => xlsM.mutate()} disabled={xlsM.isPending}
           className={`${btnGhost} text-xs`}
           title="كل حالات الفئة المختارة (كل الصفحات) مع «بيانات الصنف»">
@@ -106,15 +134,7 @@ export default function SupplyCasesTab() {
           <table className="w-full text-sm">
             <thead className="text-[11px] text-content/60 border-b border-line bg-primary/5">
               <tr>
-                <SortTh k="item" {...grid} className="text-right py-2 px-2">الصنف</SortTh>
-                <SortTh k="branch" {...grid} className="text-right py-2 px-2">الفرع</SortTh>
-                <SortTh k="status" {...grid} className="text-right py-2 px-2">الحالة</SortTh>
-                <SortTh k="required" {...grid} className="py-2 px-2">الاحتياج</SortTh>
-                <SortTh k="buy" {...grid} className="py-2 px-2">للشراء</SortTh>
-                <SortTh k="internal" {...grid} className="py-2 px-2">داخلي</SortTh>
-                <SortTh k="waiting" {...grid} className="py-2 px-2">منتظرون</SortTh>
-                <SortTh k="stock" {...grid} className="py-2 px-2">الرصيد</SortTh>
-                <SortTh k="days" {...grid} className="py-2 px-2">أيام</SortTh>
+                <OrderedHeads co={co} grid={grid} />
               </tr>
             </thead>
             <tbody>
@@ -124,22 +144,7 @@ export default function SupplyCasesTab() {
               {grid.sorted.map(c => (
                 <tr key={c.id} onClick={() => setSelected(c.id)}
                   className={`border-b border-line/60 cursor-pointer ${selected === c.id ? 'bg-primary/10' : 'hover:bg-primary/5'}`}>
-                  <td className="py-1.5 px-2">
-                    <div className="flex items-center gap-1.5">
-                      {c.is_urgent && <span title="عاجل" className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />}
-                      <span className="truncate text-content" title={c.item_name}>{c.item_name}</span>
-                      {c.has_availability && <span title="يوجد عرض مورد">📦</span>}
-                    </div>
-                    <div className="text-[11px] text-content/50">{c.item_softech_id}</div>
-                  </td>
-                  <td className="py-1.5 px-2 text-content/80">{c.branch_name}</td>
-                  <td className="py-1.5 px-2"><Chip tone={CASE_STATUS_TONE[c.status]}>{c.status_display}</Chip></td>
-                  <td className="py-1.5 px-2 text-center">{q(c.required_qty)}</td>
-                  <td className="py-1.5 px-2 text-center font-bold text-primary">{q(c.residual_gap)}</td>
-                  <td className="py-1.5 px-2 text-center">{Number(c.internal_cover) ? q(c.internal_cover) : '—'}</td>
-                  <td className="py-1.5 px-2 text-center">{Number(c.customer_demand) ? q(c.customer_demand) : '—'}</td>
-                  <td className="py-1.5 px-2 text-center">{q(c.current_stock)}</td>
-                  <td className={`py-1.5 px-2 text-center ${c.days_open >= 3 ? 'text-rose-600 font-medium' : ''}`}>{c.days_open}</td>
+                  {orderedCells(co, c)}
                 </tr>
               ))}
             </tbody>

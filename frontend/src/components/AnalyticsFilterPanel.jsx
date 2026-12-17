@@ -14,9 +14,10 @@
  *                all default true unless set to false
  *   loading    — bool  (show skeleton while options load)
  */
-import { useState, useRef, useEffect, useCallback } from 'react'
+import { useState, useRef, useCallback } from 'react'
 import { analyticsApi } from '../api/client'
 import { wildcardMatch } from '../utils/wildcard'
+import Popover from './Popover'
 
 const today   = () => new Date().toISOString().slice(0, 10)
 const daysAgo = d => { const dt = new Date(); dt.setDate(dt.getDate() - d); return dt.toISOString().slice(0, 10) }
@@ -37,13 +38,7 @@ const QUICK_RANGES = [
 function SearchableMultiSelect({ label, options = [], selected = [], onChange, colorClass = 'brand' }) {
   const [open,  setOpen]  = useState(false)
   const [query, setQuery] = useState('')
-  const boxRef = useRef(null)
-
-  useEffect(() => {
-    const handler = e => { if (boxRef.current && !boxRef.current.contains(e.target)) setOpen(false) }
-    document.addEventListener('mousedown', handler)
-    return () => document.removeEventListener('mousedown', handler)
-  }, [])
+  const btnRef = useRef(null)   // anchor of the floating list (Popover closes it on outside click / Escape)
 
   const filtered = query.trim()
     ? options.filter(o => wildcardMatch(o.label, query))
@@ -61,8 +56,9 @@ function SearchableMultiSelect({ label, options = [], selected = [], onChange, c
   const bg = bgMap[colorClass] || bgMap.brand
 
   return (
-    <div className="relative" ref={boxRef}>
+    <div>
       <button
+        ref={btnRef}
         type="button"
         onClick={() => setOpen(o => !o)}
         className={`flex items-center gap-1.5 px-3 py-2 text-xs rounded-lg border transition-colors
@@ -77,10 +73,7 @@ function SearchableMultiSelect({ label, options = [], selected = [], onChange, c
         <span className="text-gray-400 text-[10px]">{open ? '▲' : '▼'}</span>
       </button>
 
-      {open && (
-        <>
-          <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
-          <div className="absolute top-full mt-1 right-0 z-20 bg-white border border-gray-200 rounded-xl shadow-lg w-64">
+      <Popover open={open} anchorRef={btnRef} onClose={() => setOpen(false)} ariaLabel={label} className="w-64">
             {/* Search input */}
             <div className="p-2 border-b border-gray-100">
               <input
@@ -142,9 +135,7 @@ function SearchableMultiSelect({ label, options = [], selected = [], onChange, c
                 </button>
               </div>
             )}
-          </div>
-        </>
-      )}
+      </Popover>
     </div>
   )
 }
@@ -156,13 +147,7 @@ function CustomerSearch({ selected = [], onChange }) {
   const [loading, setLoading] = useState(false)
   const [open,    setOpen]    = useState(false)
   const timer  = useRef(null)
-  const boxRef = useRef(null)
-
-  useEffect(() => {
-    const handler = e => { if (boxRef.current && !boxRef.current.contains(e.target)) setOpen(false) }
-    document.addEventListener('mousedown', handler)
-    return () => document.removeEventListener('mousedown', handler)
-  }, [])
+  const btnRef = useRef(null)   // anchor of the floating list (Popover closes it on outside click / Escape)
 
   const search = useCallback(q => {
     if (q.length < 2) { setResults([]); return }
@@ -183,8 +168,8 @@ function CustomerSearch({ selected = [], onChange }) {
   const count  = selected.length
 
   return (
-    <div className="relative" ref={boxRef}>
-      <button type="button"
+    <div>
+      <button ref={btnRef} type="button"
         className={`flex items-center gap-1.5 px-3 py-2 text-xs rounded-lg border transition-colors
           ${count > 0 ? 'border-brand-400 bg-brand-50 text-brand-700' : 'border-gray-300 bg-white text-gray-600 hover:border-brand-400'}`}
         onClick={() => setOpen(o => !o)}
@@ -194,10 +179,7 @@ function CustomerSearch({ selected = [], onChange }) {
         <span className="text-gray-400 text-[10px]">{open ? '▲' : '▼'}</span>
       </button>
 
-      {open && (
-        <>
-          <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
-          <div className="absolute top-full mt-1 right-0 z-20 bg-white border border-gray-200 rounded-xl shadow-lg w-72">
+      <Popover open={open} anchorRef={btnRef} onClose={() => setOpen(false)} ariaLabel="بحث عميل" className="w-72">
             <div className="p-2 border-b border-gray-100">
               <input autoFocus type="text" value={query}
                 placeholder="اسم / هاتف / PIC…"
@@ -236,9 +218,7 @@ function CustomerSearch({ selected = [], onChange }) {
                 </button>
               </div>
             )}
-          </div>
-        </>
-      )}
+      </Popover>
     </div>
   )
 }

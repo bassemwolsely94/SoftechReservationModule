@@ -58,6 +58,8 @@ BUDGETS: dict[str, Budget] = {
                                                    'set from the first CI run'),
     'personal/saved-views': Budget('list', 6, 'C23, 2026-11-20: own + role-shared views in one query (+ auth); '
                                               'not measured locally yet — CI first run'),
+    'personal/grid-layouts': Budget('list', 6, 'grid columns wave 1, 2026-12-17: one own-row read (+ auth); '
+                                               'read once per grid on open; not measured locally — CI first run'),
     'purchasing/phantom/monthly': Budget('list', 8, 'C30, 2026-11-20: one item query (+ auth); not measured '
                                                     'locally (shared PC), CI is the first run'),
     'purchasing/aggregated': Budget('list', 9, 'C16 2026-11-20: not measured yet (CI first run); '

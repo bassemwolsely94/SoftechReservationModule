@@ -20,6 +20,7 @@ import { useState, useCallback, useRef, useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 import useServerSort from '../hooks/useServerSort'
 import SortTh from '../components/SortTh'
+import Popover from '../components/Popover'
 import { recommendationsApi, customersApi } from '../api/client'
 import useAuthStore from '../store/authStore'
 import { formatDistanceToNow, format } from 'date-fns'
@@ -362,6 +363,7 @@ function CustomerRecsTab() {
   const [debouncedQ,   setDebouncedQ]   = useState('')
   const [selectedCust, setSelectedCust] = useState(null)
   const timer = useRef(null)
+  const searchRef = useRef(null)   // anchor of the floating suggestion list
 
   const handleQueryChange = e => {
     setQuery(e.target.value)
@@ -402,6 +404,7 @@ function CustomerRecsTab() {
       <div className="relative max-w-md mb-6">
         <span className="absolute inset-y-0 right-3 flex items-center text-gray-400 pointer-events-none">👤</span>
         <input
+          ref={searchRef}
           data-tour="catalog-recommendations-customer-search"
           value={query}
           onChange={handleQueryChange}
@@ -409,9 +412,10 @@ function CustomerRecsTab() {
           className="w-full border border-gray-200 rounded-xl pr-9 pl-3 py-2.5 text-sm focus:outline-none focus:border-indigo-400"
         />
         {/* Dropdown suggestions */}
-        {debouncedQ.length >= 2 && custResults.length > 0 && !selectedCust && (
-          <ul className="absolute top-full right-0 left-0 mt-1 bg-white border border-gray-200
-                         rounded-xl shadow-lg z-30 overflow-hidden">
+        <Popover open={debouncedQ.length >= 2 && custResults.length > 0 && !selectedCust} anchorRef={searchRef}
+                 onClose={() => setDebouncedQ('')} role="listbox" ariaLabel="نتائج البحث عن عميل"
+                 className="w-[28rem] max-w-[calc(100vw-16px)]">
+          <ul>
             {custResults.map(c => (
               <li key={c.id}>
                 <button
@@ -425,7 +429,7 @@ function CustomerRecsTab() {
               </li>
             ))}
           </ul>
-        )}
+        </Popover>
       </div>
 
       {selectedCust && (

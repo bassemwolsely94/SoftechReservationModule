@@ -5,13 +5,15 @@
  * price saving opportunities, avoid list, supplier-item mapping table,
  * open alerts management.
  */
-import { useState, useEffect, useCallback } from 'react'
+import { Fragment, useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { procurementIntelApi } from '../api/client'
 import RefreshButton from '../components/RefreshButton'
 import useHelpTab from '../help/useHelpTab'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 import MultiSelectFilter from '../components/MultiSelectFilter'
 
 const fmt  = (n, d = 0) => n == null ? '—' : Number(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d })
@@ -30,6 +32,69 @@ const ALERT_STYLE = {
 
 // ── Tab: Optimization ─────────────────────────────────────────────────────────
 
+// ── Movable columns (grid wave 1): drag a header / Alt+←→; saved per user, «استعادة الترتيب» resets ──
+const heads = (co, hp) => co.ordered.map(c => (
+  <SortTh key={c.key} {...hp(c.key, c.type)} className={c.th} colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>))
+const cells = (co, row) => co.ordered.map(c => <Fragment key={c.key}>{c.cell(row)}</Fragment>)
+
+const SV = 'text-right pb-2 font-medium'
+const SAVING_COLS = [
+  { key: 'item', label: 'الصنف', type: 'text', th: SV, cell: item => (
+    <td className="py-2">
+      <p className="font-medium text-gray-800">{item.item_name || item.item_code}</p>
+      <p className="text-xs text-gray-400">{item.item_code}</p>
+    </td>) },
+  { key: 'supplier_count', label: 'عدد الموردين', type: 'number', th: SV, cell: item => <td className="py-2 text-center text-gray-700">{item.supplier_count}</td> },
+  { key: 'min_price', label: 'أقل سعر', type: 'number', th: SV, cell: item => <td className="py-2 font-mono text-emerald-600 font-semibold">{fmt(item.min_price, 4)}</td> },
+  { key: 'max_price', label: 'أعلى سعر', type: 'number', th: SV, cell: item => <td className="py-2 font-mono text-red-600">{fmt(item.max_price, 4)}</td> },
+  { key: 'saving_pct', label: 'فرصة التوفير', type: 'number', th: SV, cell: item => (
+    <td className="py-2">
+      <span className="bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full text-xs font-bold">
+        {pct(item.saving_pct, 1)} وفورات
+      </span>
+    </td>) },
+]
+const MP = 'text-right px-3 py-3 font-medium'
+const MAPPING_COLS = [
+  { key: 'item', label: 'الصنف', type: 'text', th: 'text-right px-4 py-3 font-medium', cell: m => (
+    <td className="px-4 py-2.5">
+      <p className="font-medium text-gray-800 break-words max-w-xs">{m.item_name || m.item_code}</p>
+      <p className="text-xs text-gray-400">{m.item_code}</p>
+    </td>) },
+  { key: 'supplier', label: 'المورد', type: 'text', th: MP, cell: m => (
+    <td className="px-3 py-2.5">
+      <p className="text-gray-700">{m.supplier_name || m.supplier_code}</p>
+      <p className="text-xs text-gray-400">{m.supplier_code}</p>
+    </td>) },
+  { key: 'confidence_score', label: 'درجة الثقة', type: 'number', th: MP, cell: m => (
+    <td className="px-3 py-2.5">
+      <div className="flex items-center gap-1.5">
+        <div className="w-16 h-1.5 bg-gray-200 rounded-full">
+          <div
+            className="h-1.5 rounded-full bg-brand-500"
+            style={{ width: `${Math.min(100, Number(m.confidence_score))}%` }}
+          />
+        </div>
+        <span className="text-xs font-mono font-semibold text-gray-700">
+          {Number(m.confidence_score).toFixed(0)}
+        </span>
+      </div>
+    </td>) },
+  { key: 'is_primary', label: 'رئيسي', type: 'number', th: MP, cell: m => (
+    <td className="px-3 py-2.5 text-center">
+      {m.is_primary ? <span className="text-emerald-600 font-bold">✓</span> : <span className="text-gray-300">—</span>}
+    </td>) },
+  { key: 'purchase_count', label: 'مشتريات', type: 'number', th: MP, cell: m => <td className="px-3 py-2.5 font-mono text-gray-700">{m.purchase_count}</td> },
+  { key: 'avg_price', label: 'متوسط السعر', type: 'number', th: MP, cell: m => <td className="px-3 py-2.5 font-mono text-gray-700">{fmt(m.avg_price, 4)}</td> },
+  { key: 'price_drift_pct', label: 'تذبذب%', type: 'number', th: MP, cell: m => (
+    <td className="px-3 py-2.5">
+      <span className={`font-mono text-xs ${Number(m.price_drift_pct) > 15 ? 'text-red-600 font-semibold' : 'text-gray-600'}`}>
+        {m.price_drift_pct > 0 ? '+' : ''}{pct(m.price_drift_pct, 1)}
+      </span>
+    </td>) },
+  { key: 'last_purchase_date', label: 'آخر شراء', type: 'date', th: MP, cell: m => <td className="px-3 py-2.5 text-xs text-gray-500">{m.last_purchase_date || '—'}</td> },
+]
+
 function OptimizationTab({ days }) {
   const navigate = useNavigate()
   const [data, setData]     = useState(null)
@@ -43,6 +108,7 @@ function OptimizationTab({ days }) {
   const { sorted: savingItems, headerProps: svH } = useSortableRows(data?.price_saving_items || [], {
     getValue: (it, k) => (k === 'item' ? (it.item_name || it.item_code) : it[k]),
   })
+  const co = useColumnOrder('procurement.optimization.savings', SAVING_COLS)
 
   if (loading) return <div className="py-12 text-center text-brand-600 animate-pulse">جارٍ التحميل…</div>
   if (!data) return null
@@ -106,7 +172,7 @@ function OptimizationTab({ days }) {
 
       {/* Price Saving Opportunities */}
       <div data-tour="purchasing-optimization-savings" className="bg-white border border-gray-200 rounded-xl p-5 overflow-x-auto">
-        <h3 className="font-semibold text-blue-700 mb-3">💡 فرص توفير السعر (أصناف بعدة موردين)</h3>
+        <h3 className="font-semibold text-blue-700 mb-3">💡 فرص توفير السعر (أصناف بعدة موردين) <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="ms-2 font-normal" /></h3>
         <p className="text-[11px] text-gray-400 mb-2">الترتيب بالعناوين على القائمة المعروضة فقط.</p>
         {(data.price_saving_items || []).length === 0 ? (
           <p className="text-sm text-gray-400 text-center py-4">لا توجد فرص مكتشفة</p>
@@ -114,28 +180,13 @@ function OptimizationTab({ days }) {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-gray-200 text-xs text-gray-500">
-                <SortTh {...svH('item', 'text')} className="text-right pb-2 font-medium">الصنف</SortTh>
-                <SortTh {...svH('supplier_count', 'number')} className="text-right pb-2 font-medium">عدد الموردين</SortTh>
-                <SortTh {...svH('min_price', 'number')} className="text-right pb-2 font-medium">أقل سعر</SortTh>
-                <SortTh {...svH('max_price', 'number')} className="text-right pb-2 font-medium">أعلى سعر</SortTh>
-                <SortTh {...svH('saving_pct', 'number')} className="text-right pb-2 font-medium">فرصة التوفير</SortTh>
+                {heads(co, svH)}
               </tr>
             </thead>
             <tbody>
               {savingItems.map(item => (
                 <tr key={item.item_code} className="border-b border-gray-100 hover:bg-gray-50">
-                  <td className="py-2">
-                    <p className="font-medium text-gray-800">{item.item_name || item.item_code}</p>
-                    <p className="text-xs text-gray-400">{item.item_code}</p>
-                  </td>
-                  <td className="py-2 text-center text-gray-700">{item.supplier_count}</td>
-                  <td className="py-2 font-mono text-emerald-600 font-semibold">{fmt(item.min_price, 4)}</td>
-                  <td className="py-2 font-mono text-red-600">{fmt(item.max_price, 4)}</td>
-                  <td className="py-2">
-                    <span className="bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full text-xs font-bold">
-                      {pct(item.saving_pct, 1)} وفورات
-                    </span>
-                  </td>
+                  {cells(co, item)}
                 </tr>
               ))}
             </tbody>
@@ -183,6 +234,7 @@ function MappingTab() {
     getValue: (m, k) => (k === 'item' ? (m.item_name || m.item_code) : k === 'supplier' ? (m.supplier_name || m.supplier_code) : m[k]),
   })
   useEffect(() => { setPage(0) }, [sort])
+  const co = useColumnOrder('procurement.optimization.mapping', MAPPING_COLS)
   const paged = sortedData.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)
   const totalPages = Math.ceil(data.length / PAGE_SIZE)
 
@@ -216,18 +268,12 @@ function MappingTab() {
       <div data-tour="purchasing-optimization-mapping-table" className="bg-white border border-gray-200 rounded-xl shadow-sm overflow-x-auto">
         <div className="px-4 py-2 border-b border-gray-200 text-xs text-gray-500">
           {data.length} خريطة مورد-صنف
+          <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="ms-3" />
         </div>
         <table className="w-full text-sm">
           <thead className="bg-gray-50">
             <tr className="border-b border-gray-200 text-xs text-gray-500">
-              <SortTh {...mH('item', 'text')} className="text-right px-4 py-3 font-medium">الصنف</SortTh>
-              <SortTh {...mH('supplier', 'text')} className="text-right px-3 py-3 font-medium">المورد</SortTh>
-              <SortTh {...mH('confidence_score', 'number')} className="text-right px-3 py-3 font-medium">درجة الثقة</SortTh>
-              <SortTh {...mH('is_primary', 'number')} className="text-right px-3 py-3 font-medium">رئيسي</SortTh>
-              <SortTh {...mH('purchase_count', 'number')} className="text-right px-3 py-3 font-medium">مشتريات</SortTh>
-              <SortTh {...mH('avg_price', 'number')} className="text-right px-3 py-3 font-medium">متوسط السعر</SortTh>
-              <SortTh {...mH('price_drift_pct', 'number')} className="text-right px-3 py-3 font-medium">تذبذب%</SortTh>
-              <SortTh {...mH('last_purchase_date', 'date')} className="text-right px-3 py-3 font-medium">آخر شراء</SortTh>
+              {heads(co, mH)}
             </tr>
           </thead>
           <tbody>
@@ -237,38 +283,7 @@ function MappingTab() {
               <tr><td colSpan={8} className="py-8 text-center text-gray-400">لا توجد نتائج</td></tr>
             ) : paged.map(m => (
               <tr key={`${m.supplier_code}-${m.item_code}`} className="border-b border-gray-100 hover:bg-gray-50">
-                <td className="px-4 py-2.5">
-                  <p className="font-medium text-gray-800 break-words max-w-xs">{m.item_name || m.item_code}</p>
-                  <p className="text-xs text-gray-400">{m.item_code}</p>
-                </td>
-                <td className="px-3 py-2.5">
-                  <p className="text-gray-700">{m.supplier_name || m.supplier_code}</p>
-                  <p className="text-xs text-gray-400">{m.supplier_code}</p>
-                </td>
-                <td className="px-3 py-2.5">
-                  <div className="flex items-center gap-1.5">
-                    <div className="w-16 h-1.5 bg-gray-200 rounded-full">
-                      <div
-                        className="h-1.5 rounded-full bg-brand-500"
-                        style={{ width: `${Math.min(100, Number(m.confidence_score))}%` }}
-                      />
-                    </div>
-                    <span className="text-xs font-mono font-semibold text-gray-700">
-                      {Number(m.confidence_score).toFixed(0)}
-                    </span>
-                  </div>
-                </td>
-                <td className="px-3 py-2.5 text-center">
-                  {m.is_primary ? <span className="text-emerald-600 font-bold">✓</span> : <span className="text-gray-300">—</span>}
-                </td>
-                <td className="px-3 py-2.5 font-mono text-gray-700">{m.purchase_count}</td>
-                <td className="px-3 py-2.5 font-mono text-gray-700">{fmt(m.avg_price, 4)}</td>
-                <td className="px-3 py-2.5">
-                  <span className={`font-mono text-xs ${Number(m.price_drift_pct) > 15 ? 'text-red-600 font-semibold' : 'text-gray-600'}`}>
-                    {m.price_drift_pct > 0 ? '+' : ''}{pct(m.price_drift_pct, 1)}
-                  </span>
-                </td>
-                <td className="px-3 py-2.5 text-xs text-gray-500">{m.last_purchase_date || '—'}</td>
+                {cells(co, m)}
               </tr>
             ))}
           </tbody>

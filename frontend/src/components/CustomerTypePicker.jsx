@@ -11,10 +11,12 @@
  * Pass `onOpenPic` to enable stage ③ (opens the Individual-Customers directory). `compact`
  * stacks the controls for mobile.
  */
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import Popover from './Popover'
 
 export default function CustomerTypePicker({ P, compact = false, dense = false, onOpenPic, flow = null }) {
   const [open, setOpen] = useState(false)
+  const entityRef = useRef(null)   // the ② name input (dense or full layout): anchor of the floating list
   const inp = 'w-full border rounded px-2 py-1.5 text-sm'
   // Effective PIC = an explicitly chosen individual, else the account's own person (collapse).
   const explicitPic = P.picCustomer
@@ -24,16 +26,19 @@ export default function CustomerTypePicker({ P, compact = false, dense = false, 
   const picRequired = P.needsPicCustomer
 
   // Entity search dropdown, shared by dense + full layouts.
-  const entityDropdown = open && !P.customer && (P.entities || []).length > 0 && (
-    <div className="absolute z-30 top-full inset-x-0 mt-0.5 bg-white border rounded shadow-lg max-h-56 overflow-auto text-xs">
-      {P.entities.map(e => (
+  const entityDropdown = (
+    <Popover open={open && !P.customer && (P.entities || []).length > 0} anchorRef={entityRef}
+             onClose={() => setOpen(false)} role="listbox" ariaLabel="إسم العميل" className="w-72 text-xs">
+     <div className="max-h-56 overflow-auto">
+      {(P.entities || []).map(e => (
         <button key={e.personcode || e.name}
                 onMouseDown={e2 => { e2.preventDefault(); P.selectEntity(e); P.setEntityQuery(''); setOpen(false) }}
                 className="block w-full text-right px-2 py-1.5 border-b last:border-0 hover:bg-indigo-50">
           {e.name}{e.pic ? <span className="text-gray-400 font-mono"> · {e.pic}</span> : ''}
         </button>
       ))}
-    </div>
+     </div>
+    </Popover>
   )
 
   // ── dense: the whole cascade on ONE line (icon-driven, minimal) for the desktop header ──
@@ -46,7 +51,7 @@ export default function CustomerTypePicker({ P, compact = false, dense = false, 
           {(P.custTypes || []).map(t => <option key={t.key} value={t.key}>{t.label}</option>)}
         </select>
         <div className="relative flex-1 min-w-[7rem]">
-          <input value={P.customer?.name || P.entityQuery}
+          <input ref={entityRef} value={P.customer?.name || P.entityQuery}
                  onChange={e => { P.setEntityQuery(e.target.value); if (P.customer) P.selectEntity(null) }}
                  onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)}
                  placeholder="② إسم العميل…" title="② إسم العميل"
@@ -91,6 +96,7 @@ export default function CustomerTypePicker({ P, compact = false, dense = false, 
         <span className="text-gray-400 font-mono">②</span> إسم العميل
         <div className="relative mt-0.5">
           <input
+            ref={entityRef}
             value={P.customer?.name || P.entityQuery}
             onChange={e => { P.setEntityQuery(e.target.value); if (P.customer) P.selectEntity(null) }}
             onFocus={() => setOpen(true)}

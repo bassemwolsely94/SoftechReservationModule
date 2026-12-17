@@ -543,6 +543,13 @@ export const personalApi = {
   setRevision:   (data) => api.post('/personal/revision/', data),
 }
 
+// Per-user grid column order (useColumnOrder) — own data only; response { grid, order: [] }
+export const gridLayoutApi = {
+  get:   (grid)        => api.get(`/personal/grid-layouts/${grid}/`),
+  put:   (grid, order) => api.put(`/personal/grid-layouts/${grid}/`, { order }),
+  reset: (grid)        => api.delete(`/personal/grid-layouts/${grid}/`),
+}
+
 // ── Gamification (التحفيز) — own data open to all; reports/config gated server-side ──
 export const gamificationApi = {
   me:          ()            => api.get('/gamification/me/'),

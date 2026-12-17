@@ -21,6 +21,7 @@ import { useToast } from '../components/ui.jsx'
 import useHelpTab from '../help/useHelpTab'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import Popover from '../components/Popover'
 
 // Pull a human-readable message out of an axios error
 function errMsg(e, fallback = 'حدث خطأ أثناء الحفظ') {
@@ -392,6 +393,7 @@ function ClinicalSection({ data, softech_id }) {
   const toast = useToast()
   const [searchQ, setSearchQ]   = useState('')
   const [searchRes, setSearchRes] = useState([])
+  const searchRef = useRef(null)   // anchor of the floating ingredient list
   const [searching, setSearching] = useState(false)
 
   const ingredients = data?.ingredients || []
@@ -509,6 +511,7 @@ function ClinicalSection({ data, softech_id }) {
         {/* Add ingredient search */}
         <div className="relative">
           <input
+            ref={searchRef}
             data-tour="catalog-intel-ingredient-add"
             type="text"
             value={searchQ}
@@ -517,8 +520,9 @@ function ClinicalSection({ data, softech_id }) {
             className={inputCls}
           />
           {searching && <span className="absolute left-3 top-2 text-xs text-gray-400">...</span>}
-          {searchRes.length > 0 && (
-            <div className="absolute z-20 top-full right-0 left-0 mt-1 bg-white border border-gray-200 rounded-xl shadow-lg max-h-48 overflow-y-auto">
+          <Popover open={searchRes.length > 0} anchorRef={searchRef} onClose={() => setSearchRes([])}
+                   role="listbox" ariaLabel="المواد الفعّالة" className="w-96 max-w-[calc(100vw-16px)]">
+            <div className="max-h-48 overflow-y-auto">
               {searchRes.map(ai => (
                 <button data-tour="catalog-intel-ingredient-pick"
                   key={ai.id}
@@ -534,7 +538,7 @@ function ClinicalSection({ data, softech_id }) {
                 </button>
               ))}
             </div>
-          )}
+          </Popover>
         </div>
       </div>
     </div>

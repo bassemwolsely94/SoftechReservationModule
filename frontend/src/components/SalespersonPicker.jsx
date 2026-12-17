@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import Popover from './Popover'
 
 /*
  * SalespersonPicker — مسئول البيع chosen by usercode OR name (searches SOFTECH `users`).
@@ -6,6 +7,7 @@ import { useState } from 'react'
  */
 export default function SalespersonPicker({ P, className = '' }) {
   const [open, setOpen] = useState(false)
+  const inputRef = useRef(null)   // anchor of the floating list
   const cls = className || 'w-full border rounded px-2 py-1.5 text-sm'
   const display = P.salesperson
     ? `${P.salesperson}${P.salespersonName ? ' — ' + P.salespersonName : ''}`
@@ -17,17 +19,19 @@ export default function SalespersonPicker({ P, className = '' }) {
                   className={cls + ' bg-gray-100 text-gray-600 cursor-not-allowed'} />
   }
   return (
-    <div className="relative">
+    <div>
       <input
+        ref={inputRef}
         value={open ? P.salespersonQuery : display}
         onChange={e => P.setSalespersonQuery(e.target.value)}
         onFocus={() => { setOpen(true); P.setSalespersonQuery('') }}
         onBlur={() => setTimeout(() => setOpen(false), 150)}
         placeholder="كود أو اسم البائع…"
         className={cls + (P.salesperson && !open ? ' bg-green-50 border-green-300' : '')} />
-      {open && (P.salespeople || []).length > 0 && (
-        <div className="absolute z-30 top-full inset-x-0 mt-0.5 bg-white border rounded shadow-lg max-h-56 overflow-auto text-xs">
-          {P.salespeople.map(p => (
+      <Popover open={open && (P.salespeople || []).length > 0} anchorRef={inputRef} onClose={() => setOpen(false)}
+               role="listbox" ariaLabel="مسئول البيع" className="w-64 text-xs">
+        <div className="max-h-56 overflow-auto">
+          {(P.salespeople || []).map(p => (
             <button key={p.usercode}
                     onMouseDown={e => { e.preventDefault(); P.selectSalesperson(p); setOpen(false) }}
                     className="block w-full text-right px-2 py-1.5 border-b last:border-0 hover:bg-indigo-50">
@@ -35,7 +39,7 @@ export default function SalespersonPicker({ P, className = '' }) {
             </button>
           ))}
         </div>
-      )}
+      </Popover>
     </div>
   )
 }

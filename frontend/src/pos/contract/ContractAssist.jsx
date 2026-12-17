@@ -3,6 +3,7 @@
  *  history/revalidation; nothing here blocks a send (a re-used approval number is only a warning). */
 import { useEffect, useRef, useState } from 'react'
 import { Badge, Icon } from '../design'
+import Popover from '../../components/Popover'
 import useBranchNames from '../search/useBranchNames'
 import useContractAssist, { useDebounced } from './useContractAssist'
 
@@ -24,6 +25,7 @@ export function ClaimField({ P, k, type, className = 'inp' }) {
   const [focus, setFocus] = useState(false)
   const [opts, setOpts] = useState([])
   const [warn, setWarn] = useState(null)
+  const inputRef = useRef(null)   // anchor of the floating suggestion list
   const dq = useDebounced(value)
   const isPatient = k === 'patientname' || k === 'membershipno'
   const isFree = FREE_TEXT.includes(k)
@@ -58,7 +60,7 @@ export function ClaimField({ P, k, type, className = 'inp' }) {
   }
   return (
     <div className="relative">
-      <input type={type || 'text'} value={value} className={`${className} ${fresh ? FRESH_RING : ''}`}
+      <input ref={inputRef} type={type || 'text'} value={value} className={`${className} ${fresh ? FRESH_RING : ''}`}
              onFocus={() => setFocus(true)} onBlur={onBlur}
              onChange={e => { P.setClaimField(k, e.target.value); if (k === A.config.approval_column) setWarn(null) }} />
       {fresh && <span className="text-[10px] text-amber-700 font-medium">جديد لهذه الزيارة</span>}
@@ -70,8 +72,9 @@ export function ClaimField({ P, k, type, className = 'inp' }) {
             {warn.length > 3 ? ` (+${warn.length - 3})` : ''}</span>
         </div>
       )}
-      {focus && isPatient && opts.length > 0 && (
-        <div className="absolute z-30 inset-x-0 top-full mt-0.5 bg-white border border-gray-300 rounded shadow-lg max-h-56 overflow-auto">
+      <Popover open={focus && isPatient && opts.length > 0} anchorRef={inputRef} onClose={() => setOpts([])}
+               role="listbox" ariaLabel="اقتراحات المريض" className="w-80">
+        <div className="max-h-56 overflow-auto">
           {opts.map((r, i) => (
             <button key={i} type="button" onMouseDown={e => e.preventDefault()} onClick={() => choose(r)}
                     className="w-full text-start px-2 py-1.5 text-xs hover:bg-blue-50 flex items-center justify-between gap-2 border-b last:border-0">
@@ -80,16 +83,17 @@ export function ClaimField({ P, k, type, className = 'inp' }) {
             </button>
           ))}
         </div>
-      )}
-      {focus && isFree && opts.length > 0 && (
-        <div className="absolute z-30 inset-x-0 top-full mt-0.5 bg-white border border-gray-300 rounded shadow-lg max-h-40 overflow-auto">
+      </Popover>
+      <Popover open={focus && isFree && opts.length > 0} anchorRef={inputRef} onClose={() => setOpts([])}
+               role="listbox" ariaLabel="قيم سابقة" className="w-64">
+        <div className="max-h-40 overflow-auto">
           {opts.map(v => (
             <button key={v} type="button" onMouseDown={e => e.preventDefault()}
                     onClick={() => { P.setClaimField(k, v); setOpts([]) }}
                     className="w-full text-start px-2 py-1 text-xs hover:bg-blue-50">{v}</button>
           ))}
         </div>
-      )}
+      </Popover>
     </div>
   )
 }
