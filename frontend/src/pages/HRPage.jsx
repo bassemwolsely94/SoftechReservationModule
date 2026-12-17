@@ -196,18 +196,20 @@ function LeaveTab() {
       )}
 
       {isLoading ? <div className="text-center py-10 text-gray-400">جاري التحميل...</div> : (
-        <RequestTable gridKey="hr.leave" tour="hr-requests-table" rowClass="bg-gray-50 border-b border-gray-200"
-          rows={requests} headerProps={headerProps} empty="لا توجد طلبات" kind="leave" onCancel={id => cancel.mutate(id)}
-          columns={[
-            // default: employee code first, then the name (each user may drag their own order)
-            { key: 'code_sort', type: 'text', label: 'كود', td: 'px-4 py-3 text-gray-500 font-mono text-xs', cell: r => r.employee_hr_code || r.staff_code || '—' },
-            { key: 'staff_sort', type: 'text', label: 'الموظف', td: 'px-4 py-3 font-medium', cell: r => r.staff_name || '—' },
-            { key: 'leave_type__name_ar', type: 'text', label: 'النوع', td: 'px-4 py-3 text-gray-500', cell: r => r.leave_type_name || '—' },
-            { key: 'start_date', type: 'date', label: 'من', td: 'px-4 py-3 text-gray-600', cell: r => arDate(r.start_date) },
-            { key: 'end_date', type: 'date', label: 'إلى', td: 'px-4 py-3 text-gray-600', cell: r => arDate(r.end_date) },
-            { key: 'days_requested', type: 'number', label: 'الأيام', td: 'px-4 py-3', cell: r => r.days_requested ?? '—' },
-            { key: 'status_rank', type: 'number', label: 'الحالة', td: 'px-4 py-3', cell: r => <Badge status={r.status} /> },
-          ]} />
+        <div data-tour="hr-requests-table">
+          <RequestTable gridKey="hr.leave" rowClass="bg-gray-50 border-b border-gray-200"
+            rows={requests} headerProps={headerProps} empty="لا توجد طلبات" kind="leave" onCancel={id => cancel.mutate(id)}
+            columns={[
+              // default: employee code first, then the name (each user may drag their own order)
+              { key: 'code_sort', type: 'text', label: 'كود', td: 'px-4 py-3 text-gray-500 font-mono text-xs', cell: r => r.employee_hr_code || r.staff_code || '—' },
+              { key: 'staff_sort', type: 'text', label: 'الموظف', td: 'px-4 py-3 font-medium', cell: r => r.staff_name || '—' },
+              { key: 'leave_type__name_ar', type: 'text', label: 'النوع', td: 'px-4 py-3 text-gray-500', cell: r => r.leave_type_name || '—' },
+              { key: 'start_date', type: 'date', label: 'من', td: 'px-4 py-3 text-gray-600', cell: r => arDate(r.start_date) },
+              { key: 'end_date', type: 'date', label: 'إلى', td: 'px-4 py-3 text-gray-600', cell: r => arDate(r.end_date) },
+              { key: 'days_requested', type: 'number', label: 'الأيام', td: 'px-4 py-3', cell: r => r.days_requested ?? '—' },
+              { key: 'status_rank', type: 'number', label: 'الحالة', td: 'px-4 py-3', cell: r => <Badge status={r.status} /> },
+            ]} />
+        </div>
       )}
     </div>
   )

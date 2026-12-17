@@ -388,7 +388,7 @@ export default function QueueTab({ me }) {
         )}
       </td>
     ) },
-    { key: 'brick', label: 'الفئة (GPC)', thProps: { 'data-tour': 'tax-invoicing-queue-brick' }, cell: r => (
+    { key: 'brick', label: <span data-tour="tax-invoicing-queue-brick">الفئة (GPC)</span>, cell: r => (
       <td className={`${TD} max-w-[260px]`}>
         <BrickCell row={r} picked={r.decision ? null : bricks[r.itemcode]} canDecide={canDecide}
           open={picker === r.itemcode} asking={act.pending}
