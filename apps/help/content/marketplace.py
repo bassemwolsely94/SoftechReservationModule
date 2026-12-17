@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 4 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 _ORDER_ROW = T('في تبويب «📦 الطلبات» اضغط طلبًا في الجدول فتفتح تفاصيله بجانبه.',
                'On the "📦 Orders" tab, click an order in the table and its details open beside it.')
 _CHANNELS_TAB = T('افتح تبويب «🔌 المنصات والفروع» واختر منصة.', 'Open the "🔌 Platforms & branches" tab and pick a platform.')
@@ -185,6 +190,7 @@ SCREENS = [
         ],
         'workflows': ['external_order'],
         'tips': [
+            _COLUMN_DRAG_TIP,
             T('لا يُرسل أي شيء لأي منصة طالما مفتاح الإرسال مقفول.', 'Nothing is sent to any platform while the send switch is off.'),
             T('القبول ينشئ مسودة فقط؛ الكاشير هو من يكمّل البيع في SOFTECH.',
               'Accepting only makes a draft; the cashier completes the sale in SOFTECH.'),
@@ -221,6 +227,7 @@ SCREENS = [
              'text': T('الملف والفترة وأسماء الأعمدة، ثم المطابقة مع طلباتنا.', 'The file, period and column names, then matching to our orders.'),
              'open_hint': T('افتح تبويب «💰 التسويات».', 'Open the "💰 Payouts" tab.')},
         ],
-        'updated': '2026-11-19',
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
 ]

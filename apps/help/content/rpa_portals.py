@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 4 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 _JOB_OPEN = T('اختر قائمة شراء من الجدول، ثم مهمة من «المهام».', 'Pick a buy list in the grid, then a job under "Jobs".')
 _BASKET_OPEN = T('افتح تبويب «السلال» واضغط على سلة.', 'Open the "Baskets" tab and click a basket.')
 
@@ -237,6 +242,7 @@ SCREENS = [
             T('تابع «تحتاج موظف» و«الباقي» حتى تنتهي القائمة.', 'Follow "Needs a person" and "Remainders" until the list is done.'),
         ],
         'tips': [
+            _COLUMN_DRAG_TIP,
             T('الروبوت لا يضغط Submit ولا يكتب كلمة سر ولا يسجل خروج أبداً، مهما كانت الخطة.',
               'The robot never presses Submit, never types a password and never signs out, whatever the plan says.'),
             T('العلامات (صلاحية قصيرة، قفزة سعر) للعرض فقط: القرار لك.', 'The flags (short expiry, price jump) are for display only: the decision is yours.'),
@@ -303,6 +309,7 @@ SCREENS = [
              'warn': T('في «الفعلي» تراجع وتضغط Submit بنفسك؛ كل تغيير مُسجَّل.', 'In "live" you review and press Submit yourself; every change is logged.'),
              'open_hint': T('افتح تبويب «الحسابات» (للمدير).', 'Open the "Accounts" tab (admin).')},
         ],
-        'updated': '2026-11-19',
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
 ]

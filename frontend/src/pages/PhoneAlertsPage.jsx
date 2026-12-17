@@ -16,6 +16,8 @@ import { phoneAlertsApi, usersApi } from '../api/client'
 import useHelpTab from '../help/useHelpTab'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 import { PHONE_ALERT_STATUS } from '../components/PhoneAlertStatusChip'
 import PhoneAlertStatusChip from '../components/PhoneAlertStatusChip'
 import MultiSelectFilter from '../components/MultiSelectFilter'
@@ -214,6 +216,31 @@ function OwnersTab() {
   const { sorted, headerProps } = useSortableRows(owners, {
     defaultSort: { key: 'kind_label', dir: 'asc', type: 'text' }, persistKey: 'phone-alert-owners',
   })
+  // movable columns (the delete button stays put)
+  const columns = [
+    { key: 'kind_label', label: 'نوع الشغل', type: 'text', cell: o => <td key="kind_label" className="px-4 py-2">{o.kind_label}</td> },
+    { key: 'staff_name', label: 'الموظف', type: 'text', cell: o => <td key="staff_name" className="px-4 py-2">{o.staff_name}</td> },
+    { key: 'is_escalation', label: 'الدور', type: 'number',
+      cell: o => <td key="is_escalation" className="px-4 py-2 text-gray-600">{o.is_escalation ? 'تصعيد' : 'مسؤول'}</td> },
+    { key: 'active', label: 'مفعّل', type: 'number', cell: o => (
+      <td key="active" className="px-4 py-2">
+        <input type="checkbox" checked={o.active}
+          onChange={e => patch.mutate({ id: o.id, data: { active: e.target.checked } })} />
+      </td>) },
+    { key: 'actions', pinned: true, cell: o => (
+      <td key="actions" className="px-4 py-2 text-left">
+        {confirmDel === o.id ? (
+          <span className="text-xs space-x-2 space-x-reverse">
+            <button className="text-red-700 font-semibold hover:underline"
+              onClick={() => { del.mutate(o.id); setConfirmDel(null) }}>تأكيد الحذف</button>
+            <button className="text-gray-500 hover:underline" onClick={() => setConfirmDel(null)}>إلغاء</button>
+          </span>
+        ) : (
+          <button className="text-xs text-red-600 hover:underline" onClick={() => setConfirmDel(o.id)}>حذف</button>
+        )}
+      </td>) },
+  ]
+  const co = useColumnOrder('phone_alerts.owners', columns)
 
   return (
     <div data-tour="phone-alerts-owners" className="space-y-4">
@@ -238,40 +265,22 @@ function OwnersTab() {
         {err && <p className="text-sm text-red-600 w-full">{err}</p>}
       </div>
 
+      <div className="flex justify-end"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="text-right text-xs text-gray-500 font-semibold border-b">
-              <SortTh {...headerProps('kind_label', 'text')} className="px-4 py-2">نوع الشغل</SortTh>
-              <SortTh {...headerProps('staff_name', 'text')} className="px-4 py-2">الموظف</SortTh>
-              <SortTh {...headerProps('is_escalation', 'number')} className="px-4 py-2">الدور</SortTh>
-              <SortTh {...headerProps('active', 'number')} className="px-4 py-2">مفعّل</SortTh>
-              <th className="px-4 py-2" />
+              {co.ordered.map(c => (
+                <SortTh key={c.key} {...(c.label ? headerProps(c.key, c.type) : {})} className="px-4 py-2"
+                        colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>))}
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-50">
-            {isLoading ? <tr><td colSpan={5} className="py-8 text-center text-gray-400">جارٍ التحميل…</td></tr>
-              : !sorted.length ? <tr><td colSpan={5} className="py-8 text-center text-gray-400">لا يوجد مسؤولون بعد</td></tr>
+            {isLoading ? <tr><td colSpan={co.ordered.length} className="py-8 text-center text-gray-400">جارٍ التحميل…</td></tr>
+              : !sorted.length ? <tr><td colSpan={co.ordered.length} className="py-8 text-center text-gray-400">لا يوجد مسؤولون بعد</td></tr>
               : sorted.map(o => (
                 <tr key={o.id}>
-                  <td className="px-4 py-2">{o.kind_label}</td>
-                  <td className="px-4 py-2">{o.staff_name}</td>
-                  <td className="px-4 py-2 text-gray-600">{o.is_escalation ? 'تصعيد' : 'مسؤول'}</td>
-                  <td className="px-4 py-2">
-                    <input type="checkbox" checked={o.active}
-                      onChange={e => patch.mutate({ id: o.id, data: { active: e.target.checked } })} />
-                  </td>
-                  <td className="px-4 py-2 text-left">
-                    {confirmDel === o.id ? (
-                      <span className="text-xs space-x-2 space-x-reverse">
-                        <button className="text-red-700 font-semibold hover:underline"
-                          onClick={() => { del.mutate(o.id); setConfirmDel(null) }}>تأكيد الحذف</button>
-                        <button className="text-gray-500 hover:underline" onClick={() => setConfirmDel(null)}>إلغاء</button>
-                      </span>
-                    ) : (
-                      <button className="text-xs text-red-600 hover:underline" onClick={() => setConfirmDel(o.id)}>حذف</button>
-                    )}
-                  </td>
+                  {co.ordered.map(c => c.cell(o))}
                 </tr>
               ))}
           </tbody>
@@ -432,6 +441,24 @@ function LogDetail({ id }) {
   )
 }
 
+// log columns (movable per user); the detail row under an opened alert spans them all
+const LOG_COLUMNS = [
+  { key: 'created_at', label: 'الوقت', type: 'date',
+    cell: a => <td key="created_at" className="px-3 py-2 whitespace-nowrap text-gray-600">{fmt(a.created_at)}</td> },
+  { key: 'event_label', label: 'الحدث', type: 'text',
+    cell: a => <td key="event_label" className="px-3 py-2">{a.event_label}{a.kind === 'brief' ? ' (ملخص)' : ''}</td> },
+  { key: 'source_text', label: 'السجل المرتبط', type: 'text',
+    cell: a => <td key="source_text" className="px-3 py-2 text-gray-600">{a.source_text || '—'}</td> },
+  { key: 'recipient_name', label: 'المستلم', type: 'text',
+    cell: a => <td key="recipient_name" className="px-3 py-2">{a.recipient_name || '—'}</td> },
+  { key: 'phone', label: 'الموبايل', type: 'text',
+    cell: a => <td key="phone" className="px-3 py-2 font-mono text-xs" dir="ltr">{a.phone}</td> },
+  { key: 'status', label: 'الحالة', type: 'text',
+    cell: a => <td key="status" className="px-3 py-2"><PhoneAlertStatusChip status={a.status} remark={a.remark} /></td> },
+  { key: 'reminders_sent', label: 'تذكيرات', type: 'number',
+    cell: a => <td key="reminders_sent" className="px-3 py-2 text-center">{a.reminders_sent}</td> },
+]
+
 function LogTab({ events }) {
   // status / event are multi-select arrays (none ticked = all), sent as a comma list
   const [f, setF] = useState({ status: [], event: [], date: '' })
@@ -455,6 +482,7 @@ function LogTab({ events }) {
   const rows = data?.results || []
   const { sorted, headerProps } = useSortableRows(rows, { defaultSort: null, persistKey: 'phone-alert-log' })
   const set = (k, v) => { setF(x => ({ ...x, [k]: v })); setCursor(null) }
+  const co = useColumnOrder('phone_alerts.log', LOG_COLUMNS)
 
   return (
     <div data-tour="phone-alerts-log" className="space-y-3">
@@ -465,36 +493,27 @@ function LogTab({ events }) {
           options={eventOptions} selected={f.event} onChange={v => set('event', v)} />
         <input type="date" className={INPUT} value={f.date} onChange={e => set('date', e.target.value)} />
         {error && <span className="text-sm text-red-600">{errText(error, 'date')}</span>}
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       </div>
 
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="text-right text-xs text-gray-500 font-semibold border-b">
-              <SortTh {...headerProps('created_at', 'date')} className="px-3 py-2">الوقت</SortTh>
-              <SortTh {...headerProps('event_label', 'text')} className="px-3 py-2">الحدث</SortTh>
-              <SortTh {...headerProps('source_text', 'text')} className="px-3 py-2">السجل المرتبط</SortTh>
-              <SortTh {...headerProps('recipient_name', 'text')} className="px-3 py-2">المستلم</SortTh>
-              <SortTh {...headerProps('phone', 'text')} className="px-3 py-2">الموبايل</SortTh>
-              <SortTh {...headerProps('status', 'text')} className="px-3 py-2">الحالة</SortTh>
-              <SortTh {...headerProps('reminders_sent', 'number')} className="px-3 py-2">تذكيرات</SortTh>
+              {co.ordered.map(c => (
+                <SortTh key={c.key} {...headerProps(c.key, c.type)} className="px-3 py-2"
+                        colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>))}
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-50">
-            {isLoading ? <tr><td colSpan={7} className="py-8 text-center text-gray-400">جارٍ التحميل…</td></tr>
-              : !sorted.length ? <tr><td colSpan={7} className="py-8 text-center text-gray-400">لا توجد تنبيهات</td></tr>
+            {isLoading ? <tr><td colSpan={co.ordered.length} className="py-8 text-center text-gray-400">جارٍ التحميل…</td></tr>
+              : !sorted.length ? <tr><td colSpan={co.ordered.length} className="py-8 text-center text-gray-400">لا توجد تنبيهات</td></tr>
               : sorted.flatMap(a => [
                 <tr key={a.id} className="hover:bg-gray-50 cursor-pointer" onClick={() => setOpen(open === a.id ? null : a.id)}>
-                  <td className="px-3 py-2 whitespace-nowrap text-gray-600">{fmt(a.created_at)}</td>
-                  <td className="px-3 py-2">{a.event_label}{a.kind === 'brief' ? ' (ملخص)' : ''}</td>
-                  <td className="px-3 py-2 text-gray-600">{a.source_text || '—'}</td>
-                  <td className="px-3 py-2">{a.recipient_name || '—'}</td>
-                  <td className="px-3 py-2 font-mono text-xs" dir="ltr">{a.phone}</td>
-                  <td className="px-3 py-2"><PhoneAlertStatusChip status={a.status} remark={a.remark} /></td>
-                  <td className="px-3 py-2 text-center">{a.reminders_sent}</td>
+                  {co.ordered.map(c => c.cell(a))}
                 </tr>,
                 open === a.id && (
-                  <tr key={`${a.id}-d`} className="bg-gray-50"><td colSpan={7} className="px-4"><LogDetail id={a.id} /></td></tr>
+                  <tr key={`${a.id}-d`} className="bg-gray-50"><td colSpan={co.ordered.length} className="px-4"><LogDetail id={a.id} /></td></tr>
                 ),
               ])}
           </tbody>

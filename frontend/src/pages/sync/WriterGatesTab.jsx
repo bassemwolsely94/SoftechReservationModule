@@ -149,7 +149,7 @@ function GatesTable({ isAdmin }) {
     queryFn: () => softechParallelApi.gates().then(r => r.data),
   })
   const rows = data?.results || []
-  const co = useColumnOrder('sync.writer-gates', GATE_COLS)
+  const co = useColumnOrder('sync.writer_gates', GATE_COLS)
   const order = co.ordered.map(c => c.key)
   return (
     <div>
@@ -186,7 +186,7 @@ function ParityTable() {
     queryFn: () => softechParallelApi.parityCases(status ? { status } : {}).then(r => r.data),
   })
   const rows = data?.results || []
-  const co = useColumnOrder('sync.parity-cases', PARITY_COLS)
+  const co = useColumnOrder('sync.parity_cases', PARITY_COLS)
   return (
     <div>
       <div className="flex items-center justify-between">

@@ -12,6 +12,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { chequesApi, branchesApi } from '../api/client'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 import { confirmBar } from '../components/ui'
 
 // ── Status config ─────────────────────────────────────────────────────────────
@@ -418,7 +420,33 @@ function PlanForm({ onSave, onCancel }) {
 }
 
 // ── Instalment row ────────────────────────────────────────────────────────────
-function InstalmentRow({ inst, planId, planStatus }) {
+// cell(inst, x) — x = { isPast, planStatus, editing, toggleEdit } from InstalmentRow
+const INST_COLS = [
+  { key: 'instalment_no', label: '#', type: 'number', th: 'px-3 py-2 text-center', td: 'px-3 py-2 text-gray-500 text-center', cell: inst => inst.instalment_no },
+  { key: 'due_date', label: 'تاريخ الاستحقاق', type: 'date', td: 'px-3 py-2', cell: (inst, x) => (<>
+    <span className={x.isPast && !['cleared','cancelled'].includes(inst.status) ? 'text-red-600 font-semibold' : ''}>
+      {fmtDate(inst.due_date)}
+    </span>
+    {inst.adjusted && (
+      <span className="mr-1 text-xs text-yellow-600" title={`الأصلي: ${fmtDate(inst.nominal_date)}`}>⚠️</span>
+    )}
+  </>) },
+  { key: 'amount', label: 'المبلغ', type: 'number', td: 'px-3 py-2 font-semibold text-indigo-700', cell: inst => <>{fmt(inst.amount)} ج.م</> },
+  { key: 'cheque_number', label: 'رقم الشيك', td: 'px-3 py-2 font-mono text-xs text-gray-600', cell: inst => inst.cheque_number || '—' },
+  { key: 'status', label: 'الحالة', td: 'px-3 py-2', cell: inst => <StatusBadge status={inst.status} map={INST_STATUS} /> },
+  { key: 'edit', label: '', pinned: true, plain: true, th: 'px-3 py-2', td: 'px-3 py-2', cell: (inst, x) => (
+    x.planStatus === 'active' && !['cleared', 'cancelled'].includes(inst.status) && (
+      <button
+        data-tour="finance-cheques-edit-cheque"
+        onClick={x.toggleEdit}
+        className="text-xs text-indigo-600 hover:underline"
+      >
+        {x.editing ? 'إلغاء' : 'تعديل'}
+      </button>
+    )) },
+]
+
+function InstalmentRow({ inst, planId, planStatus, cols }) {
   const qc = useQueryClient()
   const [editing, setEditing] = useState(false)
   const [form, setForm] = useState({ cheque_number: inst.cheque_number, status: inst.status, notes: inst.notes })
@@ -446,35 +474,13 @@ function InstalmentRow({ inst, planId, planStatus }) {
   return (
     <>
       <tr className={`border-t border-gray-100 hover:bg-gray-50 text-sm ${rowColor}`}>
-        <td className="px-3 py-2 text-gray-500 text-center">{inst.instalment_no}</td>
-        <td className="px-3 py-2">
-          <span className={isPast && !['cleared','cancelled'].includes(inst.status) ? 'text-red-600 font-semibold' : ''}>
-            {fmtDate(inst.due_date)}
-          </span>
-          {inst.adjusted && (
-            <span className="mr-1 text-xs text-yellow-600" title={`الأصلي: ${fmtDate(inst.nominal_date)}`}>⚠️</span>
-          )}
-        </td>
-        <td className="px-3 py-2 font-semibold text-indigo-700">{fmt(inst.amount)} ج.م</td>
-        <td className="px-3 py-2 font-mono text-xs text-gray-600">{inst.cheque_number || '—'}</td>
-        <td className="px-3 py-2">
-          <StatusBadge status={inst.status} map={INST_STATUS} />
-        </td>
-        <td className="px-3 py-2">
-          {planStatus === 'active' && !['cleared', 'cancelled'].includes(inst.status) && (
-            <button
-              data-tour="finance-cheques-edit-cheque"
-              onClick={() => setEditing(!editing)}
-              className="text-xs text-indigo-600 hover:underline"
-            >
-              {editing ? 'إلغاء' : 'تعديل'}
-            </button>
-          )}
-        </td>
+        {cols.map(c => <td key={c.key} className={c.td}>
+          {c.cell(inst, { isPast, planStatus, editing, toggleEdit: () => setEditing(!editing) })}
+        </td>)}
       </tr>
       {editing && (
         <tr className="bg-indigo-50 border-t border-indigo-200">
-          <td colSpan={6} className="px-4 py-3">
+          <td colSpan={cols.length} className="px-4 py-3">
             <div className="flex flex-wrap gap-3 items-end" dir="rtl">
               <div>
                 <label className="block text-xs text-gray-600 mb-1">رقم الشيك</label>
@@ -523,24 +529,25 @@ function InstalmentRow({ inst, planId, planStatus }) {
 // ── Instalments table (sortable; the schedule order stays until a header is clicked) ──
 function InstalmentsTable({ plan }) {
   const { sorted, headerProps } = useSortableRows(plan.instalments)
+  const co = useColumnOrder('finance.cheques.instalments', INST_COLS)
   return (
+    <>
+    <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="mb-1" />
     <table className="w-full text-sm" dir="rtl">
       <thead className="bg-gray-50 text-xs text-gray-600">
         <tr>
-          <SortTh {...headerProps('instalment_no', 'number')} className="px-3 py-2 text-center">#</SortTh>
-          <SortTh {...headerProps('due_date', 'date')} className="px-3 py-2 text-right">تاريخ الاستحقاق</SortTh>
-          <SortTh {...headerProps('amount', 'number')} className="px-3 py-2 text-right">المبلغ</SortTh>
-          <SortTh {...headerProps('cheque_number')} className="px-3 py-2 text-right">رقم الشيك</SortTh>
-          <SortTh {...headerProps('status')} className="px-3 py-2 text-right">الحالة</SortTh>
-          <th className="px-3 py-2" />
+          {co.ordered.map(c => (
+            <SortTh key={c.key} {...(c.plain ? {} : headerProps(c.key, c.type))} colProps={co.colProps(c.key)} dropTarget={co.dropTarget}
+              className={c.th || 'px-3 py-2 text-right'}>{c.label}</SortTh>))}
         </tr>
       </thead>
       <tbody>
         {sorted.map(inst => (
-          <InstalmentRow key={inst.id} inst={inst} planId={plan.id} planStatus={plan.status} />
+          <InstalmentRow key={inst.id} inst={inst} planId={plan.id} planStatus={plan.status} cols={co.ordered} />
         ))}
       </tbody>
     </table>
+    </>
   )
 }
 

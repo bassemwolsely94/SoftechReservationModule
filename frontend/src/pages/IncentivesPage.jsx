@@ -22,10 +22,22 @@ import useHelpTab from '../help/useHelpTab'
 import { fa } from '../utils/flowArrow'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 import MultiSelectFilter from '../components/MultiSelectFilter'
 import { confirmBar, notify } from '../components/ui'
 
 // ── Tiny helpers ─────────────────────────────────────────────────────────────
+
+// movable columns: heads + cells in the user's order. A column = { key, type?, sort?, label, th?, td?, cell }
+// (`type` absent = not sortable; `sort` = the sort key when it differs from `key`).
+const orderedHeads = (co, headerProps, thCls) => co.ordered.map(c => (
+  <SortTh key={c.key} {...(c.type ? headerProps(c.sort || c.key, c.type) : {})} className={c.th ?? thCls}
+          title={c.title} colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+))
+const orderedCells = (co, r, tdCls) => co.ordered.map(c => (
+  <td key={c.key} className={typeof c.td === 'function' ? c.td(r) : (c.td ?? tdCls)}>{c.cell(r)}</td>
+))
 
 const fmt = (n, dp = 2) =>
   Number(n || 0).toLocaleString('en-US', {
@@ -1366,6 +1378,25 @@ function CalculateTab({ selectedProgram }) {
 // Report tab — v3: adjustments columns, grand_final
 // ─────────────────────────────────────────────────────────────────────────────
 
+const TX_COLUMNS = [
+  { key: 'erp_date', type: 'date', label: 'التاريخ', td: 'px-3 py-2 text-gray-500 text-xs', cell: t => t.erp_date || '—' },
+  { key: 'doc_no', type: 'text', label: 'رقم الفاتورة', td: 'px-3 py-2 font-mono text-xs', cell: t => t.doc_no },
+  { key: 'item_name', type: 'text', label: 'الصنف', td: 'px-3 py-2',
+    cell: t => <><div className="font-medium">{t.item_name}</div><div className="text-xs text-gray-400">{t.item_code}</div></> },
+  { key: 'doc_type', type: 'text', label: 'النوع', td: 'px-3 py-2',
+    cell: t => (
+      <Badge color={t.doc_type === 'return' ? 'red' : 'blue'}>
+        {t.is_cross_period_return ? '↩ مرتجع خارج فترة' : t.doc_type === 'return' ? 'مرتجع' : 'بيع'}
+      </Badge>
+    ) },
+  { key: 'quantity', type: 'number', label: 'الكمية', td: 'px-3 py-2 text-right', cell: t => fmt(t.quantity, 0) },
+  { key: 'unit_price', type: 'number', label: 'السعر', td: 'px-3 py-2 text-right', cell: t => fmt(t.unit_price) },
+  { key: 'incentive_amount', type: 'number', label: 'الحافز',
+    td: t => `px-3 py-2 text-right font-bold ${Number(t.incentive_amount) < 0 ? 'text-red-600' : 'text-green-700'}`,
+    cell: t => fmt(t.incentive_amount) },
+  { key: 'status', type: 'number', label: 'حالة', td: 'px-3 py-2', cell: t => t.is_reversed && <Badge color="red">مُعكوس</Badge> },
+]
+
 function TransactionDrillDown({ programId, userId, periodStart, periodEnd, onClose }) {
   const [rows, setRows]   = useState([])
   const [adjustments, setAdjustments] = useState([])
@@ -1373,6 +1404,7 @@ function TransactionDrillDown({ programId, userId, periodStart, periodEnd, onClo
   const { sorted: sortedTx, headerProps: txHp } = useSortableRows(rows, {
     getValue: (t, k) => (k === 'quantity' || k === 'unit_price' || k === 'incentive_amount' ? Number(t[k]) : (k === 'status' ? (t.is_reversed ? 1 : 0) : t[k])),
   })
+  const txCo = useColumnOrder('incentives.report.transactions', TX_COLUMNS)
 
   useEffect(() => {
     incentivesApi
@@ -1390,6 +1422,7 @@ function TransactionDrillDown({ programId, userId, periodStart, periodEnd, onClo
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl my-8">
         <div className="flex items-center justify-between p-4 border-b">
           <h2 className="font-bold">تفصيل حركات المندوب</h2>
+          <ColumnOrderReset isCustom={txCo.isCustom} reset={txCo.reset} className="ms-auto me-3" />
           <button onClick={onClose} className="text-gray-400 hover:text-gray-600 text-xl">✕</button>
         </div>
         <div className="overflow-auto max-h-[70vh]">
@@ -1399,36 +1432,12 @@ function TransactionDrillDown({ programId, userId, periodStart, periodEnd, onClo
             <>
               <table className="w-full text-sm">
                 <thead className="bg-gray-50 sticky top-0">
-                  <tr>
-                    {[['erp_date', 'date', 'التاريخ'], ['doc_no', 'text', 'رقم الفاتورة'], ['item_name', 'text', 'الصنف'],
-                      ['doc_type', 'text', 'النوع'], ['quantity', 'number', 'الكمية'], ['unit_price', 'number', 'السعر'],
-                      ['incentive_amount', 'number', 'الحافز'], ['status', 'number', 'حالة']].map(([k, ty, h]) => (
-                      <SortTh key={k} {...txHp(k, ty)} className="px-3 py-2 text-right text-xs text-gray-500 font-medium">{h}</SortTh>
-                    ))}
-                  </tr>
+                  <tr>{orderedHeads(txCo, txHp, 'px-3 py-2 text-right text-xs text-gray-500 font-medium')}</tr>
                 </thead>
                 <tbody>
                   {sortedTx.map(t => (
                     <tr key={t.id} className={`border-b hover:bg-gray-50 ${t.is_reversed ? 'opacity-50' : ''}`}>
-                      <td className="px-3 py-2 text-gray-500 text-xs">{t.erp_date || '—'}</td>
-                      <td className="px-3 py-2 font-mono text-xs">{t.doc_no}</td>
-                      <td className="px-3 py-2">
-                        <div className="font-medium">{t.item_name}</div>
-                        <div className="text-xs text-gray-400">{t.item_code}</div>
-                      </td>
-                      <td className="px-3 py-2">
-                        <Badge color={t.doc_type === 'return' ? 'red' : 'blue'}>
-                          {t.is_cross_period_return ? '↩ مرتجع خارج فترة' : t.doc_type === 'return' ? 'مرتجع' : 'بيع'}
-                        </Badge>
-                      </td>
-                      <td className="px-3 py-2 text-right">{fmt(t.quantity, 0)}</td>
-                      <td className="px-3 py-2 text-right">{fmt(t.unit_price)}</td>
-                      <td className={`px-3 py-2 text-right font-bold ${Number(t.incentive_amount) < 0 ? 'text-red-600' : 'text-green-700'}`}>
-                        {fmt(t.incentive_amount)}
-                      </td>
-                      <td className="px-3 py-2">
-                        {t.is_reversed && <Badge color="red">مُعكوس</Badge>}
-                      </td>
+                      {orderedCells(txCo, t)}
                     </tr>
                   ))}
                 </tbody>
@@ -1503,6 +1512,32 @@ function ReportTab({ selectedProgram }) {
   }
 
   const hasAdjustments = rows.some(r => Number(r.total_adjustments || 0) !== 0)
+  const repCo = useColumnOrder('incentives.report', [
+    { key: 'user_name', type: 'text', label: 'المندوب', td: 'px-4 py-3 font-medium text-gray-800', cell: r => r.user_name || `#${r.user_id}` },
+    { key: 'person_code', type: 'text', label: 'كود المندوب', td: 'px-4 py-3 font-mono text-xs text-gray-500', cell: r => r.person_code || '—' },
+    { key: 'sale_count', type: 'number', label: 'مبيعات', td: 'px-4 py-3 text-blue-700', cell: r => r.sale_count },
+    { key: 'return_count', type: 'number', label: 'مرتجعات', td: 'px-4 py-3 text-red-600', cell: r => r.return_count },
+    { key: 'total_incentive', type: 'number', label: 'إجمالي الحوافز', td: 'px-4 py-3 font-bold text-brand-700',
+      cell: r => <>{fmt(r.total_incentive)} ج.م</> },
+    ...(hasAdjustments ? [
+      { key: 'total_adjustments', type: 'number', label: 'التسويات اليدوية',
+        td: r => `px-4 py-3 font-medium ${Number(r.total_adjustments || 0) < 0 ? 'text-red-600' : 'text-orange-600'}`,
+        cell: r => (Number(r.total_adjustments || 0) !== 0 ? `${Number(r.total_adjustments) > 0 ? '+' : ''}${fmt(r.total_adjustments)} ج.م` : '—') },
+      { key: 'final_total', type: 'number', label: 'الصافي النهائي', td: 'px-4 py-3 font-bold text-green-700',
+        cell: r => <>{fmt(r.final_total || r.total_incentive)} ج.م</> },
+    ] : []),
+    { key: 'is_finalized', type: 'number', label: 'الحالة', td: 'px-4 py-3',
+      cell: r => (
+        <Badge color={r.is_finalized ? 'green' : 'yellow'}>
+          {r.is_finalized ? 'مُعتمد' : 'مسودة'}
+        </Badge>
+      ) },
+    { key: 'drill', pinned: true, label: '', th: 'px-4 py-2', td: 'px-4 py-3',
+      cell: r => (
+        <button data-tour="incentives-programs-report-drill" className="text-xs text-brand-600 hover:text-brand-800 underline"
+          onClick={() => setDrillUser(r.user_id)}>تفصيل</button>
+      ) },
+  ])
 
   return (
     <div className="space-y-4">
@@ -1540,6 +1575,7 @@ function ReportTab({ selectedProgram }) {
                 {rows.length} مندوب — {form.period_start} {fa()} {form.period_end}
               </span>
               <div className="flex items-center gap-4 text-sm">
+                <ColumnOrderReset isCustom={repCo.isCustom} reset={repCo.reset} />
                 <span className="text-gray-500">حوافز: <strong className="text-brand-700">{fmt(meta.grand_total)} ج.م</strong></span>
                 {hasAdjustments && (
                   <span className="text-gray-500">تسويات: <strong className="text-orange-600">{fmt(meta.grand_total_adjustments)} ج.م</strong></span>
@@ -1550,45 +1586,11 @@ function ReportTab({ selectedProgram }) {
             <div className="overflow-x-auto">
               <table className="w-full">
                 <thead className="bg-gray-50/50">
-                  <tr>
-                    {[
-                      ['user_name', 'text', 'المندوب'], ['person_code', 'text', 'كود المندوب'],
-                      ['sale_count', 'number', 'مبيعات'], ['return_count', 'number', 'مرتجعات'],
-                      ['total_incentive', 'number', 'إجمالي الحوافز'],
-                      ...(hasAdjustments ? [['total_adjustments', 'number', 'التسويات اليدوية'], ['final_total', 'number', 'الصافي النهائي']] : []),
-                      ['is_finalized', 'number', 'الحالة'],
-                    ].map(([k, ty, h]) => (
-                      <SortTh key={k} {...repHp(k, ty)} className="px-4 py-2 text-right text-xs text-gray-500 font-medium whitespace-nowrap">{h}</SortTh>
-                    ))}
-                    <th className="px-4 py-2" />
-                  </tr>
+                  <tr>{orderedHeads(repCo, repHp, 'px-4 py-2 text-right text-xs text-gray-500 font-medium whitespace-nowrap')}</tr>
                 </thead>
                 <tbody>
                   {sortedReport.map(r => (
-                    <tr key={r.user_id} className="border-t hover:bg-gray-50">
-                      <td className="px-4 py-3 font-medium text-gray-800">{r.user_name || `#${r.user_id}`}</td>
-                      <td className="px-4 py-3 font-mono text-xs text-gray-500">{r.person_code || '—'}</td>
-                      <td className="px-4 py-3 text-blue-700">{r.sale_count}</td>
-                      <td className="px-4 py-3 text-red-600">{r.return_count}</td>
-                      <td className="px-4 py-3 font-bold text-brand-700">{fmt(r.total_incentive)} ج.م</td>
-                      {hasAdjustments && (
-                        <>
-                          <td className={`px-4 py-3 font-medium ${Number(r.total_adjustments || 0) < 0 ? 'text-red-600' : 'text-orange-600'}`}>
-                            {Number(r.total_adjustments || 0) !== 0 ? `${Number(r.total_adjustments) > 0 ? '+' : ''}${fmt(r.total_adjustments)} ج.م` : '—'}
-                          </td>
-                          <td className="px-4 py-3 font-bold text-green-700">{fmt(r.final_total || r.total_incentive)} ج.م</td>
-                        </>
-                      )}
-                      <td className="px-4 py-3">
-                        <Badge color={r.is_finalized ? 'green' : 'yellow'}>
-                          {r.is_finalized ? 'مُعتمد' : 'مسودة'}
-                        </Badge>
-                      </td>
-                      <td className="px-4 py-3">
-                        <button data-tour="incentives-programs-report-drill" className="text-xs text-brand-600 hover:text-brand-800 underline"
-                          onClick={() => setDrillUser(r.user_id)}>تفصيل</button>
-                      </td>
-                    </tr>
+                    <tr key={r.user_id} className="border-t hover:bg-gray-50">{orderedCells(repCo, r)}</tr>
                   ))}
                 </tbody>
               </table>
@@ -2315,6 +2317,54 @@ const BUCKET_LABELS = {
   '181+':   'أكثر من 180 يوم',
 }
 
+// near-expiry tab grids (movable columns); item tables put the code first
+const NE_STOCK_COLUMNS = [
+  { key: 'itemcode', type: 'text', label: 'الكود', td: 'px-3 py-2 font-mono text-gray-500', cell: item => item.itemcode },
+  { key: 'item_name', type: 'text', label: 'الصنف', td: 'px-3 py-2', cell: item => item.item_name },
+  { key: 'itemqty', type: 'number', label: 'الكمية', td: 'px-3 py-2 font-semibold', cell: item => fmt(item.itemqty, 2) },
+  { key: 'batchno', type: 'text', label: 'رقم الدُفعة', td: 'px-3 py-2 font-mono text-gray-500', cell: item => item.batchno || '—' },
+  { key: 'itemexpirydate', type: 'date', label: 'تاريخ الصلاحية', td: 'px-3 py-2', cell: item => item.itemexpirydate?.slice(0, 10) || '—' },
+  { key: 'days_remaining', type: 'number', label: 'الأيام المتبقية', td: 'px-3 py-2',
+    cell: item => (
+      <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border
+        ${BUCKET_COLORS[item.expiry_bucket] || 'bg-gray-100 text-gray-600'}`}>
+        {item.days_remaining} يوم
+      </span>
+    ) },
+  { key: 'storecode', type: 'text', label: 'المخزن', td: 'px-3 py-2 font-mono text-gray-500',
+    cell: item => <>
+      {item.storecode}
+      {item.is_quarantine && (
+        <span className="ms-1 text-orange-500" title="مخزن حجر/تالف">⚠</span>
+      )}
+    </> },
+]
+const NE_EMP_COLUMNS = [
+  { key: 'rank', type: 'number', label: '#', td: 'px-4 py-2 text-gray-400', cell: e => e.rank },
+  { key: 'user_name', type: 'text', label: 'المندوب', td: 'px-4 py-2 font-medium', cell: e => e.user_name },
+  { key: 'person_code', type: 'text', label: 'كود المندوب', td: 'px-4 py-2 font-mono text-gray-500 text-xs', cell: e => e.person_code },
+  { key: 'total', type: 'number', label: 'إجمالي الحوافز', td: 'px-4 py-2 font-bold text-green-700', cell: e => <>{fmt(e.total)} ج.م</> },
+  { key: 'txn_count', type: 'number', label: 'الحركات', td: 'px-4 py-2 text-gray-500', cell: e => e.txn_count },
+]
+const NE_ITEM_COLUMNS = [
+  { key: 'rank', type: 'number', label: '#', td: 'px-3 py-2 text-gray-400', cell: it => it.rank },
+  { key: 'item_name', type: 'text', label: 'الصنف', td: 'px-3 py-2',
+    cell: it => <><div className="font-medium">{it.item_name}</div><div className="text-gray-400 font-mono text-xs">{it.item_code}</div></> },
+  { key: 'qty_sold', type: 'number', label: 'الكمية المُباعة', td: 'px-3 py-2', cell: it => fmt(it.qty_sold, 0) },
+  { key: 'total_incentive', type: 'number', label: 'إجمالي الحوافز', td: 'px-3 py-2 font-bold text-green-700',
+    cell: it => <>{fmt(it.total_incentive)} ج.م</> },
+  { key: 'avg_expiry_days', type: 'number', label: 'متوسط أيام الصلاحية', td: 'px-3 py-2',
+    cell: it => (
+      <span className={`inline-flex items-center px-2 py-0.5 rounded-full border text-xs
+        ${it.avg_expiry_days <= 30 ? BUCKET_COLORS['0-30'] :
+          it.avg_expiry_days <= 60 ? BUCKET_COLORS['31-60'] :
+          it.avg_expiry_days <= 90 ? BUCKET_COLORS['61-90'] :
+          BUCKET_COLORS['91-180']}`}>
+        {it.avg_expiry_days} يوم
+      </span>
+    ) },
+]
+
 function NearExpiryTab({ selectedProgram }) {
   // ── Stock section (live from SOFTECH stkbalexpiry) ─────────────────────────
   const [stockDays, setStockDays]       = useState('90')
@@ -2335,6 +2385,9 @@ function NearExpiryTab({ selectedProgram }) {
     (reportData?.employee_ranking || []).map((e, i) => ({ ...e, rank: i + 1 })))
   const { sorted: itemRank, headerProps: irHp } = useSortableRows(
     (reportData?.item_ranking || []).map((it, i) => ({ ...it, rank: i + 1 })))
+  const stkCo = useColumnOrder('incentives.near_expiry.stock', NE_STOCK_COLUMNS)
+  const empCo = useColumnOrder('incentives.near_expiry.employees', NE_EMP_COLUMNS)
+  const irCo = useColumnOrder('incentives.near_expiry.items', NE_ITEM_COLUMNS)
 
   const loadStock = async () => {
     setStockLoading(true); setStockErr('')
@@ -2458,44 +2511,19 @@ function NearExpiryTab({ selectedProgram }) {
               {/* Items table */}
               {stockData.items?.length > 0 && (
                 <div>
-                  <div className="text-sm font-semibold text-gray-700 mb-2">
-                    الأصناف ({stockData.items.length})
+                  <div className="text-sm font-semibold text-gray-700 mb-2 flex items-center gap-3">
+                    <span>الأصناف ({stockData.items.length})</span>
+                    <ColumnOrderReset isCustom={stkCo.isCustom} reset={stkCo.reset} />
                   </div>
                   <div className="rounded-xl border border-gray-200 overflow-hidden">
                     <div className="overflow-x-auto">
                       <table className="w-full text-xs">
                         <thead className="bg-gray-50">
-                          <tr>
-                            <SortTh {...stkHp('item_name', 'text')} className="px-3 py-2 text-right font-medium text-gray-500">الصنف</SortTh>
-                            <SortTh {...stkHp('itemcode', 'text')} className="px-3 py-2 text-right font-medium text-gray-500">الكود</SortTh>
-                            <SortTh {...stkHp('itemqty', 'number')} className="px-3 py-2 text-right font-medium text-gray-500">الكمية</SortTh>
-                            <SortTh {...stkHp('batchno', 'text')} className="px-3 py-2 text-right font-medium text-gray-500">رقم الدُفعة</SortTh>
-                            <SortTh {...stkHp('itemexpirydate', 'date')} className="px-3 py-2 text-right font-medium text-gray-500">تاريخ الصلاحية</SortTh>
-                            <SortTh {...stkHp('days_remaining', 'number')} className="px-3 py-2 text-right font-medium text-gray-500">الأيام المتبقية</SortTh>
-                            <SortTh {...stkHp('storecode', 'text')} className="px-3 py-2 text-right font-medium text-gray-500">المخزن</SortTh>
-                          </tr>
+                          <tr>{orderedHeads(stkCo, stkHp, 'px-3 py-2 text-right font-medium text-gray-500')}</tr>
                         </thead>
                         <tbody className="divide-y divide-gray-100">
                           {stockItems.map((item, idx) => (
-                            <tr key={idx} className="hover:bg-gray-50">
-                              <td className="px-3 py-2">{item.item_name}</td>
-                              <td className="px-3 py-2 font-mono text-gray-500">{item.itemcode}</td>
-                              <td className="px-3 py-2 font-semibold">{fmt(item.itemqty, 2)}</td>
-                              <td className="px-3 py-2 font-mono text-gray-500">{item.batchno || '—'}</td>
-                              <td className="px-3 py-2">{item.itemexpirydate?.slice(0, 10) || '—'}</td>
-                              <td className="px-3 py-2">
-                                <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border
-                                  ${BUCKET_COLORS[item.expiry_bucket] || 'bg-gray-100 text-gray-600'}`}>
-                                  {item.days_remaining} يوم
-                                </span>
-                              </td>
-                              <td className="px-3 py-2 font-mono text-gray-500">
-                                {item.storecode}
-                                {item.is_quarantine && (
-                                  <span className="ms-1 text-orange-500" title="مخزن حجر/تالف">⚠</span>
-                                )}
-                              </td>
-                            </tr>
+                            <tr key={idx} className="hover:bg-gray-50">{orderedCells(stkCo, item)}</tr>
                           ))}
                         </tbody>
                       </table>
@@ -2595,27 +2623,18 @@ function NearExpiryTab({ selectedProgram }) {
               {/* Employee ranking */}
               {reportData.employee_ranking?.length > 0 && (
                 <div>
-                  <div className="text-sm font-semibold text-gray-700 mb-2">ترتيب المندوبين</div>
+                  <div className="text-sm font-semibold text-gray-700 mb-2 flex items-center gap-3">
+                    <span>ترتيب المندوبين</span>
+                    <ColumnOrderReset isCustom={empCo.isCustom} reset={empCo.reset} />
+                  </div>
                   <div className="rounded-xl border border-gray-200 overflow-hidden">
                     <table className="w-full text-sm">
                       <thead className="bg-gray-50">
-                        <tr>
-                          <SortTh {...empHp('rank', 'number')} className="px-4 py-2 text-right font-medium text-gray-500">#</SortTh>
-                          <SortTh {...empHp('user_name', 'text')} className="px-4 py-2 text-right font-medium text-gray-500">المندوب</SortTh>
-                          <SortTh {...empHp('person_code', 'text')} className="px-4 py-2 text-right font-medium text-gray-500">كود المندوب</SortTh>
-                          <SortTh {...empHp('total', 'number')} className="px-4 py-2 text-right font-medium text-gray-500">إجمالي الحوافز</SortTh>
-                          <SortTh {...empHp('txn_count', 'number')} className="px-4 py-2 text-right font-medium text-gray-500">الحركات</SortTh>
-                        </tr>
+                        <tr>{orderedHeads(empCo, empHp, 'px-4 py-2 text-right font-medium text-gray-500')}</tr>
                       </thead>
                       <tbody className="divide-y divide-gray-100">
                         {empRank.map(e => (
-                          <tr key={e.user_id} className="hover:bg-gray-50">
-                            <td className="px-4 py-2 text-gray-400">{e.rank}</td>
-                            <td className="px-4 py-2 font-medium">{e.user_name}</td>
-                            <td className="px-4 py-2 font-mono text-gray-500 text-xs">{e.person_code}</td>
-                            <td className="px-4 py-2 font-bold text-green-700">{fmt(e.total)} ج.م</td>
-                            <td className="px-4 py-2 text-gray-500">{e.txn_count}</td>
-                          </tr>
+                          <tr key={e.user_id} className="hover:bg-gray-50">{orderedCells(empCo, e)}</tr>
                         ))}
                       </tbody>
                     </table>
@@ -2626,40 +2645,18 @@ function NearExpiryTab({ selectedProgram }) {
               {/* Item ranking */}
               {reportData.item_ranking?.length > 0 && (
                 <div>
-                  <div className="text-sm font-semibold text-gray-700 mb-2">
-                    الأصناف الأكثر بيعاً (قريبة الصلاحية)
+                  <div className="text-sm font-semibold text-gray-700 mb-2 flex items-center gap-3">
+                    <span>الأصناف الأكثر بيعاً (قريبة الصلاحية)</span>
+                    <ColumnOrderReset isCustom={irCo.isCustom} reset={irCo.reset} />
                   </div>
                   <div className="rounded-xl border border-gray-200 overflow-hidden">
                     <table className="w-full text-xs">
                       <thead className="bg-gray-50">
-                        <tr>
-                          <SortTh {...irHp('rank', 'number')} className="px-3 py-2 text-right font-medium text-gray-500">#</SortTh>
-                          <SortTh {...irHp('item_name', 'text')} className="px-3 py-2 text-right font-medium text-gray-500">الصنف</SortTh>
-                          <SortTh {...irHp('qty_sold', 'number')} className="px-3 py-2 text-right font-medium text-gray-500">الكمية المُباعة</SortTh>
-                          <SortTh {...irHp('total_incentive', 'number')} className="px-3 py-2 text-right font-medium text-gray-500">إجمالي الحوافز</SortTh>
-                          <SortTh {...irHp('avg_expiry_days', 'number')} className="px-3 py-2 text-right font-medium text-gray-500">متوسط أيام الصلاحية</SortTh>
-                        </tr>
+                        <tr>{orderedHeads(irCo, irHp, 'px-3 py-2 text-right font-medium text-gray-500')}</tr>
                       </thead>
                       <tbody className="divide-y divide-gray-100">
                         {itemRank.map(it => (
-                          <tr key={it.item_code} className="hover:bg-gray-50">
-                            <td className="px-3 py-2 text-gray-400">{it.rank}</td>
-                            <td className="px-3 py-2">
-                              <div className="font-medium">{it.item_name}</div>
-                              <div className="text-gray-400 font-mono text-xs">{it.item_code}</div>
-                            </td>
-                            <td className="px-3 py-2">{fmt(it.qty_sold, 0)}</td>
-                            <td className="px-3 py-2 font-bold text-green-700">{fmt(it.total_incentive)} ج.م</td>
-                            <td className="px-3 py-2">
-                              <span className={`inline-flex items-center px-2 py-0.5 rounded-full border text-xs
-                                ${it.avg_expiry_days <= 30 ? BUCKET_COLORS['0-30'] :
-                                  it.avg_expiry_days <= 60 ? BUCKET_COLORS['31-60'] :
-                                  it.avg_expiry_days <= 90 ? BUCKET_COLORS['61-90'] :
-                                  BUCKET_COLORS['91-180']}`}>
-                                {it.avg_expiry_days} يوم
-                              </span>
-                            </td>
-                          </tr>
+                          <tr key={it.item_code} className="hover:bg-gray-50">{orderedCells(irCo, it)}</tr>
                         ))}
                       </tbody>
                     </table>
@@ -2728,6 +2725,17 @@ function ExportSettlementsButton({ program, settlements }) {
 // ROI Tab  (Feature 10)
 // ─────────────────────────────────────────────────────────────────────────────
 
+const ROI_COLUMNS = [
+  { key: 'item_code', type: 'text', label: 'الصنف', td: 'px-4 py-2 font-mono text-gray-500', cell: it => it.item_code },
+  { key: 'before_daily_qty', type: 'number', label: 'قبل', td: 'px-4 py-2', cell: it => it.before_daily_qty },
+  { key: 'during_daily_qty', type: 'number', label: 'خلال', td: 'px-4 py-2 font-semibold text-brand-700', cell: it => it.during_daily_qty },
+  { key: 'after_daily_qty', type: 'number', label: 'بعد', td: 'px-4 py-2', cell: it => it.after_daily_qty },
+  { key: 'velocity_uplift', type: 'number', label: 'الزيادة',
+    td: it => `px-4 py-2 font-semibold ${it.velocity_uplift > 0 ? 'text-green-600' : 'text-red-500'}`,
+    cell: it => <>{it.velocity_uplift > 0 ? '+' : ''}{it.velocity_uplift}</> },
+  { key: 'during_revenue', type: 'number', label: 'الإيراد', td: 'px-4 py-2', cell: it => <>{fmt(it.during_revenue)} ج.م</> },
+]
+
 function ROITab({ selectedProgram }) {
   const [periodStart, setPeriodStart] = useState(monthStart())
   const [periodEnd, setPeriodEnd]     = useState(monthEnd())
@@ -2736,6 +2744,7 @@ function ROITab({ selectedProgram }) {
   const [loading, setLoading]         = useState(false)
   const [err, setErr]                 = useState('')
   const { sorted: roiItems, headerProps: roiHp } = useSortableRows(data?.item_breakdown || [])
+  const roiCo = useColumnOrder('incentives.roi.items', ROI_COLUMNS)
 
   const load = async () => {
     if (!selectedProgram) { setErr('اختر برنامجاً أولاً'); return }
@@ -2848,32 +2857,17 @@ function ROITab({ selectedProgram }) {
           {/* Item breakdown */}
           {data.item_breakdown?.length > 0 && (
             <div className="bg-white rounded-xl border overflow-hidden">
-              <div className="px-5 py-4 border-b border-gray-100 font-semibold text-sm text-gray-700">
-                تفاصيل الأصناف
+              <div className="px-5 py-4 border-b border-gray-100 font-semibold text-sm text-gray-700 flex items-center gap-3">
+                <span>تفاصيل الأصناف</span>
+                <ColumnOrderReset isCustom={roiCo.isCustom} reset={roiCo.reset} />
               </div>
               <table className="w-full text-xs">
                 <thead className="bg-gray-50">
-                  <tr>
-                    <SortTh {...roiHp('item_code', 'text')} className="px-4 py-2 text-right font-medium text-gray-500">الصنف</SortTh>
-                    <SortTh {...roiHp('before_daily_qty', 'number')} className="px-4 py-2 text-right font-medium text-gray-500">قبل</SortTh>
-                    <SortTh {...roiHp('during_daily_qty', 'number')} className="px-4 py-2 text-right font-medium text-gray-500">خلال</SortTh>
-                    <SortTh {...roiHp('after_daily_qty', 'number')} className="px-4 py-2 text-right font-medium text-gray-500">بعد</SortTh>
-                    <SortTh {...roiHp('velocity_uplift', 'number')} className="px-4 py-2 text-right font-medium text-gray-500">الزيادة</SortTh>
-                    <SortTh {...roiHp('during_revenue', 'number')} className="px-4 py-2 text-right font-medium text-gray-500">الإيراد</SortTh>
-                  </tr>
+                  <tr>{orderedHeads(roiCo, roiHp, 'px-4 py-2 text-right font-medium text-gray-500')}</tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {roiItems.map(it => (
-                    <tr key={it.item_code} className="hover:bg-gray-50">
-                      <td className="px-4 py-2 font-mono text-gray-500">{it.item_code}</td>
-                      <td className="px-4 py-2">{it.before_daily_qty}</td>
-                      <td className="px-4 py-2 font-semibold text-brand-700">{it.during_daily_qty}</td>
-                      <td className="px-4 py-2">{it.after_daily_qty}</td>
-                      <td className={`px-4 py-2 font-semibold ${it.velocity_uplift > 0 ? 'text-green-600' : 'text-red-500'}`}>
-                        {it.velocity_uplift > 0 ? '+' : ''}{it.velocity_uplift}
-                      </td>
-                      <td className="px-4 py-2">{fmt(it.during_revenue)} ج.م</td>
-                    </tr>
+                    <tr key={it.item_code} className="hover:bg-gray-50">{orderedCells(roiCo, it)}</tr>
                   ))}
                 </tbody>
               </table>
@@ -2946,6 +2940,58 @@ function SuggestionsTab({ selectedProgram }) {
     }
   }
 
+  const toggleOne = code => setSelected(s => {
+    const next = new Set(s)
+    next.has(code) ? next.delete(code) : next.add(code)
+    return next
+  })
+  const sugCo = useColumnOrder('incentives.suggestions', [
+    { key: 'sel', pinned: true, th: 'px-3 py-2', td: 'px-3 py-2 text-center',
+      label: (
+        <input type="checkbox"
+          checked={selected.size === (data?.items?.length ?? 0) && (data?.items?.length ?? 0) > 0}
+          onChange={toggleAll} />
+      ),
+      cell: item => (
+        <input type="checkbox"
+          checked={selected.has(item.item_code)}
+          onChange={() => toggleOne(item.item_code)} />
+      ) },
+    { key: 'item_name', type: 'text', label: 'الصنف', td: 'px-3 py-2',
+      cell: item => <>
+        <div className="font-medium text-gray-800 max-w-[200px] break-words">{item.item_name}</div>
+        <div className="font-mono text-gray-400">{item.item_code}</div>
+      </> },
+    { key: 'tags', type: 'text', label: 'السبب', td: 'px-3 py-2',
+      cell: item => (
+        <div className="flex flex-wrap gap-1">
+          {item.tags.map(tag => {
+            const t = TAG_LABELS[tag] || { label: tag, color: 'bg-gray-100 text-gray-600' }
+            return (
+              <span key={tag}
+                className={`px-1.5 py-0.5 rounded-full text-xs border ${t.color}`}>
+                {t.label}
+              </span>
+            )
+          })}
+        </div>
+      ) },
+    { key: 'expiry_days', type: 'number', label: 'الصلاحية', td: 'px-3 py-2',
+      cell: item => (item.expiry_days != null
+        ? <span className={`font-semibold ${item.expiry_days <= 30 ? 'text-red-600' : item.expiry_days <= 90 ? 'text-orange-500' : 'text-gray-600'}`}>
+            {item.expiry_days} يوم
+          </span>
+        : '—') },
+    { key: 'expiry_qty', type: 'number', label: 'الكمية قريبة الصلاحية', td: 'px-3 py-2',
+      cell: item => (item.expiry_qty != null ? fmt(item.expiry_qty, 0) : '—') },
+    { key: 'monthly_avg', type: 'number', label: 'الحركة الشهرية', td: 'px-3 py-2',
+      cell: item => (item.monthly_avg != null ? fmt(item.monthly_avg, 1) : '—') },
+    { key: 'margin_pct', type: 'number', label: 'الهامش %', td: 'px-3 py-2',
+      cell: item => (item.margin_pct != null ? `${item.margin_pct}%` : '—') },
+    { key: 'pack_price', type: 'number', label: 'السعر', td: 'px-3 py-2',
+      cell: item => (item.pack_price != null ? `${fmt(item.pack_price, 0)} ج.م` : '—') },
+  ])
+
   const addSelectedToRule = async () => {
     if (!targetRuleId || selected.size === 0) return
     setAdding(true); setAddMsg('')
@@ -2994,6 +3040,7 @@ function SuggestionsTab({ selectedProgram }) {
         <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
           <div className="px-5 py-4 border-b border-gray-100 flex flex-wrap items-center justify-between gap-3">
             <span className="font-semibold text-gray-700">{data.count} صنف مرشح</span>
+            <ColumnOrderReset isCustom={sugCo.isCustom} reset={sugCo.reset} />
             {selected.size > 0 && (
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs text-brand-600 font-semibold bg-brand-50 px-3 py-1 rounded-full">
@@ -3038,70 +3085,19 @@ function SuggestionsTab({ selectedProgram }) {
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
                 <thead className="bg-gray-50">
-                  <tr>
-                    <th className="px-3 py-2">
-                      <input type="checkbox"
-                        checked={selected.size === data.items.length && data.items.length > 0}
-                        onChange={toggleAll} />
-                    </th>
-                    <SortTh {...sugHp('item_name', 'text')} className="px-3 py-2 text-right font-medium text-gray-500">الصنف</SortTh>
-                    <SortTh {...sugHp('tags', 'text')} className="px-3 py-2 text-right font-medium text-gray-500">السبب</SortTh>
-                    <SortTh {...sugHp('expiry_days', 'number')} className="px-3 py-2 text-right font-medium text-gray-500">الصلاحية</SortTh>
-                    <SortTh {...sugHp('expiry_qty', 'number')} className="px-3 py-2 text-right font-medium text-gray-500">الكمية قريبة الصلاحية</SortTh>
-                    <SortTh {...sugHp('monthly_avg', 'number')} className="px-3 py-2 text-right font-medium text-gray-500">الحركة الشهرية</SortTh>
-                    <SortTh {...sugHp('margin_pct', 'number')} className="px-3 py-2 text-right font-medium text-gray-500">الهامش %</SortTh>
-                    <SortTh {...sugHp('pack_price', 'number')} className="px-3 py-2 text-right font-medium text-gray-500">السعر</SortTh>
-                  </tr>
+                  <tr>{orderedHeads(sugCo, sugHp, 'px-3 py-2 text-right font-medium text-gray-500')}</tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {sugItems.map(item => (
                     <tr key={item.item_code}
                       className={`hover:bg-gray-50 ${selected.has(item.item_code) ? 'bg-brand-50' : ''}`}
-                      onClick={() => setSelected(s => {
-                        const next = new Set(s)
-                        next.has(item.item_code) ? next.delete(item.item_code) : next.add(item.item_code)
-                        return next
-                      })}
+                      onClick={() => toggleOne(item.item_code)}
                     >
-                      <td className="px-3 py-2 text-center" onClick={e => e.stopPropagation()}>
-                        <input type="checkbox"
-                          checked={selected.has(item.item_code)}
-                          onChange={() => {
-                            setSelected(s => {
-                              const next = new Set(s)
-                              next.has(item.item_code) ? next.delete(item.item_code) : next.add(item.item_code)
-                              return next
-                            })
-                          }} />
-                      </td>
-                      <td className="px-3 py-2">
-                        <div className="font-medium text-gray-800 max-w-[200px] break-words">{item.item_name}</div>
-                        <div className="font-mono text-gray-400">{item.item_code}</div>
-                      </td>
-                      <td className="px-3 py-2">
-                        <div className="flex flex-wrap gap-1">
-                          {item.tags.map(tag => {
-                            const t = TAG_LABELS[tag] || { label: tag, color: 'bg-gray-100 text-gray-600' }
-                            return (
-                              <span key={tag}
-                                className={`px-1.5 py-0.5 rounded-full text-xs border ${t.color}`}>
-                                {t.label}
-                              </span>
-                            )
-                          })}
-                        </div>
-                      </td>
-                      <td className="px-3 py-2">
-                        {item.expiry_days != null
-                          ? <span className={`font-semibold ${item.expiry_days <= 30 ? 'text-red-600' : item.expiry_days <= 90 ? 'text-orange-500' : 'text-gray-600'}`}>
-                              {item.expiry_days} يوم
-                            </span>
-                          : '—'}
-                      </td>
-                      <td className="px-3 py-2">{item.expiry_qty != null ? fmt(item.expiry_qty, 0) : '—'}</td>
-                      <td className="px-3 py-2">{item.monthly_avg != null ? fmt(item.monthly_avg, 1) : '—'}</td>
-                      <td className="px-3 py-2">{item.margin_pct != null ? `${item.margin_pct}%` : '—'}</td>
-                      <td className="px-3 py-2">{item.pack_price != null ? `${fmt(item.pack_price, 0)} ج.م` : '—'}</td>
+                      {sugCo.ordered.map(c => (
+                        <td key={c.key} className={c.td} onClick={c.key === 'sel' ? e => e.stopPropagation() : undefined}>
+                          {c.cell(item)}
+                        </td>
+                      ))}
                     </tr>
                   ))}
                 </tbody>

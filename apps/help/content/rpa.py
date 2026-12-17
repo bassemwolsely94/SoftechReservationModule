@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 4 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 _JOB_OPEN = T('اضغط على سطر الأمر في الجدول ليظهر تفصيله تحته.', 'Click a job row in the grid to show its detail under it.')
 
 MODULE = {
@@ -145,6 +150,7 @@ SCREENS = [
               'A "needs review" document: open it, check SOFTECH, then write the reason and pick "Retry", "Saved in SOFTECH" or "Cancel document".'),
         ],
         'tips': [
+            _COLUMN_DRAG_TIP,
             T('كل الأوامر الآن «تجربة بدون حفظ»: يكتب الروبوت ثم يلغي، ولا يُحفظ أي مستند في SOFTECH. التشغيل الحقيقي يُفتح في مرحلة لاحقة بموافقة المالك.',
               'Every job is now a "no-save dry run": the robot types and then cancels, and no document is saved in SOFTECH. Live running opens in a later stage with the owner\'s approval.'),
             T('لو كتب الشريط «الروبوت متوقف من الإعدادات» فلن يستلم أي جهاز مستندات. المفتاح عند المدير.',
@@ -217,8 +223,7 @@ SCREENS = [
                        'Screen switch here too.'),
              'open_hint': T('افتح تبويب «الوصفات» (للمدير).', 'Open the "Recipes" tab (admin).')},
         ],
-        'updated': '2026-12-16',
-        'change_note': T('«يحتاج مراجعة» عندما يكون نفس الإذن قد أُرسل بالإدخال المباشر — الروبوت لا يكتبه مرة ثانية.',
-                         '"Needs review" when the same issue already went through direct entry — the robot never types it a second time.'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
 ]

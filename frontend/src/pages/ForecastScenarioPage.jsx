@@ -10,6 +10,8 @@ import useAuthStore from '../store/authStore'
 import DataFreshnessBar from '../components/DataFreshnessBar'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 import { ConfirmButton, useConfirm } from '../components/InlineConfirm'
 
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر']
@@ -131,6 +133,7 @@ function BacktestPanel({ canEdit }) {
     bias: row.a?.is_winner ? row.a?.bias : (row.b?.is_winner ? row.b?.bias : null),
   }))
   const { sorted: sortedMetrics, headerProps: btHp } = useSortableRows(metricRows)
+  const btCo = useColumnOrder('forecast.scenarios.backtest', BACKTEST_COLUMNS)
 
   return (
     <div data-tour="analytics-scenarios-backtest" className="bg-white rounded-2xl border border-gray-100 p-4 mb-4">
@@ -150,14 +153,14 @@ function BacktestPanel({ canEdit }) {
       {open && (
         latest ? (
           <div className="mt-3 overflow-x-auto">
+            <ColumnOrderReset isCustom={btCo.isCustom} reset={btCo.reset} />
             <table className="w-full text-xs">
               <thead>
                 <tr className="text-gray-400 border-b border-gray-100">
-                  <SortTh {...btHp('label', 'text')} className="text-right py-1">المؤشر</SortTh>
-                  <SortTh {...btHp('a_wape', 'number')} className="text-center">A — WAPE%</SortTh>
-                  <SortTh {...btHp('b_wape', 'number')} className="text-center">B — WAPE%</SortTh>
-                  <SortTh {...btHp('winner', 'text')} className="text-center">الأفضل</SortTh>
-                  <SortTh {...btHp('bias', 'number')} className="text-center">الانحياز (الفائز)</SortTh>
+                  {btCo.ordered.map(c => (
+                    <SortTh key={c.key} {...btHp(c.key, c.type)} className={c.th}
+                            colProps={btCo.colProps(c.key)} dropTarget={btCo.dropTarget}>{c.label}</SortTh>
+                  ))}
                 </tr>
               </thead>
               <tbody>
@@ -166,11 +169,7 @@ function BacktestPanel({ canEdit }) {
                   const winner = win ? row[win] : null
                   return (
                     <tr key={m} className="border-b border-gray-50">
-                      <td className="py-1.5 font-medium text-gray-700">{row.label}</td>
-                      <td className={`text-center tabular-nums ${win === 'a' ? 'font-bold text-emerald-600' : 'text-gray-500'}`}>{row.a?.wape ?? '—'}</td>
-                      <td className={`text-center tabular-nums ${win === 'b' ? 'font-bold text-emerald-600' : 'text-gray-500'}`}>{row.b?.wape ?? '—'}</td>
-                      <td className="text-center font-bold text-emerald-700">{win ? `Model ${win.toUpperCase()}` : '—'}</td>
-                      <td className="text-center tabular-nums text-gray-500">{winner ? `${winner.bias}%` : '—'}</td>
+                      {btCo.ordered.map(c => c.cell(row, win, winner))}
                     </tr>
                   )
                 })}
@@ -189,12 +188,52 @@ function BacktestPanel({ canEdit }) {
   )
 }
 
+// backtest metric columns (movable); each cell renders its own <td> (classes depend on the winner)
+const BACKTEST_COLUMNS = [
+  { key: 'label', type: 'text', label: 'المؤشر', th: 'text-right py-1',
+    cell: row => <td key="label" className="py-1.5 font-medium text-gray-700">{row.label}</td> },
+  { key: 'a_wape', type: 'number', label: 'A — WAPE%', th: 'text-center',
+    cell: (row, win) => <td key="a_wape" className={`text-center tabular-nums ${win === 'a' ? 'font-bold text-emerald-600' : 'text-gray-500'}`}>{row.a?.wape ?? '—'}</td> },
+  { key: 'b_wape', type: 'number', label: 'B — WAPE%', th: 'text-center',
+    cell: (row, win) => <td key="b_wape" className={`text-center tabular-nums ${win === 'b' ? 'font-bold text-emerald-600' : 'text-gray-500'}`}>{row.b?.wape ?? '—'}</td> },
+  { key: 'winner', type: 'text', label: 'الأفضل', th: 'text-center',
+    cell: (row, win) => <td key="winner" className="text-center font-bold text-emerald-700">{win ? `Model ${win.toUpperCase()}` : '—'}</td> },
+  { key: 'bias', type: 'number', label: 'الانحياز (الفائز)', th: 'text-center',
+    cell: (row, win, winner) => <td key="bias" className="text-center tabular-nums text-gray-500">{winner ? `${winner.bias}%` : '—'}</td> },
+]
+
 const REF_LABELS = { cash_delivery: 'نقدى+توصيل', credit: 'آجل', gross_profit: 'ربحية', customer_count: 'عملاء', beauty: 'تجميل', call_count: 'مكالمات', pic_count: 'عملاء (PIC)' }
-// Sortable result columns (field → header). First column is the scope name.
+// Sortable, movable result columns (field → header). scope_label = the scope name (its header follows the
+// scenario's scope). `td` / `cell` = a member row, `chainTd` / `chainCell` = the read-only total row.
 const RCOLS = [
-  ['scope_label', ''], ['base_value', 'الأساس (العام السابق)'], ['lm_value', 'الشهر السابق'],
-  ['pm_value', 'قبل السابق'], ['model_a', 'Model A'], ['model_b', 'Model B'],
-  ['forecast_value', 'التنبؤ'], ['target_value', 'الهدف'],
+  { key: 'scope_label', label: '', th: 'text-right px-3',
+    td: 'py-1.5 px-3 font-medium text-gray-700', cell: r => r.scope_label,
+    chainTd: 'py-2 px-3 text-gray-900', chainCell: () => 'الإجمالى' },
+  { key: 'base_value', label: 'الأساس (العام السابق)', th: 'text-center',
+    td: 'text-center tabular-nums text-gray-500', cell: r => fmt(r.base_value),
+    chainTd: 'text-center tabular-nums text-gray-600', chainCell: c => fmt(c.base_value) },
+  { key: 'lm_value', label: 'الشهر السابق', th: 'text-center',
+    td: 'text-center tabular-nums text-gray-500', cell: r => <>{fmt(r.lm_value)}{r.lm_projected && <EstChip />}</>,
+    chainTd: 'text-center tabular-nums text-gray-600', chainCell: c => <>{fmt(c.lm_value)}{c.lm_projected && <EstChip />}</> },
+  { key: 'pm_value', label: 'قبل السابق', th: 'text-center',
+    td: 'text-center tabular-nums text-gray-500', cell: r => <>{fmt(r.pm_value)}{r.pm_projected && <EstChip />}</>,
+    chainTd: 'text-center tabular-nums text-gray-600', chainCell: c => <>{fmt(c.pm_value)}{c.pm_projected && <EstChip />}</> },
+  { key: 'model_a', label: 'Model A', th: 'text-center',
+    td: 'text-center tabular-nums', cell: r => fmt(r.model_a),
+    chainTd: 'text-center tabular-nums', chainCell: c => fmt(c.model_a) },
+  { key: 'model_b', label: 'Model B', th: 'text-center',
+    td: 'text-center tabular-nums', cell: r => fmt(r.model_b),
+    chainTd: 'text-center tabular-nums', chainCell: c => fmt(c.model_b) },
+  { key: 'forecast_value', label: 'التنبؤ', th: 'text-center',
+    td: 'text-center tabular-nums font-semibold text-blue-700',
+    cell: r => <>
+      {fmt(r.forecast_value)}
+      {r.season_index && <span className="mr-1 text-[9px] text-indigo-500" title="مؤشر الموسمية المستخدم لهذا الشهر">×{Number(r.season_index).toFixed(3)}</span>}
+    </>,
+    chainTd: 'text-center tabular-nums text-blue-700', chainCell: c => fmt(c.forecast_value) },
+  { key: 'target_value', label: 'الهدف', th: 'text-center',
+    td: 'text-center tabular-nums font-bold text-emerald-700', cell: r => fmt(r.target_value),
+    chainTd: 'text-center tabular-nums text-emerald-700', chainCell: c => fmt(c.target_value) },
 ]
 
 function ReferencesPanel({ canEdit }) {
@@ -332,6 +371,23 @@ function ProfitExclusionPanel({ canEdit }) {
   })
   const toggle = useMutation({ mutationFn: ({ id, active }) => forecastApi.profitExclusionSet(id, { active }), onSuccess: inval })
   const del = useMutation({ mutationFn: (id) => forecastApi.profitExclusionDel(id), onSuccess: inval })
+  const exCo = useColumnOrder('forecast.scenarios.exclusions', [
+    { key: 'item_code', type: 'text', label: 'الكود', th: 'text-right py-1', td: 'py-1.5 font-mono text-gray-600', cell: x => x.item_code },
+    { key: 'item_name', type: 'text', label: 'الصنف', th: 'text-right', td: 'font-medium text-gray-700', cell: x => x.item_name },
+    { key: 'medicine_type', type: 'text', label: 'النوع', th: 'text-center', td: 'text-center text-gray-400', cell: x => x.medicine_type },
+    { key: 'note', type: 'text', label: 'السبب', th: 'text-right', td: 'text-gray-500', cell: x => x.note },
+    { key: 'active', type: 'number', label: 'نشط', th: 'text-center', td: 'text-center',
+      cell: x => (
+        <input type="checkbox" checked={x.active} disabled={!canEdit}
+          onChange={e => toggle.mutate({ id: x.id, active: e.target.checked })} />
+      ) },
+    canEdit && { key: 'delete', pinned: true, label: 'حذف', th: 'text-center', td: 'text-center',
+      cell: x => (
+        <ConfirmButton data-tour="analytics-scenarios-exclusion-delete" onConfirm={() => del.mutate(x.id)} confirmLabel="حذف؟"
+          armedClassName="text-[10px] font-bold px-1.5 py-0.5 rounded bg-red-600 text-white"
+          className="text-gray-300 hover:text-red-500">✕</ConfirmButton>
+      ) },
+  ].filter(Boolean))
 
   return (
     <div className="bg-white rounded-2xl border border-gray-100 p-4 mb-4">
@@ -341,36 +397,21 @@ function ProfitExclusionPanel({ canEdit }) {
       </button>
       {open && (
         <div className="mt-3">
+          <ColumnOrderReset isCustom={exCo.isCustom} reset={exCo.reset} />
           <table className="w-full text-xs">
             <thead>
               <tr className="text-gray-400 border-b border-gray-100">
-                <SortTh {...exHp('item_code', 'text')} className="text-right py-1">الكود</SortTh>
-                <SortTh {...exHp('item_name', 'text')} className="text-right">الصنف</SortTh>
-                <SortTh {...exHp('medicine_type', 'text')} className="text-center">النوع</SortTh>
-                <SortTh {...exHp('note', 'text')} className="text-right">السبب</SortTh>
-                <SortTh {...exHp('active', 'number')} className="text-center">نشط</SortTh>
-                {canEdit && <th className="text-center">حذف</th>}
+                {exCo.ordered.map(c => (
+                  <SortTh key={c.key} {...(c.type ? exHp(c.key, c.type) : {})} className={c.th}
+                          colProps={exCo.colProps(c.key)} dropTarget={exCo.dropTarget}>{c.label}</SortTh>
+                ))}
               </tr>
             </thead>
             <tbody>
-              {rows.length === 0 && <tr><td colSpan={6} className="text-center text-gray-400 py-3">لا توجد استثناءات</td></tr>}
+              {rows.length === 0 && <tr><td colSpan={exCo.ordered.length} className="text-center text-gray-400 py-3">لا توجد استثناءات</td></tr>}
               {sortedEx.map(x => (
                 <tr key={x.id} className="border-b border-gray-50">
-                  <td className="py-1.5 font-mono text-gray-600">{x.item_code}</td>
-                  <td className="font-medium text-gray-700">{x.item_name}</td>
-                  <td className="text-center text-gray-400">{x.medicine_type}</td>
-                  <td className="text-gray-500">{x.note}</td>
-                  <td className="text-center">
-                    <input type="checkbox" checked={x.active} disabled={!canEdit}
-                      onChange={e => toggle.mutate({ id: x.id, active: e.target.checked })} />
-                  </td>
-                  {canEdit && (
-                    <td className="text-center">
-                      <ConfirmButton data-tour="analytics-scenarios-exclusion-delete" onConfirm={() => del.mutate(x.id)} confirmLabel="حذف؟"
-                        armedClassName="text-[10px] font-bold px-1.5 py-0.5 rounded bg-red-600 text-white"
-                        className="text-gray-300 hover:text-red-500">✕</ConfirmButton>
-                    </td>
-                  )}
+                  {exCo.ordered.map(c => <td key={c.key} className={c.td}>{c.cell(x)}</td>)}
                 </tr>
               ))}
             </tbody>
@@ -472,6 +513,7 @@ function ScenarioDetail({ id, canEdit, onDeleted }) {
   const [recalcBusy, setRecalcBusy] = useState(false)
   const [rSort, setRSort] = useState({ field: 'target_value', dir: 'desc' })
   const rOnSort = (field) => setRSort(s => s.field === field ? { field, dir: s.dir === 'desc' ? 'asc' : 'desc' } : { field, dir: 'desc' })
+  const rCo = useColumnOrder('forecast.scenarios.results', RCOLS)
   useEffect(() => {
     if (!sc) return
     setKnobs({ model: sc.model, incentive_threshold: sc.incentive_threshold,
@@ -571,7 +613,10 @@ function ScenarioDetail({ id, canEdit, onDeleted }) {
             <div className="font-bold text-gray-800 text-sm">
               النتائج حسب {SCOPES[sc.scope_type] || 'الفروع'} ثم الإجمالى
             </div>
-            <ExportScenarioButton id={id} year={sc.year} month={sc.month} />
+            <div className="flex items-center gap-3">
+              <ColumnOrderReset isCustom={rCo.isCustom} reset={rCo.reset} />
+              <ExportScenarioButton id={id} year={sc.year} month={sc.month} />
+            </div>
           </div>
           <p className="text-[11px] text-gray-400 mb-3">
             الهدف = التنبؤ ÷ حد الحافز ({sc.incentive_threshold}) — لكل مؤشر: الفروع ثم الإجمالى.
@@ -584,41 +629,24 @@ function ScenarioDetail({ id, canEdit, onDeleted }) {
                 <table className="w-full text-xs border-x border-b border-gray-100">
                   <thead>
                     <tr className="text-gray-400 bg-gray-50/50 select-none">
-                      {RCOLS.map(([f, label], i) => (
-                        <th key={f} onClick={() => rOnSort(f)}
-                          className={`py-1.5 cursor-pointer hover:text-gray-700 ${i === 0 ? 'text-right px-3' : 'text-center'}`}>
-                          {i === 0 ? (SCOPES[sc.scope_type] || 'الفرع') : label}
-                          {rSort.field === f ? (rSort.dir === 'asc' ? ' ▲' : ' ▼') : ''}
-                        </th>
+                      {rCo.ordered.map(c => (
+                        <SortTh key={c.key} onSort={() => rOnSort(c.key)} active={rSort.field === c.key} dir={rSort.dir}
+                          className={`py-1.5 hover:text-gray-700 ${c.th}`}
+                          colProps={rCo.colProps(c.key)} dropTarget={rCo.dropTarget}>
+                          {c.key === 'scope_label' ? (SCOPES[sc.scope_type] || 'الفرع') : c.label}
+                        </SortTh>
                       ))}
                     </tr>
                   </thead>
                   <tbody>
                     {members.map(r => (
                       <tr key={r.id} className="border-t border-gray-50 hover:bg-gray-50/40">
-                        <td className="py-1.5 px-3 font-medium text-gray-700">{r.scope_label}</td>
-                        <td className="text-center tabular-nums text-gray-500">{fmt(r.base_value)}</td>
-                        <td className="text-center tabular-nums text-gray-500">{fmt(r.lm_value)}{r.lm_projected && <EstChip />}</td>
-                        <td className="text-center tabular-nums text-gray-500">{fmt(r.pm_value)}{r.pm_projected && <EstChip />}</td>
-                        <td className="text-center tabular-nums">{fmt(r.model_a)}</td>
-                        <td className="text-center tabular-nums">{fmt(r.model_b)}</td>
-                        <td className="text-center tabular-nums font-semibold text-blue-700">
-                          {fmt(r.forecast_value)}
-                          {r.season_index && <span className="mr-1 text-[9px] text-indigo-500" title="مؤشر الموسمية المستخدم لهذا الشهر">×{Number(r.season_index).toFixed(3)}</span>}
-                        </td>
-                        <td className="text-center tabular-nums font-bold text-emerald-700">{fmt(r.target_value)}</td>
+                        {rCo.ordered.map(c => <td key={c.key} className={c.td}>{c.cell(r)}</td>)}
                       </tr>
                     ))}
                     {chain && (
                       <tr className="border-t-2 border-gray-200 bg-emerald-50/40 font-bold">
-                        <td className="py-2 px-3 text-gray-900">الإجمالى</td>
-                        <td className="text-center tabular-nums text-gray-600">{fmt(chain.base_value)}</td>
-                        <td className="text-center tabular-nums text-gray-600">{fmt(chain.lm_value)}{chain.lm_projected && <EstChip />}</td>
-                        <td className="text-center tabular-nums text-gray-600">{fmt(chain.pm_value)}{chain.pm_projected && <EstChip />}</td>
-                        <td className="text-center tabular-nums">{fmt(chain.model_a)}</td>
-                        <td className="text-center tabular-nums">{fmt(chain.model_b)}</td>
-                        <td className="text-center tabular-nums text-blue-700">{fmt(chain.forecast_value)}</td>
-                        <td className="text-center tabular-nums text-emerald-700">{fmt(chain.target_value)}</td>
+                        {rCo.ordered.map(c => <td key={c.key} className={c.chainTd}>{c.chainCell(chain)}</td>)}
                       </tr>
                     )}
                   </tbody>

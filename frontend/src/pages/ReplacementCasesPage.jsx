@@ -15,6 +15,8 @@ import { Chip, money } from './supply/supplyUi'
 import SortTh from '../components/SortTh'
 import useServerSort from '../hooks/useServerSort'
 import MultiSelectFilter from '../components/MultiSelectFilter'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 
 export const STATUS_TONE = {
   entitlement_active: 'amber', settled: 'blue', reconciled: 'emerald', closed: 'gray',
@@ -65,13 +67,35 @@ function Kpi({ label, value, sub, tone = 'text-gray-900' }) {
   )
 }
 
-// [header, ordering key, type] — in column order; the ⚠ column (open exceptions) is sortable too
-const SORT_KEYS = [
-  ['الحالة', 'number', 'text'], ['المريض', 'patient_name', 'text'], ['الفرع', 'branch', 'text'],
-  ['المورد', 'supplier_personcode', 'text'], ['فاتورة الشراء', 'purchase_date', 'date'], ['الرصيد', 'entitlement', 'number'],
-  ['منتجات', 'redeemed_products', 'number'], ['نقدي', 'redeemed_cash', 'number'],
-  ['غير مصنّف', 'redeemed_unclassified', 'number'], ['المتبقي', 'outstanding', 'number'],
-  ['الوضع', 'status', 'number'], ['الثقة', 'link_confidence', 'number'], ['⚠', 'open_exceptions', 'number'],
+// one entry per column: [header, ordering key, type] in `sort`; the ⚠ column (open exceptions) is sortable too.
+// Default order as before; each user may drag their own.
+const COLUMNS = [
+  { key: 'number', label: 'الحالة', sort: ['number', 'text'], cell: c => <td key="number" className="px-3 py-2 font-mono text-xs whitespace-nowrap">{c.number}</td> },
+  { key: 'patient', label: 'المريض', sort: ['patient_name', 'text'], cell: c => (
+    <td key="patient" className="px-3 py-2">
+      <div className="text-gray-900">{c.patient_name || <span className="text-gray-400">غير معروف</span>}</div>
+      <div className="text-[11px] text-gray-500 font-mono">{c.softech_pic}</div>
+    </td>) },
+  { key: 'branch', label: 'الفرع', sort: ['branch', 'text'], cell: c => <td key="branch" className="px-3 py-2 text-xs whitespace-nowrap">{c.branch_name}</td> },
+  { key: 'supplier', label: 'المورد', sort: ['supplier_personcode', 'text'], cell: c => (
+    <td key="supplier" className="px-3 py-2 text-xs whitespace-nowrap" title={c.supplier_name}>
+      {c.supplier_personcode}
+      {c.applied_deduction_pct != null && <span className="text-gray-500"> · خصم {Number(c.applied_deduction_pct).toFixed(1)}%</span>}
+    </td>) },
+  { key: 'purchase', label: 'فاتورة الشراء', sort: ['purchase_date', 'date'], cell: c => (
+    <td key="purchase" className="px-3 py-2 text-xs whitespace-nowrap font-mono">{c.purchase_docnumber} <span className="text-gray-400">{c.purchase_date}</span></td>) },
+  { key: 'entitlement', label: 'الرصيد', sort: ['entitlement', 'number'], cell: c => <td key="entitlement" className="px-3 py-2 tabular-nums">{money(c.entitlement)}</td> },
+  { key: 'products', label: 'منتجات', sort: ['redeemed_products', 'number'], cell: c => <td key="products" className="px-3 py-2 tabular-nums text-emerald-700">{money(c.redeemed_products)}</td> },
+  { key: 'cash', label: 'نقدي', sort: ['redeemed_cash', 'number'], cell: c => <td key="cash" className="px-3 py-2 tabular-nums text-indigo-700">{money(c.redeemed_cash)}</td> },
+  { key: 'unclassified', label: 'غير مصنّف', sort: ['redeemed_unclassified', 'number'], cell: c => (
+    <td key="unclassified" className="px-3 py-2 tabular-nums text-amber-700">{Number(c.redeemed_unclassified) ? money(c.redeemed_unclassified) : '—'}</td>) },
+  { key: 'outstanding', label: 'المتبقي', sort: ['outstanding', 'number'], cell: c => (
+    <td key="outstanding" className={`px-3 py-2 tabular-nums font-semibold ${Number(c.outstanding) > 0.01 ? 'text-rose-700' : 'text-gray-400'}`}>{money(c.outstanding)}</td>) },
+  { key: 'status', label: 'الوضع', sort: ['status', 'number'], cell: c => <td key="status" className="px-3 py-2"><Chip tone={STATUS_TONE[c.status]}>{c.status_label}</Chip></td> },
+  { key: 'confidence', label: 'الثقة', sort: ['link_confidence', 'number'], cell: c => (
+    <td key="confidence" className="px-3 py-2 text-xs">{{ high: 'عالية', medium: 'متوسطة', low: 'منخفضة' }[c.link_confidence] || '—'}</td>) },
+  { key: 'exceptions', label: '⚠', sort: ['open_exceptions', 'number'], cell: c => (
+    <td key="exceptions" className="px-3 py-2">{c.open_exceptions ? <Chip tone={SEV_TONE[c.max_severity]}>{c.open_exceptions}</Chip> : ''}</td>) },
 ]
 
 export default function ReplacementCasesPage() {
@@ -90,8 +114,9 @@ export default function ReplacementCasesPage() {
   // paged list → the server sorts every case (not just this page); the summary tiles ignore the sort
   const [ordering, setOrdering] = useState('')
   const { headerProps } = useServerSort(ordering, (o) => { setOrdering(o); setF((x) => ({ ...x, page: 1 })) }, {
-    allowed: SORT_KEYS.map(([, k]) => k),
+    allowed: COLUMNS.map((c) => c.sort[0]),
   })
+  const co = useColumnOrder('replacement.cases', COLUMNS)
   const listParams = ordering ? { ...params, ordering } : params
   const list = useQuery({ queryKey: ['replacement-list', listParams], placeholderData: keepPreviousData,
                           queryFn: () => replacementApi.list(listParams).then((r) => r.data) })
@@ -168,42 +193,26 @@ export default function ReplacementCasesPage() {
         </label>
       </div>
 
+      {co.isCustom && <div className="text-left"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>}
       <div className="bg-white border border-gray-200 rounded-xl overflow-x-auto" data-tour="replacement-cases-table">
         <table className="w-full text-sm">
           <thead className="bg-gray-50 text-[11px] text-gray-500">
             <tr>
-              {SORT_KEYS.map(([h, key, type]) => (
-                <SortTh key={h} {...headerProps(key, type)} className="px-3 py-2 text-right font-medium whitespace-nowrap">{h}</SortTh>
+              {co.ordered.map((c) => (
+                <SortTh key={c.key} {...headerProps(...c.sort)} className="px-3 py-2 text-right font-medium whitespace-nowrap"
+                        colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
               ))}
             </tr>
           </thead>
           <tbody>
-            {list.isLoading && <tr><td colSpan={13} className="p-6 text-center text-gray-400">جارٍ التحميل…</td></tr>}
+            {list.isLoading && <tr><td colSpan={co.ordered.length} className="p-6 text-center text-gray-400">جارٍ التحميل…</td></tr>}
             {!list.isLoading && !rows.length && (
-              <tr><td colSpan={13} className="p-6 text-center text-gray-400">لا توجد حالات — شغّل إعادة البناء أو غيّر الفلاتر.</td></tr>
+              <tr><td colSpan={co.ordered.length} className="p-6 text-center text-gray-400">لا توجد حالات — شغّل إعادة البناء أو غيّر الفلاتر.</td></tr>
             )}
             {rows.map((c) => (
               <tr key={c.id} onClick={() => nav(`/replacement/${c.id}`)}
                   className="border-t border-gray-100 hover:bg-gray-50 cursor-pointer">
-                <td className="px-3 py-2 font-mono text-xs whitespace-nowrap">{c.number}</td>
-                <td className="px-3 py-2">
-                  <div className="text-gray-900">{c.patient_name || <span className="text-gray-400">غير معروف</span>}</div>
-                  <div className="text-[11px] text-gray-500 font-mono">{c.softech_pic}</div>
-                </td>
-                <td className="px-3 py-2 text-xs whitespace-nowrap">{c.branch_name}</td>
-                <td className="px-3 py-2 text-xs whitespace-nowrap" title={c.supplier_name}>
-                  {c.supplier_personcode}
-                  {c.applied_deduction_pct != null && <span className="text-gray-500"> · خصم {Number(c.applied_deduction_pct).toFixed(1)}%</span>}
-                </td>
-                <td className="px-3 py-2 text-xs whitespace-nowrap font-mono">{c.purchase_docnumber} <span className="text-gray-400">{c.purchase_date}</span></td>
-                <td className="px-3 py-2 tabular-nums">{money(c.entitlement)}</td>
-                <td className="px-3 py-2 tabular-nums text-emerald-700">{money(c.redeemed_products)}</td>
-                <td className="px-3 py-2 tabular-nums text-indigo-700">{money(c.redeemed_cash)}</td>
-                <td className="px-3 py-2 tabular-nums text-amber-700">{Number(c.redeemed_unclassified) ? money(c.redeemed_unclassified) : '—'}</td>
-                <td className={`px-3 py-2 tabular-nums font-semibold ${Number(c.outstanding) > 0.01 ? 'text-rose-700' : 'text-gray-400'}`}>{money(c.outstanding)}</td>
-                <td className="px-3 py-2"><Chip tone={STATUS_TONE[c.status]}>{c.status_label}</Chip></td>
-                <td className="px-3 py-2 text-xs">{{ high: 'عالية', medium: 'متوسطة', low: 'منخفضة' }[c.link_confidence] || '—'}</td>
-                <td className="px-3 py-2">{c.open_exceptions ? <Chip tone={SEV_TONE[c.max_severity]}>{c.open_exceptions}</Chip> : ''}</td>
+                {co.ordered.map((col) => col.cell(c))}
               </tr>
             ))}
           </tbody>

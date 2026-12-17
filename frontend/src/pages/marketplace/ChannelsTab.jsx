@@ -8,6 +8,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { branchesApi, marketplaceApi } from '../../api/client'
 import SortTh from '../../components/SortTh'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
 import useSortableRows from '../../hooks/useSortableRows'
 import useServerSort from '../../hooks/useServerSort'
 import useBranchLabels from '../../hooks/useBranchLabels'
@@ -179,31 +181,36 @@ function PushLog({ channel }) {
   })
   const codeOf = Object.fromEntries((stores.data || []).map(s => [s.branch, s.branch_code]))
   const rows = rowsOf(q.data)
+  const TH = 'text-start px-2 py-1'
+  const columns = [
+    { key: 'at', label: 'الوقت', sort: ['at', 'date'], td: 'px-2 py-1 text-gray-500 whitespace-nowrap', cell: r => dateTime(r.at) },
+    { key: 'kind', label: 'النوع', sort: ['kind'], td: 'px-2 py-1', cell: r => r.kind_label },
+    { key: 'branch', label: 'الفرع', td: 'px-2 py-1', cell: r => (r.branch ? (bl(codeOf[r.branch]) || '—') : 'كل الفروع') },
+    { key: 'lines', label: 'الأسطر', td: 'px-2 py-1', cell: r => (Array.isArray(r.payload) ? r.payload.length : '—') },
+    { key: 'ok', label: 'النتيجة', sort: ['ok'], td: 'px-2 py-1', cell: r => (r.dry_run ? <span className="text-amber-700">{DRY_RUN}</span>
+      : r.ok ? <span className="text-emerald-700">✓ أُرسل</span> : <span className="text-red-600">تعذر الإرسال</span>) },
+  ]
+  const co = useColumnOrder('marketplace.channels.push_log', columns)
   return (
     <div className="bg-white rounded-xl border p-3">
-      <h4 className="font-medium text-gray-800 mb-2">سجل الإرسال</h4>
+      <div className="flex items-center gap-3 mb-2">
+        <h4 className="font-medium text-gray-800">سجل الإرسال</h4>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
+      </div>
       <table className="w-full text-sm">
         <thead className="text-gray-500 text-xs">
           <tr>
-            <SortTh {...sort.headerProps('at', 'date')} className="text-start px-2 py-1">الوقت</SortTh>
-            <SortTh {...sort.headerProps('kind')} className="text-start px-2 py-1">النوع</SortTh>
-            <th className="text-start px-2 py-1">الفرع</th>
-            <th className="text-start px-2 py-1">الأسطر</th>
-            <SortTh {...sort.headerProps('ok')} className="text-start px-2 py-1">النتيجة</SortTh>
+            {co.ordered.map(c => (
+              <SortTh key={c.key} {...(c.sort ? sort.headerProps(...c.sort) : {})} className={TH}
+                      colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+            ))}
           </tr>
         </thead>
         <tbody>
-          {!q.isLoading && rows.length === 0 && <tr><td colSpan={5} className="py-4 text-center text-gray-400">لا يوجد إرسال بعد.</td></tr>}
+          {!q.isLoading && rows.length === 0 && <tr><td colSpan={co.ordered.length} className="py-4 text-center text-gray-400">لا يوجد إرسال بعد.</td></tr>}
           {rows.map(r => (
             <tr key={r.id} className="border-t">
-              <td className="px-2 py-1 text-gray-500 whitespace-nowrap">{dateTime(r.at)}</td>
-              <td className="px-2 py-1">{r.kind_label}</td>
-              <td className="px-2 py-1">{r.branch ? (bl(codeOf[r.branch]) || '—') : 'كل الفروع'}</td>
-              <td className="px-2 py-1">{Array.isArray(r.payload) ? r.payload.length : '—'}</td>
-              <td className="px-2 py-1">
-                {r.dry_run ? <span className="text-amber-700">{DRY_RUN}</span>
-                  : r.ok ? <span className="text-emerald-700">✓ أُرسل</span> : <span className="text-red-600">تعذر الإرسال</span>}
-              </td>
+              {co.ordered.map(c => <td key={c.key} className={c.td}>{c.cell(r)}</td>)}
             </tr>
           ))}
         </tbody>

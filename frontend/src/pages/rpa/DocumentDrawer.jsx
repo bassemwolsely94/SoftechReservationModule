@@ -10,6 +10,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { rpaApi } from '../../api/client'
 import useSortableRows from '../../hooks/useSortableRows'
 import SortTh from '../../components/SortTh'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
 import { Badge, DOC_STATUS, LINE_STATUS, OUTCOME, asList, errText, fmtTime } from './shared.jsx'
 
 // the three decisions the server accepts (dispatch.DECISIONS)
@@ -21,35 +23,41 @@ const DECISIONS = [
 
 const lineValue = (r, k) => (k === 'status' ? (LINE_STATUS[r.status]?.label || r.status) : r[k])
 
+// the document's own row number stays first, then كود الصنف and the item name side by side
+const LINE_COLUMNS = [
+  { key: 'row_no', label: '#', sort: ['row_no', 'number'], th: 'p-2 text-start', td: () => 'p-2 tabular-nums', cell: l => l.row_no },
+  { key: 'itemcode', label: 'كود الصنف', sort: ['itemcode'], th: 'p-2 text-start', td: () => 'p-2 font-mono', ltr: true,
+    cell: l => l.itemcode || '—' },
+  { key: 'item_name', label: 'الصنف', sort: ['item_name'], th: 'p-2 text-start', td: () => 'p-2', cell: l => l.item_name || l.item?.name || '—' },
+  { key: 'qty', label: 'الكمية', sort: ['qty', 'number'], th: 'p-2 text-end', td: () => 'p-2 text-end tabular-nums', cell: l => l.qty ?? '—' },
+  { key: 'expiry', label: 'الصلاحية', sort: ['expiry', 'date'], th: 'p-2 text-start', td: () => 'p-2 tabular-nums', cell: l => l.expiry || '—' },
+  { key: 'status', label: 'المطابقة', sort: ['status'], th: 'p-2 text-start', td: l => `p-2 ${LINE_STATUS[l.status]?.cls || ''}`,
+    cell: l => LINE_STATUS[l.status]?.label || l.status },
+  { key: 'message', label: 'الرسالة', sort: ['message'], th: 'p-2 text-start', td: () => 'p-2 text-muted', cell: l => l.message || '' },
+  { key: 'warning', label: 'تحذير', sort: ['warning'], th: 'p-2 text-start', td: () => 'p-2 text-amber-700 dark:text-amber-300',
+    cell: l => l.warning || '' },
+]
+
 function Lines({ lines }) {
   const { sorted, headerProps } = useSortableRows(lines, { getValue: lineValue, persistKey: 'rpa-lines' })
+  const co = useColumnOrder('rpa.document.lines', LINE_COLUMNS)
   if (!lines.length) return <div className="text-sm text-muted">لا توجد أسطر.</div>
   return (
     <div className="overflow-x-auto">
+      <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       <table className="w-full text-sm">
         <thead>
           <tr className="text-muted border-b border-line">
-            <SortTh {...headerProps('row_no', 'number')} className="p-2 text-start">#</SortTh>
-            <SortTh {...headerProps('itemcode')} className="p-2 text-start">كود الصنف</SortTh>
-            <SortTh {...headerProps('item_name')} className="p-2 text-start">الصنف</SortTh>
-            <SortTh {...headerProps('qty', 'number')} className="p-2 text-end">الكمية</SortTh>
-            <SortTh {...headerProps('expiry', 'date')} className="p-2 text-start">الصلاحية</SortTh>
-            <SortTh {...headerProps('status')} className="p-2 text-start">المطابقة</SortTh>
-            <SortTh {...headerProps('message')} className="p-2 text-start">الرسالة</SortTh>
-            <SortTh {...headerProps('warning')} className="p-2 text-start">تحذير</SortTh>
+            {co.ordered.map(c => (
+              <SortTh key={c.key} {...headerProps(...c.sort)} className={c.th}
+                      colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+            ))}
           </tr>
         </thead>
         <tbody>
           {sorted.map(l => (
             <tr key={l.id ?? l.row_no} className="border-b border-line align-top">
-              <td className="p-2 tabular-nums">{l.row_no}</td>
-              <td className="p-2 font-mono" dir="ltr">{l.itemcode || '—'}</td>
-              <td className="p-2">{l.item_name || l.item?.name || '—'}</td>
-              <td className="p-2 text-end tabular-nums">{l.qty ?? '—'}</td>
-              <td className="p-2 tabular-nums">{l.expiry || '—'}</td>
-              <td className={`p-2 ${LINE_STATUS[l.status]?.cls || ''}`}>{LINE_STATUS[l.status]?.label || l.status}</td>
-              <td className="p-2 text-muted">{l.message || ''}</td>
-              <td className="p-2 text-amber-700 dark:text-amber-300">{l.warning || ''}</td>
+              {co.ordered.map(c => <td key={c.key} className={c.td(l)} dir={c.ltr ? 'ltr' : undefined}>{c.cell(l)}</td>)}
             </tr>
           ))}
         </tbody>

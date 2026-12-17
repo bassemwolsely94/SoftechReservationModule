@@ -15,6 +15,8 @@ import ProgressBar from '../components/ProgressBar'
 import useBranchLabels from '../hooks/useBranchLabels'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 import useHelpTab from '../help/useHelpTab'
 import { wildcardMatch } from '../utils/wildcard'
 
@@ -254,6 +256,18 @@ function EarlyTab() {
   const { sorted: earlyRows, headerProps: eH } = useSortableRows(data?.open || [], {
     getValue: (r, k) => (k === 'categories' ? (r.categories || []).map(c => CAT_LABEL[c]).join('، ') : r[k]),
   })
+  const eCo = useColumnOrder('finance.supplier_terms.early', [
+    { key: 'supplier', label: 'المورد', type: 'text', cell: r => `${r.personcode} · ${r.supplier}` },
+    { key: 'docdate', label: 'الفاتورة', type: 'date', cell: r => <>{bl(r.branchcode)} · #{r.docnumber} · {r.docdate}</> },
+    { key: 'categories', label: 'الفئة', type: 'text', cell: r => r.categories.map(c => CAT_LABEL[c]).join('، ') },
+    { key: 'open_amount', label: 'المفتوح', type: 'number', cell: r => fmt(r.open_amount) },
+    { key: 'deadline', label: 'آخر موعد', type: 'date', cell: r => r.deadline },
+    { key: 'due_date', label: 'الاستحقاق', type: 'date', cell: r => r.due_date || '—' },
+    { key: 'days_gained', label: 'أيام مكسوبة', type: 'number', cell: r => r.days_gained ?? '—' },
+    { key: 'discount_pct', label: 'خصم %', type: 'number', cell: r => r.discount_pct ?? (r.bonus_note ? 'بونص' : '—') },
+    { key: 'discount_value', label: 'قيمة الخصم', type: 'number', cell: r => (r.discount_value == null ? (r.bonus_note || '—') : fmt2(r.discount_value)) },
+    { key: 'annualised_return_pct', label: 'العائد السنوي %', type: 'number', td: 'px-2 py-1.5 font-semibold', cell: r => r.annualised_return_pct ?? '—' },
+  ])
   if (isLoading) return <div className="text-center py-10 text-gray-400">جارٍ التحميل…</div>
   return (
     <div className="space-y-3">
@@ -261,27 +275,18 @@ function EarlyTab() {
         <Kpi label="خصم متاح لو دُفع في الموعد" value={`${fmt2(data?.available_value)} ج`} tone="text-emerald-700" />
         <Kpi label="خصم فات" value={`${fmt2(data?.foregone_value)} ج`} tone="text-red-700" sub="فاتورة ما زالت مفتوحة بعد آخر موعد للدفع المبكر" />
       </div>
-      <p className="text-xs text-gray-500">مرتبة بالعائد السنوي = خصم ÷ (100 − خصم) × 365 ÷ الأيام المكسوبة. للاسترشاد فقط — المالية تقرر ما يُدفع.</p>
+      <p className="text-xs text-gray-500">مرتبة بالعائد السنوي = خصم ÷ (100 − خصم) × 365 ÷ الأيام المكسوبة. للاسترشاد فقط — المالية تقرر ما يُدفع.
+        <ColumnOrderReset isCustom={eCo.isCustom} reset={eCo.reset} className="ms-2" /></p>
       <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto">
         <table className="w-full text-xs whitespace-nowrap">
           <thead className="bg-gray-50 text-gray-600"><tr>
-            {[['المورد', 'supplier', 'text'], ['الفاتورة', 'docdate', 'date'], ['الفئة', 'categories', 'text'], ['المفتوح', 'open_amount', 'number'],
-              ['آخر موعد', 'deadline', 'date'], ['الاستحقاق', 'due_date', 'date'], ['أيام مكسوبة', 'days_gained', 'number'], ['خصم %', 'discount_pct', 'number'],
-              ['قيمة الخصم', 'discount_value', 'number'], ['العائد السنوي %', 'annualised_return_pct', 'number']].map(([h, k, t]) =>
-              <SortTh key={h} {...eH(k, t)} className="text-right px-2 py-2">{h}</SortTh>)}
+            {eCo.ordered.map(c =>
+              <SortTh key={c.key} {...eH(c.key, c.type)} colProps={eCo.colProps(c.key)} dropTarget={eCo.dropTarget} className="text-right px-2 py-2">{c.label}</SortTh>)}
           </tr></thead>
           <tbody>
             {earlyRows.map(r => (
               <tr key={`${r.invoice_id}-${r.categories.join()}`} className="border-t">
-                <td className="px-2 py-1.5">{r.personcode} · {r.supplier}</td>
-                <td className="px-2 py-1.5">{bl(r.branchcode)} · #{r.docnumber} · {r.docdate}</td>
-                <td className="px-2 py-1.5">{r.categories.map(c => CAT_LABEL[c]).join('، ')}</td>
-                <td className="px-2 py-1.5">{fmt(r.open_amount)}</td>
-                <td className="px-2 py-1.5">{r.deadline}</td><td className="px-2 py-1.5">{r.due_date || '—'}</td>
-                <td className="px-2 py-1.5">{r.days_gained ?? '—'}</td>
-                <td className="px-2 py-1.5">{r.discount_pct ?? (r.bonus_note ? 'بونص' : '—')}</td>
-                <td className="px-2 py-1.5">{r.discount_value == null ? (r.bonus_note || '—') : fmt2(r.discount_value)}</td>
-                <td className="px-2 py-1.5 font-semibold">{r.annualised_return_pct ?? '—'}</td>
+                {eCo.ordered.map(c => <td key={c.key} className={c.td || 'px-2 py-1.5'}>{c.cell(r)}</td>)}
               </tr>
             ))}
           </tbody>
@@ -297,6 +302,18 @@ function OnTimeTab() {
   const { sorted: onTimeRows, headerProps: oH } = useSortableRows(data?.rows || [], {
     getValue: (r, k) => (k === 'local' || k === 'imported' ? r.by_category?.find(x => x.category === k)?.days_vs_terms : r[k]),
   })
+  const catDays = (r, c) => r.by_category.find(x => x.category === c)?.days_vs_terms
+  const oCo = useColumnOrder('finance.supplier_terms.on_time', [
+    { key: 'supplier', label: 'المورد', type: 'text', cell: r => `${r.personcode} · ${r.supplier}` },
+    { key: 'days_vs_terms', label: 'أيام مقابل الشروط', type: 'number',
+      td: r => `px-2 py-1.5 font-semibold ${Number(r.days_vs_terms) > 0 ? 'text-red-700' : 'text-emerald-700'}`, cell: r => r.days_vs_terms ?? '—' },
+    { key: 'local', label: 'محلي', type: 'number', cell: r => catDays(r, 'local') ?? '—' },
+    { key: 'imported', label: 'مستورد', type: 'number', cell: r => catDays(r, 'imported') ?? '—' },
+    { key: 'value', label: 'قيمة مقاسة', type: 'number', cell: r => fmt(r.value) },
+    { key: 'no_terms_value', label: 'بدون شروط', type: 'number', cell: r => fmt(r.no_terms_value) },
+    { key: 'paid_value', label: 'المدفوع', type: 'number', cell: r => fmt(r.paid_value) },
+    { key: 'coverage_pct', label: 'تغطية الربط %', type: 'number', cell: r => r.coverage_pct ?? '—' },
+  ])
   if (isLoading) return <div className="text-center py-10 text-gray-400">جارٍ التحميل…</div>
   return (
     <div className="space-y-3">
@@ -305,28 +322,19 @@ function OnTimeTab() {
              sub="المدفوع المربوط بفواتير في SOFTECH ÷ كل المدفوع — الأرقام تخص الجزء المربوط فقط" />
         <Kpi label="المدفوع للموردين الفعليين" value={`${fmt(data?.paid_value)} ج`} />
       </div>
+      <ColumnOrderReset isCustom={oCo.isCustom} reset={oCo.reset} />
       <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto">
         <table className="w-full text-xs whitespace-nowrap">
           <thead className="bg-gray-50 text-gray-600"><tr>
-            {[['المورد', 'supplier', 'text'], ['أيام مقابل الشروط', 'days_vs_terms', 'number'], ['محلي', 'local', 'number'], ['مستورد', 'imported', 'number'],
-              ['قيمة مقاسة', 'value', 'number'], ['بدون شروط', 'no_terms_value', 'number'], ['المدفوع', 'paid_value', 'number'],
-              ['تغطية الربط %', 'coverage_pct', 'number']].map(([h, k, t]) =>
-              <SortTh key={h} {...oH(k, t)} className="text-right px-2 py-2">{h}</SortTh>)}
+            {oCo.ordered.map(c =>
+              <SortTh key={c.key} {...oH(c.key, c.type)} colProps={oCo.colProps(c.key)} dropTarget={oCo.dropTarget} className="text-right px-2 py-2">{c.label}</SortTh>)}
           </tr></thead>
           <tbody>
-            {onTimeRows.map(r => {
-              const cat = (c) => r.by_category.find(x => x.category === c)?.days_vs_terms
-              return (
-                <tr key={r.personcode} className="border-t">
-                  <td className="px-2 py-1.5">{r.personcode} · {r.supplier}</td>
-                  <td className={`px-2 py-1.5 font-semibold ${Number(r.days_vs_terms) > 0 ? 'text-red-700' : 'text-emerald-700'}`}>{r.days_vs_terms ?? '—'}</td>
-                  <td className="px-2 py-1.5">{cat('local') ?? '—'}</td><td className="px-2 py-1.5">{cat('imported') ?? '—'}</td>
-                  <td className="px-2 py-1.5">{fmt(r.value)}</td><td className="px-2 py-1.5">{fmt(r.no_terms_value)}</td>
-                  <td className="px-2 py-1.5">{fmt(r.paid_value)}</td>
-                  <td className="px-2 py-1.5">{r.coverage_pct ?? '—'}</td>
-                </tr>
-              )
-            })}
+            {onTimeRows.map(r => (
+              <tr key={r.personcode} className="border-t">
+                {oCo.ordered.map(c => <td key={c.key} className={typeof c.td === 'function' ? c.td(r) : 'px-2 py-1.5'}>{c.cell(r)}</td>)}
+              </tr>
+            ))}
           </tbody>
         </table>
         {!data?.rows?.length && <div className="text-center py-10 text-gray-400 text-sm">لا مدفوعات للموردين في آخر سنة.</div>}
@@ -343,6 +351,18 @@ function ResidueTab() {
   const { sorted: rows, headerProps: rsH } = useSortableRows(clsRows, {
     getValue: (r, k) => (k === 'matched' ? Number(r.matched_approved || 0) + Number(r.matched_high_pending || 0) + Number(r.under_review || 0) : r[k]),
   })
+  const rCo = useColumnOrder('finance.supplier_terms.residue', [
+    { key: 'supplier', label: 'المورد', type: 'text', cell: r => `${r.personcode} · ${r.supplier}` },
+    { key: 'branch_name', label: 'الفرع', type: 'text', cell: r => r.branch_name },
+    { key: 'docnumber', label: 'الفاتورة', type: 'text', cell: r => `#${r.docnumber}` },
+    { key: 'docdate', label: 'التاريخ', type: 'date', cell: r => r.docdate },
+    { key: 'age_days', label: 'العمر (يوم)', type: 'number', cell: r => r.age_days },
+    { key: 'doc_value', label: 'القيمة', type: 'number', cell: r => fmt(r.doc_value) },
+    { key: 'open_in_softech', label: 'المفتوح', type: 'number', cell: r => fmt(r.open_in_softech) },
+    { key: 'matched', label: 'مطابقة مقترحة', type: 'number',
+      cell: r => fmt(Number(r.matched_approved || 0) + Number(r.matched_high_pending || 0) + Number(r.under_review || 0)) },
+    { key: 'status', label: 'الحالة', type: 'text', cell: r => r.status },
+  ])
   if (isLoading) return <div className="text-center py-10 text-gray-400">جارٍ التحميل…</div>
   return (
     <div className="space-y-3">
@@ -355,24 +375,18 @@ function ResidueTab() {
           <button key={k} onClick={() => setCls(k)} className={`px-3 py-1 rounded-lg border ${cls === k ? 'bg-brand-600 text-white' : 'bg-white'}`}>{l}</button>
         ))}
         <span className="text-xs text-gray-400 self-center">للقراءة — الإغلاق يتم في SOFTECH.</span>
+        <ColumnOrderReset isCustom={rCo.isCustom} reset={rCo.reset} className="self-center" />
       </div>
       <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto">
         <table className="w-full text-xs whitespace-nowrap">
           <thead className="bg-gray-50 text-gray-600"><tr>
-            {[['المورد', 'supplier', 'text'], ['الفرع', 'branch_name', 'text'], ['الفاتورة', 'docnumber', 'text'], ['التاريخ', 'docdate', 'date'],
-              ['العمر (يوم)', 'age_days', 'number'], ['القيمة', 'doc_value', 'number'], ['المفتوح', 'open_in_softech', 'number'],
-              ['مطابقة مقترحة', 'matched', 'number'], ['الحالة', 'status', 'text']].map(([h, k, t]) =>
-              <SortTh key={h} {...rsH(k, t)} className="text-right px-2 py-2">{h}</SortTh>)}
+            {rCo.ordered.map(c =>
+              <SortTh key={c.key} {...rsH(c.key, c.type)} colProps={rCo.colProps(c.key)} dropTarget={rCo.dropTarget} className="text-right px-2 py-2">{c.label}</SortTh>)}
           </tr></thead>
           <tbody>
             {rows.map(r => (
               <tr key={r.invoice_id} className="border-t">
-                <td className="px-2 py-1.5">{r.personcode} · {r.supplier}</td><td className="px-2 py-1.5">{r.branch_name}</td>
-                <td className="px-2 py-1.5">#{r.docnumber}</td><td className="px-2 py-1.5">{r.docdate}</td>
-                <td className="px-2 py-1.5">{r.age_days}</td><td className="px-2 py-1.5">{fmt(r.doc_value)}</td>
-                <td className="px-2 py-1.5">{fmt(r.open_in_softech)}</td>
-                <td className="px-2 py-1.5">{fmt(Number(r.matched_approved || 0) + Number(r.matched_high_pending || 0) + Number(r.under_review || 0))}</td>
-                <td className="px-2 py-1.5">{r.status}</td>
+                {rCo.ordered.map(c => <td key={c.key} className="px-2 py-1.5">{c.cell(r)}</td>)}
               </tr>
             ))}
           </tbody>

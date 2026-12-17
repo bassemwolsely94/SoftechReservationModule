@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 4 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 _NEW = T('اضغط «+ مستند جديد» تظهر النافذة.', 'Press "+ New document" to open the window.')
 _DOC = T('افتح أي مستند من القائمة.', 'Open any document from the list.')
 _LINES = T('افتح عرض أسعار أو فاتورة بيع (مش شبكة توزيع).', 'Open a quotation or sales invoice (not an allocation grid).')
@@ -149,7 +154,7 @@ SCREENS = [
         'steps': [
             T('«مستند جديد»: اختر النوع، والجهة (أو «جهة جديدة» مثل مستشفى)، والتاريخ ← «إنشاء وفتح».', '"New document": choose the type, the client (or "new client" such as a hospital) and the date → "Create and open".'),
         ],
-        'tips': [T('لو ظهر «وحدة المستندات التجارية غير مُفعَّلة» يجب تفعيلها من إعدادات السيرفر.', 'If "commercial documents module is not enabled" shows, it must be enabled in the server settings.'),
+        'tips': [_COLUMN_DRAG_TIP, T('لو ظهر «وحدة المستندات التجارية غير مُفعَّلة» يجب تفعيلها من إعدادات السيرفر.', 'If "commercial documents module is not enabled" shows, it must be enabled in the server settings.'),
                  T('لو ظهر «وحدة المستندات التجارية غير مُفعَّلة» يجب تفعيلها من إعدادات الخادم.', 'If "commercial documents module is not enabled" shows, it must be enabled in the server settings.')],
         'related': ['commerce.editor'],
         'tour': [
@@ -205,9 +210,9 @@ SCREENS = [
              'text': T('ينشئ المستند برقم جديد ويفتح صفحة تحريره.', 'Creates the document with a new number and opens its editor.'),
              'open_hint': _NEW},
         ],
-        'updated': '2026-10-30',
+        'updated': '2026-12-17',
     
-        'change_note': T('شرح أوضح لكل زر في جولة «اعرض لي»', 'Clearer explanation of every button in the "Show me" tour'),
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'commerce.editor',

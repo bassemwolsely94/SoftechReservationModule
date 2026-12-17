@@ -3,12 +3,14 @@
  * Works with the existing StaffProfile model.
  * No ERPUser migration required — uses softech_username/softech_user_id fields.
  */
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { usersApi, branchesApi } from '../api/client'
 import BranchSelect from '../components/BranchSelect'
 import SortTh from '../components/SortTh'
 import useServerSort from '../hooks/useServerSort'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 import MultiSelectFilter from '../components/MultiSelectFilter'
 import { notify } from '../components/ui'
 
@@ -268,6 +270,17 @@ function EditModal({ staffId, roles, branches, onClose, onSaved }) {
 }
 
 // ── Main Page ─────────────────────────────────────────────────────────────────
+// movable columns (the edit button stays put)
+const USER_COLUMNS = [
+  { key: 'user', label: 'المستخدم', sort: 'user__first_name' },
+  { key: 'erp', label: 'كود ERP', sort: 'softech_username' },
+  { key: 'role', label: 'الدور', sort: 'role' },
+  { key: 'branch', label: 'الفرع', sort: 'branch__name' },
+  { key: 'status', label: 'الحالة', sort: 'is_active' },
+  { key: 'pages', label: 'الصفحات المتاحة' },
+  { key: 'actions', pinned: true, style: { width: 80 } },
+]
+
 export default function UsersPage() {
   const qc = useQueryClient()
   const [editId, setEditId]   = useState(null)
@@ -298,6 +311,7 @@ export default function UsersPage() {
   const staff  = data?.results || []
   const roles  = data?.roles   || rolesData || []
   const total  = data?.count   || 0
+  const co = useColumnOrder('admin.staff', USER_COLUMNS)
 
   return (
     <div className="page-pad" dir="rtl">
@@ -332,6 +346,7 @@ export default function UsersPage() {
       </div>
 
       {/* Table */}
+      <div style={{ display: 'flex', justifyContent: 'flex-end' }}><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>
       <div style={{ background: 'white', borderRadius: 12, border: '1px solid #e5e9ed', overflow: 'hidden' }}>
         {isLoading ? (
           <div style={{ padding: 40, textAlign: 'center', color: '#9ca3af' }}>
@@ -348,20 +363,16 @@ export default function UsersPage() {
           <table className="data-table">
             <thead>
               <tr>
-                <SortTh {...headerProps('user__first_name')}>المستخدم</SortTh>
-                <SortTh {...headerProps('softech_username')}>كود ERP</SortTh>
-                <SortTh {...headerProps('role')}>الدور</SortTh>
-                <SortTh {...headerProps('branch__name')}>الفرع</SortTh>
-                <SortTh {...headerProps('is_active')}>الحالة</SortTh>
-                <th>الصفحات المتاحة</th>
-                <th style={{ width: 80 }} />
+                {co.ordered.map(c => (
+                  <SortTh key={c.key} {...(c.sort ? headerProps(c.sort) : {})} style={c.style}
+                          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>))}
               </tr>
             </thead>
             <tbody>
               {staff.map(s => {
                 const roleCfg = ROLE_COLORS[s.role] || { bg: '#f9fafb', color: '#6b7280' }
-                return (
-                  <tr key={s.id} onClick={() => setEditId(s.id)}>
+                const cells = {
+                  user: (
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                         <div style={{
@@ -382,6 +393,8 @@ export default function UsersPage() {
                         </div>
                       </div>
                     </td>
+                  ),
+                  erp: (
                     <td>
                       <div style={{ fontFamily: 'monospace', fontSize: 12, color: '#6b7280' }}>
                         {s.softech_username || '—'}
@@ -392,12 +405,18 @@ export default function UsersPage() {
                         </div>
                       )}
                     </td>
+                  ),
+                  role: (
                     <td>
                       <span className="badge" style={{ background: roleCfg.bg, color: roleCfg.color }}>
                         {roles.find(r => r.value === s.role)?.label || s.role}
                       </span>
                     </td>
+                  ),
+                  branch: (
                     <td style={{ fontSize: 13, color: '#6b7280' }}>{s.branch_name || '—'}</td>
+                  ),
+                  status: (
                     <td>
                       <span className="badge" style={{
                         background: s.is_active !== false ? '#f0fdf4' : '#fef2f2',
@@ -406,17 +425,26 @@ export default function UsersPage() {
                         {s.is_active !== false ? 'نشط' : 'معطل'}
                       </span>
                     </td>
+                  ),
+                  pages: (
                     <td>
                       <div style={{ fontSize: 11.5, color: '#6b7280', maxWidth: 180 }}>
                         {(s.allowed_pages || []).slice(0, 4).join('، ')}
                         {(s.allowed_pages || []).length > 4 && ` +${(s.allowed_pages || []).length - 4}`}
                       </div>
                     </td>
+                  ),
+                  actions: (
                     <td onClick={e => e.stopPropagation()}>
                       <button onClick={() => setEditId(s.id)} className="btn-secondary btn-xs">
                         تعديل
                       </button>
                     </td>
+                  ),
+                }
+                return (
+                  <tr key={s.id} onClick={() => setEditId(s.id)}>
+                    {co.ordered.map(c => <Fragment key={c.key}>{cells[c.key]}</Fragment>)}
                   </tr>
                 )
               })}

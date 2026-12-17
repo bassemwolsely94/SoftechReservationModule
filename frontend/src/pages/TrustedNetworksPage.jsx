@@ -8,12 +8,14 @@
  *
  * Keys (useGridKeyboard): ↑↓ move · Enter edit the row · Esc cancel the delete prompt.
  */
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { accessApi, branchesApi } from '../api/client'
 import useGridKeyboard from '../hooks/useGridKeyboard'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 import { networkBadgeParts } from '../components/NetworkBadge'
 
 const KINDS = [
@@ -31,39 +33,50 @@ function errText(e) {
   return Object.values(d).flat().join(' · ') || 'تعذّر الحفظ'
 }
 
-function EditRow({ draft, setDraft, branches, onSave, onCancel, saving, error }) {
+function EditRow({ draft, setDraft, branches, onSave, onCancel, saving, error, order }) {
   const set = (k, v) => setDraft(d => ({ ...d, [k]: v }))
   const key = e => { if (e.key === 'Enter') onSave(); if (e.key === 'Escape') onCancel() }
-  return (
-    <>
-      <tr className="bg-surface-2/60" onKeyDown={key}>
+  // the same cells as the table's columns, in the user's column order
+  const cells = {
+    name: (
         <td className="p-2"><input className="input w-full" value={draft.name} autoFocus placeholder="الاسم"
-                                   onChange={e => set('name', e.target.value)} /></td>
+                                   onChange={e => set('name', e.target.value)} /></td>),
+    cidr: (
         <td className="p-2"><input className="input w-full font-mono" dir="ltr" value={draft.cidr} placeholder="192.168.3.0/24"
-                                   onChange={e => set('cidr', e.target.value)} /></td>
+                                   onChange={e => set('cidr', e.target.value)} /></td>),
+    kind: (
         <td className="p-2">
           <select className="input w-full" value={draft.kind} onChange={e => set('kind', e.target.value)}>
             {KINDS.map(k => <option key={k.value} value={k.value}>{k.label}</option>)}
           </select>
-        </td>
+        </td>),
+    branch: (
         <td className="p-2">
           <select className="input w-full" value={draft.branch ?? ''} onChange={e => set('branch', e.target.value)}>
             <option value="">— بدون فرع —</option>
             {branches.map(b => <option key={b.id} value={b.id}>{b.name_ar || b.name}</option>)}
           </select>
-        </td>
+        </td>),
+    is_active: (
         <td className="p-2 text-center">
           <input type="checkbox" className="accent-brand-600" checked={!!draft.is_active}
                  onChange={e => set('is_active', e.target.checked)} />
-        </td>
+        </td>),
+    notes: (
         <td className="p-2"><input className="input w-full" value={draft.notes} placeholder="ملاحظات"
-                                   onChange={e => set('notes', e.target.value)} /></td>
+                                   onChange={e => set('notes', e.target.value)} /></td>),
+    actions: (
         <td className="p-2 whitespace-nowrap text-end">
           <button className="btn-primary text-xs px-3 py-1" disabled={saving} onClick={onSave}>حفظ</button>
           <button className="text-xs text-muted px-2" onClick={onCancel}>إلغاء</button>
-        </td>
+        </td>),
+  }
+  return (
+    <>
+      <tr className="bg-surface-2/60" onKeyDown={key}>
+        {order.map(k => <Fragment key={k}>{cells[k]}</Fragment>)}
       </tr>
-      {error && <tr><td colSpan={7} className="px-3 pb-2 text-xs text-red-600">{error}</td></tr>}
+      {error && <tr><td colSpan={order.length} className="px-3 pb-2 text-xs text-red-600">{error}</td></tr>}
     </>
   )
 }
@@ -116,6 +129,37 @@ export default function TrustedNetworksPage() {
     onConfirm: startEdit, onClose: () => setArmed(null),
   })
   const mine = networkBadgeParts(me.data)
+  // movable columns (the edit / delete buttons stay put); the inline edit row follows the same order
+  const columns = [
+    { key: 'name', label: 'الاسم', th: 'p-2 text-start', cell: r => <td className="p-2 font-medium">{r.name}</td> },
+    { key: 'cidr', label: 'النطاق (CIDR)', th: 'p-2 text-start', cell: r => <td className="p-2 font-mono" dir="ltr">{r.cidr}</td> },
+    { key: 'kind', label: 'النوع', th: 'p-2 text-start', cell: r => <td className="p-2">{KIND_LABEL[r.kind] || r.kind}</td> },
+    { key: 'branch', label: 'الفرع', th: 'p-2 text-start', cell: r => <td className="p-2">{r.branch_label || '—'}</td> },
+    { key: 'is_active', label: 'مفعّل', type: 'number', th: 'p-2 text-center', cell: r => (
+      <td className="p-2 text-center">
+        <input type="checkbox" className="accent-brand-600" checked={r.is_active}
+               onChange={() => toggle.mutate(r)} aria-label="مفعّل" />
+      </td>) },
+    { key: 'notes', label: 'ملاحظات', th: 'p-2 text-start', cell: r => <td className="p-2 text-muted">{r.notes}</td> },
+    { key: 'actions', pinned: true, th: 'p-2', cell: r => (
+      <td className="p-2 whitespace-nowrap text-end">
+        {armed === r.id ? (
+          <>
+            <span className="text-xs text-red-600 me-2">حذف «{r.name}»؟</span>
+            <button className="text-xs text-red-600 font-semibold px-2" disabled={remove.isPending}
+                    onClick={() => remove.mutate(r.id)}>نعم، احذف</button>
+            <button className="text-xs text-muted px-2" onClick={() => setArmed(null)}>لا</button>
+          </>
+        ) : (
+          <>
+            <button className="text-xs text-brand-600 px-2" onClick={() => startEdit(r)}>✎ تعديل</button>
+            <button data-tour="admin-networks-delete" className="text-xs text-red-600 px-2" onClick={() => setArmed(r.id)}>حذف</button>
+          </>
+        )}
+      </td>) },
+  ]
+  const co = useColumnOrder('admin.trusted_networks', columns)
+  const order = co.ordered.map(c => c.key)
 
   return (
     <div className="space-y-4">
@@ -138,62 +182,36 @@ export default function TrustedNetworksPage() {
       </div>
 
       {error && editing == null && <div className="text-sm text-red-600">{error}</div>}
+      <div className="flex justify-end"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>
 
       <div data-tour="admin-networks-table" className="card p-0 overflow-x-auto" {...kb.containerProps}>
         <table className="w-full text-sm">
           <thead>
             <tr className="text-muted border-b border-line">
-              <SortTh {...headerProps('name')} className="p-2 text-start">الاسم</SortTh>
-              <SortTh {...headerProps('cidr')} className="p-2 text-start">النطاق (CIDR)</SortTh>
-              <SortTh {...headerProps('kind')} className="p-2 text-start">النوع</SortTh>
-              <SortTh {...headerProps('branch')} className="p-2 text-start">الفرع</SortTh>
-              <SortTh {...headerProps('is_active', 'number')} className="p-2 text-center">مفعّل</SortTh>
-              <SortTh {...headerProps('notes')} className="p-2 text-start">ملاحظات</SortTh>
-              <th className="p-2" />
+              {co.ordered.map(c => (
+                <SortTh key={c.key} {...(c.label ? headerProps(c.key, c.type) : {})} className={c.th}
+                        colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>))}
             </tr>
           </thead>
           <tbody>
             {editing === 'new' && (
               <EditRow draft={draft} setDraft={setDraft} branches={branches} saving={save.isPending}
-                       onSave={() => save.mutate()} onCancel={cancel} error={error} />
+                       onSave={() => save.mutate()} onCancel={cancel} error={error} order={order} />
             )}
             {sorted.map(r => editing === r.id ? (
               <EditRow key={r.id} draft={draft} setDraft={setDraft} branches={branches} saving={save.isPending}
-                       onSave={() => save.mutate()} onCancel={cancel} error={error} />
+                       onSave={() => save.mutate()} onCancel={cancel} error={error} order={order} />
             ) : (() => {
               const rp = kb.rowProps(r)
               return (
                 <tr key={r.id} {...rp} className={`border-b border-line ${rp.className} ${r.is_active ? '' : 'opacity-50'}`}
                     onDoubleClick={() => startEdit(r)}>
-                  <td className="p-2 font-medium">{r.name}</td>
-                  <td className="p-2 font-mono" dir="ltr">{r.cidr}</td>
-                  <td className="p-2">{KIND_LABEL[r.kind] || r.kind}</td>
-                  <td className="p-2">{r.branch_label || '—'}</td>
-                  <td className="p-2 text-center">
-                    <input type="checkbox" className="accent-brand-600" checked={r.is_active}
-                           onChange={() => toggle.mutate(r)} aria-label="مفعّل" />
-                  </td>
-                  <td className="p-2 text-muted">{r.notes}</td>
-                  <td className="p-2 whitespace-nowrap text-end">
-                    {armed === r.id ? (
-                      <>
-                        <span className="text-xs text-red-600 me-2">حذف «{r.name}»؟</span>
-                        <button className="text-xs text-red-600 font-semibold px-2" disabled={remove.isPending}
-                                onClick={() => remove.mutate(r.id)}>نعم، احذف</button>
-                        <button className="text-xs text-muted px-2" onClick={() => setArmed(null)}>لا</button>
-                      </>
-                    ) : (
-                      <>
-                        <button className="text-xs text-brand-600 px-2" onClick={() => startEdit(r)}>✎ تعديل</button>
-                        <button data-tour="admin-networks-delete" className="text-xs text-red-600 px-2" onClick={() => setArmed(r.id)}>حذف</button>
-                      </>
-                    )}
-                  </td>
+                  {co.ordered.map(c => <Fragment key={c.key}>{c.cell(r)}</Fragment>)}
                 </tr>
               )
             })())}
             {!rows.length && editing !== 'new' && !list.isLoading && (
-              <tr><td colSpan={7} className="p-6 text-center text-muted">
+              <tr><td colSpan={co.ordered.length} className="p-6 text-center text-muted">
                 لا توجد شبكات بعد. شغّل أمر seed_trusted_networks لإضافة شبكات الفروع، أو أضف شبكة يدوياً.
               </td></tr>
             )}

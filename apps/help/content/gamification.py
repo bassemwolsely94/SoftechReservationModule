@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 4 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 MODULE = {
     'key': 'gamification', 'group': 'home', 'icon': '🏆',
     'brief': T('شغلك المسجّل بيكسبك نقاط ومستويات وشارات، وتقدر تستبدل النقاط بمكافآت.',
@@ -252,6 +257,7 @@ SCREENS = [
                        'The reward catalog (add, edit cost, stock, monthly limit and minimum level, switch on/off), each rule\'s points, daily cap and points per role, level titles and thresholds, manual recognition with a written reason, and recalculation. Every edit is recorded in the "Change log".')},
         ],
         'tips': [
+            _COLUMN_DRAG_TIP,
             T('المبيعات تُحتسب من كود المستخدم في SOFTECH — اطلب من مدير النظام ربط كودك بحسابك وإلا لن تظهر نقاط مبيعاتك.',
               'Sales are counted by your SOFTECH user code — ask the system admin to link your code to your account, otherwise your sales will not score.'),
             T('لا يمكن احتساب نفس العمل مرتين، ولا يمكن لأحد منح نفسه نقاطاً.',
@@ -427,6 +433,7 @@ SCREENS = [
              'text': T('يحفظ لقب المستوى (عربي وإنجليزي) والنقاط المطلوبة للوصول له.', 'Saves the level title (Arabic and English) and the points needed to reach it.'),
              'open_hint': T('يظهر في السطر بس لما تغيّر قيمة فيه.', 'Shown on the row only once you change a value in it.')},
         ],
-        'updated': '2026-11-22',
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
 ]

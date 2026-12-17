@@ -10,6 +10,8 @@ import SortTh from '../components/SortTh'
 import useSortableRows from '../hooks/useSortableRows'
 import useServerSort from '../hooks/useServerSort'
 import useGridKeyboard from '../hooks/useGridKeyboard'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 import { canBulkDecide, decideMany } from './approvalsBulk'
 
 const SERVER_SORT_KEYS = ['title', 'workflow__name_ar', 'requested_by_sort', 'status_rank', 'requested_at']
@@ -122,8 +124,9 @@ export default function ApprovalsPage() {
   const client = useSortableRows(requests, { getValue, persistKey: 'approvals-pending', keys: CLIENT_KEYS })
   const server = useServerSort(ordering, setOrdering, { allowed: SERVER_SORT_KEYS })
   const th = (key, type, label) => (
-    <SortTh {...(tab === 'pending' ? client.headerProps(key, type) : server.headerProps(SERVER_KEY[key], type))}
-            className="px-4 py-3 text-right font-semibold text-gray-600">{label}</SortTh>
+    <SortTh key={key} {...(tab === 'pending' ? client.headerProps(key, type) : server.headerProps(SERVER_KEY[key], type))}
+            className="px-4 py-3 text-right font-semibold text-gray-600"
+            colProps={co.colProps(key)} dropTarget={co.dropTarget}>{label}</SortTh>
   )
   const rows = tab === 'pending' ? client.sorted : requests
 
@@ -143,6 +146,48 @@ export default function ApprovalsPage() {
     rows: pending ? rows : [], getKey: r => r.id, enabled: pending && !selected && !bulkBusy,
     onToggle: r => toggle(r.id), onSelectAll: toggleAll, onConfirm: r => setSelected(r),
   })
+
+  // movable columns (checkbox + decide button stay put); the checkbox exists on «بانتظار القرار» only
+  const columns = [
+    ...(pending ? [{ key: 'sel', pinned: true,
+      head: () => (
+        <th key="sel" className="px-3 py-3 w-8" {...co.colProps('sel')}>
+          <input type="checkbox" aria-label="تحديد الكل" checked={allTicked} onChange={toggleAll} />
+        </th>),
+      cell: req => (
+        <td key="sel" className="px-3 py-3">
+          <input type="checkbox" aria-label={`تحديد ${req.title}`} checked={ticked.has(req.id)}
+                 onChange={() => toggle(req.id)} />
+        </td>) }] : []),
+    { key: 'title', head: () => th('title', 'text', 'العنوان'),
+      cell: req => <td key="title" className="px-4 py-3 font-medium text-gray-900">{req.title}</td> },
+    { key: 'workflow', head: () => th('workflow', 'text', 'النوع'),
+      cell: req => <td key="workflow" className="px-4 py-3 text-gray-500">{req.workflow_name || '—'}</td> },
+    { key: 'by', head: () => th('by', 'text', 'مقدم الطلب'),
+      cell: req => <td key="by" className="px-4 py-3 text-gray-600">{req.requested_by_name || '—'}</td> },
+    { key: 'status', head: () => th('status', 'text', 'الحالة'),
+      cell: req => <td key="status" className="px-4 py-3"><StatusBadge status={req.status} /></td> },
+    { key: 'date', head: () => th('date', 'date', 'التاريخ'),
+      cell: req => (
+        <td key="date" className="px-4 py-3 text-gray-500 text-xs">
+          {req.requested_at ? new Date(req.requested_at).toLocaleDateString('ar-EG') : '—'}
+        </td>) },
+    { key: 'actions', pinned: true,
+      head: () => <th key="actions" className="px-4 py-3" {...co.colProps('actions')}></th>,
+      cell: req => (
+        <td key="actions" className="px-4 py-3">
+          {tab === 'pending' && (
+            <button
+              data-tour="hr-approvals-decide"
+              onClick={() => setSelected(req)}
+              className="px-3 py-1 bg-brand-600 text-white rounded-lg text-xs hover:bg-brand-700"
+            >
+              اتخاذ قرار
+            </button>
+          )}
+        </td>) },
+  ]
+  const co = useColumnOrder('hr.approvals', columns)
 
   const runBulk = async (decision) => {
     if (!canBulkDecide(decision, tickedIds.length, bulkNote) || bulkBusy) return
@@ -231,23 +276,14 @@ export default function ApprovalsPage() {
             </button>
           </div>
         )}
+        <div className="mb-1 flex justify-end"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>
         <div {...kb.containerProps}
              className={`bg-white rounded-xl border border-gray-200 overflow-hidden ${kb.containerProps.className}`}
              data-tour="hr-approvals-table" data-testid="approvals-grid">
           <table className="w-full text-sm">
             <thead>
               <tr className="bg-gray-50 border-b border-gray-200">
-                {pending && (
-                  <th className="px-3 py-3 w-8">
-                    <input type="checkbox" aria-label="تحديد الكل" checked={allTicked} onChange={toggleAll} />
-                  </th>
-                )}
-                {th('title', 'text', 'العنوان')}
-                {th('workflow', 'text', 'النوع')}
-                {th('by', 'text', 'مقدم الطلب')}
-                {th('status', 'text', 'الحالة')}
-                {th('date', 'date', 'التاريخ')}
-                <th className="px-4 py-3"></th>
+                {co.ordered.map(c => c.head())}
               </tr>
             </thead>
             <tbody>
@@ -256,30 +292,7 @@ export default function ApprovalsPage() {
                 return (
                 <tr key={req.id} {...rp}
                     className={`border-b border-gray-100 hover:bg-gray-50 ${ticked.has(req.id) && pending ? 'bg-brand-50' : ''} ${rp.className || ''}`}>
-                  {pending && (
-                    <td className="px-3 py-3">
-                      <input type="checkbox" aria-label={`تحديد ${req.title}`} checked={ticked.has(req.id)}
-                             onChange={() => toggle(req.id)} />
-                    </td>
-                  )}
-                  <td className="px-4 py-3 font-medium text-gray-900">{req.title}</td>
-                  <td className="px-4 py-3 text-gray-500">{req.workflow_name || '—'}</td>
-                  <td className="px-4 py-3 text-gray-600">{req.requested_by_name || '—'}</td>
-                  <td className="px-4 py-3"><StatusBadge status={req.status} /></td>
-                  <td className="px-4 py-3 text-gray-500 text-xs">
-                    {req.requested_at ? new Date(req.requested_at).toLocaleDateString('ar-EG') : '—'}
-                  </td>
-                  <td className="px-4 py-3">
-                    {tab === 'pending' && (
-                      <button
-                        data-tour="hr-approvals-decide"
-                        onClick={() => setSelected(req)}
-                        className="px-3 py-1 bg-brand-600 text-white rounded-lg text-xs hover:bg-brand-700"
-                      >
-                        اتخاذ قرار
-                      </button>
-                    )}
-                  </td>
+                  {co.ordered.map(c => c.cell(req))}
                 </tr>
                 )
               })}

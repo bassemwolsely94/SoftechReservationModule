@@ -9,6 +9,8 @@ import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { marketplaceApi } from '../../api/client'
 import SortTh from '../../components/SortTh'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
 import useServerSort from '../../hooks/useServerSort'
 import useSortableRows from '../../hooks/useSortableRows'
 import useGridKeyboard from '../../hooks/useGridKeyboard'
@@ -28,6 +30,30 @@ const NEXT = {
 }
 const CANCELLABLE = new Set(['accepted', 'preparing', 'ready'])
 const ORDERING = ['created_at', 'status', 'channel', 'branch', 'external_id', 'platform_total', 'customer_name']
+
+const LINE_COLUMNS = [
+  { key: 'name', label: 'الصنف', sort: ['name'], td: () => 'px-2 py-1', ltr: true,
+    cell: l => <>{l.name || l.external_sku}{l.item_code ? <span className="text-gray-400 text-xs"> · {l.item_code}</span> : null}</> },
+  { key: 'qty', label: 'الكمية', sort: ['qty', 'number'], td: () => 'px-2 py-1', cell: l => qtyText(l.qty) },
+  { key: 'platform_unit_price', label: 'سعر المنصة', sort: ['platform_unit_price', 'number'], td: () => 'px-2 py-1',
+    cell: l => money(l.platform_unit_price) },
+  { key: 'problem_label', label: 'المشكلة', sort: ['problem_label'], td: l => `px-2 py-1 ${l.problem ? 'text-red-600' : 'text-gray-400'}`,
+    cell: l => (l.problem ? l.problem_label : '—') },
+]
+
+const ORDER_COLUMNS = [
+  { key: 'created_at', label: 'الوقت', sort: ['created_at', 'date'], td: () => 'px-3 py-2 whitespace-nowrap text-gray-500', cell: r => dateTime(r.created_at) },
+  { key: 'external_id', label: 'رقم الطلب', sort: ['external_id'], td: () => 'px-3 py-2 font-medium', ltr: true,
+    cell: r => <>{r.external_id}{r.source === 'manual' && <span className="text-[10px] text-gray-400"> · يدوي</span>}</> },
+  { key: 'channel', label: 'المنصة', sort: ['channel'], td: () => 'px-3 py-2', cell: r => r.channel_name },
+  { key: 'branch', label: 'الفرع', sort: ['branch'], td: () => 'px-3 py-2', cell: r => r.branch_name },
+  { key: 'customer_name', label: 'العميل', sort: ['customer_name'], td: () => 'px-3 py-2',
+    cell: r => <>{r.customer_name || '—'}<div className="text-xs text-gray-400" dir="ltr">{r.customer_phone}</div></> },
+  { key: 'platform_total', label: 'الإجمالي', sort: ['platform_total', 'number'], td: () => 'px-3 py-2',
+    cell: r => <>{money(r.platform_total)}<div className="text-xs text-gray-400">{r.line_count} صنف</div></> },
+  { key: 'status', label: 'الحالة', sort: ['status'], td: () => 'px-3 py-2',
+    cell: r => <><StatusChip status={r.status} label={r.status_label} />{r.needs_review && <span className="ms-1 text-amber-600" title="يحتاج مراجعة">⚠</span>}</> },
+]
 
 function StatusChip({ status, label }) {
   return (
@@ -69,6 +95,7 @@ function OrderPanel({ id, canCreate, onClose }) {
   const busy = accept.isPending || reject.isPending || move.isPending || cancel.isPending
   const o = q.data
   const lines = useSortableRows(o?.lines || [], { persistKey: 'mp-order-lines' })
+  const lco = useColumnOrder('marketplace.orders.lines', LINE_COLUMNS)
 
   return (
     <aside className="bg-white rounded-xl border p-3 space-y-3 lg:sticky lg:top-4" data-tour="marketplace-order-panel">
@@ -108,23 +135,21 @@ function OrderPanel({ id, canCreate, onClose }) {
           </ul>
         )}
 
+        <ColumnOrderReset isCustom={lco.isCustom} reset={lco.reset} />
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="text-gray-500 text-xs">
               <tr>
-                <SortTh {...lines.headerProps('name')} className="text-start px-2 py-1">الصنف</SortTh>
-                <SortTh {...lines.headerProps('qty', 'number')} className="text-start px-2 py-1">الكمية</SortTh>
-                <SortTh {...lines.headerProps('platform_unit_price', 'number')} className="text-start px-2 py-1">سعر المنصة</SortTh>
-                <SortTh {...lines.headerProps('problem_label')} className="text-start px-2 py-1">المشكلة</SortTh>
+                {lco.ordered.map(c => (
+                  <SortTh key={c.key} {...lines.headerProps(...c.sort)} className="text-start px-2 py-1"
+                          colProps={lco.colProps(c.key)} dropTarget={lco.dropTarget}>{c.label}</SortTh>
+                ))}
               </tr>
             </thead>
             <tbody>
               {lines.sorted.map(l => (
                 <tr key={l.id} className="border-t">
-                  <td className="px-2 py-1" dir="ltr">{l.name || l.external_sku}{l.item_code ? <span className="text-gray-400 text-xs"> · {l.item_code}</span> : null}</td>
-                  <td className="px-2 py-1">{qtyText(l.qty)}</td>
-                  <td className="px-2 py-1">{money(l.platform_unit_price)}</td>
-                  <td className={`px-2 py-1 ${l.problem ? 'text-red-600' : 'text-gray-400'}`}>{l.problem ? l.problem_label : '—'}</td>
+                  {lco.ordered.map(c => <td key={c.key} className={c.td(l)} dir={c.ltr ? 'ltr' : undefined}>{c.cell(l)}</td>)}
                 </tr>
               ))}
             </tbody>
@@ -199,6 +224,7 @@ export default function OrdersTab({ canCreate }) {
   const rows = rowsOf(q.data)
   const getKey = useCallback(r => r.id, [])
   const kb = useGridKeyboard({ rows, getKey, onConfirm: r => setOpenId(r.id), onClose: () => setOpenId(null) })
+  const co = useColumnOrder('marketplace.orders', ORDER_COLUMNS)
 
   return (
     <div className="space-y-3">
@@ -212,39 +238,31 @@ export default function OrdersTab({ canCreate }) {
           {(channels.data || []).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
         <button onClick={() => q.refetch()} className={btnQuiet} disabled={q.isFetching}>⟳ تحديث</button>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       </div>
       <div className={`grid gap-3 ${openId ? 'lg:grid-cols-[1fr_26rem]' : ''}`}>
         <div className="bg-white rounded-xl border overflow-x-auto" {...kb.containerProps} data-tour="marketplace-orders-grid">
           <table className="w-full text-sm">
             <thead className="bg-gray-50 text-gray-600 text-xs">
               <tr>
-                <SortTh {...sort.headerProps('created_at', 'date')} className="text-start px-3 py-2">الوقت</SortTh>
-                <SortTh {...sort.headerProps('external_id')} className="text-start px-3 py-2">رقم الطلب</SortTh>
-                <SortTh {...sort.headerProps('channel')} className="text-start px-3 py-2">المنصة</SortTh>
-                <SortTh {...sort.headerProps('branch')} className="text-start px-3 py-2">الفرع</SortTh>
-                <SortTh {...sort.headerProps('customer_name')} className="text-start px-3 py-2">العميل</SortTh>
-                <SortTh {...sort.headerProps('platform_total', 'number')} className="text-start px-3 py-2">الإجمالي</SortTh>
-                <SortTh {...sort.headerProps('status')} className="text-start px-3 py-2">الحالة</SortTh>
+                {co.ordered.map(c => (
+                  <SortTh key={c.key} {...sort.headerProps(...c.sort)} className="text-start px-3 py-2"
+                          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                ))}
               </tr>
             </thead>
             <tbody>
-              {q.isLoading && <tr><td colSpan={7} className="py-10 text-center text-gray-400">جاري التحميل…</td></tr>}
-              {q.isError && <tr><td colSpan={7} className="py-10 text-center text-red-600">{errText(q.error)}</td></tr>}
+              {q.isLoading && <tr><td colSpan={co.ordered.length} className="py-10 text-center text-gray-400">جاري التحميل…</td></tr>}
+              {q.isError && <tr><td colSpan={co.ordered.length} className="py-10 text-center text-red-600">{errText(q.error)}</td></tr>}
               {!q.isLoading && !q.isError && rows.length === 0 && (
-                <tr><td colSpan={7} className="py-10 text-center text-gray-400">لا توجد طلبات.</td></tr>
+                <tr><td colSpan={co.ordered.length} className="py-10 text-center text-gray-400">لا توجد طلبات.</td></tr>
               )}
               {rows.map(r => {
                 const rp = kb.rowProps(r)
                 return (
                   <tr key={r.id} {...rp} onClick={() => setOpenId(r.id)}
                     className={`border-t cursor-pointer hover:bg-gray-50 ${openId === r.id ? 'bg-brand-50' : ''} ${rp.className}`}>
-                    <td className="px-3 py-2 whitespace-nowrap text-gray-500">{dateTime(r.created_at)}</td>
-                    <td className="px-3 py-2 font-medium" dir="ltr">{r.external_id}{r.source === 'manual' && <span className="text-[10px] text-gray-400"> · يدوي</span>}</td>
-                    <td className="px-3 py-2">{r.channel_name}</td>
-                    <td className="px-3 py-2">{r.branch_name}</td>
-                    <td className="px-3 py-2">{r.customer_name || '—'}<div className="text-xs text-gray-400" dir="ltr">{r.customer_phone}</div></td>
-                    <td className="px-3 py-2">{money(r.platform_total)}<div className="text-xs text-gray-400">{r.line_count} صنف</div></td>
-                    <td className="px-3 py-2"><StatusChip status={r.status} label={r.status_label} />{r.needs_review && <span className="ms-1 text-amber-600" title="يحتاج مراجعة">⚠</span>}</td>
+                    {co.ordered.map(c => <td key={c.key} className={c.td(r)} dir={c.ltr ? 'ltr' : undefined}>{c.cell(r)}</td>)}
                   </tr>
                 )
               })}

@@ -8,6 +8,8 @@ import { paymentAuditApi } from '../api/client'
 import useHelpTab from '../help/useHelpTab'
 import useServerSort from '../hooks/useServerSort'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 
 const EXC_SORT = ['exception_type', 'payment__amount', 'payment__reference_number', 'status', 'created_at']
 const STMT_SORT = ['bank_name', 'total_lines', 'matched_lines', 'status', 'imported_at']
@@ -20,6 +22,103 @@ const EXCEPTION_STATUS_COLORS = {
   resolved:   'bg-green-100 text-green-800',
   dismissed:  'bg-gray-100 text-gray-500',
   escalated:  'bg-red-100 text-red-700',
+}
+
+const TH = 'px-4 py-3 text-right font-semibold text-gray-600'
+
+// exceptions grid — `sort` = [ordering field, type]; the action column stays pinned at the end
+const EXC_COLUMNS = [
+  { key: 'type', label: 'نوع الاستثناء', sort: ['exception_type'], cell: ex => (
+    <td key="type" className="px-4 py-3 font-medium">
+      {ex.exception_type_label || ex.exception_type}
+    </td>) },
+  { key: 'amount', label: 'المبلغ', sort: ['payment__amount', 'number'], cell: ex => (
+    <td key="amount" className="px-4 py-3 font-semibold">
+      {ex.payment_amount ? Number(ex.payment_amount).toLocaleString('ar-EG') + ' ج' : '—'}
+    </td>) },
+  { key: 'ref', label: 'المرجع', sort: ['payment__reference_number'], cell: ex => (
+    <td key="ref" className="px-4 py-3 text-gray-500 font-mono text-xs">
+      {ex.payment_ref || '—'}
+    </td>) },
+  { key: 'status', label: 'الحالة', sort: ['status'], cell: ex => (
+    <td key="status" className="px-4 py-3">
+      <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${EXCEPTION_STATUS_COLORS[ex.status] || 'bg-gray-100'}`}>
+        {ex.status_label || ex.status}
+      </span>
+    </td>) },
+  { key: 'date', label: 'التاريخ', sort: ['created_at', 'date'], cell: ex => (
+    <td key="date" className="px-4 py-3 text-gray-500 text-xs">
+      {ex.created_at ? new Date(ex.created_at).toLocaleDateString('ar-EG') : '—'}
+    </td>) },
+  { key: 'action', label: '', pinned: true, th: 'px-4 py-3', cell: (ex, { setResolving }) => (
+    <td key="action" className="px-4 py-3">
+      {ex.status === 'open' && (
+        <button data-tour="finance-payment-audit-handle" onClick={() => setResolving(ex)}
+          className="text-xs text-brand-600 hover:underline">
+          معالجة
+        </button>
+      )}
+    </td>) },
+]
+
+const STMT_COLUMNS = [
+  { key: 'bank', label: 'البنك / الحساب', sort: ['bank_name'], cell: s => (
+    <td key="bank" className="px-4 py-3 font-medium text-xs">
+      {s.bank_name || `#${s.id}`}
+      {s.account_number && <span className="text-gray-400 font-mono"> · {s.account_number}</span>}
+    </td>) },
+  { key: 'total', label: 'إجمالي السطور', sort: ['total_lines', 'number'], cell: s => <td key="total" className="px-4 py-3">{s.total_lines ?? '—'}</td> },
+  { key: 'matched', label: 'مطابق', sort: ['matched_lines', 'number'], cell: s => <td key="matched" className="px-4 py-3">{s.matched_lines ?? '—'}</td> },
+  { key: 'rate', label: 'نسبة المطابقة', cell: s => (
+    <td key="rate" className="px-4 py-3">
+      {s.match_rate != null ? (
+        <div className="flex items-center gap-2">
+          <div className="flex-1 bg-gray-200 rounded-full h-1.5">
+            <div className="bg-green-500 h-1.5 rounded-full"
+              style={{ width: `${Math.min(100, Math.round(s.match_rate))}%` }} />
+          </div>
+          <span className="text-xs">{Math.round(s.match_rate)}%</span>
+        </div>
+      ) : '—'}
+    </td>) },
+  { key: 'status', label: 'الحالة', sort: ['status'], cell: s => (
+    <td key="status" className="px-4 py-3">
+      <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${
+        s.status === 'completed' ? 'bg-green-100 text-green-800' :
+        s.status === 'pending' ? 'bg-amber-100 text-amber-800' :
+        s.status === 'failed' ? 'bg-red-100 text-red-700' :
+        'bg-gray-100 text-gray-600'
+      }`}>
+        {s.status_label || s.status}
+      </span>
+      {s.status === 'failed' && s.error_message && (
+        <p className="text-xs text-red-600 mt-1 max-w-xs">{s.error_message}</p>
+      )}
+    </td>) },
+  { key: 'date', label: 'التاريخ', sort: ['imported_at', 'date'], cell: s => (
+    <td key="date" className="px-4 py-3 text-gray-500 text-xs">
+      {s.imported_at ? new Date(s.imported_at).toLocaleDateString('ar-EG') : '—'}
+    </td>) },
+  { key: 'action', label: '', pinned: true, th: 'px-4 py-3', cell: (s, { runMatch }) => (
+    <td key="action" className="px-4 py-3">
+      {s.status === 'pending' && (
+        <button
+          data-tour="finance-payment-audit-run-matching"
+          onClick={() => runMatch.mutate(s.id)}
+          disabled={runMatch.isPending}
+          className="text-xs text-brand-600 hover:underline disabled:opacity-50"
+        >
+          تشغيل المطابقة
+        </button>
+      )}
+    </td>) },
+]
+
+function OrderedHead({ co, sortProps }) {
+  return co.ordered.map(c => (
+    <SortTh key={c.key} {...(c.sort ? sortProps(...c.sort) : {})} className={c.th || TH}
+      colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+  ))
 }
 
 const EMPTY_FORM = { branch: '', bank_name: '', account_number: '', payment_method: '', statement_from: '', statement_to: '' }
@@ -244,6 +343,9 @@ export default function PaymentAuditPage() {
     onSuccess:  () => qc.invalidateQueries({ queryKey: ['payment-audit', 'statements'] }),
   })
 
+  const excCo  = useColumnOrder('finance.payment-audit.exceptions', EXC_COLUMNS)
+  const stmtCo = useColumnOrder('finance.payment-audit.statements', STMT_COLUMNS)
+
   const statements = stmtsData?.results || stmtsData || []
   const exceptions  = excData?.results  || excData   || []
 
@@ -290,45 +392,17 @@ export default function PaymentAuditPage() {
           </div>
         ) : (
           <div data-tour="finance-payment-audit-exceptions" className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+            {excCo.isCustom && <div className="px-4 pt-2 text-left"><ColumnOrderReset isCustom={excCo.isCustom} reset={excCo.reset} /></div>}
             <table className="w-full text-sm">
               <thead>
                 <tr className="bg-gray-50 border-b border-gray-200">
-                  <SortTh {...excSort('exception_type')} className="px-4 py-3 text-right font-semibold text-gray-600">نوع الاستثناء</SortTh>
-                  <SortTh {...excSort('payment__amount', 'number')} className="px-4 py-3 text-right font-semibold text-gray-600">المبلغ</SortTh>
-                  <SortTh {...excSort('payment__reference_number')} className="px-4 py-3 text-right font-semibold text-gray-600">المرجع</SortTh>
-                  <SortTh {...excSort('status')} className="px-4 py-3 text-right font-semibold text-gray-600">الحالة</SortTh>
-                  <SortTh {...excSort('created_at', 'date')} className="px-4 py-3 text-right font-semibold text-gray-600">التاريخ</SortTh>
-                  <th className="px-4 py-3"></th>
+                  <OrderedHead co={excCo} sortProps={excSort} />
                 </tr>
               </thead>
               <tbody>
                 {exceptions.map(ex => (
                   <tr key={ex.id} className="border-b border-gray-100 hover:bg-gray-50">
-                    <td className="px-4 py-3 font-medium">
-                      {ex.exception_type_label || ex.exception_type}
-                    </td>
-                    <td className="px-4 py-3 font-semibold">
-                      {ex.payment_amount ? Number(ex.payment_amount).toLocaleString('ar-EG') + ' ج' : '—'}
-                    </td>
-                    <td className="px-4 py-3 text-gray-500 font-mono text-xs">
-                      {ex.payment_ref || '—'}
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${EXCEPTION_STATUS_COLORS[ex.status] || 'bg-gray-100'}`}>
-                        {ex.status_label || ex.status}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-gray-500 text-xs">
-                      {ex.created_at ? new Date(ex.created_at).toLocaleDateString('ar-EG') : '—'}
-                    </td>
-                    <td className="px-4 py-3">
-                      {ex.status === 'open' && (
-                        <button data-tour="finance-payment-audit-handle" onClick={() => setResolving(ex)}
-                          className="text-xs text-brand-600 hover:underline">
-                          معالجة
-                        </button>
-                      )}
-                    </td>
+                    {excCo.ordered.map(c => c.cell(ex, { setResolving }))}
                   </tr>
                 ))}
               </tbody>
@@ -347,66 +421,17 @@ export default function PaymentAuditPage() {
           </div>
         ) : (
           <div data-tour="finance-payment-audit-statements" className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+            {stmtCo.isCustom && <div className="px-4 pt-2 text-left"><ColumnOrderReset isCustom={stmtCo.isCustom} reset={stmtCo.reset} /></div>}
             <table className="w-full text-sm">
               <thead>
                 <tr className="bg-gray-50 border-b border-gray-200">
-                  <SortTh {...stmtSort('bank_name')} className="px-4 py-3 text-right font-semibold text-gray-600">البنك / الحساب</SortTh>
-                  <SortTh {...stmtSort('total_lines', 'number')} className="px-4 py-3 text-right font-semibold text-gray-600">إجمالي السطور</SortTh>
-                  <SortTh {...stmtSort('matched_lines', 'number')} className="px-4 py-3 text-right font-semibold text-gray-600">مطابق</SortTh>
-                  <th className="px-4 py-3 text-right font-semibold text-gray-600">نسبة المطابقة</th>
-                  <SortTh {...stmtSort('status')} className="px-4 py-3 text-right font-semibold text-gray-600">الحالة</SortTh>
-                  <SortTh {...stmtSort('imported_at', 'date')} className="px-4 py-3 text-right font-semibold text-gray-600">التاريخ</SortTh>
-                  <th className="px-4 py-3"></th>
+                  <OrderedHead co={stmtCo} sortProps={stmtSort} />
                 </tr>
               </thead>
               <tbody>
                 {statements.map(s => (
                   <tr key={s.id} className="border-b border-gray-100 hover:bg-gray-50">
-                    <td className="px-4 py-3 font-medium text-xs">
-                      {s.bank_name || `#${s.id}`}
-                      {s.account_number && <span className="text-gray-400 font-mono"> · {s.account_number}</span>}
-                    </td>
-                    <td className="px-4 py-3">{s.total_lines ?? '—'}</td>
-                    <td className="px-4 py-3">{s.matched_lines ?? '—'}</td>
-                    <td className="px-4 py-3">
-                      {s.match_rate != null ? (
-                        <div className="flex items-center gap-2">
-                          <div className="flex-1 bg-gray-200 rounded-full h-1.5">
-                            <div className="bg-green-500 h-1.5 rounded-full"
-                              style={{ width: `${Math.min(100, Math.round(s.match_rate))}%` }} />
-                          </div>
-                          <span className="text-xs">{Math.round(s.match_rate)}%</span>
-                        </div>
-                      ) : '—'}
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-                        s.status === 'completed' ? 'bg-green-100 text-green-800' :
-                        s.status === 'pending' ? 'bg-amber-100 text-amber-800' :
-                        s.status === 'failed' ? 'bg-red-100 text-red-700' :
-                        'bg-gray-100 text-gray-600'
-                      }`}>
-                        {s.status_label || s.status}
-                      </span>
-                      {s.status === 'failed' && s.error_message && (
-                        <p className="text-xs text-red-600 mt-1 max-w-xs">{s.error_message}</p>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-gray-500 text-xs">
-                      {s.imported_at ? new Date(s.imported_at).toLocaleDateString('ar-EG') : '—'}
-                    </td>
-                    <td className="px-4 py-3">
-                      {s.status === 'pending' && (
-                        <button
-                          data-tour="finance-payment-audit-run-matching"
-                          onClick={() => runMatch.mutate(s.id)}
-                          disabled={runMatch.isPending}
-                          className="text-xs text-brand-600 hover:underline disabled:opacity-50"
-                        >
-                          تشغيل المطابقة
-                        </button>
-                      )}
-                    </td>
+                    {stmtCo.ordered.map(c => c.cell(s, { runMatch }))}
                   </tr>
                 ))}
               </tbody>

@@ -891,6 +891,7 @@ SCREENS = [
     },
     {
         'key': 'catalog.images',
+        'tips': [_COLUMN_DRAG_TIP],
         'routes': ['/image-enrichment'],
         'title': T('صور المنتجات', 'Product images'),
         'summary': T('البحث الآلي عن صور للأصناف ومراجعتها: النظام يجد صوراً مرشحة ويقيّم جودتها وتطابقها ووجود علامة مائية؛ ما فوق حد الثقة يُعتمد تلقائياً والباقي يُراجع يدوياً.',
@@ -1039,8 +1040,8 @@ SCREENS = [
              'warn': T('لو أحسن مرشح تقييمه 78% أو أكتر بيتقبل لوحده من غير مراجعة.', 'If the best candidate scores 78% or more it is accepted by itself without review.'),
              'open_hint': T('في المعرض، تبويب «🚀 بحث جديد».', 'In the gallery, "🚀 New search" panel.')},
         ],
-        'updated': '2026-11-20',
-        'change_note': T('الشاشة تتبع موديول «أدوات الأصناف» في «الصلاحيات»؛ الصيدلي لم يعد يفتحها', 'The screen follows the "Catalog tools" module on Permissions; pharmacists no longer open it'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'catalog.recommendations',

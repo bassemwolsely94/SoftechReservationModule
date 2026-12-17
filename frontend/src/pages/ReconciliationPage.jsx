@@ -17,6 +17,8 @@ import { fa } from '../utils/flowArrow'
 import useSortableRows from '../hooks/useSortableRows'
 import SortHeader from '../components/SortTh'   // shared client-sort header (this file's own SortTh is the server-ordering one)
 import useGridKeyboard from '../hooks/useGridKeyboard'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 
 const money = (v) => Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
@@ -1146,6 +1148,73 @@ function PartiesTab({ scope, initialPc = null }) {
   )
 }
 
+// movable server-ordered headers: the shared header (no client sort) holds this file's ordering button
+function OrderedServerHeads({ co, ordering, setOrdering }) {
+  return co.ordered.map(c => (
+    <SortHeader key={c.key} colProps={co.colProps(c.key)} dropTarget={co.dropTarget} className="p-2 text-right font-medium">
+      <SortTh label={c.label} field={c.field} ordering={ordering} setOrdering={setOrdering} />
+    </SortHeader>
+  ))
+}
+const orderedCells = (co, r) => co.ordered.map(c => (
+  <td key={c.key} className={c.td || 'p-2'} title={c.title ? c.title(r) : undefined}>{c.cell(r)}</td>))
+
+const PARTIAL_INVOICE_COLS = [
+  { key: 'supplier', field: 'supplier', label: 'المورد', cell: r => `${r.personcode} · ${r.supplier}` },
+  { key: 'branch', label: 'الفرع', cell: r => `${r.branchcode} · ${r.branch_name}` },
+  { key: 'docnumber', label: 'الفاتورة', cell: r => r.docnumber },
+  { key: 'docdate', field: 'docdate', label: 'تاريخ الفاتورة', td: 'p-2 whitespace-nowrap', cell: r => <When date={r.docdate} at={r.entered_at} /> },
+  { key: 'user', label: 'المستخدم', cell: r => r.user_name || r.usercode || '—' },
+  { key: 'doc_value', field: 'doc_value', label: 'القيمة', cell: r => money(r.doc_value) },
+  { key: 'paid', field: 'paid', label: 'المسدد', td: 'p-2 text-green-700', cell: r => money(r.paid) },
+  { key: 'remaining', field: 'remaining', label: 'ƒ المتبقي (محسوب)', td: 'p-2 font-semibold text-red-700', cell: r => money(r.remaining) },
+  { key: 'paid_pct', label: '%', cell: r => `${r.paid_pct}%` },
+  { key: 'vouchers', label: 'السندات التي سددتها [المستخدم]', td: 'p-2 text-gray-600', cell: r => r.vouchers },
+  { key: 'comments', label: 'ملاحظات', td: 'p-2 text-amber-800 max-w-48 truncate', title: r => r.comments, cell: r => r.comments || '—' },
+  { key: 'items', label: 'الأصناف', pinned: true, cell: r => <InvoiceLines invoiceId={r.invoice_id} compact /> },
+]
+const PARTIAL_VOUCHER_COLS = [
+  { key: 'supplier', field: 'supplier', label: 'المورد', cell: r => `${r.personcode} · ${r.supplier}` },
+  { key: 'branch', label: 'الفرع', cell: r => `${r.branchcode} · ${r.branch_name}` },
+  { key: 'cheqsno', label: 'المسلسل', cell: r => r.cheqsno },
+  { key: 'cheqno', label: 'المسلسل الداخلي', cell: r => r.cheqno || '—' },
+  { key: 'ourcheqsno', label: 'رقم الإيصال', cell: r => r.ourcheqsno || '—' },
+  { key: 'voucher_date', field: 'voucher_date', label: 'تاريخ السند', td: 'p-2 whitespace-nowrap', cell: r => <When date={r.voucher_date} at={r.entered_at} /> },
+  { key: 'user', label: 'المستخدم', cell: r => r.user_name || r.usercode || '—' },
+  { key: 'amount', field: 'amount', label: 'المبلغ', cell: r => money(r.amount) },
+  { key: 'allocated', field: 'allocated', label: 'المخصص', td: 'p-2 text-green-700', cell: r => money(r.allocated) },
+  { key: 'unallocated', field: 'unallocated', label: 'المتبقي', td: 'p-2 font-semibold text-sky-800', cell: r => money(r.unallocated) },
+  { key: 'note', label: 'ملاحظات السند', td: 'p-2 text-gray-500', cell: r => r.note },
+  { key: 'invoices', label: 'الفواتير', td: 'p-2 text-gray-600', cell: r => r.invoices },
+]
+const UNPAID_SUPPLIER_COLS = [
+  { key: 'supplier', label: 'المورد', type: 'text', cell: s => `${s.personcode} · ${s.supplier}` },
+  { key: 'softech_balance', label: 'رصيد SOFTECH', type: 'number', cell: s => money(s.softech_balance) },
+  { key: 'invoices', label: 'فواتير مفتوحة', type: 'number', cell: s => s.invoices },
+  { key: 'matched', label: 'مغطى', type: 'number', td: 'p-2 text-green-700', cell: s => money(s.matched) },
+  { key: 'under_review', label: 'تحت المراجعة', type: 'number', td: 'p-2 text-amber-700', cell: s => money(s.under_review) },
+  { key: 'unpaid_uncovered', label: 'غير مسدد فعلياً', type: 'number', td: 'p-2 font-semibold text-red-700', cell: s => money(s.unpaid_uncovered) },
+  { key: 'open_returns', label: 'مرتجعات مستحقة', type: 'number', td: 'p-2 text-sky-800', cell: s => money(s.open_returns) },
+  { key: 'net_payable', label: 'صافي المستحق', type: 'number', td: 'p-2 font-bold text-[#022871]', cell: s => money(s.net_payable) },
+]
+const UNPAID_ROW_COLS = [
+  { key: 'supplier', field: 'supplier', label: 'المورد', cell: r => `${r.personcode} · ${r.supplier}` },
+  { key: 'branchcode', field: 'branchcode', label: 'الفرع', cell: r => `${r.branchcode} · ${r.branch_name}` },
+  { key: 'docnumber', field: 'docnumber', label: 'الفاتورة', cell: r => r.docnumber },
+  { key: 'supplier_docnumber', label: 'مستند المورد', cell: r => r.supplier_docnumber || '—' },
+  { key: 'docdate', field: 'docdate', label: 'تاريخ الفاتورة', td: 'p-2 whitespace-nowrap', cell: r => <When date={r.docdate} at={r.entered_at} /> },
+  { key: 'user', label: 'المستخدم', cell: r => r.user_name || r.usercode || '—' },
+  { key: 'doc_value', field: 'doc_value', label: 'القيمة', cell: r => money(r.doc_value) },
+  { key: 'paid_in_softech', field: 'paid_in_softech', label: 'المسدد', cell: r => money(r.paid_in_softech) },
+  { key: 'matched', label: 'مغطى', td: 'p-2 text-green-700', cell: r => money(Number(r.matched_approved) + Number(r.matched_high_pending)) },
+  { key: 'remaining_calc', field: 'remaining_calc', label: 'ƒ المتبقي (محسوب)', cell: r => <Remaining value={r.remaining_calc} returnCredit={r.returned_open} compact /> },
+  { key: 'under_review', field: 'under_review', label: 'تحت المراجعة', td: 'p-2 text-amber-700', cell: r => money(r.under_review) },
+  { key: 'unpaid_uncovered', field: 'unpaid_uncovered', label: 'غير مسدد', td: 'p-2 font-semibold text-red-700', cell: r => money(r.unpaid_uncovered) },
+  { key: 'status', label: 'الحالة', cell: r => r.status },
+  { key: 'comments', label: 'ملاحظات', td: 'p-2 text-amber-800 max-w-48 truncate', title: r => r.comments, cell: r => r.comments || '—' },
+  { key: 'items', label: 'الأصناف', pinned: true, cell: r => <InvoiceLines invoiceId={r.invoice_id} compact /> },
+]
+
 // ── incomplete payments: invoices paid part-way + part-used vouchers ─────────
 function PartialPanel({ scope }) {
   const [exporting, setExporting] = useState(false)
@@ -1156,9 +1225,8 @@ function PartialPanel({ scope }) {
     queryKey: ['recon', 'partial', params],
     queryFn: () => reconciliationApi.partial(params).then(r => r.data),
   })
-  const th = (cols, ord, setOrd) => cols.map(([h, f]) => (
-    <th key={h} className="p-2 text-right font-medium"><SortTh label={h} field={f} ordering={ord} setOrdering={setOrd} /></th>
-  ))
+  const invCo = useColumnOrder('finance.reconciliation.partial.invoices', PARTIAL_INVOICE_COLS)
+  const payCo = useColumnOrder('finance.reconciliation.partial.vouchers', PARTIAL_VOUCHER_COLS)
   const t = data?.totals
   const [exportError, setExportError] = useState(null)
   const exportXlsx = async () => {
@@ -1191,54 +1259,32 @@ function PartialPanel({ scope }) {
         </button>
       </div>
       {exportError && <div className="text-red-600 text-sm">{exportError}</div>}
+      <ColumnOrderReset isCustom={invCo.isCustom} reset={invCo.reset} />
       <div className="border border-gray-200 rounded-lg overflow-x-auto">
         <table className="w-full text-xs">
           <thead className="bg-gray-50 text-gray-500">
-            <tr>{th([['المورد', 'supplier'], ['الفرع'], ['الفاتورة'], ['تاريخ الفاتورة', 'docdate'], ['المستخدم'], ['القيمة', 'doc_value'],
-                     ['المسدد', 'paid'], ['ƒ المتبقي (محسوب)', 'remaining'], ['%'], ['السندات التي سددتها [المستخدم]'], ['ملاحظات'], ['الأصناف']], invOrd, setInvOrd)}</tr>
+            <tr><OrderedServerHeads co={invCo} ordering={invOrd} setOrdering={setInvOrd} /></tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {data.invoices.map(r => (
               <tr key={`${r.branchcode}-${r.docnumber}-${r.personcode}`}>
-                <td className="p-2">{r.personcode} · {r.supplier}</td>
-                <td className="p-2">{r.branchcode} · {r.branch_name}</td>
-                <td className="p-2">{r.docnumber}</td>
-                <td className="p-2 whitespace-nowrap"><When date={r.docdate} at={r.entered_at} /></td>
-                <td className="p-2">{r.user_name || r.usercode || '—'}</td>
-                <td className="p-2">{money(r.doc_value)}</td>
-                <td className="p-2 text-green-700">{money(r.paid)}</td>
-                <td className="p-2 font-semibold text-red-700">{money(r.remaining)}</td>
-                <td className="p-2">{r.paid_pct}%</td>
-                <td className="p-2 text-gray-600">{r.vouchers}</td>
-                <td className="p-2 text-amber-800 max-w-48 truncate" title={r.comments}>{r.comments || '—'}</td>
-                <td className="p-2"><InvoiceLines invoiceId={r.invoice_id} compact /></td>
+                {orderedCells(invCo, r)}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <div className="text-sm font-semibold text-gray-700">سندات لم تُستكمل — جزء من مبلغها لم يُربط بفاتورة</div>
+      <div className="text-sm font-semibold text-gray-700">سندات لم تُستكمل — جزء من مبلغها لم يُربط بفاتورة
+        <ColumnOrderReset isCustom={payCo.isCustom} reset={payCo.reset} className="ms-2 font-normal" /></div>
       <div className="border border-gray-200 rounded-lg overflow-x-auto">
         <table className="w-full text-xs">
           <thead className="bg-gray-50 text-gray-500">
-            <tr>{th([['المورد', 'supplier'], ['الفرع'], ['المسلسل'], ['المسلسل الداخلي'], ['رقم الإيصال'], ['تاريخ السند', 'voucher_date'],
-                     ['المستخدم'], ['المبلغ', 'amount'], ['المخصص', 'allocated'], ['المتبقي', 'unallocated'], ['ملاحظات السند'], ['الفواتير']], payOrd, setPayOrd)}</tr>
+            <tr><OrderedServerHeads co={payCo} ordering={payOrd} setOrdering={setPayOrd} /></tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {data.vouchers.map(r => (
               <tr key={`${r.voucher}-${r.personcode}`}>
-                <td className="p-2">{r.personcode} · {r.supplier}</td>
-                <td className="p-2">{r.branchcode} · {r.branch_name}</td>
-                <td className="p-2">{r.cheqsno}</td>
-                <td className="p-2">{r.cheqno || '—'}</td>
-                <td className="p-2">{r.ourcheqsno || '—'}</td>
-                <td className="p-2 whitespace-nowrap"><When date={r.voucher_date} at={r.entered_at} /></td>
-                <td className="p-2">{r.user_name || r.usercode || '—'}</td>
-                <td className="p-2">{money(r.amount)}</td>
-                <td className="p-2 text-green-700">{money(r.allocated)}</td>
-                <td className="p-2 font-semibold text-sky-800">{money(r.unallocated)}</td>
-                <td className="p-2 text-gray-500">{r.note}</td>
-                <td className="p-2 text-gray-600">{r.invoices}</td>
+                {orderedCells(payCo, r)}
               </tr>
             ))}
           </tbody>
@@ -1260,6 +1306,8 @@ function UnpaidTab({ scope }) {
     enabled: status !== 'partial',
   })
   const { sorted: sortedSuppliers, headerProps: supHead } = useSortableRows(data?.suppliers)   // the server returns the top 200 suppliers; sorting covers those 200, the top 40 are cut AFTER sorting
+  const supCo = useColumnOrder('finance.reconciliation.unpaid.suppliers', UNPAID_SUPPLIER_COLS)
+  const rowCo = useColumnOrder('finance.reconciliation.unpaid.invoices', UNPAID_ROW_COLS)
   const t = data?.totals
   const [exportError, setExportError] = useState(null)
   const exportXlsx = async () => {
@@ -1325,58 +1373,34 @@ function UnpaidTab({ scope }) {
       {isError && <div className="text-red-600 text-sm">تعذّر تحميل التقرير</div>}
       {data && (
         <>
-          <div className="text-[11px] text-gray-400">الترتيب هنا يشمل أكبر 200 مورد (يُعرض أول 40).</div>
+          <div className="text-[11px] text-gray-400">الترتيب هنا يشمل أكبر 200 مورد (يُعرض أول 40).
+            <ColumnOrderReset isCustom={supCo.isCustom} reset={supCo.reset} className="ms-2" /></div>
           <div className="border border-gray-200 rounded-lg overflow-x-auto">
             <table className="w-full text-xs">
               <thead className="bg-gray-50 text-gray-500">
-                <tr>{[['المورد', 'supplier'], ['رصيد SOFTECH', 'softech_balance', 'number'], ['فواتير مفتوحة', 'invoices', 'number'], ['مغطى', 'matched', 'number'],
-                      ['تحت المراجعة', 'under_review', 'number'], ['غير مسدد فعلياً', 'unpaid_uncovered', 'number'], ['مرتجعات مستحقة', 'open_returns', 'number'],
-                      ['صافي المستحق', 'net_payable', 'number']].map(([h, k, t]) => <SortHeader key={h} {...supHead(k, t)} className="p-2 text-right font-medium">{h}</SortHeader>)}</tr>
+                <tr>{supCo.ordered.map(c => (
+                  <SortHeader key={c.key} {...supHead(c.key, c.type)} colProps={supCo.colProps(c.key)} dropTarget={supCo.dropTarget}
+                    className="p-2 text-right font-medium">{c.label}</SortHeader>))}</tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {sortedSuppliers.slice(0, 40).map(s => (
                   <tr key={s.personcode}>
-                    <td className="p-2">{s.personcode} · {s.supplier}</td>
-                    <td className="p-2">{money(s.softech_balance)}</td>
-                    <td className="p-2">{s.invoices}</td>
-                    <td className="p-2 text-green-700">{money(s.matched)}</td>
-                    <td className="p-2 text-amber-700">{money(s.under_review)}</td>
-                    <td className="p-2 font-semibold text-red-700">{money(s.unpaid_uncovered)}</td>
-                    <td className="p-2 text-sky-800">{money(s.open_returns)}</td>
-                    <td className="p-2 font-bold text-[#022871]">{money(s.net_payable)}</td>
+                    {orderedCells(supCo, s)}
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+          <ColumnOrderReset isCustom={rowCo.isCustom} reset={rowCo.reset} />
           <div className="border border-gray-200 rounded-lg overflow-x-auto">
             <table className="w-full text-xs">
               <thead className="bg-gray-50 text-gray-500">
-                <tr>{[['المورد', 'supplier'], ['الفرع', 'branchcode'], ['الفاتورة', 'docnumber'], ['مستند المورد'], ['تاريخ الفاتورة', 'docdate'],
-                      ['المستخدم'], ['القيمة', 'doc_value'], ['المسدد', 'paid_in_softech'], ['مغطى'],
-                      ['ƒ المتبقي (محسوب)', 'remaining_calc'], ['تحت المراجعة', 'under_review'],
-                      ['غير مسدد', 'unpaid_uncovered'], ['الحالة'], ['ملاحظات'], ['الأصناف']].map(([h, f]) => (
-                  <th key={h} className="p-2 text-right font-medium"><SortTh label={h} field={f} ordering={ordering} setOrdering={setOrdering} /></th>
-                ))}</tr>
+                <tr><OrderedServerHeads co={rowCo} ordering={ordering} setOrdering={setOrdering} /></tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {data.rows.map(r => (
                   <tr key={r.invoice_id}>
-                    <td className="p-2">{r.personcode} · {r.supplier}</td>
-                    <td className="p-2">{r.branchcode} · {r.branch_name}</td>
-                    <td className="p-2">{r.docnumber}</td>
-                    <td className="p-2">{r.supplier_docnumber || '—'}</td>
-                    <td className="p-2 whitespace-nowrap"><When date={r.docdate} at={r.entered_at} /></td>
-                    <td className="p-2">{r.user_name || r.usercode || '—'}</td>
-                    <td className="p-2">{money(r.doc_value)}</td>
-                    <td className="p-2">{money(r.paid_in_softech)}</td>
-                    <td className="p-2 text-green-700">{money(Number(r.matched_approved) + Number(r.matched_high_pending))}</td>
-                    <td className="p-2"><Remaining value={r.remaining_calc} returnCredit={r.returned_open} compact /></td>
-                    <td className="p-2 text-amber-700">{money(r.under_review)}</td>
-                    <td className="p-2 font-semibold text-red-700">{money(r.unpaid_uncovered)}</td>
-                    <td className="p-2">{r.status}</td>
-                    <td className="p-2 text-amber-800 max-w-48 truncate" title={r.comments}>{r.comments || '—'}</td>
-                    <td className="p-2"><InvoiceLines invoiceId={r.invoice_id} compact /></td>
+                    {orderedCells(rowCo, r)}
                   </tr>
                 ))}
               </tbody>

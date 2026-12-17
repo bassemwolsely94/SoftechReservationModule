@@ -1081,6 +1081,7 @@ SCREENS = [
               '"Record receipt" on arrival, or "Force close" with a written reason (at least 10 characters) for exceptional cases.'),
         ],
         'tips': [
+            _COLUMN_DRAG_TIP,
             T('الفرع بيشوف التحويلات اللي بيبعتها أو بيستلمها بس؛ المشرف ومدير الجودة بيشوفوا الكل.', 'A branch sees the transits it sends or receives only; supervisors and the quality manager see all.'),
             T('الشحنة تُربط بطلب التحويل فقط لو رقم المستند والفرع المرسل والفرع المستلم متطابقين (وتاريخ مطابقة SOFTECH في حدود 3 أيام لو موجود). أرقام مستندات SOFTECH تتكرر بين الفروع، فلو فيه أكثر من طلب بنفس الرقم لا يُربط ويظهر «❔ أكثر من طلب بنفس الرقم» في السجل.', 'A shipment links to a transfer request only when the document number, the sending branch and the receiving branch all match (and the SOFTECH match date is within 3 days when known). SOFTECH document numbers repeat across branches, so when several requests share the number nothing is linked and the log shows "❔ several requests with the same number".'),
             T('تنبيهات التأخير بقت ملخص واحد في اليوم لكل فرع مستلم: «N تحويل في انتظار الاستلام — أقدمها من X يوم» — بيوصل لصيدلي/مشرف الفرع ولمنسّق التحويلات في الرئيسي (الإعداد transit_digest_recipients، والافتراضي المديرين). مفيش إشعار لكل تحويل لكل شخص تاني.', 'Delay alerts are now one summary a day per receiving branch: "N transfers awaiting receipt — oldest X days" — sent to the branch pharmacist/supervisor and the HQ transfers coordinator (setting transit_digest_recipients; default: admins). No more one notification per transfer per person.'),
@@ -1181,9 +1182,8 @@ SCREENS = [
              'when': T('لتسجيل سبب تأخير أو فرق أو تنسيق مع المخزن.', 'To record a delay reason, a difference or coordination with the store.'),
              'open_hint': T('افتح إذن، ثم تبويب الملاحظات.', 'Open a transfer, then the notes tab.')},
         ],
-        'updated': '2026-11-20',
-        'change_note': T('«⭐ العروض» بجوار الفلاتر: احفظ فلاتر التحويلات قيد النقل باسم، واجعل واحداً افتراضياً',
-                         '"⭐ Views" next to the filters: save the in-transit filters under a name, and make one your default'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'transfers.pick_zones',

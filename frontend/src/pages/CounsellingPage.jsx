@@ -12,9 +12,11 @@ import { useSearchParams } from 'react-router-dom'
 import { counsellingApi } from '../api/client'
 import ItemSearchWidget from '../components/ItemSearchWidget'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 import { GUIDANCE_FIELDS } from '../counselling/GuidanceBlock'
 import useCounsellingStatus from '../counselling/useCounsellingStatus'
 import useHelpTab from '../help/useHelpTab'
+import useColumnOrder from '../hooks/useColumnOrder'
 import useGridKeyboard from '../hooks/useGridKeyboard'
 import { usePermissions } from '../hooks/usePermission'
 import useSortableRows from '../hooks/useSortableRows'
@@ -30,6 +32,21 @@ const FOOD = [['', '—'], ['before', 'قبل الأكل'], ['after', 'بعد ا
 const FREQ = ['', '1x1', '1x2', '1x3', 'prn']
 const errText = e => { const d = e?.response?.data; return d ? (d.detail || Object.values(d).flat().join(' · ')) : (e ? 'حدث خطأ' : '') }
 const getKey = r => r.id ?? `i${r.item_id}`
+
+// movable columns: «يحتاج محتوى» (items: code first) and the sheet tabs; `type` absent = not sortable
+const NEEDS_COLUMNS = [
+  { key: 'softech_id', type: 'text', label: 'الكود', td: 'p-2 font-mono text-xs text-gray-500', cell: r => r.softech_id },
+  { key: 'name', type: 'text', label: 'الصنف', td: 'p-2', cell: r => r.name },
+  { key: 'sold', type: 'number', label: 'المباع (30 يوم)', td: 'p-2 tabular-nums', cell: r => r.sold },
+]
+const SHEET_COLUMNS = [
+  { key: 'title', type: 'text', label: 'الإرشاد', td: 'p-2 font-medium',
+    cell: r => <>{r.title}{r.has_unapproved_changes && <span className="text-[11px] text-amber-700 mr-1">· تعديل غير معتمد</span>}</> },
+  { key: 'items', label: 'الأصناف', th: 'p-2 text-right', td: 'p-2 text-xs text-gray-500', cell: r => r.items.length },
+  { key: 'source_label', type: 'text', label: 'المصدر', td: 'p-2 text-xs', cell: r => r.source_label },
+  { key: 'version', type: 'number', label: 'الإصدار', td: 'p-2 tabular-nums', cell: r => r.version || '—' },
+  { key: 'updated_at', type: 'date', label: 'آخر تعديل', td: 'p-2 text-xs text-gray-500', cell: r => (r.updated_at || '').slice(0, 10) },
+]
 
 export default function CounsellingPage() {
   const status = useCounsellingStatus()
@@ -52,6 +69,10 @@ export default function CounsellingPage() {
     rows: sorted, getKey,
     onConfirm: r => (r.id ? setOpenId(r.id) : setNewItem({ id: r.item_id, name: r.name })),
   })
+
+  const needsCo = useColumnOrder('counselling.needs', NEEDS_COLUMNS)
+  const sheetsCo = useColumnOrder('counselling.sheets', SHEET_COLUMNS)
+  const co = tab === 'needs' ? needsCo : sheetsCo
 
   useEffect(() => { if (openId || newItem) setParams({}, { replace: true }) }, [openId, newItem, setParams])
 
@@ -78,50 +99,28 @@ export default function CounsellingPage() {
             </button>
           ))}
         </div>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
 
         <div {...kb.containerProps} className="bg-white rounded-xl border overflow-auto" data-tour="counselling-grid">
           <table className="w-full text-sm">
             <thead className="bg-gray-50 text-gray-500 text-xs">
-              {tab === 'needs' ? (
-                <tr>
-                  <SortTh {...headerProps('name', 'text')}>الصنف</SortTh>
-                  <SortTh {...headerProps('softech_id', 'text')}>الكود</SortTh>
-                  <SortTh {...headerProps('sold', 'number')}>المباع (30 يوم)</SortTh>
-                </tr>
-              ) : (
-                <tr>
-                  <SortTh {...headerProps('title', 'text')}>الإرشاد</SortTh>
-                  <th className="p-2 text-right">الأصناف</th>
-                  <SortTh {...headerProps('source_label', 'text')}>المصدر</SortTh>
-                  <SortTh {...headerProps('version', 'number')}>الإصدار</SortTh>
-                  <SortTh {...headerProps('updated_at', 'date')}>آخر تعديل</SortTh>
-                </tr>
-              )}
+              <tr>
+                {co.ordered.map(c => (
+                  <SortTh key={c.key} {...(c.type ? headerProps(c.key, c.type) : {})} className={c.th}
+                          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                ))}
+              </tr>
             </thead>
             <tbody>
               {sorted.map(r => (
                 <tr key={getKey(r)} {...kb.rowProps(r)}
                     onClick={() => (r.id ? setOpenId(r.id) : setNewItem({ id: r.item_id, name: r.name }))}
                     className={`border-t cursor-pointer hover:bg-gray-50 ${kb.rowProps(r).className}`}>
-                  {tab === 'needs' ? (
-                    <>
-                      <td className="p-2">{r.name}</td>
-                      <td className="p-2 font-mono text-xs text-gray-500">{r.softech_id}</td>
-                      <td className="p-2 tabular-nums">{r.sold}</td>
-                    </>
-                  ) : (
-                    <>
-                      <td className="p-2 font-medium">{r.title}{r.has_unapproved_changes && <span className="text-[11px] text-amber-700 mr-1">· تعديل غير معتمد</span>}</td>
-                      <td className="p-2 text-xs text-gray-500">{r.items.length}</td>
-                      <td className="p-2 text-xs">{r.source_label}</td>
-                      <td className="p-2 tabular-nums">{r.version || '—'}</td>
-                      <td className="p-2 text-xs text-gray-500">{(r.updated_at || '').slice(0, 10)}</td>
-                    </>
-                  )}
+                  {co.ordered.map(c => <td key={c.key} className={c.td}>{c.cell(r)}</td>)}
                 </tr>
               ))}
               {!sorted.length && (
-                <tr><td colSpan={5} className="p-6 text-center text-gray-400">{list.isLoading ? 'جارٍ التحميل…' : 'لا يوجد'}</td></tr>
+                <tr><td colSpan={co.ordered.length} className="p-6 text-center text-gray-400">{list.isLoading ? 'جارٍ التحميل…' : 'لا يوجد'}</td></tr>
               )}
             </tbody>
           </table>
