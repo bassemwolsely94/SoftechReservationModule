@@ -8,11 +8,13 @@
  * A refused direct write comes back to «معتمد» (R15): its reason (tr.write_error, plain Arabic from the server)
  * shows at the top, unless the page is already showing the same text as this pack click's result.
  */
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { transfersApi } from '../../api/client'
 import SortTh from '../SortTh'
 import useSortableRows from '../../hooks/useSortableRows'
 import useGridKeyboard from '../../hooks/useGridKeyboard'
+import useColumnOrder from '../../hooks/useColumnOrder'
+import ColumnOrderReset from '../ColumnOrderReset'
 import { errText, qtyOk } from './transferUi'
 import Preview125 from './Preview125'
 
@@ -41,6 +43,25 @@ export default function PackPanel({ tr, onChanged, packWrite }) {
   const showWriteError = !!writeError && writeError !== packWrite?.detail
   const qtyOf = r => qtys[r.id] ?? String(r.approved)
   const th = 'text-right pb-2 px-2 text-xs font-semibold text-gray-400'
+  // movable columns: ↑↓ / Enter (useGridKeyboard) work on rows, never on a column position
+  const cols = [
+    { key: 'name', label: 'الصنف', type: 'text', cell: r => <td className="py-2 px-2 font-medium text-gray-800">{r.name}</td> },
+    { key: 'approved', label: 'المعتمد', type: 'number', cell: r => <td className="py-2 px-2 text-blue-700 font-bold">{r.approved}</td> },
+    { key: 'packed', label: 'المُجهَّز', cell: r => {
+      const lowered = Number(qtyOf(r)) < r.approved
+      return (
+        <td className="py-2 px-2">
+          <input type="number" min="0" max={r.approved} step="0.001" value={qtyOf(r)}
+            data-tour="transfers-pack-qty"
+            onChange={e => setQtys(p => ({ ...p, [r.id]: e.target.value }))}
+            className={`w-24 border rounded-lg px-2 py-1 text-center font-bold text-sm ${lowered ? 'border-orange-400 text-orange-700' : 'border-gray-300'}`}
+            aria-label={`الكمية المُجهَّزة — ${r.name}`} />
+          {!qtyOk(qtyOf(r)) && <div role="alert" className="text-[11px] text-red-600 mt-0.5">أدخل الكمية</div>}
+        </td>
+      )
+    } },
+  ]
+  const co = useColumnOrder('transfers.pack', cols)
 
   // Pack sends every line: a cleared / invalid input is NOT 0 (that would close the line as «nothing sent»)
   const badQty = rows.some(r => !qtyOk(qtyOf(r)))
@@ -66,6 +87,7 @@ export default function PackPanel({ tr, onChanged, packWrite }) {
         <h2 className="font-bold text-gray-800 text-sm">📦 تجهيز الشحنة</h2>
         <span className="text-xs text-gray-400">الكمية تنزل فقط — لا تزيد عن المعتمد</span>
         {tr.prepared_by_name && <span className="text-xs text-gray-400">أعدّه: {tr.prepared_by_name}</span>}
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="ms-auto" />
       </div>
       {showWriteError && (
         <div role="status" data-tour="transfers-pack-write-error"
@@ -77,27 +99,18 @@ export default function PackPanel({ tr, onChanged, packWrite }) {
         <table className="w-full text-sm" dir="rtl">
           <thead>
             <tr className="border-b border-gray-100">
-              <SortTh {...headerProps('name', 'text')} className={th}>الصنف</SortTh>
-              <SortTh {...headerProps('approved', 'number')} className={th}>المعتمد</SortTh>
-              <th className={th}>المُجهَّز</th>
+              {co.ordered.map(c => (c.type
+                ? <SortTh key={c.key} {...headerProps(c.key, c.type)} className={th}
+                          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                : <SortTh key={c.key} className={th} colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>))}
             </tr>
           </thead>
           <tbody>
             {sorted.map(r => {
               const rp = kb.rowProps(r)
-              const lowered = Number(qtyOf(r)) < r.approved
               return (
                 <tr key={r.id} {...rp} className={`border-b border-gray-50 ${rp.className}`}>
-                  <td className="py-2 px-2 font-medium text-gray-800">{r.name}</td>
-                  <td className="py-2 px-2 text-blue-700 font-bold">{r.approved}</td>
-                  <td className="py-2 px-2">
-                    <input type="number" min="0" max={r.approved} step="0.001" value={qtyOf(r)}
-                      data-tour="transfers-pack-qty"
-                      onChange={e => setQtys(p => ({ ...p, [r.id]: e.target.value }))}
-                      className={`w-24 border rounded-lg px-2 py-1 text-center font-bold text-sm ${lowered ? 'border-orange-400 text-orange-700' : 'border-gray-300'}`}
-                      aria-label={`الكمية المُجهَّزة — ${r.name}`} />
-                    {!qtyOk(qtyOf(r)) && <div role="alert" className="text-[11px] text-red-600 mt-0.5">أدخل الكمية</div>}
-                  </td>
+                  {co.ordered.map(c => <Fragment key={c.key}>{c.cell(r)}</Fragment>)}
                 </tr>
               )
             })}
