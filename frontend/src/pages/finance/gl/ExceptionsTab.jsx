@@ -17,6 +17,8 @@ import { glApi } from '../../../api/client'
 import useSortableRows from '../../../hooks/useSortableRows'
 import useGridKeyboard, { GRID_KEYS_HINT } from '../../../hooks/useGridKeyboard'
 import SortTh from '../../../components/SortTh'
+import ColumnOrderReset from '../../../components/ColumnOrderReset'
+import useColumnOrder from '../../../hooks/useColumnOrder'
 import { SkeletonTable, EmptyState } from '../../../components/ui'
 import { AccountPicker } from './EntryEditor'
 import RuleEditor, { SOURCE_TYPES, MAP_KINDS } from './RuleEditor'
@@ -428,6 +430,27 @@ function RowActions({ ex, perms, onDone, onOpenRule, onRunStarted, onBusy }) {
   )
 }
 
+const TH_R = 'text-right px-3 py-2'
+// exceptions grid; cell(r, ctx) returns the <td>. Tick box first and «معالجة» last stay put.
+const EXC_COLUMNS = [
+  { key: 'sel', label: null, pinned: true, th: 'px-2 py-2 w-8',
+    head: ({ selectable, selected, selectAll }) => (
+      <input type="checkbox" checked={!!selectable.length && selected.size === selectable.length} onChange={selectAll} title="تحديد الكل" />),
+    cell: (r, { selected, toggle }) => (
+      <td className="px-2 py-1.5" onClick={e => e.stopPropagation()}><input type="checkbox" disabled={NOT_REDRAFTABLE.has(r.kind)} checked={selected.has(r.id)} onChange={() => toggle(r)} /></td>) },
+  { key: '_date', label: 'التاريخ', sort: ['_date', 'date'], th: TH_R, cell: r => <td className="px-3 py-1.5 whitespace-nowrap">{r._date}</td> },
+  { key: '_branch', label: 'الفرع', sort: ['_branch'], th: TH_R, cell: r => <td className="px-3 py-1.5">{r._branch}</td> },
+  { key: '_source', label: 'المصدر', sort: ['_source'], th: TH_R, cell: r => <td className="px-3 py-1.5">{r._source}</td> },
+  { key: '_ref', label: 'مرجع SOFTECH', sort: ['_ref'], th: TH_R,
+    cell: r => <td className="px-3 py-1.5 font-mono text-xs" dir="ltr" title={amountsText(r.doc?.amounts)}>{r._ref}</td> },
+  { key: '_amount', label: 'المبلغ', sort: ['_amount', 'number'], th: 'text-left px-3 py-2',
+    cell: r => <td className="px-3 py-1.5 text-left font-mono tabular-nums" dir="ltr">{r._amount === null ? '—' : money(r._amount)}</td> },
+  { key: 'message', label: 'السبب', sort: ['message'], th: TH_R, cell: r => <td className="px-3 py-1.5 text-xs text-gray-700">{r.message}</td> },
+  { key: 'open', label: null, pinned: true, th: 'px-3 py-2 w-16',
+    cell: (r, { openRow }) => <td className="px-3 py-1.5 text-xs text-green-700">{openRow === r.id ? 'إغلاق' : 'معالجة'}</td> },
+]
+const EXC_COLUMNS_NO_SEL = EXC_COLUMNS.filter(c => c.key !== 'sel')
+
 export default function ExceptionsTab({ filters, perms, onRunStarted, onBusy }) {
   const qc = useQueryClient()
   const { branches, labelOf } = useGlBranches()
@@ -505,7 +528,9 @@ export default function ExceptionsTab({ filters, perms, onRunStarted, onBusy }) 
   }
 
   const canSelect = !!perms.create
-  const colSpan = 7 + (canSelect ? 1 : 0)
+  const co = useColumnOrder('gl.exceptions', canSelect ? EXC_COLUMNS : EXC_COLUMNS_NO_SEL)
+  const colSpan = co.ordered.length
+  const ctx = { selectable, selected, selectAll, toggle, openRow }
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -521,8 +546,9 @@ export default function ExceptionsTab({ filters, perms, onRunStarted, onBusy }) 
             حسب النمط
           </button>
         )}
+        {!showPatterns && <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="ms-auto" />}
         {canSelect && !showPatterns && (
-          <button type="button" className={`${btnPrimary} ms-auto`} disabled={!selected.size || redraft.isPending} onClick={() => redraft.mutate()}>
+          <button type="button" className={`${btnPrimary} ${co.isCustom ? '' : 'ms-auto'}`} disabled={!selected.size || redraft.isPending} onClick={() => redraft.mutate()}>
             {redraft.isPending ? 'جاري البدء…' : `إعادة الترحيل${selected.size ? ` (${selected.size})` : ''}`}
           </button>
         )}
@@ -539,14 +565,10 @@ export default function ExceptionsTab({ filters, perms, onRunStarted, onBusy }) 
             <table className="w-full text-sm">
               <thead className="bg-gray-50 text-gray-600 text-xs">
                 <tr>
-                  {canSelect && <th className="px-2 py-2 w-8"><input type="checkbox" checked={!!selectable.length && selected.size === selectable.length} onChange={selectAll} title="تحديد الكل" /></th>}
-                  <SortTh {...headerProps('_date', 'date')} className="text-right px-3 py-2">التاريخ</SortTh>
-                  <SortTh {...headerProps('_branch')} className="text-right px-3 py-2">الفرع</SortTh>
-                  <SortTh {...headerProps('_source')} className="text-right px-3 py-2">المصدر</SortTh>
-                  <SortTh {...headerProps('_ref')} className="text-right px-3 py-2">مرجع SOFTECH</SortTh>
-                  <SortTh {...headerProps('_amount', 'number')} className="text-left px-3 py-2">المبلغ</SortTh>
-                  <SortTh {...headerProps('message')} className="text-right px-3 py-2">السبب</SortTh>
-                  <th className="px-3 py-2 w-16" />
+                  {co.ordered.map(c => (
+                    <SortTh key={c.key} {...(c.sort ? headerProps(...c.sort) : {})} className={c.th}
+                            colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.head ? c.head(ctx) : c.label}</SortTh>
+                  ))}
                 </tr>
               </thead>
               {groups.map(g => (
@@ -559,14 +581,7 @@ export default function ExceptionsTab({ filters, perms, onRunStarted, onBusy }) 
                       <Fragment key={r.id}>
                         <tr {...kbp} className={`border-t border-gray-100 cursor-pointer hover:bg-gray-50 ${selected.has(r.id) ? 'bg-green-50/60' : ''} ${isOpen ? 'bg-blue-50/60' : ''} ${kbp.className}`}
                             onClick={() => setOpenRow(isOpen ? null : r.id)}>
-                          {canSelect && <td className="px-2 py-1.5" onClick={e => e.stopPropagation()}><input type="checkbox" disabled={NOT_REDRAFTABLE.has(r.kind)} checked={selected.has(r.id)} onChange={() => toggle(r)} /></td>}
-                          <td className="px-3 py-1.5 whitespace-nowrap">{r._date}</td>
-                          <td className="px-3 py-1.5">{r._branch}</td>
-                          <td className="px-3 py-1.5">{r._source}</td>
-                          <td className="px-3 py-1.5 font-mono text-xs" dir="ltr" title={amountsText(r.doc?.amounts)}>{r._ref}</td>
-                          <td className="px-3 py-1.5 text-left font-mono tabular-nums" dir="ltr">{r._amount === null ? '—' : money(r._amount)}</td>
-                          <td className="px-3 py-1.5 text-xs text-gray-700">{r.message}</td>
-                          <td className="px-3 py-1.5 text-xs text-green-700">{isOpen ? 'إغلاق' : 'معالجة'}</td>
+                          {co.ordered.map(c => <Fragment key={c.key}>{c.cell(r, ctx)}</Fragment>)}
                         </tr>
                         {isOpen && (
                           <tr className="bg-gray-50/70"><td colSpan={colSpan} className="px-4 py-3" onClick={e => e.stopPropagation()}>

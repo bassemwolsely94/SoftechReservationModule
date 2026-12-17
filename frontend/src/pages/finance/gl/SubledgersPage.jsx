@@ -16,6 +16,8 @@ import { usePermissions } from '../../../hooks/usePermission'
 import useSortableRows from '../../../hooks/useSortableRows'
 import useHelpTab from '../../../help/useHelpTab'
 import SortTh from '../../../components/SortTh'
+import ColumnOrderReset from '../../../components/ColumnOrderReset'
+import useColumnOrder from '../../../hooks/useColumnOrder'
 import { SkeletonTable, EmptyState } from '../../../components/ui'
 import { money, errOf, rangeOf, saveBlob, PeriodPicker, btnPlain, ErrorBox } from './glUi'
 
@@ -126,6 +128,26 @@ function SubledgerTable({ kind, data, period, link }) {
   )
 }
 
+// ledger vs سداد الموردين per supplier: code, then the supplier name (each user may drag their own order)
+const offOf = (r) => {
+  const diff = r.difference === null || r.difference === undefined ? null : Number(r.difference)
+  return { diff, off: diff !== null && Math.abs(diff) >= 0.005 }   // the A/P side carries 3 decimals
+}
+const VS_AP_COLUMNS = [
+  { key: 'party_code', label: 'الكود', sort: ['party_code'], th: 'text-right px-3 py-2', cell: r => <td className="px-3 py-1.5 font-mono">{r.party_code}</td> },
+  { key: 'name', label: 'المورد', sort: ['name'], th: 'text-right px-3 py-2', cell: r => <td className="px-3 py-1.5">{r.name}</td> },
+  { key: 'gl_balance', label: 'رصيد الأستاذ', sort: ['gl_balance', 'number'], th: 'text-left px-3 py-2',
+    cell: r => <td className={num} dir="ltr">{money(r.gl_balance)}</td> },
+  { key: 'ap_balance', label: 'رصيد سداد الموردين', sort: ['ap_balance', 'number'], th: 'text-left px-3 py-2',
+    cell: r => <td className={num} dir="ltr">{r.ap_balance === null ? '—' : money(r.ap_balance)}</td> },
+  { key: 'difference', label: 'الفرق', sort: ['difference', 'number'], th: 'text-left px-3 py-2',
+    cell: r => {
+      const { diff, off } = offOf(r)
+      return <td className={`${num} ${off ? 'text-red-700 font-bold' : 'text-gray-400'}`} dir="ltr">{diff === null ? '—' : money(r.difference)}</td>
+    } },
+  { key: 'reason', label: 'ملاحظة', sort: ['reason'], th: 'text-right px-3 py-2', cell: r => <td className="px-3 py-1.5 text-xs text-gray-500">{r.reason}</td> },
+]
+
 /** الموردون مقابل سداد الموردين at the end of the range: the ledger's balance beside the A/P reconciliation's. */
 function VsApTable({ asOf, perms, setErr }) {
   const q = useQuery({
@@ -135,43 +157,34 @@ function VsApTable({ asOf, perms, setErr }) {
   })
   const rows = useMemo(() => q.data?.rows || [], [q.data])
   const { sorted, headerProps } = useSortableRows(rows, { persistKey: 'gl-suppliers-vs-ap' })
+  const co = useColumnOrder('gl.subledger.suppliers_vs_ap', VS_AP_COLUMNS)
   const exportXlsx = () => saveBlob(glApi.suppliersVsApXlsx({ as_of: asOf }), `الموردون_مقابل_سداد_${asOf}.xlsx`)
     .then(() => setErr(''), (e) => setErr(errOf(e, 'تعذّر التصدير')))
   return (
     <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto">
       <div className="flex items-center gap-3 px-3 py-2 text-xs text-gray-500 border-b border-gray-100">
         <span>رصيد الأستاذ (٢٣٤١) مقابل رصيد سداد الموردين في {asOf}</span>
-        {perms.export && <button type="button" className={`${btnPlain} ms-auto`} onClick={exportXlsx}>📥 Excel</button>}
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="ms-auto" />
+        {perms.export && <button type="button" className={`${btnPlain} ${co.isCustom ? '' : 'ms-auto'}`} onClick={exportXlsx}>📥 Excel</button>}
       </div>
       <ErrorBox>{q.isError ? errOf(q.error, 'تعذّر تحميل المقارنة') : ''}</ErrorBox>
       {q.isLoading ? <SkeletonTable rows={6} cols={5} /> : (
         <table className="w-full text-sm">
           <thead className="bg-gray-50 text-gray-600 text-xs">
             <tr>
-              <SortTh {...headerProps('party_code')} className="text-right px-3 py-2">الكود</SortTh>
-              <SortTh {...headerProps('name')} className="text-right px-3 py-2">المورد</SortTh>
-              <SortTh {...headerProps('gl_balance', 'number')} className="text-left px-3 py-2">رصيد الأستاذ</SortTh>
-              <SortTh {...headerProps('ap_balance', 'number')} className="text-left px-3 py-2">رصيد سداد الموردين</SortTh>
-              <SortTh {...headerProps('difference', 'number')} className="text-left px-3 py-2">الفرق</SortTh>
-              <SortTh {...headerProps('reason')} className="text-right px-3 py-2">ملاحظة</SortTh>
+              {co.ordered.map(c => (
+                <SortTh key={c.key} {...headerProps(...c.sort)} className={c.th}
+                        colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+              ))}
             </tr>
           </thead>
           <tbody>
-            {sorted.map(r => {
-              const diff = r.difference === null || r.difference === undefined ? null : Number(r.difference)
-              const off = diff !== null && Math.abs(diff) >= 0.005   // the A/P side carries 3 decimals
-              return (
-                <tr key={r.party_code} className="border-t border-gray-100">
-                  <td className="px-3 py-1.5 font-mono">{r.party_code}</td>
-                  <td className="px-3 py-1.5">{r.name}</td>
-                  <td className={num} dir="ltr">{money(r.gl_balance)}</td>
-                  <td className={num} dir="ltr">{r.ap_balance === null ? '—' : money(r.ap_balance)}</td>
-                  <td className={`${num} ${off ? 'text-red-700 font-bold' : 'text-gray-400'}`} dir="ltr">{diff === null ? '—' : money(r.difference)}</td>
-                  <td className="px-3 py-1.5 text-xs text-gray-500">{r.reason}</td>
-                </tr>
-              )
-            })}
-            {!sorted.length && <tr><td colSpan={6} className="px-3 py-6 text-center text-gray-400">لا موردين للمقارنة</td></tr>}
+            {sorted.map(r => (
+              <tr key={r.party_code} className="border-t border-gray-100">
+                {co.ordered.map(c => <Fragment key={c.key}>{c.cell(r)}</Fragment>)}
+              </tr>
+            ))}
+            {!sorted.length && <tr><td colSpan={co.ordered.length} className="px-3 py-6 text-center text-gray-400">لا موردين للمقارنة</td></tr>}
           </tbody>
         </table>
       )}

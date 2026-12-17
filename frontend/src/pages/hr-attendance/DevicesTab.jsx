@@ -12,6 +12,8 @@ import { hrAttendanceApi } from '../../api/client'
 import BranchSelect from '../../components/BranchSelect'
 import ProgressBar from '../../components/ProgressBar'
 import SortTh from '../../components/SortTh'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
 import useSortableRows from '../../hooks/useSortableRows'
 import { BTN, Empty, Field, Notice, TH, changedFields, errText, inputCls, stamp, useBranchList } from './shared'
 
@@ -21,6 +23,46 @@ const COLLECT_WAIT_MS = 10 * 60 * 1000     // browser-side timeout only; never c
 
 const getValue = (r, key) => r[key]
 const STATUS_AR = { success: 'نجح', failed: 'فشل' }
+
+// machines grid: each user may drag the columns; the admin-only columns exist only for the admin
+const DEVICE_COLUMNS = [
+  { key: 'name', type: 'text', label: 'الماكينة', cell: d => (
+    <td key="name" className="px-3 py-2 font-medium">{d.name}
+      {!d.is_active && <span className="ms-1 text-xs text-gray-400">متوقفة</span>}
+      {d.model_name && <div className="text-xs text-gray-400">{d.model_name}</div>}</td>) },
+  { key: 'location_label', type: 'text', label: 'المكان', cell: d => <td key="location_label" className="px-3 py-2 text-gray-600">{d.location_label || '—'}</td> },
+  { key: 'branch_name', type: 'text', label: 'الفرع', cell: d => <td key="branch_name" className="px-3 py-2 text-gray-600">{d.branch_name || '—'}</td> },
+  { key: 'last_contact_at', type: 'date', label: 'آخر اتصال', cell: d => (
+    <td key="last_contact_at" className="px-3 py-2 text-gray-600">{stamp(d.last_contact_at)}
+      {d.last_status && <div className="text-xs text-gray-400">{STATUS_AR[d.last_status] || d.last_status}</div>}</td>) },
+  { key: 'last_drift_seconds', type: 'number', label: 'فرق الساعة',
+    cell: d => <td key="last_drift_seconds" className="px-3 py-2 tabular-nums"><Drift s={d.last_drift_seconds} /></td> },
+  { key: 'last_run', label: 'آخر تجميع', cell: (d, admin) => <td key="last_run" className="px-3 py-2"><RunCell run={d.last_run} admin={admin} /></td> },
+]
+const ADMIN_COLUMNS = [
+  { key: 'address', label: 'العنوان',
+    cell: d => <td key="address" className="px-3 py-2 tabular-nums text-xs" dir="ltr">{d.ip ? `${d.ip}:${d.port}` : '—'}</td> },
+  { key: 'agent_name', label: 'البرنامج', cell: d => <td key="agent_name" className="px-3 py-2 text-gray-600 text-xs">{d.agent_name || '—'}</td> },
+  { key: 'edit', pinned: true, label: '' },
+]
+
+const AGENT_COLUMNS = [
+  { key: 'name', type: 'text', label: 'البرنامج', cell: a => <td key="name" className="px-3 py-2 font-medium">{a.name}</td> },
+  { key: 'last_seen_at', type: 'date', label: 'آخر اتصال', cell: a => <td key="last_seen_at" className="px-3 py-2 text-gray-600">{stamp(a.last_seen_at)}</td> },
+  { key: 'devices', label: 'الماكينات', cell: a => <td key="devices" className="px-3 py-2 text-gray-600">{a.devices.join('، ') || '—'}</td> },
+  { key: 'status', type: 'text', label: 'الحالة',
+    cell: a => <td key="status" className="px-3 py-2 text-xs">{a.revoked_at ? <span className="text-gray-400">ملغى</span> : 'يعمل'}</td> },
+  { key: 'revoke', pinned: true, label: '' },
+]
+const agentValue = (a, key) => (key === 'status' ? (a.revoked_at ? 'ملغى' : 'يعمل') : a[key])
+
+/** One header row from a column order; a column without `type` is not sortable. */
+function OrderedHead({ co, headerProps }) {
+  return co.ordered.map(c => (
+    <SortTh key={c.key} className={TH} {...(c.type ? headerProps(c.key, c.type) : {})}
+            colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+  ))
+}
 
 function Drift({ s }) {
   if (s == null) return <span className="text-gray-400">—</span>
@@ -159,6 +201,8 @@ function Agents() {
     try { await navigator.clipboard.writeText(secret.value); setCopied(true) } catch { setCopied(false) }
   }
   const rows = list.data || []
+  const { sorted, headerProps } = useSortableRows(rows, { getValue: agentValue })
+  const co = useColumnOrder('attendance.agents', AGENT_COLUMNS)
   return (
     <div className="mt-6" data-tour="hr-attendance-agents">
       <h2 className="text-sm font-bold text-gray-800 mb-2">برامج التجميع (للمدير فقط)</h2>
@@ -179,28 +223,26 @@ function Agents() {
         <button type="button" disabled={issue.isPending || !name.trim()} onClick={() => issue.mutate()}
           className={`${BTN} bg-white border border-gray-200 hover:bg-gray-50`}>إصدار سر جديد</button>
         <Notice>{issue.isError ? errText(issue.error) : ''}{revoke.isError ? errText(revoke.error) : ''}</Notice>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="ms-auto" />
       </div>
       <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="bg-gray-50 border-b border-gray-200 text-gray-600 text-xs">
-              <th className={TH}>البرنامج</th><th className={TH}>آخر اتصال</th><th className={TH}>الماكينات</th>
-              <th className={TH}>الحالة</th><th className={TH}></th>
+              <OrderedHead co={co} headerProps={headerProps} />
             </tr>
           </thead>
           <tbody>
-            {rows.map(a => (
+            {sorted.map(a => (
               <tr key={a.id} className="border-b border-gray-100">
-                <td className="px-3 py-2 font-medium">{a.name}</td>
-                <td className="px-3 py-2 text-gray-600">{stamp(a.last_seen_at)}</td>
-                <td className="px-3 py-2 text-gray-600">{a.devices.join('، ') || '—'}</td>
-                <td className="px-3 py-2 text-xs">{a.revoked_at ? <span className="text-gray-400">ملغى</span> : 'يعمل'}</td>
-                <td className="px-3 py-2">
-                  {!a.revoked_at && (
-                    <button type="button" disabled={revoke.isPending} onClick={() => revoke.mutate(a.id)}
-                      className={`${BTN} bg-white border border-red-200 text-red-700 hover:bg-red-50`}>إلغاء</button>
-                  )}
-                </td>
+                {co.ordered.map(c => c.key !== 'revoke' ? c.cell(a) : (
+                  <td key="revoke" className="px-3 py-2">
+                    {!a.revoked_at && (
+                      <button type="button" disabled={revoke.isPending} onClick={() => revoke.mutate(a.id)}
+                        className={`${BTN} bg-white border border-red-200 text-red-700 hover:bg-red-50`}>إلغاء</button>
+                    )}
+                  </td>
+                ))}
               </tr>
             ))}
           </tbody>
@@ -224,52 +266,35 @@ export default function DevicesTab({ access }) {
     defaultSort: { key: 'name', dir: 'asc', type: 'text' }, getValue, persistKey: 'hr-attendance-devices', keys: KEYS })
   const admin = access.can_admin
   const stopCollecting = useCallback(() => setCollecting(false), [])
+  const co = useColumnOrder('attendance.devices', admin ? [...DEVICE_COLUMNS, ...ADMIN_COLUMNS] : DEVICE_COLUMNS)
 
   return (
     <div>
       {access.can_manage && (
         <CollectNow rows={rows} agents={data?.agents} onStart={() => setCollecting(true)} onEnd={stopCollecting} />
       )}
+      {co.isCustom && <div className="flex justify-end mb-1"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>}
       <div data-tour="hr-attendance-devices-grid" className="bg-white rounded-xl border border-gray-200 overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="bg-gray-50 border-b border-gray-200 text-gray-600 text-xs">
-              <SortTh className={TH} {...headerProps('name', 'text')}>الماكينة</SortTh>
-              <SortTh className={TH} {...headerProps('location_label', 'text')}>المكان</SortTh>
-              <SortTh className={TH} {...headerProps('branch_name', 'text')}>الفرع</SortTh>
-              <SortTh className={TH} {...headerProps('last_contact_at', 'date')}>آخر اتصال</SortTh>
-              <SortTh className={TH} {...headerProps('last_drift_seconds', 'number')}>فرق الساعة</SortTh>
-              <th className={TH}>آخر تجميع</th>
-              {admin && <th className={TH}>العنوان</th>}
-              {admin && <th className={TH}>البرنامج</th>}
-              {admin && <th className={TH}></th>}
+              <OrderedHead co={co} headerProps={headerProps} />
             </tr>
           </thead>
           <tbody>
             {sorted.map(d => (
               <Fragment key={d.id}>
               <tr className={`border-b border-gray-100 align-top ${d.is_active ? '' : 'opacity-50'}`}>
-                <td className="px-3 py-2 font-medium">{d.name}
-                  {!d.is_active && <span className="ms-1 text-xs text-gray-400">متوقفة</span>}
-                  {d.model_name && <div className="text-xs text-gray-400">{d.model_name}</div>}</td>
-                <td className="px-3 py-2 text-gray-600">{d.location_label || '—'}</td>
-                <td className="px-3 py-2 text-gray-600">{d.branch_name || '—'}</td>
-                <td className="px-3 py-2 text-gray-600">{stamp(d.last_contact_at)}
-                  {d.last_status && <div className="text-xs text-gray-400">{STATUS_AR[d.last_status] || d.last_status}</div>}</td>
-                <td className="px-3 py-2 tabular-nums"><Drift s={d.last_drift_seconds} /></td>
-                <td className="px-3 py-2"><RunCell run={d.last_run} admin={admin} /></td>
-                {admin && <td className="px-3 py-2 tabular-nums text-xs" dir="ltr">{d.ip ? `${d.ip}:${d.port}` : '—'}</td>}
-                {admin && <td className="px-3 py-2 text-gray-600 text-xs">{d.agent_name || '—'}</td>}
-                {admin && (
-                  <td className="px-3 py-2">
+                {co.ordered.map(c => c.key !== 'edit' ? c.cell(d, admin) : (
+                  <td key="edit" className="px-3 py-2">
                     <button type="button" onClick={() => setEditing(editing === d.id ? null : d.id)}
                       className={`${BTN} bg-white border border-gray-200 hover:bg-gray-50`}>تعديل…</button>
                   </td>
-                )}
+                ))}
               </tr>
               {admin && editing === d.id && (
                 <tr className="bg-gray-50/70 border-b border-gray-100">
-                  <td colSpan={9} className="px-3 py-3">
+                  <td colSpan={co.ordered.length} className="px-3 py-3">
                     <DeviceEdit d={d} agents={data?.agents} onClose={() => setEditing(null)} />
                   </td>
                 </tr>

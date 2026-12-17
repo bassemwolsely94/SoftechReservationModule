@@ -9,7 +9,7 @@
  * The server decides every rule (checklist, who may close, which months reopen together). This page shows
  * what it returns; the buttons are hidden by permission but the server refuses anyway.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { glApi } from '../../../api/client'
@@ -18,6 +18,8 @@ import useSortableRows from '../../../hooks/useSortableRows'
 import useGridKeyboard, { GRID_KEYS_HINT } from '../../../hooks/useGridKeyboard'
 import useHelpTab from '../../../help/useHelpTab'
 import SortTh from '../../../components/SortTh'
+import ColumnOrderReset from '../../../components/ColumnOrderReset'
+import useColumnOrder from '../../../hooks/useColumnOrder'
 import ProgressBar from '../../../components/ProgressBar'
 import { SkeletonTable, EmptyState } from '../../../components/ui'
 import {
@@ -251,10 +253,35 @@ function Checklist({ period, perms, onChanged }) {
   )
 }
 
+const TH_R = 'text-right px-3 py-2'
+const TH_L = 'text-left px-3 py-2'
+const NUM = 'px-3 py-1.5 text-left font-mono tabular-nums'
+/** <SortTh> per column in the user's order: columns [{key, label, sort?: [key, type], th}]. */
+function OrderedHeads({ co, headerProps }) {
+  return co.ordered.map(c => (
+    <SortTh key={c.key} {...(c.sort ? headerProps(...c.sort) : {})} className={c.th}
+            colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+  ))
+}
+const cellsOf = (co, row, ctx) => co.ordered.map(c => <Fragment key={c.key}>{c.cell(row, ctx)}</Fragment>)
+
+const MONTH_COLUMNS = [
+  { key: 'month', label: 'الشهر', sort: ['month', 'number'], th: TH_R, cell: p => <td className="px-3 py-1.5 font-medium">{p.label}</td> },
+  { key: 'status', label: 'الحالة', sort: ['status'], th: TH_R, cell: p => <td className="px-3 py-1.5"><PeriodPill status={p.status} /></td> },
+  { key: 'closed_by_name', label: 'أقفله', sort: ['closed_by_name'], th: TH_R, cell: p => <td className="px-3 py-1.5 text-xs text-gray-600">{p.closed_by_name || ''}</td> },
+  { key: 'closed_at', label: 'تاريخ الإقفال', sort: ['closed_at', 'date'], th: TH_R, cell: p => <td className="px-3 py-1.5 text-xs text-gray-600">{dateOf(p.closed_at)}</td> },
+  { key: 'closing_stock_total', label: 'بضاعة آخر المدة', sort: ['closing_stock_total', 'number'], th: TH_L,
+    cell: p => (
+      <td className={NUM} dir="ltr">
+        {p.closing_stock_total == null ? '—' : money(p.closing_stock_total)}
+      </td>) },
+]
+
 function MonthsTab({ periods, periodsQ, year, setYear, years, selectedId, setSelectedId, perms }) {
   const { sorted, headerProps } = useSortableRows(periods, {
     defaultSort: { key: 'month', dir: 'asc', type: 'number' }, persistKey: 'gl-close-months',
   })
+  const co = useColumnOrder('gl.close.months', MONTH_COLUMNS)
   const selected = periods.find(p => p.id === selectedId)
   return (
     <div className="space-y-4">
@@ -263,6 +290,7 @@ function MonthsTab({ periods, periodsQ, year, setYear, years, selectedId, setSel
         <select className={inputCls} value={year} onChange={e => setYear(Number(e.target.value))}>
           {years.map(y => <option key={y} value={y}>{y}</option>)}
         </select>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="ms-auto" />
       </div>
       <ErrorBox>{periodsQ.isError ? errOf(periodsQ.error, 'تعذّر تحميل الشهور') : ''}</ErrorBox>
       <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto" data-tour="finance-gl-close-months">
@@ -271,25 +299,13 @@ function MonthsTab({ periods, periodsQ, year, setYear, years, selectedId, setSel
         ) : (
           <table className="w-full text-sm">
             <thead className="bg-gray-50 text-gray-600 text-xs">
-              <tr>
-                <SortTh {...headerProps('month', 'number')} className="text-right px-3 py-2">الشهر</SortTh>
-                <SortTh {...headerProps('status')} className="text-right px-3 py-2">الحالة</SortTh>
-                <SortTh {...headerProps('closed_by_name')} className="text-right px-3 py-2">أقفله</SortTh>
-                <SortTh {...headerProps('closed_at', 'date')} className="text-right px-3 py-2">تاريخ الإقفال</SortTh>
-                <SortTh {...headerProps('closing_stock_total', 'number')} className="text-left px-3 py-2">بضاعة آخر المدة</SortTh>
-              </tr>
+              <tr><OrderedHeads co={co} headerProps={headerProps} /></tr>
             </thead>
             <tbody>
               {sorted.map(p => (
                 <tr key={p.id} onClick={() => setSelectedId(p.id)}
                     className={`border-t border-gray-100 cursor-pointer hover:bg-gray-50 ${p.id === selectedId ? 'bg-green-50/60' : ''}`}>
-                  <td className="px-3 py-1.5 font-medium">{p.label}</td>
-                  <td className="px-3 py-1.5"><PeriodPill status={p.status} /></td>
-                  <td className="px-3 py-1.5 text-xs text-gray-600">{p.closed_by_name || ''}</td>
-                  <td className="px-3 py-1.5 text-xs text-gray-600">{dateOf(p.closed_at)}</td>
-                  <td className="px-3 py-1.5 text-left font-mono tabular-nums" dir="ltr">
-                    {p.closing_stock_total == null ? '—' : money(p.closing_stock_total)}
-                  </td>
+                  {cellsOf(co, p)}
                 </tr>
               ))}
             </tbody>
@@ -303,40 +319,43 @@ function MonthsTab({ periods, periodsQ, year, setYear, years, selectedId, setSel
 
 // ── stock ────────────────────────────────────────────────────────────────────
 
+// store code, then its name (each user may drag their own order)
+const STORE_COLUMNS = [
+  { key: 'store_code', label: 'المخزن', sort: ['store_code'], th: TH_R, cell: s => <td className="px-3 py-1.5 font-mono">{s.store_code}</td> },
+  { key: 'store_name', label: 'الاسم', sort: ['store_name'], th: TH_R, cell: s => <td className="px-3 py-1.5">{s.store_name}</td> },
+  { key: 'branch_label', label: 'الفرع', sort: ['branch_label'], th: TH_R, cell: s => <td className="px-3 py-1.5">{s.branch_label}</td> },
+  { key: 'included', label: 'داخل في البضاعة', sort: ['included'], th: TH_R, cell: s => <td className="px-3 py-1.5">{s.included ? 'داخل' : 'مستبعد'}</td> },
+  { key: 'rows', label: 'الأصناف', sort: ['rows', 'number'], th: TH_L, cell: s => <td className={NUM} dir="ltr">{s.rows}</td> },
+  { key: 'value', label: 'القيمة', sort: ['value', 'number'], th: TH_L, cell: s => <td className={NUM} dir="ltr">{money(s.value)}</td> },
+  { key: 'snapshot_date', label: 'تاريخ اللقطة', sort: ['snapshot_date', 'date'], th: TH_R,
+    cell: s => (
+      <td className="px-3 py-1.5 text-xs">
+        {dateOf(s.snapshot_date)}{s.carried && <span className="ms-1 text-amber-700">محمول من لقطة سابقة</span>}
+      </td>) },
+]
+
 function StoresTable({ stores }) {
   const { sorted, headerProps } = useSortableRows(stores, {
     defaultSort: { key: 'value', dir: 'desc', type: 'number' }, persistKey: 'gl-close-stores',
   })
+  const co = useColumnOrder('gl.close.stores', STORE_COLUMNS)
   if (!sorted.length) return <EmptyState title="لا توجد مخازن" sub="لسه مفيش قراءة لبضاعة آخر المدة للشهر ده" />
   return (
-    <table className="w-full text-sm">
-      <thead className="bg-gray-50 text-gray-600 text-xs">
-        <tr>
-          <SortTh {...headerProps('store_code')} className="text-right px-3 py-2">المخزن</SortTh>
-          <SortTh {...headerProps('store_name')} className="text-right px-3 py-2">الاسم</SortTh>
-          <SortTh {...headerProps('branch_label')} className="text-right px-3 py-2">الفرع</SortTh>
-          <SortTh {...headerProps('included')} className="text-right px-3 py-2">داخل في البضاعة</SortTh>
-          <SortTh {...headerProps('rows', 'number')} className="text-left px-3 py-2">الأصناف</SortTh>
-          <SortTh {...headerProps('value', 'number')} className="text-left px-3 py-2">القيمة</SortTh>
-          <SortTh {...headerProps('snapshot_date', 'date')} className="text-right px-3 py-2">تاريخ اللقطة</SortTh>
-        </tr>
-      </thead>
-      <tbody>
-        {sorted.map(s => (
-          <tr key={s.store_code} className={`border-t border-gray-100 ${s.included ? '' : 'text-gray-400'}`}>
-            <td className="px-3 py-1.5 font-mono">{s.store_code}</td>
-            <td className="px-3 py-1.5">{s.store_name}</td>
-            <td className="px-3 py-1.5">{s.branch_label}</td>
-            <td className="px-3 py-1.5">{s.included ? 'داخل' : 'مستبعد'}</td>
-            <td className="px-3 py-1.5 text-left font-mono tabular-nums" dir="ltr">{s.rows}</td>
-            <td className="px-3 py-1.5 text-left font-mono tabular-nums" dir="ltr">{money(s.value)}</td>
-            <td className="px-3 py-1.5 text-xs">
-              {dateOf(s.snapshot_date)}{s.carried && <span className="ms-1 text-amber-700">محمول من لقطة سابقة</span>}
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <>
+      <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="m-2" />
+      <table className="w-full text-sm">
+        <thead className="bg-gray-50 text-gray-600 text-xs">
+          <tr><OrderedHeads co={co} headerProps={headerProps} /></tr>
+        </thead>
+        <tbody>
+          {sorted.map(s => (
+            <tr key={s.store_code} className={`border-t border-gray-100 ${s.included ? '' : 'text-gray-400'}`}>
+              {cellsOf(co, s)}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
   )
 }
 
@@ -482,10 +501,35 @@ const SELECTABLE = ['mixed', 'possible_duplicate']
 const SHOW_LIMIT = 200
 const BOOK_CHOICES = [['cash', 'نقدية'], ['credit', 'آجل']]
 
+// import preview groups: debit and credit stay side by side in place (pinned); the tick box stays first
+const GROUP_COLUMNS = [
+  { key: 'sel', label: null, pinned: true, th: 'px-2 py-2 w-8',
+    cell: (r, { selected, toggle }) => (
+      <td className="px-2 py-1.5">
+        <input type="checkbox" checked={!!selected?.has(r.key)} onChange={() => toggle(r)} />
+      </td>) },
+  { key: 'date', label: 'التاريخ', sort: ['date', 'date'], th: TH_R, cell: r => <td className="px-3 py-1.5">{r.date}</td> },
+  { key: 'book', label: 'الدفتر', sort: ['book'], th: TH_R, cell: r => <td className="px-3 py-1.5">{r.book}</td> },
+  { key: 'branch', label: 'الفرع', sort: ['branch'], th: TH_R,
+    cell: (r, { labelOf }) => <td className="px-3 py-1.5">{(r.branch_id != null && labelOf(r.branch_id)) || r.branch || '—'}</td> },
+  { key: 'description', label: 'البيان', sort: ['description'], th: TH_R,
+    cell: r => (
+      <td className="px-3 py-1.5">
+        {r.description}
+        {r.existing_entry_number && <div className="text-xs text-gray-500">قيد موجود: {r.existing_entry_number}</div>}
+      </td>) },
+  { key: 'lines', label: 'الأسطر', sort: ['lines', 'number'], th: TH_L, cell: r => <td className="px-3 py-1.5 text-left font-mono" dir="ltr">{r.lines}</td> },
+  { key: 'debit', label: 'مدين', sort: ['debit', 'number'], th: TH_L, pinned: true, cell: r => <td className={NUM} dir="ltr">{money(r.debit)}</td> },
+  { key: 'credit', label: 'دائن', sort: ['credit', 'number'], th: TH_L, pinned: true, cell: r => <td className={NUM} dir="ltr">{money(r.credit)}</td> },
+  { key: 'accounts', label: 'الحسابات', th: TH_R, cell: r => <td className="px-3 py-1.5 text-xs font-mono">{(r.accounts || []).join(' ')}</td> },
+]
+const GROUP_COLUMNS_NO_SEL = GROUP_COLUMNS.filter(c => c.key !== 'sel')
+
 function GroupTable({ rows, selectable, selected, setSelected, labelOf }) {
   const { sorted, headerProps } = useSortableRows(rows, { persistKey: 'gl-close-import-groups' })
   const shown = useMemo(() => sorted.slice(0, SHOW_LIMIT), [sorted])
   const toggle = (r) => setSelected(s => { const n = new Set(s); n.has(r.key) ? n.delete(r.key) : n.add(r.key); return n })
+  const co = useColumnOrder('gl.close.import_groups', selectable ? GROUP_COLUMNS : GROUP_COLUMNS_NO_SEL)
   const kb = useGridKeyboard({
     rows: shown, getKey: r => r.key,
     onToggle: selectable ? toggle : undefined,
@@ -498,41 +542,17 @@ function GroupTable({ rows, selectable, selected, setSelected, labelOf }) {
   })
   return (
     <div className="overflow-x-auto" {...kb.containerProps}>
+      <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="m-2" />
       <table className="w-full text-sm">
         <thead className="bg-gray-50 text-gray-600 text-xs">
-          <tr>
-            {selectable && <th className="px-2 py-2 w-8" />}
-            <SortTh {...headerProps('date', 'date')} className="text-right px-3 py-2">التاريخ</SortTh>
-            <SortTh {...headerProps('book')} className="text-right px-3 py-2">الدفتر</SortTh>
-            <SortTh {...headerProps('branch')} className="text-right px-3 py-2">الفرع</SortTh>
-            <SortTh {...headerProps('description')} className="text-right px-3 py-2">البيان</SortTh>
-            <SortTh {...headerProps('lines', 'number')} className="text-left px-3 py-2">الأسطر</SortTh>
-            <SortTh {...headerProps('debit', 'number')} className="text-left px-3 py-2">مدين</SortTh>
-            <SortTh {...headerProps('credit', 'number')} className="text-left px-3 py-2">دائن</SortTh>
-            <th className="text-right px-3 py-2">الحسابات</th>
-          </tr>
+          <tr><OrderedHeads co={co} headerProps={headerProps} /></tr>
         </thead>
         <tbody>
           {shown.map(r => {
             const kbp = kb.rowProps(r)
             return (
               <tr key={r.key} {...kbp} className={`border-t border-gray-100 ${selected?.has(r.key) ? 'bg-green-50/60' : ''} ${kbp.className}`}>
-                {selectable && (
-                  <td className="px-2 py-1.5">
-                    <input type="checkbox" checked={!!selected?.has(r.key)} onChange={() => toggle(r)} />
-                  </td>
-                )}
-                <td className="px-3 py-1.5">{r.date}</td>
-                <td className="px-3 py-1.5">{r.book}</td>
-                <td className="px-3 py-1.5">{(r.branch_id != null && labelOf(r.branch_id)) || r.branch || '—'}</td>
-                <td className="px-3 py-1.5">
-                  {r.description}
-                  {r.existing_entry_number && <div className="text-xs text-gray-500">قيد موجود: {r.existing_entry_number}</div>}
-                </td>
-                <td className="px-3 py-1.5 text-left font-mono" dir="ltr">{r.lines}</td>
-                <td className="px-3 py-1.5 text-left font-mono tabular-nums" dir="ltr">{money(r.debit)}</td>
-                <td className="px-3 py-1.5 text-left font-mono tabular-nums" dir="ltr">{money(r.credit)}</td>
-                <td className="px-3 py-1.5 text-xs font-mono">{(r.accounts || []).join(' ')}</td>
+                {cellsOf(co, r, { selected, toggle, labelOf })}
               </tr>
             )
           })}

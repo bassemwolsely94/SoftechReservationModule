@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 3 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 _DEBT_TAB = T('افتح تبويب «الديون والنقدية».', 'Open the "Debt & cash" tab.')
 _PLANS_TAB = T('افتح تبويب «الخطط» واختر خطة.', 'Open the "Plans" tab and pick a plan.')
 _OFFICIAL_TAB = T('افتح تبويب «القوائم الرسمية».', 'Open the "Official statements" tab.')
@@ -177,7 +182,7 @@ SCREENS = [
             T('كل خانة تُحفظ عند الخروج منها أو الضغط Enter، ورفض السيرفر يظهر تحت الخانة.',
               'Each cell saves when you leave it or press Enter; a server refusal shows under the cell.'),
         ],
-        'tips': [
+        'tips': [_COLUMN_DRAG_TIP,
             T('تكلفة المبيعات في الفعلي (شهور سوفتيك) هي تكلفة سوفتيك نفسها للمباع ناقص المرتجع، مش المشتريات. شهر مالوش تكلفة سوفتيك بيتعلّم «بلا تكلفة» ومجمل الربح وصافي الربح بتوعه (وإجمالي السنة) فاضيين — مش المبيعات كلها ربح. شغّل gl_sync_branch_cost للشهر وبعدين أعد البناء.',
               "Cost of sales in Actuals (SOFTECH months) is SOFTECH's own cost of goods sold minus returned, not purchases. A month without SOFTECH cost is marked \"No cost\" and its gross and net profit (and the year total) are blank — never all sales as profit. Run gl_sync_branch_cost for it, then rebuild."),
             T('الأرقام المعروضة يحسبها السيرفر؛ الشاشة لا تجمع ولا تحسب شيئاً.', 'The server calculates every figure shown; the screen adds and calculates nothing.'),
@@ -271,8 +276,7 @@ SCREENS = [
                        'Give an employee a grant in their name to open the screen. "Revoke" in the table removes it.'),
              'open_hint': _ACCESS_TAB},
         ],
-        'updated': '2026-12-16',
-        'change_note': T('الفعلي: تكلفة المبيعات بقت تكلفة سوفتيك للمباع (مش المشتريات)، وشهر من غيرها ربحه فاضي بعلامة «بلا تكلفة»',
-                         "Actuals: cost of sales is now SOFTECH's cost of goods sold (not purchases); a month without it shows blank profit marked \"No cost\""),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
 ]

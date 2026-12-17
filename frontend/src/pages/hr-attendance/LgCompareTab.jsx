@@ -11,6 +11,8 @@ import { useCallback, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { hrAttendanceApi } from '../../api/client'
 import SortTh from '../../components/SortTh'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
 import useGridKeyboard from '../../hooks/useGridKeyboard'
 import useSortableRows from '../../hooks/useSortableRows'
 import { BTN, Empty, Notice, TH, blobErrText, clock, download, errText, hm, weekdayOf } from './shared'
@@ -25,6 +27,24 @@ const DAY_KEYS = ['hr_number', 'name_ar', 'date', 'ours_minutes', 'lg_minutes', 
 
 const dayKey = r => `${r.employee_id}-${r.date}`
 const machineKey = r => `${r.device ?? 'none'}-${r.name}-${r.date}`
+
+/** One header row from a column order; a column without `type` is not sortable. */
+function OrderedHead({ co, headerProps }) {
+  return co.ordered.map(c => (
+    <SortTh key={c.key} className={TH} {...(c.type ? headerProps(c.key, c.type) : {})}
+            colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+  ))
+}
+
+/** A section title with the grid's «استعادة الترتيب» beside it. */
+function GridTitle({ co, children }) {
+  return (
+    <div className="flex items-center gap-3 mb-1.5">
+      <h2 className="text-sm font-bold text-gray-800">{children}</h2>
+      <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
+    </div>
+  )
+}
 
 export default function LgCompareTab({ month, setMonth, access, onOpenDays }) {
   const [exportErr, setExportErr] = useState('')
@@ -93,28 +113,29 @@ export default function LgCompareTab({ month, setMonth, access, onOpenDays }) {
 function MachinesGrid({ rows, labels }) {
   const { sorted, headerProps } = useSortableRows(rows, {
     defaultSort: { key: 'date', dir: 'asc', type: 'date' }, persistKey: 'hr-attendance-lg-machines', keys: MACHINE_KEYS })
+  // rows per machine and day (not a calendar): each user may drag the columns
+  const columns = [
+    { key: 'date', type: 'date', label: 'اليوم', cell: r => (
+      <td key="date" className="px-3 py-1.5 tabular-nums whitespace-nowrap">{r.date} <span className="text-gray-400 text-xs">{weekdayOf(r.date)}</span></td>) },
+    { key: 'name', type: 'text', label: 'الماكينة', cell: r => <td key="name" className="px-3 py-1.5">{r.name}</td> },
+    ...CATEGORIES.map(c => ({ key: c, type: 'number', label: labels?.[c]?.ar || c,
+      cell: r => <td key={c} className={`px-3 py-1.5 tabular-nums ${r[c] ? CAT_TONE[c] : 'text-gray-300'}`}>{r[c]}</td> })),
+  ]
+  const co = useColumnOrder('attendance.lg.machines', columns)
   return (
     <section>
-      <h2 className="text-sm font-bold text-gray-800 mb-1.5">البصمات حسب الماكينة واليوم</h2>
+      <GridTitle co={co}>البصمات حسب الماكينة واليوم</GridTitle>
       <div data-tour="hr-attendance-lg-machines" className="bg-white rounded-xl border border-gray-200 overflow-x-auto max-h-[28rem]">
         <table className="w-full text-sm">
           <thead className="sticky top-0">
             <tr className="bg-gray-50 border-b border-gray-200 text-gray-600 text-xs">
-              <SortTh className={TH} {...headerProps('date', 'date')}>اليوم</SortTh>
-              <SortTh className={TH} {...headerProps('name', 'text')}>الماكينة</SortTh>
-              {CATEGORIES.map(c => (
-                <SortTh key={c} className={TH} {...headerProps(c, 'number')}>{labels?.[c]?.ar || c}</SortTh>
-              ))}
+              <OrderedHead co={co} headerProps={headerProps} />
             </tr>
           </thead>
           <tbody>
             {sorted.map(r => (
               <tr key={machineKey(r)} className="border-b border-gray-100">
-                <td className="px-3 py-1.5 tabular-nums whitespace-nowrap">{r.date} <span className="text-gray-400 text-xs">{weekdayOf(r.date)}</span></td>
-                <td className="px-3 py-1.5">{r.name}</td>
-                {CATEGORIES.map(c => (
-                  <td key={c} className={`px-3 py-1.5 tabular-nums ${r[c] ? CAT_TONE[c] : 'text-gray-300'}`}>{r[c]}</td>
-                ))}
+                {co.ordered.map(c => c.cell(r))}
               </tr>
             ))}
           </tbody>
@@ -138,56 +159,45 @@ function DaysGrid({ rows, reasons, noReason, official, onOpenDays }) {
     defaultSort: { key: 'date', dir: 'asc', type: 'date' }, getValue, persistKey: 'hr-attendance-lg-days', keys: DAY_KEYS })
   const kb = useGridKeyboard({ rows: sorted, getKey: dayKey, onConfirm: r => onOpenDays(r.employee_id) })
   const tag = side => (official === side ? <span className="ms-1 text-[10px] font-bold text-primary">المعتمد</span> : null)
-  const lgCols = (
-    <>
-      <th className={TH}>لينكد جيتس{tag('lg')}</th>
-      <SortTh className={TH} {...headerProps('lg_minutes', 'number')}>ساعاته</SortTh>
-    </>
-  )
-  const ourCols = (
-    <>
-      <th className={TH}>نظامنا{tag('ours')}</th>
-      <SortTh className={TH} {...headerProps('ours_minutes', 'number')}>ساعاتنا</SortTh>
-    </>
-  )
-  const span = (side, r) => {
-    const v = r[side]
-    return (
-      <>
-        <td className="px-3 py-1.5 tabular-nums whitespace-nowrap">{clock(v.in)} → {clock(v.out)}</td>
-        <td className="px-3 py-1.5 tabular-nums">{hm(v.minutes)}</td>
-      </>
-    )
-  }
+  const sideCols = side => [
+    { key: `${side}_span`, label: <>{side === 'lg' ? 'لينكد جيتس' : 'نظامنا'}{tag(side)}</>, cell: r => (
+      <td key={`${side}_span`} className="px-3 py-1.5 tabular-nums whitespace-nowrap">{clock(r[side].in)} → {clock(r[side].out)}</td>) },
+    { key: `${side}_minutes`, type: 'number', label: side === 'lg' ? 'ساعاته' : 'ساعاتنا',
+      cell: r => <td key={`${side}_minutes`} className="px-3 py-1.5 tabular-nums">{hm(r[side].minutes)}</td> },
+  ]
+  // default: employee number first, then the name; the official side's columns come first
+  const columns = [
+    { key: 'hr_number', type: 'text', label: 'الرقم الوظيفي', cell: r => <td key="hr_number" className="px-3 py-1.5 tabular-nums">{r.hr_number}</td> },
+    { key: 'name_ar', type: 'text', label: 'الاسم', cell: r => <td key="name_ar" className="px-3 py-1.5 font-medium text-gray-900">{r.name_ar}</td> },
+    { key: 'date', type: 'date', label: 'اليوم', cell: r => (
+      <td key="date" className="px-3 py-1.5 tabular-nums whitespace-nowrap">{r.date} <span className="text-gray-400 text-xs">{weekdayOf(r.date)}</span></td>) },
+    ...(official === 'ours' ? [...sideCols('ours'), ...sideCols('lg')] : [...sideCols('lg'), ...sideCols('ours')]),
+    { key: 'minutes_diff', type: 'number', label: 'الفرق', cell: r => (
+      <td key="minutes_diff" className="px-3 py-1.5 tabular-nums" dir="ltr">{r.minutes_diff > 0 ? '+' : ''}{r.minutes_diff < 0 ? '-' : ''}{hm(Math.abs(r.minutes_diff))}</td>) },
+    { key: 'reason', type: 'text', label: 'السبب', cell: r => {
+      const why = reasonText(r)
+      return <td key="reason" className={`px-3 py-1.5 text-xs ${why ? 'text-gray-700' : 'text-gray-400'}`}>{why || noReason?.ar}</td>
+    } },
+  ]
+  const co = useColumnOrder('attendance.lg.days', columns)
   return (
     <section>
-      <h2 className="text-sm font-bold text-gray-800 mb-1.5">الأيام المختلفة ({rows.length})</h2>
+      <GridTitle co={co}>الأيام المختلفة ({rows.length})</GridTitle>
       <div {...kb.containerProps} data-tour="hr-attendance-lg-days"
         className={`bg-white rounded-xl border border-gray-200 overflow-x-auto max-h-[32rem] ${kb.containerProps.className}`}>
         <table className="w-full text-sm">
           <thead className="sticky top-0">
             <tr className="bg-gray-50 border-b border-gray-200 text-gray-600 text-xs">
-              <SortTh className={TH} {...headerProps('hr_number', 'text')}>الرقم الوظيفي</SortTh>
-              <SortTh className={TH} {...headerProps('name_ar', 'text')}>الاسم</SortTh>
-              <SortTh className={TH} {...headerProps('date', 'date')}>اليوم</SortTh>
-              {official === 'ours' ? <>{ourCols}{lgCols}</> : <>{lgCols}{ourCols}</>}
-              <SortTh className={TH} {...headerProps('minutes_diff', 'number')}>الفرق</SortTh>
-              <SortTh className={TH} {...headerProps('reason', 'text')}>السبب</SortTh>
+              <OrderedHead co={co} headerProps={headerProps} />
             </tr>
           </thead>
           <tbody>
             {sorted.map(r => {
               const { className, ...rest } = kb.rowProps(r)
-              const why = reasonText(r)
               return (
                 <tr key={dayKey(r)} {...rest} onDoubleClick={() => onOpenDays(r.employee_id)}
                   className={`border-b border-gray-100 hover:bg-gray-50 cursor-pointer ${className}`} title="Enter يفتح أيام الموظف">
-                  <td className="px-3 py-1.5 tabular-nums">{r.hr_number}</td>
-                  <td className="px-3 py-1.5 font-medium text-gray-900">{r.name_ar}</td>
-                  <td className="px-3 py-1.5 tabular-nums whitespace-nowrap">{r.date} <span className="text-gray-400 text-xs">{weekdayOf(r.date)}</span></td>
-                  {official === 'ours' ? <>{span('ours', r)}{span('lg', r)}</> : <>{span('lg', r)}{span('ours', r)}</>}
-                  <td className="px-3 py-1.5 tabular-nums" dir="ltr">{r.minutes_diff > 0 ? '+' : ''}{r.minutes_diff < 0 ? '-' : ''}{hm(Math.abs(r.minutes_diff))}</td>
-                  <td className={`px-3 py-1.5 text-xs ${why ? 'text-gray-700' : 'text-gray-400'}`}>{why || noReason?.ar}</td>
+                  {co.ordered.map(c => c.cell(r))}
                 </tr>
               )
             })}

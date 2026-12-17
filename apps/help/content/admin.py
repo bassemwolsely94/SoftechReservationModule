@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 3 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 _DRAWER = T('اضغط «إضافة مستخدم» (أو ✎ تعديل على مستخدم) يفتح النموذج.', 'Press "Add user" (or ✎ Edit on a user) to open the form.')
 _NEW_DRAWER = T('اضغط «إضافة مستخدم» يفتح النموذج.', 'Press "Add user" to open the form.')
 _ROW = T('في عمود «إجراءات» لكل مستخدم (للمدير فقط).', 'In the "Actions" column of every user (admins only).')
@@ -824,6 +829,7 @@ SCREENS = [
     },
     {
         'key': 'admin.audit',
+        'tips': [_COLUMN_DRAG_TIP],
         'routes': ['/audit'],
         'title': T('سجلات المراجعة والمراقبة', 'Audit & monitoring'),
         'summary': T('تتبع كل إجراء مهم وكشف الأنماط المشبوهة لحماية العمليات.', 'Track every important action and detect suspicious patterns to protect operations.'),
@@ -916,8 +922,8 @@ SCREENS = [
              'warn': T('القرار بيتسجّل باسمك — «تجاهل» بس لو اتأكدت إن الحركة سليمة.', 'The decision is logged under your name — "Ignore" only once you are sure the activity is fine.'),
              'open_hint': T('اضغط «مراجعة» على إشارة مفتوحة.', 'Press "Review" on an open flag.')},
         ],
-        'updated': '2026-11-18',
-        'change_note': T('فشل تحميل السجل بيظهر بسببه بدل «لا توجد سجلات».', 'A failed log load now shows its reason instead of «no records».'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'admin.networks',

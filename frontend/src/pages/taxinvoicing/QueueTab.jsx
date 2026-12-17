@@ -9,12 +9,14 @@
  * Batch S4: a decided row shows its latest production code request; «جهّز الطلب» drafts one from the decision and
  * «جرّب GS1» takes the offer after an EGS rejection. «طلبات الإنتاج» (ProductionRequestsPanel) sends and follows them.
  */
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { taxInvoicingApi } from '../../api/client'
 import EgsSheetPanel from './EgsSheetPanel'
 import ProductionRequestsPanel from './ProductionRequestsPanel'
 import SortTh from '../../components/SortTh'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
 import useGridKeyboard from '../../hooks/useGridKeyboard'
 import useServerSort from '../../hooks/useServerSort'
 import { ActionMsg, Badge, Btn, errText, Failed, fmt, fmtDate, fmtInt, fmtTime, Grid, INPUT, Loading, Section, useAction } from './ui'
@@ -201,7 +203,7 @@ export function EtaHolds() {
         : 'أكواد مفعلة لدى المصلحة الفعلية مقابل ملف الأكواد. قراءة فقط.'}
       actions={<Btn onClick={() => setOpen(x => !x)}>{open ? 'إخفاء' : 'عرض'} ما لدى المصلحة وليس في الملف ({fmtInt(q.data?.on_eta_not_in_sheet?.length)})</Btn>}>
       {q.isLoading ? <Loading /> : q.error ? <Failed error={q.error} /> : open && (
-        <Grid rows={q.data.on_eta_not_in_sheet} getKey={r => `${r.code_type}|${r.item_code}`}
+        <Grid rows={q.data.on_eta_not_in_sheet} getKey={r => `${r.code_type}|${r.item_code}`} gridKey="tax.eta_holds"
           empty="✅ كل ما لدى المصلحة موجود في ملف الأكواد" columns={[
             { key: 'code_type', label: 'النوع' },
             { key: 'item_code', label: 'كود المصلحة', render: r => <span dir="ltr" className="font-mono text-xs">{r.item_code}</span> },
@@ -339,6 +341,101 @@ export default function QueueTab({ me }) {
     kb.containerProps.onKeyDown(e)
   }
 
+  // the queue's columns; each user may drag their own order (selection + decision stay put)
+  const columns = [
+    ...(canDecide ? [{ key: 'sel', pinned: true, thProps: { 'aria-label': 'تحديد' }, cell: r => (
+      <td className={TD}>
+        {!r.decision && <input type="checkbox" checked={picked.includes(r.itemcode)} onChange={() => toggle(r)} aria-label={`اختيار ${r.itemcode}`} />}
+      </td>
+    ) }] : []),
+    { key: 'item', label: 'الصنف', sort: ['itemcode'], cell: r => (
+      <td className={`${TD} max-w-[260px]`}>
+        <div className="truncate">{r.name || r.name_ar || '—'}</div>
+        <div className="text-[11px] text-gray-400">{r.itemcode}</div>
+      </td>
+    ) },
+    { key: 'value', label: 'المبيعات بلا كود', sort: ['value', 'number'], cell: r => (
+      <td className={TD}>
+        <div className="font-semibold">{fmt(r.value)}</div>
+        <div className="text-[11px] text-gray-400">{fmtInt(r.docs)} إيصال</div>
+      </td>
+    ) },
+    { key: 'last_day', label: 'آخر بيع', sort: ['last_day', 'date'], cell: r => <td className={`${TD} whitespace-nowrap`}>{fmtDate(r.last_day)}</td> },
+    { key: 'sources', label: 'المصدر', cell: r => <td className={`${TD} text-xs text-gray-600 max-w-[200px]`}>{sourcesText(r.sources)}</td> },
+    { key: 'premark', label: 'المقترح', sort: ['premark'], cell: r => {
+      const pm = PREMARK[r.premark]
+      return (
+        <td className={`${TD} max-w-[240px]`}>
+          {pm ? <Badge tone={pm.tone}>{pm.label}</Badge> : <span className="text-gray-400 text-xs">بلا مقترح</span>}
+          {r.note && <div className="text-[11px] text-gray-500 mt-0.5">{r.note}</div>}
+        </td>
+      )
+    } },
+    { key: 'vat', label: 'الضريبة', cell: r => (
+      <td className={`${TD} whitespace-nowrap`}>
+        {r.vat_flagged && !r.decision && canDecide ? (
+          <select className={`${INPUT} border-red-300 text-red-700`} aria-label={`نسبة ضريبة ${r.itemcode}`}
+            title={VAT_WHY[r.vat_why] || ''} value={rates[r.itemcode] || ''}
+            onChange={e => setRates(x => ({ ...x, [r.itemcode]: e.target.value }))}>
+            <option value="">اختر ({fmt(r.vat_rate, 0)}%؟)</option>
+            <option value="0">0%</option>
+            <option value="14">14%</option>
+          </select>
+        ) : (
+          <span className={r.vat_flagged ? 'text-red-700 font-semibold' : ''} title={VAT_WHY[r.vat_why] || ''}>
+            {fmt(r.vat_rate, 0)}%
+          </span>
+        )}
+      </td>
+    ) },
+    { key: 'brick', label: <span data-tour="tax-invoicing-queue-brick">الفئة (GPC)</span>, cell: r => (
+      <td className={`${TD} max-w-[260px]`}>
+        <BrickCell row={r} picked={r.decision ? null : bricks[r.itemcode]} canDecide={canDecide}
+          open={picker === r.itemcode} asking={act.pending}
+          onToggle={() => setPicker(x => (x === r.itemcode ? null : r.itemcode))}
+          onPick={b => pickBrick(r, b)} onAsk={() => ask([r])} />
+      </td>
+    ) },
+    { key: 'decision', label: 'القرار', pinned: true, cell: r => {
+      const dec = DECISION[r.decision]
+      return (
+        <td className={`${TD} whitespace-nowrap`}>
+          {dec ? (
+            <>
+              <Badge tone={dec.tone}>{dec.label}</Badge>
+              <div className="text-[11px] text-gray-400">{r.decided_by}</div>
+              {r.request && (
+                <div className="text-[11px] text-gray-600" title={r.request.error || ''}>
+                  طلب المصلحة: {r.request.status_label}{r.request.eta_status ? ` · ${r.request.eta_status}` : ''}
+                </div>
+              )}
+              {me.can_edit && r.decision === 'code' && r.request_ready && (
+                <Btn className="px-2 py-1 mt-1" disabled={act.pending}
+                  onClick={() => act.run(guard(() => taxInvoicingApi.codingPrepare({ itemcodes: [r.itemcode] })),
+                    d => (d.created.length ? `جُهّز طلب الصنف ${r.itemcode}` : `لم يُجهّز: ${d.skipped[0]?.why || ''}`))}>
+                  جهّز الطلب
+                </Btn>
+              )}
+              {me.can_edit && r.gs1_offer?.available && (
+                <Btn className="px-2 py-1 mt-1 ms-1" disabled={act.pending} title={`باركود ${r.gs1_offer.gtin}`}
+                  onClick={() => act.run(guard(() => taxInvoicingApi.codingGs1({ itemcode: r.itemcode })), `جُهّز طلب GS1 للصنف ${r.itemcode}`)}>
+                  جرّب GS1
+                </Btn>
+              )}
+            </>
+          ) : canDecide ? (
+            <div className="flex gap-1">
+              <Btn variant="success" className="px-2 py-1" disabled={act.pending || !!codeBlock([r])} title={codeBlock([r])}
+                onClick={() => decide('code', [r])}>كوّد</Btn>
+              <Btn className="px-2 py-1" disabled={act.pending} onClick={() => decide('keep_out', [r])}>استبعد</Btn>
+            </div>
+          ) : '—'}
+        </td>
+      )
+    } },
+  ]
+  const co = useColumnOrder('tax.queue', columns)
+
   const d = q.data
   return (
     <div className="space-y-3">
@@ -386,6 +483,7 @@ export default function QueueTab({ me }) {
             <input type="checkbox" checked={f.recent} onChange={e => set('recent', e.target.checked)} />
             آخر 90 يوماً
           </label>
+          <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         </div>
         {q.isLoading ? <Loading /> : q.error ? <Failed error={q.error} /> : (
           <>
@@ -394,105 +492,27 @@ export default function QueueTab({ me }) {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="bg-gray-50 border-b border-gray-200 text-gray-600 text-xs">
-                    {canDecide && <th className={TH} aria-label="تحديد" />}
-                    <SortTh {...headerProps('itemcode')} className={TH}>الصنف</SortTh>
-                    <SortTh {...headerProps('value', 'number')} className={TH}>المبيعات بلا كود</SortTh>
-                    <SortTh {...headerProps('last_day', 'date')} className={TH}>آخر بيع</SortTh>
-                    <th className={TH}>المصدر</th>
-                    <SortTh {...headerProps('premark')} className={TH}>المقترح</SortTh>
-                    <th className={TH}>الضريبة</th>
-                    <th className={TH} data-tour="tax-invoicing-queue-brick">الفئة (GPC)</th>
-                    <th className={TH}>القرار</th>
+                    {co.ordered.map(c => (
+                      <SortTh key={c.key} {...(c.sort ? headerProps(...c.sort) : {})} {...(c.thProps || {})} className={TH}
+                        colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
                   {rows.length === 0 && (
-                    <tr><td colSpan={9} className="py-8 text-center text-gray-400">✅ لا أصناف في الطابور بهذه الفلاتر</td></tr>
+                    <tr><td colSpan={co.ordered.length} className="py-8 text-center text-gray-400">✅ لا أصناف في الطابور بهذه الفلاتر</td></tr>
                   )}
                   {rows.map(r => {
                     const rp = kb.rowProps(r)
-                    const pm = PREMARK[r.premark]
-                    const dec = DECISION[r.decision]
                     return [
                       <tr key={r.itemcode} {...rp}
                         onClick={e => { if (!e.target.closest('button,a,input,select,textarea,label,[role=listbox]')) setOpen(o => (o === r.itemcode ? null : r.itemcode)) }}
                         className={`border-b border-gray-100 cursor-pointer hover:bg-gray-50 ${picked.includes(r.itemcode) ? 'bg-primary/5' : ''} ${rp.className}`}>
-                        {canDecide && (
-                          <td className={TD}>
-                            {!r.decision && <input type="checkbox" checked={picked.includes(r.itemcode)} onChange={() => toggle(r)} aria-label={`اختيار ${r.itemcode}`} />}
-                          </td>
-                        )}
-                        <td className={`${TD} max-w-[260px]`}>
-                          <div className="truncate">{r.name || r.name_ar || '—'}</div>
-                          <div className="text-[11px] text-gray-400">{r.itemcode}</div>
-                        </td>
-                        <td className={TD}>
-                          <div className="font-semibold">{fmt(r.value)}</div>
-                          <div className="text-[11px] text-gray-400">{fmtInt(r.docs)} إيصال</div>
-                        </td>
-                        <td className={`${TD} whitespace-nowrap`}>{fmtDate(r.last_day)}</td>
-                        <td className={`${TD} text-xs text-gray-600 max-w-[200px]`}>{sourcesText(r.sources)}</td>
-                        <td className={`${TD} max-w-[240px]`}>
-                          {pm ? <Badge tone={pm.tone}>{pm.label}</Badge> : <span className="text-gray-400 text-xs">بلا مقترح</span>}
-                          {r.note && <div className="text-[11px] text-gray-500 mt-0.5">{r.note}</div>}
-                        </td>
-                        <td className={`${TD} whitespace-nowrap`}>
-                          {r.vat_flagged && !r.decision && canDecide ? (
-                            <select className={`${INPUT} border-red-300 text-red-700`} aria-label={`نسبة ضريبة ${r.itemcode}`}
-                              title={VAT_WHY[r.vat_why] || ''} value={rates[r.itemcode] || ''}
-                              onChange={e => setRates(x => ({ ...x, [r.itemcode]: e.target.value }))}>
-                              <option value="">اختر ({fmt(r.vat_rate, 0)}%؟)</option>
-                              <option value="0">0%</option>
-                              <option value="14">14%</option>
-                            </select>
-                          ) : (
-                            <span className={r.vat_flagged ? 'text-red-700 font-semibold' : ''} title={VAT_WHY[r.vat_why] || ''}>
-                              {fmt(r.vat_rate, 0)}%
-                            </span>
-                          )}
-                        </td>
-                        <td className={`${TD} max-w-[260px]`}>
-                          <BrickCell row={r} picked={r.decision ? null : bricks[r.itemcode]} canDecide={canDecide}
-                            open={picker === r.itemcode} asking={act.pending}
-                            onToggle={() => setPicker(x => (x === r.itemcode ? null : r.itemcode))}
-                            onPick={b => pickBrick(r, b)} onAsk={() => ask([r])} />
-                        </td>
-                        <td className={`${TD} whitespace-nowrap`}>
-                          {dec ? (
-                            <>
-                              <Badge tone={dec.tone}>{dec.label}</Badge>
-                              <div className="text-[11px] text-gray-400">{r.decided_by}</div>
-                              {r.request && (
-                                <div className="text-[11px] text-gray-600" title={r.request.error || ''}>
-                                  طلب المصلحة: {r.request.status_label}{r.request.eta_status ? ` · ${r.request.eta_status}` : ''}
-                                </div>
-                              )}
-                              {me.can_edit && r.decision === 'code' && r.request_ready && (
-                                <Btn className="px-2 py-1 mt-1" disabled={act.pending}
-                                  onClick={() => act.run(guard(() => taxInvoicingApi.codingPrepare({ itemcodes: [r.itemcode] })),
-                                    d => (d.created.length ? `جُهّز طلب الصنف ${r.itemcode}` : `لم يُجهّز: ${d.skipped[0]?.why || ''}`))}>
-                                  جهّز الطلب
-                                </Btn>
-                              )}
-                              {me.can_edit && r.gs1_offer?.available && (
-                                <Btn className="px-2 py-1 mt-1 ms-1" disabled={act.pending} title={`باركود ${r.gs1_offer.gtin}`}
-                                  onClick={() => act.run(guard(() => taxInvoicingApi.codingGs1({ itemcode: r.itemcode })), `جُهّز طلب GS1 للصنف ${r.itemcode}`)}>
-                                  جرّب GS1
-                                </Btn>
-                              )}
-                            </>
-                          ) : canDecide ? (
-                            <div className="flex gap-1">
-                              <Btn variant="success" className="px-2 py-1" disabled={act.pending || !!codeBlock([r])} title={codeBlock([r])}
-                                onClick={() => decide('code', [r])}>كوّد</Btn>
-                              <Btn className="px-2 py-1" disabled={act.pending} onClick={() => decide('keep_out', [r])}>استبعد</Btn>
-                            </div>
-                          ) : '—'}
-                        </td>
+                        {co.ordered.map(c => <Fragment key={c.key}>{c.cell(r)}</Fragment>)}
                       </tr>,
                       open === r.itemcode && (
                         <tr key={`${r.itemcode}-open`} className="bg-gray-50/60 border-b border-gray-100">
-                          <td colSpan={9} className="px-3 py-3"><Details row={r} canDecide={canDecide} /></td>
+                          <td colSpan={co.ordered.length} className="px-3 py-3"><Details row={r} canDecide={canDecide} /></td>
                         </tr>
                       ),
                     ]

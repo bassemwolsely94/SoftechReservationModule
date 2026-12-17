@@ -6,6 +6,8 @@ import { EmptyState, SkeletonTable, PageHeader } from '../components/ui'
 import { fa } from '../utils/flowArrow'
 import useServerSort from '../hooks/useServerSort'
 import SortTh from '../components/SortTh'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 
 // header sorting runs on the server (all customers, not the visible page); the phone column is masked → not sortable
 const SORT_KEYS = ['name', 'segment', 'churn_score', 'last_visit_date', 'preferred_branch__name_ar']
@@ -46,6 +48,78 @@ function ChurnBadge({ segment }) {
   )
 }
 
+// the desktop list's columns; the phone cell is rendered exactly as the server sends it (masked per role)
+const COLUMNS = [
+  { key: 'name', label: 'الاسم', sort: 'text', cell: c => (<>
+    <div className="font-semibold text-gray-800">{c.name}</div>
+    {c.softech_id && (
+      <div className="text-xs text-gray-400 font-mono mt-0.5">
+        {c.softech_id}
+      </div>
+    )}
+  </>) },
+  { key: 'phone', label: 'الهاتف', cell: c => (<>
+    <div className="font-mono text-sm" dir="ltr">{c.phone}</div>
+    {c.whatsapp_phone && c.whatsapp_phone !== c.phone && (
+      <div className="text-[10px] text-green-600 font-mono" dir="ltr">
+        💬 {c.whatsapp_phone}
+      </div>
+    )}
+  </>) },
+  { key: 'segment', label: 'القناة / الشريحة', sort: 'text', cell: c => (
+    <div className="flex flex-col gap-1">
+      <span className={`badge text-xs ${TYPE_COLOR[c.customer_type_color] || TYPE_COLOR.gray}`}>
+        {c.customer_type_label}
+      </span>
+      {c.segment && (
+        <span className={`badge text-[10px] ${SEG_COLOR[c.segment] || 'bg-gray-100 text-gray-500'}`}>
+          {c.segment}
+        </span>
+      )}
+    </div>
+  ) },
+  { key: 'churn_score', label: 'خطر الانقطاع', sort: 'number', cell: c => (
+    c.churn_segment ? (
+      <div className="flex flex-col gap-1 items-start">
+        <ChurnBadge segment={c.churn_segment} />
+        {c.churn_score > 0 && (
+          <div className="w-16 bg-gray-100 rounded-full h-1.5 mt-0.5">
+            <div
+              className={`h-1.5 rounded-full ${
+                c.churn_score >= 0.7 ? 'bg-red-600' :
+                c.churn_score >= 0.45 ? 'bg-orange-500' : 'bg-yellow-400'
+              }`}
+              style={{ width: `${Math.min(100, c.churn_score * 100)}%` }}
+            />
+          </div>
+        )}
+      </div>
+    ) : (
+      <span className="text-gray-300">—</span>
+    )
+  ) },
+  { key: 'last_visit_date', label: 'آخر زيارة', sort: 'date', cell: c => (
+    c.days_since_last_visit != null ? (
+      <div>
+        <span className={`text-sm font-semibold ${
+          c.days_since_last_visit > 180 ? 'text-red-600' :
+          c.days_since_last_visit > 90  ? 'text-orange-500' :
+          'text-gray-700'
+        }`}>
+          {c.days_since_last_visit}د
+        </span>
+        {c.last_visit_date && (
+          <div className="text-[10px] text-gray-400">{c.last_visit_date}</div>
+        )}
+      </div>
+    ) : (
+      <span className="text-gray-300">—</span>
+    )
+  ) },
+  { key: 'preferred_branch__name_ar', label: 'الفرع', sort: 'text', td: 'text-gray-500 text-xs',
+    cell: c => c.preferred_branch_name || '—' },
+]
+
 export default function CustomersPage() {
   const navigate = useNavigate()
   const [search,          setSearch]          = useState('')
@@ -78,6 +152,7 @@ export default function CustomersPage() {
   const customers   = data?.results || []
   const totalCount  = data?.count   || 0
   const totalPages  = Math.ceil(totalCount / 50)
+  const co = useColumnOrder('customers.list', COLUMNS)
 
   return (
     <div className="min-h-full bg-gray-50" dir="rtl">
@@ -144,6 +219,7 @@ export default function CustomersPage() {
           {isFetching && !isLoading && (
             <span className="text-xs text-gray-400 animate-pulse">جارٍ التحديث...</span>
           )}
+          <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         </div>
 
         {/* Table card */}
@@ -173,12 +249,10 @@ export default function CustomersPage() {
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <SortTh {...headerProps('name', 'text')}>الاسم</SortTh>
-                      <th>الهاتف</th>
-                      <SortTh {...headerProps('segment', 'text')}>القناة / الشريحة</SortTh>
-                      <SortTh {...headerProps('churn_score', 'number')}>خطر الانقطاع</SortTh>
-                      <SortTh {...headerProps('last_visit_date', 'date')}>آخر زيارة</SortTh>
-                      <SortTh {...headerProps('preferred_branch__name_ar', 'text')}>الفرع</SortTh>
+                      {co.ordered.map(col => (
+                        <SortTh key={col.key} {...(col.sort ? headerProps(col.key, col.sort) : {})}
+                                colProps={co.colProps(col.key)} dropTarget={co.dropTarget}>{col.label}</SortTh>
+                      ))}
                     </tr>
                   </thead>
                   <tbody>
@@ -192,84 +266,7 @@ export default function CustomersPage() {
                           c.churn_segment === 'high'     ? 'hover:bg-orange-50' : ''
                         }`}
                       >
-                        {/* Name + SOFTECH code */}
-                        <td>
-                          <div className="font-semibold text-gray-800">{c.name}</div>
-                          {c.softech_id && (
-                            <div className="text-xs text-gray-400 font-mono mt-0.5">
-                              {c.softech_id}
-                            </div>
-                          )}
-                        </td>
-
-                        {/* Phone */}
-                        <td>
-                          <div className="font-mono text-sm" dir="ltr">{c.phone}</div>
-                          {c.whatsapp_phone && c.whatsapp_phone !== c.phone && (
-                            <div className="text-[10px] text-green-600 font-mono" dir="ltr">
-                              💬 {c.whatsapp_phone}
-                            </div>
-                          )}
-                        </td>
-
-                        {/* Channel type + RFM segment */}
-                        <td>
-                          <div className="flex flex-col gap-1">
-                            <span className={`badge text-xs ${TYPE_COLOR[c.customer_type_color] || TYPE_COLOR.gray}`}>
-                              {c.customer_type_label}
-                            </span>
-                            {c.segment && (
-                              <span className={`badge text-[10px] ${SEG_COLOR[c.segment] || 'bg-gray-100 text-gray-500'}`}>
-                                {c.segment}
-                              </span>
-                            )}
-                          </div>
-                        </td>
-
-                        {/* Churn risk */}
-                        <td>
-                          {c.churn_segment ? (
-                            <div className="flex flex-col gap-1 items-start">
-                              <ChurnBadge segment={c.churn_segment} />
-                              {c.churn_score > 0 && (
-                                <div className="w-16 bg-gray-100 rounded-full h-1.5 mt-0.5">
-                                  <div
-                                    className={`h-1.5 rounded-full ${
-                                      c.churn_score >= 0.7 ? 'bg-red-600' :
-                                      c.churn_score >= 0.45 ? 'bg-orange-500' : 'bg-yellow-400'
-                                    }`}
-                                    style={{ width: `${Math.min(100, c.churn_score * 100)}%` }}
-                                  />
-                                </div>
-                              )}
-                            </div>
-                          ) : (
-                            <span className="text-gray-300">—</span>
-                          )}
-                        </td>
-
-                        {/* Days since last visit */}
-                        <td>
-                          {c.days_since_last_visit != null ? (
-                            <div>
-                              <span className={`text-sm font-semibold ${
-                                c.days_since_last_visit > 180 ? 'text-red-600' :
-                                c.days_since_last_visit > 90  ? 'text-orange-500' :
-                                'text-gray-700'
-                              }`}>
-                                {c.days_since_last_visit}د
-                              </span>
-                              {c.last_visit_date && (
-                                <div className="text-[10px] text-gray-400">{c.last_visit_date}</div>
-                              )}
-                            </div>
-                          ) : (
-                            <span className="text-gray-300">—</span>
-                          )}
-                        </td>
-
-                        {/* Branch */}
-                        <td className="text-gray-500 text-xs">{c.preferred_branch_name || '—'}</td>
+                        {co.ordered.map(col => <td key={col.key} className={col.td}>{col.cell(c)}</td>)}
                       </tr>
                     ))}
                   </tbody>

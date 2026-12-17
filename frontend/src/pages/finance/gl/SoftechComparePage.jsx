@@ -8,7 +8,7 @@
  * (the server reads SOFTECH); the screen polls the stored lines, which never read SOFTECH. The server decides every
  * figure and every «needs explanation».
  */
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { glApi } from '../../../api/client'
@@ -16,6 +16,8 @@ import { usePermissions } from '../../../hooks/usePermission'
 import useSortableRows from '../../../hooks/useSortableRows'
 import useBranchLabels from '../../../hooks/useBranchLabels'
 import SortTh from '../../../components/SortTh'
+import ColumnOrderReset from '../../../components/ColumnOrderReset'
+import useColumnOrder from '../../../hooks/useColumnOrder'
 import MultiSelectFilter from '../../../components/MultiSelectFilter'
 import DataFreshnessBar from '../../../components/DataFreshnessBar'
 import ProgressBar from '../../../components/ProgressBar'
@@ -28,6 +30,25 @@ const GIVE_UP_MS = 10 * 60 * 1000
 
 const whoOf = (l) => (l.per_party ? (l.party_name || 'بدون طرف') : (l.branch_name || '—'))
 const getValue = (row, key) => (key === 'who' ? whoOf(row) : key === 'state' ? (row.needs_explanation ? 0 : row.explanation ? 1 : 2) : row[key])
+
+// the month's grid: check × branch / supplier (each user may drag their own order)
+const TH_R = 'text-right px-3 py-2'
+const TH_L = 'text-left px-3 py-2'
+const COLUMNS = [
+  { key: 'check_label', label: 'الفحص', sort: ['check_label'], th: TH_R, cell: l => <td className="px-3 py-1.5">{l.check_label}</td> },
+  { key: 'who', label: 'الفرع / المورد', sort: ['who'], th: TH_R, cell: l => <td className="px-3 py-1.5">{whoOf(l)}</td> },
+  { key: 'ledger_amount', label: 'الدفتر', sort: ['ledger_amount', 'number'], th: TH_L, cell: l => <td className={num} dir="ltr">{money(l.ledger_amount)}</td> },
+  { key: 'softech_amount', label: 'سوفتيك', sort: ['softech_amount', 'number'], th: TH_L, cell: l => <td className={num} dir="ltr">{money(l.softech_amount)}</td> },
+  { key: 'difference', label: 'الفرق', sort: ['difference', 'number'], th: TH_L,
+    cell: l => <td className={`${num} ${l.needs_explanation ? 'text-red-700 font-bold' : Number(l.difference) !== 0 ? 'text-gray-700' : 'text-gray-400'}`} dir="ltr">{money(l.difference)}</td> },
+  { key: 'state', label: 'الحالة', sort: ['state', 'number'], th: TH_R,
+    cell: l => (
+      <td className="px-3 py-1.5 text-xs">
+        {l.needs_explanation ? <span className="text-red-700">يحتاج تفسير</span>
+          : l.explanation ? <span className="text-green-700" title={l.explanation}>✓ مفسَّر</span>
+          : <span className="text-gray-400">مطابق</span>}
+      </td>) },
+]
 
 // ── side panel ───────────────────────────────────────────────────────────────
 
@@ -340,6 +361,7 @@ export default function SoftechComparePage() {
   }, [lines])
   const shown = useMemo(() => lines.filter(l => (!checkKeys.length || checkKeys.includes(l.check_key)) && (!onlyUnexplained || l.needs_explanation)), [lines, checkKeys, onlyUnexplained])
   const { sorted, headerProps } = useSortableRows(shown, { getValue, persistKey: 'gl-softech-compare' })
+  const co = useColumnOrder('gl.softech_compare', COLUMNS)
   const unexplained = lines.filter(l => l.needs_explanation).length
   const period = cmpQ.data?.period
   const failed = refresh?.last_run && !refresh.last_run.ok
@@ -372,8 +394,9 @@ export default function SoftechComparePage() {
           <input type="checkbox" checked={onlyUnexplained} onChange={e => setParam('unexplained', e.target.checked ? '1' : '')} />
           اللي محتاج تفسير بس{unexplained > 0 && <span className="rounded-full bg-red-500 text-white text-[11px] px-1.5">{unexplained}</span>}
         </label>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="ms-auto" />
         {perms.edit && (
-          <button type="button" className={`${btnPlain} ms-auto`} onClick={() => setShowChecks(s => !s)}>⚙️ إعدادات الفحوصات</button>
+          <button type="button" className={`${btnPlain} ${co.isCustom ? '' : 'ms-auto'}`} onClick={() => setShowChecks(s => !s)}>⚙️ إعدادات الفحوصات</button>
         )}
       </div>
       <ErrorBox>{err || (cmpQ.isError ? errOf(cmpQ.error, 'تعذّر تحميل المقارنة') : '')}</ErrorBox>
@@ -393,28 +416,17 @@ export default function SoftechComparePage() {
           <table className="w-full text-sm">
             <thead className="bg-gray-50 text-gray-600 text-xs">
               <tr>
-                <SortTh {...headerProps('check_label')} className="text-right px-3 py-2">الفحص</SortTh>
-                <SortTh {...headerProps('who')} className="text-right px-3 py-2">الفرع / المورد</SortTh>
-                <SortTh {...headerProps('ledger_amount', 'number')} className="text-left px-3 py-2">الدفتر</SortTh>
-                <SortTh {...headerProps('softech_amount', 'number')} className="text-left px-3 py-2">سوفتيك</SortTh>
-                <SortTh {...headerProps('difference', 'number')} className="text-left px-3 py-2">الفرق</SortTh>
-                <SortTh {...headerProps('state', 'number')} className="text-right px-3 py-2">الحالة</SortTh>
+                {co.ordered.map(c => (
+                  <SortTh key={c.key} {...headerProps(...c.sort)} className={c.th}
+                          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                ))}
               </tr>
             </thead>
             <tbody>
               {sorted.map(l => (
                 <tr key={l.id} onClick={() => setOpenLine(l.id)}
                     className={`border-t border-gray-100 cursor-pointer hover:bg-gray-50 ${l.needs_explanation ? 'bg-red-50/60' : ''} ${openLine === l.id ? 'outline outline-1 outline-blue-300' : ''}`}>
-                  <td className="px-3 py-1.5">{l.check_label}</td>
-                  <td className="px-3 py-1.5">{whoOf(l)}</td>
-                  <td className={num} dir="ltr">{money(l.ledger_amount)}</td>
-                  <td className={num} dir="ltr">{money(l.softech_amount)}</td>
-                  <td className={`${num} ${l.needs_explanation ? 'text-red-700 font-bold' : Number(l.difference) !== 0 ? 'text-gray-700' : 'text-gray-400'}`} dir="ltr">{money(l.difference)}</td>
-                  <td className="px-3 py-1.5 text-xs">
-                    {l.needs_explanation ? <span className="text-red-700">يحتاج تفسير</span>
-                      : l.explanation ? <span className="text-green-700" title={l.explanation}>✓ مفسَّر</span>
-                      : <span className="text-gray-400">مطابق</span>}
-                  </td>
+                  {co.ordered.map(c => <Fragment key={c.key}>{c.cell(l)}</Fragment>)}
                 </tr>
               ))}
             </tbody>

@@ -10,6 +10,8 @@ import { Fragment, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { hrAttendanceApi } from '../../api/client'
 import SortTh from '../../components/SortTh'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
 import useSortableRows from '../../hooks/useSortableRows'
 import { Empty, TH, clock, errText, hm, hours, isoDay, weekdayOf } from './shared'
 
@@ -18,6 +20,35 @@ const DEFAULT_SORT = { key: 'work_date', dir: 'asc', type: 'date' }
 const getValue = (d, key) => (key === 'first_in' || key === 'last_out' ? (d[key] || null) : d[key])
 
 const INFO_KIND = { leave: 'إجازة', permit: 'إذن' }
+
+// one row per day (rows, not a calendar): each user may drag the columns; ctx = { today, open }
+const COLUMNS = [
+  { key: 'work_date', type: 'date', label: 'اليوم', cell: (d, { today, open }) => {
+    const isToday = d.work_date === today
+    return (
+      <td key="work_date" className="px-3 py-2 whitespace-nowrap tabular-nums">
+        {d.raw?.length > 0 && <span className="text-gray-400 me-1">{open.has(d.work_date) ? '▾' : '▸'}</span>}
+        {d.work_date} <span className="text-gray-400 text-xs">{weekdayOf(d.work_date)}</span>
+        {isToday && <span className="ms-1 text-xs text-sky-700">اليوم</span>}
+      </td>
+    )
+  } },
+  { key: 'first_in', type: 'text', label: 'أول بصمة', cell: d => <td key="first_in" className="px-3 py-2 tabular-nums">{clock(d.first_in)}</td> },
+  { key: 'last_out', type: 'text', label: 'آخر بصمة', cell: d => <td key="last_out" className="px-3 py-2 tabular-nums">{clock(d.last_out)}</td> },
+  { key: 'worked_minutes', type: 'number', label: 'الساعات',
+    cell: d => <td key="worked_minutes" className="px-3 py-2 tabular-nums">{d.punch_count > 1 ? hm(d.worked_minutes) : '—'}</td> },
+  { key: 'punch_count', type: 'number', label: 'البصمات', cell: d => <td key="punch_count" className="px-3 py-2 tabular-nums">{d.punch_count || '—'}</td> },
+  { key: 'machines', label: 'الماكينة', cell: d => <td key="machines" className="px-3 py-2 text-gray-600">{d.machines?.join('، ') || '—'}</td> },
+  { key: 'notes', label: 'ملاحظات', cell: (d, { today }) => (
+    <td key="notes" className="px-3 py-2 text-xs">
+      <Flags d={d} today={today} />
+      {(d.info || []).map((i, n) => (
+        <span key={n} className="ms-2 px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200">
+          {INFO_KIND[i.kind] || ''} {i.label}</span>
+      ))}
+    </td>
+  ) },
+]
 
 function Flags({ d, today }) {
   if (d.no_punches) {
@@ -48,6 +79,7 @@ export default function DaysTab({ employeeId, month, setMonth, employees, onPick
     if (next.has(date)) next.delete(date); else next.add(date)
     return next
   })
+  const co = useColumnOrder('attendance.days', COLUMNS)
   const emp = data?.employee
   const totals = data?.totals
 
@@ -89,18 +121,16 @@ export default function DaysTab({ employeeId, month, setMonth, employees, onPick
               {totals.expected_hours != null && ` من ${hours(totals.expected_hours)}`}
               {' · '}تحتاج مراجعة {totals.days_needing_review}
             </span>
+            <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
           </div>
           <div data-tour="hr-attendance-days-grid" className="bg-white rounded-xl border border-gray-200 overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="bg-gray-50 border-b border-gray-200 text-gray-600 text-xs">
-                  <SortTh className={TH} {...headerProps('work_date', 'date')}>اليوم</SortTh>
-                  <SortTh className={TH} {...headerProps('first_in', 'text')}>أول بصمة</SortTh>
-                  <SortTh className={TH} {...headerProps('last_out', 'text')}>آخر بصمة</SortTh>
-                  <SortTh className={TH} {...headerProps('worked_minutes', 'number')}>الساعات</SortTh>
-                  <SortTh className={TH} {...headerProps('punch_count', 'number')}>البصمات</SortTh>
-                  <th className={TH}>الماكينة</th>
-                  <th className={TH}>ملاحظات</th>
+                  {co.ordered.map(c => (
+                    <SortTh key={c.key} className={TH} {...(c.type ? headerProps(c.key, c.type) : {})}
+                            colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                  ))}
                 </tr>
               </thead>
               <tbody>
@@ -111,27 +141,11 @@ export default function DaysTab({ employeeId, month, setMonth, employees, onPick
                     <Fragment key={d.work_date}>
                       <tr onClick={expandable ? () => toggle(d.work_date) : undefined}
                         className={`border-b border-gray-100 ${expandable ? 'cursor-pointer hover:bg-gray-50' : ''} ${isToday ? 'bg-sky-50/40' : ''}`}>
-                        <td className="px-3 py-2 whitespace-nowrap tabular-nums">
-                          {expandable && <span className="text-gray-400 me-1">{open.has(d.work_date) ? '▾' : '▸'}</span>}
-                          {d.work_date} <span className="text-gray-400 text-xs">{weekdayOf(d.work_date)}</span>
-                          {isToday && <span className="ms-1 text-xs text-sky-700">اليوم</span>}
-                        </td>
-                        <td className="px-3 py-2 tabular-nums">{clock(d.first_in)}</td>
-                        <td className="px-3 py-2 tabular-nums">{clock(d.last_out)}</td>
-                        <td className="px-3 py-2 tabular-nums">{d.punch_count > 1 ? hm(d.worked_minutes) : '—'}</td>
-                        <td className="px-3 py-2 tabular-nums">{d.punch_count || '—'}</td>
-                        <td className="px-3 py-2 text-gray-600">{d.machines?.join('، ') || '—'}</td>
-                        <td className="px-3 py-2 text-xs">
-                          <Flags d={d} today={today} />
-                          {(d.info || []).map((i, n) => (
-                            <span key={n} className="ms-2 px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200">
-                              {INFO_KIND[i.kind] || ''} {i.label}</span>
-                          ))}
-                        </td>
+                        {co.ordered.map(c => c.cell(d, { today, open }))}
                       </tr>
                       {open.has(d.work_date) && (
                         <tr className="bg-gray-50/70 border-b border-gray-100">
-                          <td colSpan={7} className="px-6 py-2">
+                          <td colSpan={co.ordered.length} className="px-6 py-2">
                             {d.sessions?.length > 0 && (
                               <ul className="flex flex-wrap gap-x-6 gap-y-1 mb-1.5 text-xs text-gray-800" data-tour="hr-attendance-days-sessions">
                                 {d.sessions.map((s, n) => (
