@@ -27,7 +27,6 @@ const { default: PaymentAuditPage } = await import('./PaymentAuditPage')
 const { default: IngredientSearchPage } = await import('./IngredientSearchPage')
 const { default: ReplacementCasesPage } = await import('./ReplacementCasesPage')
 const { default: WorkflowPanel } = await import('./replacement/WorkflowPanel')
-const { default: AdvancedItemSearchModal } = await import('../components/AdvancedItemSearchModal')
 
 function show(ui) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -149,22 +148,5 @@ describe('replacement entitlement lines (case workspace)', () => {
     const { container } = show(<WorkflowPanel c={c} />)
     await expectHead(container, 'name', ['entitlement', 'name', 'qty'])
     expect(firstRowTexts(container, 'name')[1]).toBe('ITEM A')
-  })
-})
-
-describe('advanced item search results', () => {
-  it('كود before الاسم by default; a saved order keeps «#» and «اختر» pinned', async () => {
-    let { container } = show(<AdvancedItemSearchModal onSelect={vi.fn()} onClose={vi.fn()} />)
-    fireEvent.click(screen.getByText('بحث'))
-    await expectHead(container, 'code', ['n', 'code', 'name'])
-    expect(cols(container, 'code').at(-1)).toBe('pick')
-    cleanup()
-    saved['items.advanced-search'] = ['name', 'code', 'sci', 'barcode', 'category', 'pack_price', 'unit_price', 'stock',
-                                        'fmi', 'fridge', 'supplier', 'producer']
-    ;({ container } = show(<AdvancedItemSearchModal onSelect={vi.fn()} onClose={vi.fn()} />))
-    fireEvent.click(screen.getByText('بحث'))
-    await screen.findByText('ALPHA ONE')
-    await expectHead(container, 'code', ['n', 'name', 'code'])
-    expect(firstRowTexts(container, 'code')[2]).toBe('101')
   })
 })

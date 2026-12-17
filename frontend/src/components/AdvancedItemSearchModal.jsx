@@ -27,8 +27,6 @@ import api from '../api/client'
 import Highlight from './Highlight'
 import SearchTierChip from './SearchTierChip'
 import { withItemId, useTicked } from './itemSearchPick'
-import ColumnOrderReset from './ColumnOrderReset'
-import useColumnOrder from '../hooks/useColumnOrder'
 
 const TYPING = new Set(['INPUT', 'TEXTAREA', 'SELECT'])
 // a text field / select has the focus (a checkbox or button still counts as "in the grid")
@@ -154,23 +152,12 @@ function StockBadge({ stock }) {
   return <span className="font-bold text-red-500">0</span>
 }
 
-// Movable-column props from useColumnOrder: draggable header (+ focus for Alt+←/→) and a
-// brand line on the drop target while another header is dragged over it
-function orderProps(colProps, dropTarget, className) {
-  if (!colProps) return { className }
-  const target = dropTarget != null && dropTarget === colProps['data-col']
-  const cls = [className, colProps.draggable ? 'cursor-grab active:cursor-grabbing' : '',
-               target ? 'border-s-2 border-s-brand-600' : ''].filter(Boolean).join(' ')
-  return { ...colProps, className: cls, tabIndex: colProps.draggable ? 0 : undefined,
-           ...(target ? { 'data-drop-target': 'true' } : {}) }
-}
-
 /** Sortable column header — shows sort indicator and handles click */
-function SortTh({ colKey, sortField, sortDir, onSort, children, className = '', colProps, dropTarget }) {
+function SortTh({ colKey, sortField, sortDir, onSort, children, className = '' }) {
   const active = sortField === colKey
   return (
     <th
-      {...orderProps(colProps, dropTarget, `px-3 py-2.5 text-right select-none cursor-pointer group ${className}`)}
+      className={`px-3 py-2.5 text-right select-none cursor-pointer group ${className}`}
       onClick={() => onSort(colKey)}
     >
       <span className="inline-flex items-center gap-1">
@@ -184,98 +171,6 @@ function SortTh({ colKey, sortField, sortDir, onSort, children, className = '', 
     </th>
   )
 }
-
-/** Unsortable header (movable unless pinned) */
-function PlainTh({ className, title, children, colProps, dropTarget }) {
-  return <th title={title} {...orderProps(colProps, dropTarget, className)}>{children}</th>
-}
-
-// Results grid. `sort` = the SORTABLE_COLS key (local SortTh); `th` = the header classes.
-// «#» and the select / tick columns stay pinned; كود then الاسم by default; each user may drag their own.
-const RESULT_COLUMNS = [
-  { key: 'tick', pinned: true, multiOnly: true, th: 'px-2 py-2.5 text-center w-8', title: 'اختيار متعدد', label: '',
-    cell: (item, x) => (
-      <td key="tick" className="px-2 py-2 text-center">
-        <input type="checkbox" className="rounded" aria-label={`تحديد ${item.name}`}
-          checked={x.isTicked(item)}
-          onClick={e => e.stopPropagation()}
-          onChange={() => x.toggleTick(item)} />
-      </td>) },
-  { key: 'n', pinned: true, th: 'px-2 py-2.5 text-center w-8 font-mono', label: '#', cell: (item, x) => (
-    <td key="n" className="px-2 py-2 text-center text-gray-400 font-mono">
-      {(x.page - 1) * x.pageSize + x.idx + 1}
-    </td>) },
-  { key: 'code', sort: 'softech_id', th: 'w-16', label: 'الكود', cell: item => (
-    <td key="code" className="px-3 py-2 font-mono font-bold text-blue-700">
-      {item.softech_id}
-    </td>) },
-  // Name — full wrap, no truncation
-  { key: 'name', sort: 'name', th: 'min-w-[220px]', label: 'الاسم', cell: (item, x) => (
-    <td key="name" className="px-3 py-2 font-semibold text-gray-900 min-w-[220px]">
-      <div className="whitespace-normal leading-snug"><Highlight text={item.name} query={x.search} /><SearchTierChip row={item} /></div>
-    </td>) },
-  // Scientific name — full wrap, no truncation
-  { key: 'sci', sort: 'name_scientific', th: 'min-w-[160px]', label: 'الاسم العلمي', cell: (item, x) => (
-    <td key="sci" className="px-3 py-2 text-gray-500 italic min-w-[160px]">
-      <div className="whitespace-normal leading-snug">
-        {item.name_scientific ? <Highlight text={item.name_scientific} query={x.search} /> : '—'}
-      </div>
-    </td>) },
-  { key: 'barcode', th: 'px-3 py-2.5 text-right w-28', label: 'الباركود', cell: (item, x) => (
-    <td key="barcode" className="px-3 py-2 font-mono text-gray-500">
-      {x.primaryBarcode || '—'}
-    </td>) },
-  { key: 'category', sort: 'category_name', th: 'w-28', label: 'الفئة', cell: item => (
-    <td key="category" className="px-3 py-2 text-gray-600 max-w-[110px]">
-      <div className="whitespace-normal leading-snug">{item.category_name || '—'}</div>
-    </td>) },
-  { key: 'pack_price', sort: 'pack_price', th: 'w-24', label: 'سعر العبوة', cell: item => (
-    <td key="pack_price" className="px-3 py-2 text-emerald-700 font-bold text-right">
-      {item.pack_price > 0 ? Number(item.pack_price).toFixed(2) : '—'}
-    </td>) },
-  { key: 'unit_price', sort: 'unit_price', th: 'w-24', label: 'سعر الوحدة', cell: item => (
-    <td key="unit_price" className="px-3 py-2 text-teal-700 text-right">
-      {item.unit_price > 0 ? Number(item.unit_price).toFixed(2) : '—'}
-    </td>) },
-  { key: 'stock', sort: 'total_stock', th: 'w-20 text-center', label: 'المخزون', cell: item => (
-    <td key="stock" className="px-3 py-2 text-center">
-      <StockBadge stock={item.total_stock} />
-    </td>) },
-  { key: 'fmi', th: 'px-2 py-2.5 text-center w-10', title: 'سريع الحركة', label: 'FMI', cell: item => (
-    <td key="fmi" className="px-2 py-2 text-center text-green-600">
-      {item.is_fast_moving ? '✓' : ''}
-    </td>) },
-  { key: 'fridge', th: 'px-2 py-2.5 text-center w-10', title: 'يحتاج تبريد', label: '❄️', cell: item => (
-    <td key="fridge" className="px-2 py-2 text-center">
-      {item.requires_fridge ? '❄️' : ''}
-    </td>) },
-  { key: 'supplier', th: 'px-3 py-2.5 text-right min-w-[100px]', label: 'المورد', cell: item => (
-    <td key="supplier" className="px-3 py-2 text-gray-500 max-w-[110px]">
-      <div className="whitespace-normal leading-snug" title={item.supplier_name}>
-        {item.supplier_name || '—'}
-      </div>
-    </td>) },
-  { key: 'producer', th: 'px-3 py-2.5 text-right min-w-[100px]', label: 'المنتج', cell: item => (
-    <td key="producer" className="px-3 py-2 text-gray-500 max-w-[110px]">
-      <div className="whitespace-normal leading-snug" title={item.producer_name}>
-        {item.producer_name || '—'}
-      </div>
-    </td>) },
-  // Select button
-  { key: 'pick', pinned: true, th: 'px-2 py-2.5 text-center w-16', label: '', cell: (item, x) => (
-    <td key="pick" className="px-2 py-2 text-center">
-      {!x.multi && <button
-        onClick={e => { e.stopPropagation(); x.handleSelect(item) }}
-        className={`text-[10px] px-2 py-1 rounded font-semibold transition-colors
-          ${x.isHL
-            ? 'bg-brand-600 text-white'
-            : 'bg-gray-100 text-gray-600 hover:bg-brand-100 hover:text-brand-700'}`}
-      >
-        اختر
-      </button>}
-    </td>) },
-]
-const COLUMNS_SINGLE = RESULT_COLUMNS.filter(c => !c.multiOnly)
 
 // ── Main modal ─────────────────────────────────────────────────────────────────
 
@@ -437,7 +332,6 @@ export default function AdvancedItemSearchModal({ onSelect, onClose, multi = fal
   const labelCls = 'block text-[11px] font-semibold text-gray-500 mb-1'
 
   const sortProps = { sortField, sortDir, onSort: handleSort }
-  const co = useColumnOrder('items.advanced-search', multi ? RESULT_COLUMNS : COLUMNS_SINGLE)
 
   return (
     <div
@@ -585,7 +479,6 @@ export default function AdvancedItemSearchModal({ onSelect, onClose, multi = fal
 
             {/* Count + buttons */}
             <div className="flex items-center gap-3">
-              <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
               <div className="text-xs text-gray-400 min-w-[100px] text-left">
                 {activeParams !== null && !isFetching && (
                   <span>{totalCount.toLocaleString('en-US')} نتيجة</span>
@@ -630,19 +523,27 @@ export default function AdvancedItemSearchModal({ onSelect, onClose, multi = fal
             <table className="w-full text-xs border-collapse">
               <thead className="sticky top-0 z-10 bg-gray-50 border-b-2 border-gray-200">
                 <tr className="text-[11px] text-gray-500 font-semibold">
-                  {co.ordered.map(c => (c.sort
-                    ? <SortTh key={c.key} colKey={c.sort} {...sortProps} className={c.th}
-                        colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
-                    : <PlainTh key={c.key} className={c.th} title={c.title}
-                        colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</PlainTh>))}
+                  {multi && <th className="px-2 py-2.5 text-center w-8" title="اختيار متعدد"></th>}
+                  <th className="px-2 py-2.5 text-center w-8 font-mono">#</th>
+                  <SortTh colKey="softech_id" {...sortProps} className="w-16">الكود</SortTh>
+                  <SortTh colKey="name" {...sortProps} className="min-w-[220px]">الاسم</SortTh>
+                  <SortTh colKey="name_scientific" {...sortProps} className="min-w-[160px]">الاسم العلمي</SortTh>
+                  <th className="px-3 py-2.5 text-right w-28">الباركود</th>
+                  <SortTh colKey="category_name" {...sortProps} className="w-28">الفئة</SortTh>
+                  <SortTh colKey="pack_price" {...sortProps} className="w-24">سعر العبوة</SortTh>
+                  <SortTh colKey="unit_price" {...sortProps} className="w-24">سعر الوحدة</SortTh>
+                  <SortTh colKey="total_stock" {...sortProps} className="w-20 text-center">المخزون</SortTh>
+                  <th className="px-2 py-2.5 text-center w-10" title="سريع الحركة">FMI</th>
+                  <th className="px-2 py-2.5 text-center w-10" title="يحتاج تبريد">❄️</th>
+                  <th className="px-3 py-2.5 text-right min-w-[100px]">المورد</th>
+                  <th className="px-3 py-2.5 text-right min-w-[100px]">المنتج</th>
+                  <th className="px-2 py-2.5 text-center w-16"></th>
                 </tr>
               </thead>
               <tbody>
                 {results.map((item, idx) => {
                   const isHL          = idx === highlighted
                   const primaryBarcode = item.all_barcodes?.[0] || item.barcode || ''
-                  const x = { idx, isHL, primaryBarcode, page, pageSize: PAGE_SIZE, multi, search: activeParams?.search,
-                              isTicked, toggleTick, handleSelect }
 
                   return (
                     <tr
@@ -653,7 +554,97 @@ export default function AdvancedItemSearchModal({ onSelect, onClose, multi = fal
                       onMouseEnter={() => setHighlighted(idx)}
                       onClick={() => (multi ? toggleTick(item) : handleSelect(item))}
                     >
-                      {co.ordered.map(c => c.cell(item, x))}
+                      {multi && (
+                        <td className="px-2 py-2 text-center">
+                          <input type="checkbox" className="rounded" aria-label={`تحديد ${item.name}`}
+                            checked={isTicked(item)}
+                            onClick={e => e.stopPropagation()}
+                            onChange={() => toggleTick(item)} />
+                        </td>
+                      )}
+                      {/* # */}
+                      <td className="px-2 py-2 text-center text-gray-400 font-mono">
+                        {(page - 1) * PAGE_SIZE + idx + 1}
+                      </td>
+
+                      {/* Code */}
+                      <td className="px-3 py-2 font-mono font-bold text-blue-700">
+                        {item.softech_id}
+                      </td>
+
+                      {/* Name — full wrap, no truncation */}
+                      <td className="px-3 py-2 font-semibold text-gray-900 min-w-[220px]">
+                        <div className="whitespace-normal leading-snug"><Highlight text={item.name} query={activeParams?.search} /><SearchTierChip row={item} /></div>
+                      </td>
+
+                      {/* Scientific name — full wrap, no truncation */}
+                      <td className="px-3 py-2 text-gray-500 italic min-w-[160px]">
+                        <div className="whitespace-normal leading-snug">
+                          {item.name_scientific ? <Highlight text={item.name_scientific} query={activeParams?.search} /> : '—'}
+                        </div>
+                      </td>
+
+                      {/* Barcode */}
+                      <td className="px-3 py-2 font-mono text-gray-500">
+                        {primaryBarcode || '—'}
+                      </td>
+
+                      {/* Category */}
+                      <td className="px-3 py-2 text-gray-600 max-w-[110px]">
+                        <div className="whitespace-normal leading-snug">{item.category_name || '—'}</div>
+                      </td>
+
+                      {/* Pack price */}
+                      <td className="px-3 py-2 text-emerald-700 font-bold text-right">
+                        {item.pack_price > 0 ? Number(item.pack_price).toFixed(2) : '—'}
+                      </td>
+
+                      {/* Unit price */}
+                      <td className="px-3 py-2 text-teal-700 text-right">
+                        {item.unit_price > 0 ? Number(item.unit_price).toFixed(2) : '—'}
+                      </td>
+
+                      {/* Stock */}
+                      <td className="px-3 py-2 text-center">
+                        <StockBadge stock={item.total_stock} />
+                      </td>
+
+                      {/* FMI */}
+                      <td className="px-2 py-2 text-center text-green-600">
+                        {item.is_fast_moving ? '✓' : ''}
+                      </td>
+
+                      {/* Fridge */}
+                      <td className="px-2 py-2 text-center">
+                        {item.requires_fridge ? '❄️' : ''}
+                      </td>
+
+                      {/* Supplier */}
+                      <td className="px-3 py-2 text-gray-500 max-w-[110px]">
+                        <div className="whitespace-normal leading-snug" title={item.supplier_name}>
+                          {item.supplier_name || '—'}
+                        </div>
+                      </td>
+
+                      {/* Producer */}
+                      <td className="px-3 py-2 text-gray-500 max-w-[110px]">
+                        <div className="whitespace-normal leading-snug" title={item.producer_name}>
+                          {item.producer_name || '—'}
+                        </div>
+                      </td>
+
+                      {/* Select button */}
+                      <td className="px-2 py-2 text-center">
+                        {!multi && <button
+                          onClick={e => { e.stopPropagation(); handleSelect(item) }}
+                          className={`text-[10px] px-2 py-1 rounded font-semibold transition-colors
+                            ${isHL
+                              ? 'bg-brand-600 text-white'
+                              : 'bg-gray-100 text-gray-600 hover:bg-brand-100 hover:text-brand-700'}`}
+                        >
+                          اختر
+                        </button>}
+                      </td>
                     </tr>
                   )
                 })}

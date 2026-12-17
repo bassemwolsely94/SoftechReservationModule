@@ -94,3 +94,5 @@ frontend/src/pages/taxinvoicing/PrintTab.jsx
 frontend/src/pages/TransferRoutesPage.jsx
 # reason: role x zone matrix; every cell is an editor
 frontend/src/pages/ZonePolicyPage.jsx
+# reason: opened from the POS cashier screen (Ctrl+F1); a focusable header + Enter would pick an item — checkout-adjacent, stays fixed
+frontend/src/components/AdvancedItemSearchModal.jsx
