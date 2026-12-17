@@ -10,6 +10,8 @@ import useGridKeyboard from '../../../hooks/useGridKeyboard'
 import useSortableRows from '../../../hooks/useSortableRows'
 import useHelpTab from '../../../help/useHelpTab'
 import SortTh from '../../../components/SortTh'
+import ColumnOrderReset from '../../../components/ColumnOrderReset'
+import useColumnOrder from '../../../hooks/useColumnOrder'
 import { asList, errText } from './shared.jsx'
 
 export default function DiscoveryTab() {
@@ -35,6 +37,28 @@ export default function DiscoveryTab() {
   const onConfirm = useCallback(r => { if (r.cand && !r.cand.code_conflict) confirm.mutate(r.cand.availability_line_id) }, [confirm])
   const onNone = useCallback(r => none.mutate(r.buyline_id), [none])
   const kb = useGridKeyboard({ rows: sorted, getKey: r => r.key, onConfirm, onOpen: onNone })
+  const columns = [
+    { key: 'seq', label: '#', sort: ['seq', 'number'], th: 'p-2 text-start', td: 'p-2 tabular-nums', cell: r => r.seq },
+    { key: 'item_name', label: 'الصنف عندنا', sort: ['item_name'], th: 'p-2 text-start', td: 'p-2',
+      cell: r => <>{r.item_name} <span className="text-xs text-muted" dir="ltr">{r.item_code}</span></> },
+    { key: 'cand_name', label: 'المرشح في الموقع', sort: ['cand.name'], th: 'p-2 text-start', td: 'p-2',
+      cell: r => (r.cand ? r.cand.name : <span className="text-muted">لا مرشحين</span>) },
+    { key: 'cand_sku', label: 'كود المورد', sort: ['cand.sku'], th: 'p-2 text-start', td: 'p-2', ltr: true, cell: r => r.cand?.sku || '—' },
+    { key: 'cand_price', label: 'السعر', sort: ['cand.price', 'number'], th: 'p-2 text-end', td: 'p-2 text-end tabular-nums',
+      cell: r => r.cand?.price ?? '—' },
+    { key: 'actions', label: '', pinned: true, th: 'p-2', td: 'p-2 whitespace-nowrap', cell: r => (<>
+      {r.cand?.out_of_stock && <span className="text-xs me-1 rounded px-1.5 py-0.5 bg-amber-500/10 text-amber-700 dark:text-amber-300">غير متاح</span>}
+      {r.cand?.code_conflict && <span className="text-xs me-1 rounded px-1.5 py-0.5 bg-amber-500/10 text-amber-700 dark:text-amber-300">كود مستخدم</span>}
+      {r.cand?.learn_failed && <span className="text-xs me-1 rounded px-1.5 py-0.5 bg-amber-500/10 text-amber-700 dark:text-amber-300">لم يُحفظ الكود</span>}
+      {r.cand && !r.cand.code_conflict && (
+        <button type="button" className="btn-primary text-xs" disabled={confirm.isPending}
+                onClick={() => confirm.mutate(r.cand.availability_line_id)}>هذا هو</button>
+      )}
+      <button type="button" className="btn-ghost text-xs ms-1" disabled={none.isPending}
+              onClick={() => none.mutate(r.buyline_id)}>لا شيء منها</button>
+    </>) },
+  ]
+  const co = useColumnOrder('rpa.portals.discovery', columns)
 
   return (
     <div className="space-y-3">
@@ -51,46 +75,30 @@ export default function DiscoveryTab() {
             تحتاج موظف — فشلت القراءة {d.failed_reads} مرات وتوقف الروبوت عن المحاولة
           </span>
         )}
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         {err && <span className="text-xs text-red-600 ms-auto">{err}</span>}
       </div>
       <div data-tour="rpa-portals-discovery" className="card p-0 overflow-x-auto" {...kb.containerProps}>
         <table className="w-full text-sm">
           <thead><tr className="text-muted border-b border-line">
-            <SortTh {...headerProps('seq', 'number')} className="p-2 text-start">#</SortTh>
-            <SortTh {...headerProps('item_name')} className="p-2 text-start">الصنف عندنا</SortTh>
-            <SortTh {...headerProps('cand.name')} className="p-2 text-start">المرشح في الموقع</SortTh>
-            <SortTh {...headerProps('cand.sku')} className="p-2 text-start">كود المورد</SortTh>
-            <SortTh {...headerProps('cand.price', 'number')} className="p-2 text-end">السعر</SortTh>
-            <th className="p-2" />
+            {co.ordered.map(c => (
+              <SortTh key={c.key} {...(c.sort ? headerProps(...c.sort) : {})} className={c.th}
+                      colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+            ))}
           </tr></thead>
           <tbody>
             {sorted.map(r => {
               const rp = kb.rowProps(r)
               return (
                 <tr key={r.key} {...rp} className={`border-b border-line ${rp.className}`}>
-                  <td className="p-2 tabular-nums">{r.seq}</td>
-                  <td className="p-2">{r.item_name} <span className="text-xs text-muted" dir="ltr">{r.item_code}</span></td>
-                  <td className="p-2">{r.cand ? r.cand.name : <span className="text-muted">لا مرشحين</span>}</td>
-                  <td className="p-2" dir="ltr">{r.cand?.sku || '—'}</td>
-                  <td className="p-2 text-end tabular-nums">{r.cand?.price ?? '—'}</td>
-                  <td className="p-2 whitespace-nowrap">
-                    {r.cand?.out_of_stock && <span className="text-xs me-1 rounded px-1.5 py-0.5 bg-amber-500/10 text-amber-700 dark:text-amber-300">غير متاح</span>}
-                    {r.cand?.code_conflict && <span className="text-xs me-1 rounded px-1.5 py-0.5 bg-amber-500/10 text-amber-700 dark:text-amber-300">كود مستخدم</span>}
-                    {r.cand?.learn_failed && <span className="text-xs me-1 rounded px-1.5 py-0.5 bg-amber-500/10 text-amber-700 dark:text-amber-300">لم يُحفظ الكود</span>}
-                    {r.cand && !r.cand.code_conflict && (
-                      <button type="button" className="btn-primary text-xs" disabled={confirm.isPending}
-                              onClick={() => confirm.mutate(r.cand.availability_line_id)}>هذا هو</button>
-                    )}
-                    <button type="button" className="btn-ghost text-xs ms-1" disabled={none.isPending}
-                            onClick={() => none.mutate(r.buyline_id)}>لا شيء منها</button>
-                  </td>
+                  {co.ordered.map(c => <td key={c.key} className={c.td} dir={c.ltr ? 'ltr' : undefined}>{c.cell(r)}</td>)}
                 </tr>
               )
             })}
-            {!jobId && <tr><td colSpan={6} className="p-6 text-center text-muted">اختر مهمة لترى أصنافها بلا كود.</td></tr>}
-            {jobId && q.isLoading && <tr><td colSpan={6} className="p-6 text-center text-muted">جارٍ التحميل…</td></tr>}
-            {jobId && q.isError && <tr><td colSpan={6} className="p-6 text-center text-red-600">تعذّر التحميل.</td></tr>}
-            {jobId && d && !rows.length && <tr><td colSpan={6} className="p-6 text-center text-muted">كل الأصناف لها كود.</td></tr>}
+            {!jobId && <tr><td colSpan={co.ordered.length} className="p-6 text-center text-muted">اختر مهمة لترى أصنافها بلا كود.</td></tr>}
+            {jobId && q.isLoading && <tr><td colSpan={co.ordered.length} className="p-6 text-center text-muted">جارٍ التحميل…</td></tr>}
+            {jobId && q.isError && <tr><td colSpan={co.ordered.length} className="p-6 text-center text-red-600">تعذّر التحميل.</td></tr>}
+            {jobId && d && !rows.length && <tr><td colSpan={co.ordered.length} className="p-6 text-center text-muted">كل الأصناف لها كود.</td></tr>}
           </tbody>
         </table>
       </div>

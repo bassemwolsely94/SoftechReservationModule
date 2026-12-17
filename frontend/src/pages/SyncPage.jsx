@@ -1,4 +1,6 @@
-import { useState } from 'react'
+import { cloneElement, Fragment, useState } from 'react'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { syncApi } from '../api/client'
 import useRoles from '../hooks/useRoles'
@@ -169,6 +171,13 @@ function WriterSwitchesPanel() {
   const { sorted: flags, headerProps } = useSortableRows(data?.flags || [], {
     getValue: (f, k) => (k === 'value' ? (f.value ? 1 : 0) : k === 'effective' ? (f.effective ? 1 : 0) : f[k]),
   })
+  const co = useColumnOrder('sync.writer_switches', [{ key: 'flag' }, { key: 'protects' }, { key: 'value' }, { key: 'effective' }])
+  const heads = {
+    flag: <SortTh {...headerProps('flag')} className="text-right p-1.5">المفتاح</SortTh>,
+    protects: <SortTh {...headerProps('protects')} className="text-right p-1.5">بيحمي</SortTh>,
+    value: <SortTh {...headerProps('value', 'number')} className="p-1.5">في الإعدادات</SortTh>,
+    effective: <SortTh {...headerProps('effective', 'number')} className="p-1.5">فعلياً</SortTh>,
+  }
   if (error || !data) return null
   const role = data.writer_instance
     ? { cls: 'bg-emerald-50 border-emerald-200 text-emerald-800', text: 'السيرفر ده هو اللي بيكتب في SOFTECH' }
@@ -176,28 +185,39 @@ function WriterSwitchesPanel() {
   return (
     <div data-tour="admin-sync-writer-switches" className="bg-white rounded-2xl border border-gray-200 p-4">
       <SectionTitle icon="🔐">مفاتيح الكتابة في SOFTECH</SectionTitle>
+      <div className="flex justify-end"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>
       <div className={`text-sm rounded-lg border px-3 py-2 mb-3 ${role.cls}`}>
         {role.text}
         {data.softech_read_only && <span className="font-bold"> · قفل القراءة فقط شغال</span>}
       </div>
       <table className="w-full text-sm">
         <thead className="text-xs text-gray-500"><tr>
-          <SortTh {...headerProps('flag')} className="text-right p-1.5">المفتاح</SortTh>
-          <SortTh {...headerProps('protects')} className="text-right p-1.5">بيحمي</SortTh>
-          <SortTh {...headerProps('value', 'number')} className="p-1.5">في الإعدادات</SortTh>
-          <SortTh {...headerProps('effective', 'number')} className="p-1.5">فعلياً</SortTh>
+          {co.ordered.map(c => cloneElement(heads[c.key], { key: c.key, colProps: co.colProps(c.key), dropTarget: co.dropTarget }))}
         </tr></thead>
         <tbody>
-          {flags.map(f => (
-            <tr key={f.flag} className="border-t border-gray-100">
+          {flags.map(f => {
+            const cells = {
+              flag: (
               <td className="p-1.5 font-mono text-[11px]" dir="ltr">{f.flag}</td>
+              ),
+              protects: (
               <td className="p-1.5 text-xs text-gray-600">{f.protects}</td>
+              ),
+              value: (
               <td className="p-1.5 text-center">{f.value ? 'ON' : 'OFF'}</td>
+              ),
+              effective: (
               <td className={`p-1.5 text-center font-bold ${f.effective ? 'text-emerald-700' : 'text-gray-400'}`}>
                 {f.effective ? 'بيكتب' : 'مقفول'}
               </td>
+              ),
+            }
+            return (
+            <tr key={f.flag} className="border-t border-gray-100">
+              {co.ordered.map(c => <Fragment key={c.key}>{cells[c.key]}</Fragment>)}
             </tr>
-          ))}
+            )
+          })}
         </tbody>
       </table>
     </div>
@@ -220,6 +240,15 @@ function SlowRequestsPanel() {
   const { sorted: endpoints, headerProps } = useSortableRows(data?.endpoints || [], {
     getValue: (r, k) => (k === 'path' ? `${r.path} ${r.method}` : r[k]),
   })
+  const co = useColumnOrder('sync.slow_requests', [{ key: 'path' }, { key: 'count' }, { key: 'p50_ms' }, { key: 'p95_ms' }, { key: 'max_ms' }, { key: 'total_s' }])
+  const heads = {
+    path: <SortTh {...headerProps('path')} className="text-right p-1.5">المسار</SortTh>,
+    count: <SortTh {...headerProps('count', 'number')} className="p-1.5">مرات بطيئة</SortTh>,
+    p50_ms: <SortTh {...headerProps('p50_ms', 'number')} className="p-1.5">p50 (مللي)</SortTh>,
+    p95_ms: <SortTh {...headerProps('p95_ms', 'number')} className="p-1.5">p95 (مللي)</SortTh>,
+    max_ms: <SortTh {...headerProps('max_ms', 'number')} className="p-1.5">أقصى (مللي)</SortTh>,
+    total_s: <SortTh {...headerProps('total_s', 'number')} className="p-1.5">الإجمالي (ث)</SortTh>,
+  }
   if (error || !data) return null
   return (
     <div data-tour="admin-sync-slow-requests" className="bg-white rounded-2xl border border-gray-200 p-4">
@@ -232,6 +261,7 @@ function SlowRequestsPanel() {
               {label}
             </button>
           ))}
+          <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         </div>
       </div>
       <p className="text-xs text-gray-500 mb-2">
@@ -247,24 +277,36 @@ function SlowRequestsPanel() {
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="text-xs text-gray-500"><tr>
-              <SortTh {...headerProps('path')} className="text-right p-1.5">المسار</SortTh>
-              <SortTh {...headerProps('count', 'number')} className="p-1.5">مرات بطيئة</SortTh>
-              <SortTh {...headerProps('p50_ms', 'number')} className="p-1.5">p50 (مللي)</SortTh>
-              <SortTh {...headerProps('p95_ms', 'number')} className="p-1.5">p95 (مللي)</SortTh>
-              <SortTh {...headerProps('max_ms', 'number')} className="p-1.5">أقصى (مللي)</SortTh>
-              <SortTh {...headerProps('total_s', 'number')} className="p-1.5">الإجمالي (ث)</SortTh>
+              {co.ordered.map(c => cloneElement(heads[c.key], { key: c.key, colProps: co.colProps(c.key), dropTarget: co.dropTarget }))}
             </tr></thead>
             <tbody>
-              {endpoints.map(r => (
-                <tr key={r.method + r.path} className="border-t border-gray-100">
+              {endpoints.map(r => {
+                const cells = {
+                  path: (
                   <td className="p-1.5 font-mono text-xs" dir="ltr">{r.method} /{r.path}</td>
+                  ),
+                  count: (
                   <td className="p-1.5 text-center tabnum">{r.count}</td>
+                  ),
+                  p50_ms: (
                   <td className="p-1.5 text-center tabnum">{r.p50_ms}</td>
+                  ),
+                  p95_ms: (
                   <td className={`p-1.5 text-center tabnum ${data.sort === 'p95' ? 'font-bold' : ''}`}>{r.p95_ms}</td>
+                  ),
+                  max_ms: (
                   <td className="p-1.5 text-center tabnum">{r.max_ms}</td>
+                  ),
+                  total_s: (
                   <td className={`p-1.5 text-center tabnum ${data.sort === 'total' ? 'font-bold' : ''}`}>{r.total_s}</td>
+                  ),
+                }
+                return (
+                <tr key={r.method + r.path} className="border-t border-gray-100">
+                  {co.ordered.map(c => <Fragment key={c.key}>{cells[c.key]}</Fragment>)}
                 </tr>
-              ))}
+                )
+              })}
             </tbody>
           </table>
         </div>
@@ -287,6 +329,16 @@ function DeltaShadowPanel() {
     retry: false,
   })
   const { sorted: recent, headerProps } = useSortableRows(data?.recent || [])
+  const co = useColumnOrder('sync.delta_shadow', [{ key: 'at' }, { key: 'stream' }, { key: 'rows_changed' }, { key: 'rows_delta' }, { key: 'missed' }, { key: 'delta_ms' }, { key: 'note' }])
+  const heads = {
+    at: <SortTh {...headerProps('at')} className="text-right p-1.5">الوقت</SortTh>,
+    stream: <SortTh {...headerProps('stream')} className="text-right p-1.5">المصدر</SortTh>,
+    rows_changed: <SortTh {...headerProps('rows_changed', 'number')} className="p-1.5">اتغيّر فعلاً</SortTh>,
+    rows_delta: <SortTh {...headerProps('rows_delta', 'number')} className="p-1.5">القراءة الصغيرة</SortTh>,
+    missed: <SortTh {...headerProps('missed', 'number')} className="p-1.5">فوائت</SortTh>,
+    delta_ms: <SortTh {...headerProps('delta_ms', 'number')} className="p-1.5">مللي</SortTh>,
+    note: <SortTh className="text-right p-1.5">ملاحظة / أمثلة</SortTh>,
+  }
   if (error || !data) return null
   const modeText = m => (m === 'on' ? 'تشغيل فعلي (on)' : m === 'shadow' ? 'مقارنة (shadow)' : 'متوقف (off)')
   const streamLabel = k => DELTA_STREAMS.find(s => s.key === k)?.label || k
@@ -332,28 +384,42 @@ function DeltaShadowPanel() {
       )}
       {recent.length > 0 && (
         <div className="overflow-x-auto">
+          <div className="flex justify-end"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>
           <table className="w-full text-sm">
             <thead className="text-xs text-gray-500"><tr>
-              <SortTh {...headerProps('at')} className="text-right p-1.5">الوقت</SortTh>
-              <SortTh {...headerProps('stream')} className="text-right p-1.5">المصدر</SortTh>
-              <SortTh {...headerProps('rows_changed', 'number')} className="p-1.5">اتغيّر فعلاً</SortTh>
-              <SortTh {...headerProps('rows_delta', 'number')} className="p-1.5">القراءة الصغيرة</SortTh>
-              <SortTh {...headerProps('missed', 'number')} className="p-1.5">فوائت</SortTh>
-              <SortTh {...headerProps('delta_ms', 'number')} className="p-1.5">مللي</SortTh>
-              <th className="text-right p-1.5">ملاحظة / أمثلة</th>
+              {co.ordered.map(c => cloneElement(heads[c.key], { key: c.key, colProps: co.colProps(c.key), dropTarget: co.dropTarget }))}
             </tr></thead>
             <tbody>
-              {recent.map(r => (
-                <tr key={r.at + r.stream} className="border-t border-gray-100">
+              {recent.map(r => {
+                const cells = {
+                  at: (
                   <td className="p-1.5 tabnum">{format(new Date(r.at), 'd/M HH:mm')}</td>
+                  ),
+                  stream: (
                   <td className="p-1.5">{streamLabel(r.stream)}</td>
+                  ),
+                  rows_changed: (
                   <td className="p-1.5 text-center tabnum">{r.rows_changed}</td>
+                  ),
+                  rows_delta: (
                   <td className="p-1.5 text-center tabnum">{r.rows_delta}</td>
+                  ),
+                  missed: (
                   <td className={`p-1.5 text-center tabnum ${r.missed || r.missed_new ? 'text-red-600 font-bold' : ''}`}>{r.missed}{r.missed_new ? ` (+${r.missed_new} جديد)` : ''}</td>
+                  ),
+                  delta_ms: (
                   <td className="p-1.5 text-center tabnum">{r.delta_ms}</td>
+                  ),
+                  note: (
                   <td className="p-1.5 text-xs text-gray-500" dir="ltr">{r.note || (r.missed_sample || []).join(', ')}</td>
+                  ),
+                }
+                return (
+                <tr key={r.at + r.stream} className="border-t border-gray-100">
+                  {co.ordered.map(c => <Fragment key={c.key}>{cells[c.key]}</Fragment>)}
                 </tr>
-              ))}
+                )
+              })}
             </tbody>
           </table>
         </div>
@@ -378,6 +444,14 @@ function SoftechLoadPanel() {
     getValue: (r, k) => (k === 'label' ? (group === 'by_scope' ? scopeLabel(r.scope, roleLabel) : r[key]) : r[k]),
   })
   const rows = sortedRows.slice(0, 15)
+  const co = useColumnOrder('sync.softech_load', [{ key: 'label' }, { key: 'connects' }, { key: 'queries' }, { key: 'rows' }, { key: 'query_ms' }])
+  const heads = {
+    label: <SortTh {...headerProps('label')} className="text-right py-1.5">{LOAD_GROUPS.find(g => g[0] === group)[1].replace('حسب ', '')}</SortTh>,
+    connects: <SortTh {...headerProps('connects', 'number')} className="text-center">اتصالات</SortTh>,
+    queries: <SortTh {...headerProps('queries', 'number')} className="text-center">استعلامات</SortTh>,
+    rows: <SortTh {...headerProps('rows', 'number')} className="text-center">صفوف</SortTh>,
+    query_ms: <SortTh {...headerProps('query_ms', 'number')} className="text-center">الزمن</SortTh>,
+  }
   const tile = (label, value, sub) => (
     <div className="bg-gray-50 rounded-xl px-3 py-2">
       <div className="text-xs text-gray-500">{label}</div>
@@ -402,6 +476,7 @@ function SoftechLoadPanel() {
         <div className="flex items-center gap-2 flex-wrap">
           {seg(LOAD_PERIODS, hours, setHours)}
           {seg(LOAD_GROUPS, group, setGroup)}
+          <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         </div>
         {isLoading ? <SkeletonCard lines={3} /> : !data?.totals?.connects && !data?.totals?.queries ? (
           <div className="text-sm text-gray-500">
@@ -419,24 +494,35 @@ function SoftechLoadPanel() {
               <table className="w-full text-xs">
                 <thead>
                   <tr className="text-gray-400 border-b border-gray-100">
-                    <SortTh {...headerProps('label')} className="text-right py-1.5">{LOAD_GROUPS.find(g => g[0] === group)[1].replace('حسب ', '')}</SortTh>
-                    <SortTh {...headerProps('connects', 'number')} className="text-center">اتصالات</SortTh>
-                    <SortTh {...headerProps('queries', 'number')} className="text-center">استعلامات</SortTh>
-                    <SortTh {...headerProps('rows', 'number')} className="text-center">صفوف</SortTh>
-                    <SortTh {...headerProps('query_ms', 'number')} className="text-center">الزمن</SortTh>
+                    {co.ordered.map(c => cloneElement(heads[c.key], { key: c.key, colProps: co.colProps(c.key), dropTarget: co.dropTarget }))}
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map((r, i) => (
-                    <tr key={i} className="border-b border-gray-50">
+                  {rows.map((r, i) => {
+                    const cells = {
+                      label: (
                       <td className="py-1.5 font-medium text-gray-700 max-w-[22rem] truncate" dir={group === 'by_caller' ? 'ltr' : undefined}
                           title={r[key]}>{group === 'by_scope' ? scopeLabel(r.scope, roleLabel) : r[key]}</td>
+                      ),
+                      connects: (
                       <td className="text-center tabnum">{n0(r.connects)}{r.connect_failures ? <span className="text-red-500"> ({n0(r.connect_failures)}✕)</span> : null}</td>
+                      ),
+                      queries: (
                       <td className="text-center tabnum">{n0(r.queries)}</td>
+                      ),
+                      rows: (
                       <td className="text-center tabnum">{n0(r.rows)}</td>
+                      ),
+                      query_ms: (
                       <td className="text-center tabnum">{secs(r.query_ms)}</td>
+                      ),
+                    }
+                    return (
+                    <tr key={i} className="border-b border-gray-50">
+                      {co.ordered.map(c => <Fragment key={c.key}>{cells[c.key]}</Fragment>)}
                     </tr>
-                  ))}
+                    )
+                  })}
                 </tbody>
               </table>
             </div>

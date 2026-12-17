@@ -15,6 +15,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { procurementIntelApi } from '../api/client'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 import { ConfirmButton } from '../components/InlineConfirm'
 
 const TONES = {
@@ -88,6 +90,47 @@ export default function SupplierCategoriesPage() {
       : k === 'status' ? (r.is_active ? 1 : 0) : r[k]),
   })
 
+  const statusCell = x => (x.is_active
+    ? <span className="text-emerald-600 text-xs">نشط</span>
+    : <span className="text-gray-400 text-xs">معطّل</span>)
+  const catCols = [
+    { key: 'sort_order', label: '#', type: 'number', td: 'px-3 py-2 text-gray-400', cell: c => c.sort_order },
+    { key: 'name_ar', label: 'الاسم', type: 'text', td: 'px-3 py-2', cell: c => (<>
+      <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${TONES[c.color] ?? TONES.gray}`}>
+        {c.name_ar}
+      </span>
+      {c.is_fallback && <span className="text-xs text-gray-400 mr-2">(افتراضي)</span>}
+    </>) },
+    { key: 'code', label: 'الكود', type: 'text', td: 'px-3 py-2 font-mono text-xs text-gray-500', cell: c => c.code },
+    { key: 'supplier_count', label: 'موردون', type: 'number', td: 'px-3 py-2 text-gray-700', cell: c => c.supplier_count },
+    { key: 'rule_count', label: 'قواعد', type: 'number', td: 'px-3 py-2 text-gray-700', cell: c => c.rule_count },
+    { key: 'status', label: 'الحالة', type: 'number', td: 'px-3 py-2', cell: statusCell },
+    { key: 'actions', label: '', pinned: true, td: 'px-3 py-2 text-left whitespace-nowrap', cell: c => (<>
+      <button data-tour="purchasing-categories-edit-category" onClick={() => setCatModal(c)} className="text-brand-600 hover:underline text-xs ml-3">تعديل</button>
+      <ConfirmButton data-tour="purchasing-categories-delete-category" onConfirm={() => delCat.mutate(c.id)} confirmLabel="حذف الفئة؟"
+        armedClassName="text-xs font-bold px-1.5 py-0.5 rounded bg-red-600 text-white"
+        className="text-red-500 hover:underline text-xs">حذف</ConfirmButton>
+    </>) },
+  ]
+  const ruleCols = [
+    { key: 'type', label: 'نوع الشخص', type: 'text', td: 'px-3 py-2 text-gray-700', cell: r => typeLabel(r.ptcode) },
+    { key: 'classif', label: 'التصنيف', type: 'text', td: 'px-3 py-2 text-gray-600', cell: r => classifLabel(r.ptcode, r.ptclassifcode) },
+    { key: 'category_name', label: 'الفئة', type: 'text', td: 'px-3 py-2', cell: r => (
+      <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${TONES[catByCode[r.category_code]?.color] ?? TONES.gray}`}>
+        {r.category_name}
+      </span>) },
+    { key: 'priority', label: 'الأولوية', type: 'number', td: 'px-3 py-2 text-gray-500', cell: r => r.priority },
+    { key: 'status', label: 'الحالة', type: 'number', td: 'px-3 py-2', cell: statusCell },
+    { key: 'actions', label: '', pinned: true, td: 'px-3 py-2 text-left whitespace-nowrap', cell: r => (<>
+      <button data-tour="purchasing-categories-edit-rule" onClick={() => setRuleModal(r)} className="text-brand-600 hover:underline text-xs ml-3">تعديل</button>
+      <ConfirmButton data-tour="purchasing-categories-delete-rule" onConfirm={() => delRule.mutate(r.id)} confirmLabel="حذف القاعدة؟"
+        armedClassName="text-xs font-bold px-1.5 py-0.5 rounded bg-red-600 text-white"
+        className="text-red-500 hover:underline text-xs">حذف</ConfirmButton>
+    </>) },
+  ]
+  const catCo = useColumnOrder('purchasing.categories', catCols)
+  const ruleCo = useColumnOrder('purchasing.categories.rules', ruleCols)
+
   return (
     <div className="p-6 space-y-6" dir="rtl">
       <div className="flex items-center justify-between">
@@ -113,7 +156,7 @@ export default function SupplierCategoriesPage() {
       {/* Categories */}
       <section data-tour="purchasing-categories-list" className="bg-white border border-gray-200 rounded-xl shadow-sm p-4">
         <div className="flex items-center justify-between mb-3">
-          <h2 className="font-semibold text-gray-800">الفئات ({cats.length})</h2>
+          <h2 className="font-semibold text-gray-800">الفئات ({cats.length}) <ColumnOrderReset isCustom={catCo.isCustom} reset={catCo.reset} className="ms-2 font-normal" /></h2>
           <button data-tour="purchasing-categories-new-category" onClick={() => setCatModal({ color: 'gray', sort_order: 100, is_active: true })}
             className="text-sm px-3 py-1.5 rounded-lg border border-brand-500 text-brand-700 hover:bg-brand-50">
             + فئة جديدة
@@ -122,32 +165,14 @@ export default function SupplierCategoriesPage() {
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-gray-50 border-b border-gray-200 text-xs text-gray-600">
-              <tr>{[['#', 'sort_order', 'number'], ['الاسم', 'name_ar', 'text'], ['الكود', 'code', 'text'], ['موردون', 'supplier_count', 'number'],
-                ['قواعد', 'rule_count', 'number'], ['الحالة', 'status', 'number'], ['']].map(([h, k, t]) =>
-                <SortTh key={h} {...(k ? cH(k, t) : {})} className="px-3 py-2 text-right font-semibold whitespace-nowrap">{h}</SortTh>)}</tr>
+              <tr>{catCo.ordered.map(c =>
+                <SortTh key={c.key} {...(c.type ? cH(c.key, c.type) : {})} colProps={catCo.colProps(c.key)} dropTarget={catCo.dropTarget}
+                  className="px-3 py-2 text-right font-semibold whitespace-nowrap">{c.label}</SortTh>)}</tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {sortedCats.map(c => (
                 <tr key={c.id} className="hover:bg-gray-50">
-                  <td className="px-3 py-2 text-gray-400">{c.sort_order}</td>
-                  <td className="px-3 py-2">
-                    <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${TONES[c.color] ?? TONES.gray}`}>
-                      {c.name_ar}
-                    </span>
-                    {c.is_fallback && <span className="text-xs text-gray-400 mr-2">(افتراضي)</span>}
-                  </td>
-                  <td className="px-3 py-2 font-mono text-xs text-gray-500">{c.code}</td>
-                  <td className="px-3 py-2 text-gray-700">{c.supplier_count}</td>
-                  <td className="px-3 py-2 text-gray-700">{c.rule_count}</td>
-                  <td className="px-3 py-2">{c.is_active
-                    ? <span className="text-emerald-600 text-xs">نشط</span>
-                    : <span className="text-gray-400 text-xs">معطّل</span>}</td>
-                  <td className="px-3 py-2 text-left whitespace-nowrap">
-                    <button data-tour="purchasing-categories-edit-category" onClick={() => setCatModal(c)} className="text-brand-600 hover:underline text-xs ml-3">تعديل</button>
-                    <ConfirmButton data-tour="purchasing-categories-delete-category" onConfirm={() => delCat.mutate(c.id)} confirmLabel="حذف الفئة؟"
-                      armedClassName="text-xs font-bold px-1.5 py-0.5 rounded bg-red-600 text-white"
-                      className="text-red-500 hover:underline text-xs">حذف</ConfirmButton>
-                  </td>
+                  {catCo.ordered.map(col => <td key={col.key} className={col.td}>{col.cell(c)}</td>)}
                 </tr>
               ))}
             </tbody>
@@ -158,7 +183,7 @@ export default function SupplierCategoriesPage() {
       {/* Rules */}
       <section data-tour="purchasing-categories-rules" className="bg-white border border-gray-200 rounded-xl shadow-sm p-4">
         <div className="flex items-center justify-between mb-3">
-          <h2 className="font-semibold text-gray-800">قواعد التصنيف ({rules.length})</h2>
+          <h2 className="font-semibold text-gray-800">قواعد التصنيف ({rules.length}) <ColumnOrderReset isCustom={ruleCo.isCustom} reset={ruleCo.reset} className="ms-2 font-normal" /></h2>
           <button data-tour="purchasing-categories-new-rule" onClick={() => setRuleModal({ ptcode: '20', ptclassifcode: '', priority: 10, is_active: true })}
             className="text-sm px-3 py-1.5 rounded-lg border border-brand-500 text-brand-700 hover:bg-brand-50">
             + قاعدة جديدة
@@ -167,30 +192,14 @@ export default function SupplierCategoriesPage() {
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-gray-50 border-b border-gray-200 text-xs text-gray-600">
-              <tr>{[['نوع الشخص', 'type', 'text'], ['التصنيف', 'classif', 'text'], ['الفئة', 'category_name', 'text'],
-                ['الأولوية', 'priority', 'number'], ['الحالة', 'status', 'number'], ['']].map(([h, k, t]) =>
-                <SortTh key={h} {...(k ? rH(k, t) : {})} className="px-3 py-2 text-right font-semibold whitespace-nowrap">{h}</SortTh>)}</tr>
+              <tr>{ruleCo.ordered.map(c =>
+                <SortTh key={c.key} {...(c.type ? rH(c.key, c.type) : {})} colProps={ruleCo.colProps(c.key)} dropTarget={ruleCo.dropTarget}
+                  className="px-3 py-2 text-right font-semibold whitespace-nowrap">{c.label}</SortTh>)}</tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {sortedRules.map(r => (
                 <tr key={r.id} className="hover:bg-gray-50">
-                  <td className="px-3 py-2 text-gray-700">{typeLabel(r.ptcode)}</td>
-                  <td className="px-3 py-2 text-gray-600">{classifLabel(r.ptcode, r.ptclassifcode)}</td>
-                  <td className="px-3 py-2">
-                    <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${TONES[catByCode[r.category_code]?.color] ?? TONES.gray}`}>
-                      {r.category_name}
-                    </span>
-                  </td>
-                  <td className="px-3 py-2 text-gray-500">{r.priority}</td>
-                  <td className="px-3 py-2">{r.is_active
-                    ? <span className="text-emerald-600 text-xs">نشط</span>
-                    : <span className="text-gray-400 text-xs">معطّل</span>}</td>
-                  <td className="px-3 py-2 text-left whitespace-nowrap">
-                    <button data-tour="purchasing-categories-edit-rule" onClick={() => setRuleModal(r)} className="text-brand-600 hover:underline text-xs ml-3">تعديل</button>
-                    <ConfirmButton data-tour="purchasing-categories-delete-rule" onConfirm={() => delRule.mutate(r.id)} confirmLabel="حذف القاعدة؟"
-                      armedClassName="text-xs font-bold px-1.5 py-0.5 rounded bg-red-600 text-white"
-                      className="text-red-500 hover:underline text-xs">حذف</ConfirmButton>
-                  </td>
+                  {ruleCo.ordered.map(col => <td key={col.key} className={col.td}>{col.cell(r)}</td>)}
                 </tr>
               ))}
             </tbody>

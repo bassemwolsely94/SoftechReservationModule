@@ -4,7 +4,9 @@
  * path or a hash. A thumbnail shows only when the server says `has_thumbnail` (item images only; never a
  * prescription). Restore asks for an inline confirmation, not a modal.
  */
-import { useEffect, useState } from 'react'
+import { cloneElement, Fragment, useEffect, useState } from 'react'
+import useColumnOrder from '../../hooks/useColumnOrder'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { dataHealthApi } from '../../api/client'
 import useSortableRows from '../../hooks/useSortableRows'
@@ -81,6 +83,18 @@ export default function HeldFilesTab() {
   const rows = q.data?.rows || []
   const { sorted, headerProps: h } = useSortableRows(rows, { getValue: heldValue, persistKey: 'data-health-held' })
 
+  const co = useColumnOrder('data_health.held', [{ key: 'thumb', pinned: true }, { key: 'rule_label_ar' }, { key: 'record_type_ar' }, { key: 'size' }, { key: 'moved_at' }, { key: 'purge_after' }, { key: 'deleted_by' }, { key: 'state' }, { key: 'restore', pinned: true }])
+  const heads = {
+    thumb: <SortTh className={TH}><span className="sr-only">صورة</span></SortTh>,
+    rule_label_ar: <SortTh {...h('rule_label_ar', 'text')} className={TH}>القاعدة</SortTh>,
+    record_type_ar: <SortTh {...h('record_type_ar', 'text')} className={TH}>السجل</SortTh>,
+    size: <SortTh {...h('size', 'number')} className={TH}>الحجم</SortTh>,
+    moved_at: <SortTh {...h('moved_at', 'date')} className={TH}>تاريخ الحجز</SortTh>,
+    purge_after: <SortTh {...h('purge_after', 'date')} className={TH}>يُحذف نهائيًا بعد</SortTh>,
+    deleted_by: <SortTh {...h('deleted_by', 'text')} className={TH}>حذفه</SortTh>,
+    state: <SortTh {...h('state', 'text')} className={TH}>الحالة</SortTh>,
+    restore: <SortTh className={TH}><span className="sr-only">إجراء</span></SortTh>,
+  }
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
@@ -98,7 +112,8 @@ export default function HeldFilesTab() {
           </span>
         )}
       </div>
-      <p className="text-xs text-gray-500">الصور المصغّرة لصور الأصناف فقط؛ لا تظهر أبدًا لصور الروشتات أو المحادثات.</p>
+      <p className="text-xs text-gray-500">الصور المصغّرة لصور الأصناف فقط؛ لا تظهر أبدًا لصور الروشتات أو المحادثات.
+        {' '}<ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></p>
 
       {q.isLoading && <p className="text-sm text-gray-500">جارٍ التحميل…</p>}
       {q.isError && <p className="text-sm text-red-600">{errText(q.error)}</p>}
@@ -107,30 +122,43 @@ export default function HeldFilesTab() {
         <div className="card p-0 overflow-x-auto" data-tour="data-health-main-held">
           <table className="w-full">
             <thead className="bg-gray-50"><tr>
-              <th className={TH}><span className="sr-only">صورة</span></th>
-              <SortTh {...h('rule_label_ar', 'text')} className={TH}>القاعدة</SortTh>
-              <SortTh {...h('record_type_ar', 'text')} className={TH}>السجل</SortTh>
-              <SortTh {...h('size', 'number')} className={TH}>الحجم</SortTh>
-              <SortTh {...h('moved_at', 'date')} className={TH}>تاريخ الحجز</SortTh>
-              <SortTh {...h('purge_after', 'date')} className={TH}>يُحذف نهائيًا بعد</SortTh>
-              <SortTh {...h('deleted_by', 'text')} className={TH}>حذفه</SortTh>
-              <SortTh {...h('state', 'text')} className={TH}>الحالة</SortTh>
-              <th className={TH}><span className="sr-only">إجراء</span></th>
+              {co.ordered.map(c => cloneElement(heads[c.key], { key: c.key, colProps: co.colProps(c.key), dropTarget: co.dropTarget }))}
             </tr></thead>
             <tbody className="divide-y divide-gray-100">
               {sorted.map(r => {
                 const st = stateOf(r)
+                const cells = {
+                  thumb: (
+                    <td className={TD}>{r.has_thumbnail ? <Thumbnail id={r.id} /> : null}</td>
+                  ),
+                  rule_label_ar: (
+                    <td className={TD}>{r.rule_label_ar}</td>
+                  ),
+                  record_type_ar: (
+                    <td className={TD}>{r.record_type_ar || '—'}{r.record_id ? <span className="text-xs text-gray-400 ms-1">#{r.record_id}</span> : null}</td>
+                  ),
+                  size: (
+                    <td className={`${TD} tabular-nums`} dir="ltr">{fmtBytes(r.size)}</td>
+                  ),
+                  moved_at: (
+                    <td className={TD}>{fmtDate(r.moved_at)}</td>
+                  ),
+                  purge_after: (
+                    <td className={TD}>{fmtDate(r.purge_after)}</td>
+                  ),
+                  deleted_by: (
+                    <td className={TD}>{r.deleted_by || <span className="text-gray-400">{r.staff_hold ? 'غير معروف' : 'القاعدة'}</span>}</td>
+                  ),
+                  state: (
+                    <td className={`${TD} ${st.cls}`}>{st.label}</td>
+                  ),
+                  restore: (
+                    <td className={TD}><RestoreCell row={r} /></td>
+                  ),
+                }
                 return (
                   <tr key={r.id}>
-                    <td className={TD}>{r.has_thumbnail ? <Thumbnail id={r.id} /> : null}</td>
-                    <td className={TD}>{r.rule_label_ar}</td>
-                    <td className={TD}>{r.record_type_ar || '—'}{r.record_id ? <span className="text-xs text-gray-400 ms-1">#{r.record_id}</span> : null}</td>
-                    <td className={`${TD} tabular-nums`} dir="ltr">{fmtBytes(r.size)}</td>
-                    <td className={TD}>{fmtDate(r.moved_at)}</td>
-                    <td className={TD}>{fmtDate(r.purge_after)}</td>
-                    <td className={TD}>{r.deleted_by || <span className="text-gray-400">{r.staff_hold ? 'غير معروف' : 'القاعدة'}</span>}</td>
-                    <td className={`${TD} ${st.cls}`}>{st.label}</td>
-                    <td className={TD}><RestoreCell row={r} /></td>
+                    {co.ordered.map(c => <Fragment key={c.key}>{cells[c.key]}</Fragment>)}
                   </tr>
                 )
               })}

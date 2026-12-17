@@ -9,9 +9,31 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { insightsApi } from '../api/client'
 import SortTh from './SortTh'
+import ColumnOrderReset from './ColumnOrderReset'
 import useSortableRows from '../hooks/useSortableRows'
+import useColumnOrder from '../hooks/useColumnOrder'
 
 const egp = (v) => Math.round(Number(v) || 0).toLocaleString('en-US')
+
+const COLUMNS = [
+  { key: 'rank', label: '#', type: 'number', td: 'px-3 py-2 tabular-nums text-gray-400', cell: r => r.rank },
+  { key: 'title', label: 'البند', td: 'px-3 py-2 text-gray-800', cell: r => r.title },
+  { key: 'egp', label: 'القيمة (ج)', type: 'number', td: 'px-3 py-2 tabular-nums font-semibold', cell: r => egp(r.egp) },
+  { key: 'branch_name', label: 'الفرع', td: 'px-3 py-2 text-gray-600', cell: r => r.branch_name || '—' },
+  { key: 'source_label', label: 'المصدر', td: 'px-3 py-2 text-gray-600', cell: r => (<>
+    {r.source_label}
+    {r.sources?.length > 1 && (
+      <div className="text-[11px] text-gray-400">
+        يظهر أيضًا في: {r.sources.slice(1).map(s => `${s.label} (${egp(s.egp)} ج)`).join('، ')}
+      </div>
+    )}
+  </>) },
+  { key: 'owner_label', label: 'يتصرّف', td: 'px-3 py-2 text-gray-600', cell: r => r.owner_label },
+  { key: 'since', label: 'منذ', type: 'date', td: 'px-3 py-2 tabular-nums text-gray-500', cell: r => r.since || '—' },
+  { key: 'open', label: 'افتح', pinned: true, td: 'px-3 py-2 whitespace-nowrap', cell: r => (r.sources || [r]).map(s => (
+    <Link key={s.source} to={s.link} className="text-xs text-brand-600 hover:underline ml-2">{s.label || r.source_label} ←</Link>
+  )) },
+]
 
 export default function HqExceptionsTab() {
   const qc = useQueryClient()
@@ -22,6 +44,7 @@ export default function HqExceptionsTab() {
     retry: false,
   })
   const { sorted, headerProps } = useSortableRows(data?.items || [], { persistKey: 'hq-exceptions' })
+  const co = useColumnOrder('insights.hq_exceptions', COLUMNS)
 
   const refresh = async () => {
     setRefreshing(true)
@@ -51,6 +74,7 @@ export default function HqExceptionsTab() {
           className="mr-auto text-xs px-3 py-1.5 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 disabled:opacity-50">
           {refreshing ? 'جارٍ التحديث…' : '🔄 تحديث'}
         </button>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       </div>
       {data?.errors?.length > 0 && (
         <div className="text-xs rounded-lg px-3 py-2 bg-amber-50 text-amber-800 border border-amber-200">
@@ -64,45 +88,23 @@ export default function HqExceptionsTab() {
           <table className="w-full text-sm">
             <thead className="bg-gray-50 text-xs text-gray-500">
               <tr>
-                <SortTh {...headerProps('rank', 'number')} className="px-3 py-2 text-right">#</SortTh>
-                <SortTh {...headerProps('title')} className="px-3 py-2 text-right">البند</SortTh>
-                <SortTh {...headerProps('egp', 'number')} className="px-3 py-2 text-right">القيمة (ج)</SortTh>
-                <SortTh {...headerProps('branch_name')} className="px-3 py-2 text-right">الفرع</SortTh>
-                <SortTh {...headerProps('source_label')} className="px-3 py-2 text-right">المصدر</SortTh>
-                <SortTh {...headerProps('owner_label')} className="px-3 py-2 text-right">يتصرّف</SortTh>
-                <SortTh {...headerProps('since', 'date')} className="px-3 py-2 text-right">منذ</SortTh>
-                <th className="px-3 py-2 text-right">افتح</th>
+                {co.ordered.map(c => (
+                  <SortTh key={c.key} {...(c.pinned ? {} : headerProps(c.key, c.type))} colProps={co.colProps(c.key)} dropTarget={co.dropTarget}
+                    className="px-3 py-2 text-right">{c.label}</SortTh>))}
               </tr>
             </thead>
             <tbody>
               {sorted.map(r => (
                 <tr key={r.key} className="border-t border-gray-100">
-                  <td className="px-3 py-2 tabular-nums text-gray-400">{r.rank}</td>
-                  <td className="px-3 py-2 text-gray-800">{r.title}</td>
-                  <td className="px-3 py-2 tabular-nums font-semibold">{egp(r.egp)}</td>
-                  <td className="px-3 py-2 text-gray-600">{r.branch_name || '—'}</td>
-                  <td className="px-3 py-2 text-gray-600">
-                    {r.source_label}
-                    {r.sources?.length > 1 && (
-                      <div className="text-[11px] text-gray-400">
-                        يظهر أيضًا في: {r.sources.slice(1).map(s => `${s.label} (${egp(s.egp)} ج)`).join('، ')}
-                      </div>
-                    )}
-                  </td>
-                  <td className="px-3 py-2 text-gray-600">{r.owner_label}</td>
-                  <td className="px-3 py-2 tabular-nums text-gray-500">{r.since || '—'}</td>
-                  <td className="px-3 py-2 whitespace-nowrap">
-                    {(r.sources || [r]).map(s => (
-                      <Link key={s.source} to={s.link} className="text-xs text-brand-600 hover:underline ml-2">{s.label || r.source_label} ←</Link>
-                    ))}
-                  </td>
+                  {co.ordered.map(c => <td key={c.key} className={c.td}>{c.cell(r)}</td>)}
                 </tr>
               ))}
               <tr className="border-t border-gray-200 bg-gray-50 text-xs">
-                <td />
-                <td className="px-3 py-2 font-semibold text-gray-600">الإجمالي</td>
-                <td className="px-3 py-2 tabular-nums font-bold">{egp(total)}</td>
-                <td colSpan={5} />
+                {co.ordered.map(c => (c.key === 'title'
+                  ? <td key={c.key} className="px-3 py-2 font-semibold text-gray-600">الإجمالي</td>
+                  : c.key === 'egp'
+                    ? <td key={c.key} className="px-3 py-2 tabular-nums font-bold">{egp(total)}</td>
+                    : <td key={c.key} />))}
               </tr>
             </tbody>
           </table>

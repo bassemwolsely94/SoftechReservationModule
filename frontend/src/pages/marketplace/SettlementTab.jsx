@@ -7,6 +7,8 @@ import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { marketplaceApi } from '../../api/client'
 import SortTh from '../../components/SortTh'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
 import useSortableRows from '../../hooks/useSortableRows'
 import { btnPrimary, dateTime, errText, inputCls, money, rowsOf, useChannels, useNotice } from './shared'
 
@@ -17,6 +19,32 @@ const MATCH = { matched: 'مطابق', unmatched: 'غير موجود', amount_mi
 const MATCH_STYLE = { matched: 'text-emerald-700', unmatched: 'text-red-600', amount_mismatch: 'text-amber-700', not_in_file: 'text-red-600' }
 const EXCEPTIONS = ['unmatched', 'amount_mismatch', 'not_in_file']
 const DEFAULT_MAP = { external_id: 'order_id', gross: 'gross', commission: 'commission', delivery_fee: 'delivery_fee', net: 'net' }
+
+const LINE_COLUMNS = [
+  { key: 'external_id', label: 'رقم الطلب', sort: ['external_id'], td: () => 'px-2 py-1', ltr: true, cell: l => l.external_id },
+  { key: 'gross', label: 'الإجمالي', sort: ['gross', 'number'], td: () => 'px-2 py-1', cell: l => money(l.gross) },
+  { key: 'commission', label: 'العمولة', sort: ['commission', 'number'], td: () => 'px-2 py-1', cell: l => money(l.commission) },
+  { key: 'delivery_fee', label: 'التوصيل', sort: ['delivery_fee', 'number'], td: () => 'px-2 py-1', cell: l => money(l.delivery_fee) },
+  { key: 'net', label: 'الصافي', sort: ['net', 'number'], td: () => 'px-2 py-1', cell: l => money(l.net) },
+  { key: 'match_status', label: 'النتيجة', sort: ['match_status'], td: l => `px-2 py-1 ${MATCH_STYLE[l.match_status] || ''}`,
+    cell: l => MATCH[l.match_status] || l.match_status },
+  { key: 'note', label: 'ملاحظة', sort: ['note'], td: () => 'px-2 py-1 text-xs text-gray-500', cell: l => l.note || '—' },
+]
+
+const BATCH_COLUMNS = [
+  { key: 'uploaded_at', label: 'الرفع', sort: ['uploaded_at', 'date'], td: 'px-3 py-2 text-gray-500 whitespace-nowrap',
+    cell: b => <>{dateTime(b.uploaded_at)}<div className="text-xs">{b.uploaded_by_name}</div></> },
+  { key: 'channel_name', label: 'المنصة', sort: ['channel_name'], td: 'px-3 py-2', cell: b => b.channel_name },
+  { key: 'period_from', label: 'الفترة', sort: ['period_from', 'date'], td: 'px-3 py-2 whitespace-nowrap',
+    cell: b => `${b.period_from || '—'} ← ${b.period_to || '—'}` },
+  { key: 'file_name', label: 'الملف', sort: ['file_name'], td: 'px-3 py-2', ltr: true, cell: b => b.file_name },
+  { key: 'matched', label: 'مطابق', sort: ['matched', 'number'], td: 'px-3 py-2 text-emerald-700', cell: b => b.counts?.matched ?? 0 },
+  { key: 'unmatched', label: 'غير موجود', sort: ['unmatched', 'number'], td: 'px-3 py-2 text-red-600', cell: b => b.counts?.unmatched ?? 0 },
+  { key: 'amount_mismatch', label: 'اختلاف مبلغ', sort: ['amount_mismatch', 'number'], td: 'px-3 py-2 text-amber-700',
+    cell: b => b.counts?.amount_mismatch ?? 0 },
+  { key: 'not_in_file', label: 'غير موجود بالملف', sort: ['not_in_file', 'number'], td: 'px-3 py-2 text-red-600',
+    cell: b => b.counts?.not_in_file ?? 0 },
+]
 
 function Counts({ counts }) {
   if (!counts) return null
@@ -37,10 +65,12 @@ function BatchLines({ id }) {
   })
   const lines = (q.data?.lines || []).filter(l => status || EXCEPTIONS.includes(l.match_status))
   const table = useSortableRows(lines, { persistKey: 'mp-settlement-lines' })
+  const co = useColumnOrder('marketplace.settlement.lines', LINE_COLUMNS)
   return (
     <div className="bg-white rounded-xl border p-3 space-y-2">
       <div className="flex flex-wrap items-center gap-2">
         <h4 className="font-medium text-gray-800">أسطر التسوية {q.data ? `· ${q.data.file_name}` : ''}</h4>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         <select value={status} onChange={e => setStatus(e.target.value)} className={`${inputCls} ms-auto`} aria-label="نتيجة المطابقة">
           <option value="">غير المطابق فقط</option>
           {Object.entries(MATCH).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -50,27 +80,18 @@ function BatchLines({ id }) {
         <table className="w-full text-sm">
           <thead className="text-gray-500 text-xs">
             <tr>
-              <SortTh {...table.headerProps('external_id')} className="text-start px-2 py-1">رقم الطلب</SortTh>
-              <SortTh {...table.headerProps('gross', 'number')} className="text-start px-2 py-1">الإجمالي</SortTh>
-              <SortTh {...table.headerProps('commission', 'number')} className="text-start px-2 py-1">العمولة</SortTh>
-              <SortTh {...table.headerProps('delivery_fee', 'number')} className="text-start px-2 py-1">التوصيل</SortTh>
-              <SortTh {...table.headerProps('net', 'number')} className="text-start px-2 py-1">الصافي</SortTh>
-              <SortTh {...table.headerProps('match_status')} className="text-start px-2 py-1">النتيجة</SortTh>
-              <SortTh {...table.headerProps('note')} className="text-start px-2 py-1">ملاحظة</SortTh>
+              {co.ordered.map(c => (
+                <SortTh key={c.key} {...table.headerProps(...c.sort)} className="text-start px-2 py-1"
+                        colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+              ))}
             </tr>
           </thead>
           <tbody>
-            {q.isLoading && <tr><td colSpan={7} className="py-4 text-center text-gray-400">جاري التحميل…</td></tr>}
-            {!q.isLoading && lines.length === 0 && <tr><td colSpan={7} className="py-4 text-center text-gray-400">لا توجد أسطر.</td></tr>}
+            {q.isLoading && <tr><td colSpan={co.ordered.length} className="py-4 text-center text-gray-400">جاري التحميل…</td></tr>}
+            {!q.isLoading && lines.length === 0 && <tr><td colSpan={co.ordered.length} className="py-4 text-center text-gray-400">لا توجد أسطر.</td></tr>}
             {table.sorted.map(l => (
               <tr key={l.id} className="border-t">
-                <td className="px-2 py-1" dir="ltr">{l.external_id}</td>
-                <td className="px-2 py-1">{money(l.gross)}</td>
-                <td className="px-2 py-1">{money(l.commission)}</td>
-                <td className="px-2 py-1">{money(l.delivery_fee)}</td>
-                <td className="px-2 py-1">{money(l.net)}</td>
-                <td className={`px-2 py-1 ${MATCH_STYLE[l.match_status] || ''}`}>{MATCH[l.match_status] || l.match_status}</td>
-                <td className="px-2 py-1 text-xs text-gray-500">{l.note || '—'}</td>
+                {co.ordered.map(c => <td key={c.key} className={c.td(l)} dir={c.ltr ? 'ltr' : undefined}>{c.cell(l)}</td>)}
               </tr>
             ))}
           </tbody>
@@ -95,6 +116,7 @@ export default function SettlementTab({ canEdit }) {
     persistKey: 'mp-settlements', defaultSort: { key: 'uploaded_at', dir: 'desc', type: 'date' },
     getValue: (r, k) => (EXCEPTIONS.includes(k) ? r.counts?.[k] : k === 'matched' ? r.counts?.matched : r[k]),
   })
+  const co = useColumnOrder('marketplace.settlement.batches', BATCH_COLUMNS)
   const upload = useMutation({
     mutationFn: () => marketplaceApi.uploadSettlement({ ...f, file, column_map: cmap }).then(r => r.data),
     onSuccess: (d) => {
@@ -148,37 +170,27 @@ export default function SettlementTab({ canEdit }) {
         </div>
       )}
 
+      <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       <div className="bg-white rounded-xl border overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-gray-50 text-gray-600 text-xs">
             <tr>
-              <SortTh {...table.headerProps('uploaded_at', 'date')} className="text-start px-3 py-2">الرفع</SortTh>
-              <SortTh {...table.headerProps('channel_name')} className="text-start px-3 py-2">المنصة</SortTh>
-              <SortTh {...table.headerProps('period_from', 'date')} className="text-start px-3 py-2">الفترة</SortTh>
-              <SortTh {...table.headerProps('file_name')} className="text-start px-3 py-2">الملف</SortTh>
-              <SortTh {...table.headerProps('matched', 'number')} className="text-start px-3 py-2">مطابق</SortTh>
-              <SortTh {...table.headerProps('unmatched', 'number')} className="text-start px-3 py-2">غير موجود</SortTh>
-              <SortTh {...table.headerProps('amount_mismatch', 'number')} className="text-start px-3 py-2">اختلاف مبلغ</SortTh>
-              <SortTh {...table.headerProps('not_in_file', 'number')} className="text-start px-3 py-2">غير موجود بالملف</SortTh>
+              {co.ordered.map(c => (
+                <SortTh key={c.key} {...table.headerProps(...c.sort)} className="text-start px-3 py-2"
+                        colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+              ))}
             </tr>
           </thead>
           <tbody>
-            {batches.isLoading && <tr><td colSpan={8} className="py-6 text-center text-gray-400">جاري التحميل…</td></tr>}
-            {batches.isError && <tr><td colSpan={8} className="py-6 text-center text-red-600">{errText(batches.error)}</td></tr>}
+            {batches.isLoading && <tr><td colSpan={co.ordered.length} className="py-6 text-center text-gray-400">جاري التحميل…</td></tr>}
+            {batches.isError && <tr><td colSpan={co.ordered.length} className="py-6 text-center text-red-600">{errText(batches.error)}</td></tr>}
             {!batches.isLoading && !batches.isError && table.sorted.length === 0 && (
-              <tr><td colSpan={8} className="py-6 text-center text-gray-400">لا توجد تسويات مرفوعة.</td></tr>
+              <tr><td colSpan={co.ordered.length} className="py-6 text-center text-gray-400">لا توجد تسويات مرفوعة.</td></tr>
             )}
             {table.sorted.map(b => (
               <tr key={b.id} onClick={() => setOpenId(b.id)}
                 className={`border-t cursor-pointer hover:bg-gray-50 ${openId === b.id ? 'bg-brand-50' : ''}`}>
-                <td className="px-3 py-2 text-gray-500 whitespace-nowrap">{dateTime(b.uploaded_at)}<div className="text-xs">{b.uploaded_by_name}</div></td>
-                <td className="px-3 py-2">{b.channel_name}</td>
-                <td className="px-3 py-2 whitespace-nowrap">{b.period_from || '—'} ← {b.period_to || '—'}</td>
-                <td className="px-3 py-2" dir="ltr">{b.file_name}</td>
-                <td className="px-3 py-2 text-emerald-700">{b.counts?.matched ?? 0}</td>
-                <td className="px-3 py-2 text-red-600">{b.counts?.unmatched ?? 0}</td>
-                <td className="px-3 py-2 text-amber-700">{b.counts?.amount_mismatch ?? 0}</td>
-                <td className="px-3 py-2 text-red-600">{b.counts?.not_in_file ?? 0}</td>
+                {co.ordered.map(c => <td key={c.key} className={c.td} dir={c.ltr ? 'ltr' : undefined}>{c.cell(b)}</td>)}
               </tr>
             ))}
           </tbody>

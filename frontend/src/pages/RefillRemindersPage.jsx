@@ -12,9 +12,42 @@ import { refillRemindersApi } from '../api/client'
 import useHelpTab from '../help/useHelpTab'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 
 const STATUS_TONE = { sent: 'bg-sky-50 text-sky-700', replied: 'bg-emerald-50 text-emerald-700', failed: 'bg-red-50 text-red-700' }
 const errMsg = (e) => e?.response?.data?.detail || e?.message || 'حدث خطأ'
+
+// movable columns; `type` absent = not sortable (the phone is masked)
+const LOG_COLUMNS = [
+  { key: 'customer', type: 'text', label: 'العميل', th: 'py-2 px-3', td: 'py-1.5 px-3',
+    cell: r => <>{r.customer}<div className="text-[11px] text-gray-400">{r.item}</div></> },
+  { key: 'phone', label: 'الرقم', td: 'font-mono', ltr: true, cell: r => r.phone },
+  { key: 'branch', type: 'text', label: 'الفرع', cell: r => r.branch },
+  { key: 'due_date', type: 'date', label: 'موعد الصرف', cell: r => r.due_date },
+  { key: 'status_label', type: 'text', label: 'الحالة',
+    cell: r => <><span className={`text-xs px-2 py-0.5 rounded ${STATUS_TONE[r.status] || ''}`}>{r.status_label}</span>
+      {r.error && <div className="text-[11px] text-red-600">{r.error}</div>}</> },
+  { key: 'reply_label', type: 'text', label: 'الرد', cell: r => r.reply_label || '—' },
+  { key: 'reservation_id', type: 'number', label: 'الحجز',
+    cell: r => (r.reservation_id ? <Link to={`/reservations/${r.reservation_id}`} className="text-brand-600">#{r.reservation_id}</Link> : '—') },
+  { key: 'sent_at', type: 'date', label: 'أُرسل', td: 'text-xs text-gray-500',
+    cell: r => (r.sent_at ? new Date(r.sent_at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }) : '—') },
+]
+const NEXT_COLUMNS = [
+  { key: 'customer', type: 'text', label: 'العميل', th: 'py-2 px-3', td: 'py-1.5 px-3', cell: r => r.customer },
+  { key: 'phone', label: 'الرقم', td: 'font-mono', ltr: true, cell: r => r.phone },
+  { key: 'branch', type: 'text', label: 'الفرع', cell: r => r.branch },
+  { key: 'due_date', type: 'date', label: 'موعد الصرف', cell: r => r.due_date },
+  { key: 'item', type: 'text', label: 'الصنف (لا يُذكر في الرسالة)', td: 'text-gray-500', cell: r => r.item },
+]
+const heads = (co, sort) => co.ordered.map(c => (
+  <SortTh key={c.key} {...(c.type ? sort.headerProps(c.key, c.type) : {})} className={c.th}
+          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+))
+const cells = (co, r) => co.ordered.map(c => (
+  <td key={c.key} className={c.td} dir={c.ltr ? 'ltr' : undefined}>{c.cell(r)}</td>
+))
 
 function Card({ label, value, sub, tone = 'text-gray-900' }) {
   return (
@@ -44,6 +77,8 @@ export default function RefillRemindersPage() {
   // reminders, so its sorting covers those rows. The phone is masked → not sortable.
   const logSort = useSortableRows(ov?.rows || [])
   const nextSort = useSortableRows(pv?.to_send || [])
+  const logCo = useColumnOrder('followups.refill_reminders.log', LOG_COLUMNS)
+  const nextCo = useColumnOrder('followups.refill_reminders.next', NEXT_COLUMNS)
 
   const run = async () => {
     setRunning(true); setRunMsg('')
@@ -112,35 +147,19 @@ export default function RefillRemindersPage() {
 
       {view === 'log' && (
         <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto" data-tour="followups-reminders-log">
-          <div className="px-3 pt-2 text-[11px] text-gray-400">آخر 200 تذكير — الترتيب على القائمة المعروضة فقط</div>
+          <div className="px-3 pt-2 text-[11px] text-gray-400 flex items-center gap-3">
+            <span>آخر 200 تذكير — الترتيب على القائمة المعروضة فقط</span>
+            <ColumnOrderReset isCustom={logCo.isCustom} reset={logCo.reset} />
+          </div>
           <table className="w-full text-sm text-right">
             <thead className="text-xs text-gray-500 border-b">
-              <tr>
-                <SortTh {...logSort.headerProps('customer', 'text')} className="py-2 px-3">العميل</SortTh>
-                <th>الرقم</th>
-                <SortTh {...logSort.headerProps('branch', 'text')}>الفرع</SortTh>
-                <SortTh {...logSort.headerProps('due_date', 'date')}>موعد الصرف</SortTh>
-                <SortTh {...logSort.headerProps('status_label', 'text')}>الحالة</SortTh>
-                <SortTh {...logSort.headerProps('reply_label', 'text')}>الرد</SortTh>
-                <SortTh {...logSort.headerProps('reservation_id', 'number')}>الحجز</SortTh>
-                <SortTh {...logSort.headerProps('sent_at', 'date')}>أُرسل</SortTh>
-              </tr>
+              <tr>{heads(logCo, logSort)}</tr>
             </thead>
             <tbody>
               {logSort.sorted.map(r => (
-                <tr key={r.id} className="border-b border-gray-50">
-                  <td className="py-1.5 px-3">{r.customer}<div className="text-[11px] text-gray-400">{r.item}</div></td>
-                  <td className="font-mono" dir="ltr">{r.phone}</td>
-                  <td>{r.branch}</td>
-                  <td>{r.due_date}</td>
-                  <td><span className={`text-xs px-2 py-0.5 rounded ${STATUS_TONE[r.status] || ''}`}>{r.status_label}</span>
-                    {r.error && <div className="text-[11px] text-red-600">{r.error}</div>}</td>
-                  <td>{r.reply_label || '—'}</td>
-                  <td>{r.reservation_id ? <Link to={`/reservations/${r.reservation_id}`} className="text-brand-600">#{r.reservation_id}</Link> : '—'}</td>
-                  <td className="text-xs text-gray-500">{r.sent_at ? new Date(r.sent_at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }) : '—'}</td>
-                </tr>
+                <tr key={r.id} className="border-b border-gray-50">{cells(logCo, r)}</tr>
               ))}
-              {!ov.rows.length && <tr><td colSpan={8} className="py-6 text-center text-gray-400">لم يُرسل أي تذكير بعد.</td></tr>}
+              {!ov.rows.length && <tr><td colSpan={logCo.ordered.length} className="py-6 text-center text-gray-400">لم يُرسل أي تذكير بعد.</td></tr>}
             </tbody>
           </table>
         </div>
@@ -148,7 +167,8 @@ export default function RefillRemindersPage() {
 
       {view === 'preview' && pv && (
         <div className="space-y-3" data-tour="followups-reminders-preview">
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <ColumnOrderReset isCustom={nextCo.isCustom} reset={nextCo.reset} />
             {Object.entries(pv.skipped).map(([k, n]) => (
               <span key={k} className="text-xs bg-white border border-gray-200 rounded-lg px-2 py-1">
                 {pv.skip_labels[k] || k}: <b>{n}</b>
@@ -158,25 +178,13 @@ export default function RefillRemindersPage() {
           <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto">
             <table className="w-full text-sm text-right">
               <thead className="text-xs text-gray-500 border-b">
-                <tr>
-                  <SortTh {...nextSort.headerProps('customer', 'text')} className="py-2 px-3">العميل</SortTh>
-                  <th>الرقم</th>
-                  <SortTh {...nextSort.headerProps('branch', 'text')}>الفرع</SortTh>
-                  <SortTh {...nextSort.headerProps('due_date', 'date')}>موعد الصرف</SortTh>
-                  <SortTh {...nextSort.headerProps('item', 'text')}>الصنف (لا يُذكر في الرسالة)</SortTh>
-                </tr>
+                <tr>{heads(nextCo, nextSort)}</tr>
               </thead>
               <tbody>
                 {nextSort.sorted.map(r => (
-                  <tr key={r.task_id} className="border-b border-gray-50">
-                    <td className="py-1.5 px-3">{r.customer}</td>
-                    <td className="font-mono" dir="ltr">{r.phone}</td>
-                    <td>{r.branch}</td>
-                    <td>{r.due_date}</td>
-                    <td className="text-gray-500">{r.item}</td>
-                  </tr>
+                  <tr key={r.task_id} className="border-b border-gray-50">{cells(nextCo, r)}</tr>
                 ))}
-                {!pv.to_send.length && <tr><td colSpan={5} className="py-6 text-center text-gray-400">لا يوجد عملاء مستحقون للتذكير اليوم.</td></tr>}
+                {!pv.to_send.length && <tr><td colSpan={nextCo.ordered.length} className="py-6 text-center text-gray-400">لا يوجد عملاء مستحقون للتذكير اليوم.</td></tr>}
               </tbody>
             </table>
           </div>

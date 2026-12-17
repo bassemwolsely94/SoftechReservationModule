@@ -632,6 +632,7 @@ SCREENS = [
                        'Items open more than a year, real suppliers apart from internal accounts, with the proposed matches. Read only: they are closed in SOFTECH.')},
         ],
         'tips': [
+            _COLUMN_DRAG_TIP,
             T('مفيش شرط = مفيش تاريخ استحقاق. البرنامج مش بيخمّن، والمبلغ بيظهر في «بدون شروط». ابدأ بأكبر 10 موردين.',
               'No term = no due date. Nothing is guessed; the amount shows under «no terms». Start with the top 10 suppliers.'),
             T('الفاتورة اللي مالهاش سطور شراء في البرنامج بتبقى «غير مصنف» وتاخد شرط «كل الأصناف».',
@@ -659,9 +660,8 @@ SCREENS = [
              'when': T('لما الشريط يقول إن البيانات قديمة وإنت محتاج أرقام دلوقتي.', 'When the bar says the data is old and you need current figures.'),
              'open_hint': T('للمدير ومسؤول النظام بس.', 'Admins and system staff only.')},
         ],
-        'updated': '2026-12-16',
-        'change_note': T('«السداد في الموعد»: سند القبض من المورد (استرداد) مش بيتحسب كمدفوع، سواء اتسحب قبل تعديل الاتجاه أو بعده',
-                         '"Paid on time": a receipt from the supplier (refund) is not counted as paid, whether it was mirrored before or after the direction fix'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'finance.cash',
@@ -1198,6 +1198,7 @@ SCREENS = [
              'open_hint': T('اضغط «تعديل» على شيك.', 'Press "Edit" on a cheque.')},
         ],
         'tips': [
+            _COLUMN_DRAG_TIP,
             T('الشيكات اللي لسه «لم يُصدَر» في خطة نشطة بتظهر في «النقدية ١٣ أسبوع» في أسبوع استحقاقها؛ الصادر منها بيظهر من SOFTECH.',
               'Cheques still «not issued» in an active plan show in the «13-week cash view» in their due week; issued ones come from SOFTECH.'),
             T('كل إجراء بيتحقق من صلاحيتك على السيرفر (مصفوفة الصلاحيات، موديول الشيكات): التفعيل والإلغاء يحتاجوا «اعتماد»، وتسجيل شيك «تمّ الصرف» أو «ارتدّ» يحتاج «إنهاء».',
@@ -1206,8 +1207,8 @@ SCREENS = [
               'A "cleared" or "cancelled" cheque is final, and the cheques of a plan change only while it is "active".'),
         ],
 
-        'updated': '2026-11-01',
-        'change_note': T('جولة «اعرض لي» رجعت كاملة: شرح كل خطوة مع تلميح الزر', 'The full "Show me" tour is back: every step\'s explanation with its button hint'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'finance.payments',
@@ -1460,12 +1461,13 @@ SCREENS = [
              'open_hint': T('داخل نافذة «معالجة». يحتاج صلاحية «اعتماد».', 'Inside the "Handle" box. Needs "approve" permission.')},
         ],
         'tips': [
+            _COLUMN_DRAG_TIP,
             T('كل إجراء بيتحقق من صلاحيتك على السيرفر (مصفوفة الصلاحيات، موديول المالية): العرض يحتاج «عرض»، «حل الاستثناء» و«تجاهل» يحتاجوا «اعتماد»، الإسناد يحتاج «إسناد» أو «اعتماد»، ورفع كشف يحتاج «إضافة».',
               'Every action is checked on the server (Permissions Matrix, finance module): viewing needs "view", "Resolve" and "Ignore" need "approve", assigning needs "assign" or "approve", and uploading a statement needs "create".'),
         ],
 
-        'updated': '2026-11-06',
-        'change_note': T('«مدير الجودة» و«المحاسب» بقوا يشوفوا الشاشة دي في القائمة.', 'Quality managers and accountants now see this screen in the menu.'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'finance.reconciliation',
@@ -1482,6 +1484,7 @@ SCREENS = [
         ],
         'related': ['invoices.main', 'replacement.cases'],
         'tips': [
+            _COLUMN_DRAG_TIP,
             T('اتجاه السند من نوعه في سوفتيك: صرف (20) = دفعنا للمورد وبيقلل اللي علينا، قبض (10) = المورد رجّع لنا فلوس وبيزوّد اللي علينا — في معادلة الحصر وكشف الحساب، وفي السندات القديمة كمان (بيتقرا من النوع وقت العرض). والعملاء هم كود نوع الطرف 10 بس (موظفين وشركاء وغيرهم مش داخلين).',
               "A voucher's direction is its SOFTECH type: payment (20) = we paid the supplier and it lowers what we owe; receipt (10) = the supplier refunded us and it raises what we owe — in the ledger equation and the statement, old vouchers included (it is read from the type when shown). Customers are party type 10 only (employees, partners and others are left out)."),
             T('جانب العملاء (التعاقدات) بيتقرا لحسابات التعاقد المتابَعة بس، ومقترحات الربط مش بتشتغل له — المستحقات في «المالية» ← «مستحقات التعاقدات».',
@@ -1678,9 +1681,8 @@ SCREENS = [
              'when': T('قبل مطالبة المورد بمرتجع أو مراجعة سند اتصحّح.', 'Before claiming a return from a supplier or reviewing a corrected voucher.'),
              'open_hint': T('تبويب «غير المسددة (للمالية)».', 'The "Unpaid (for finance)" tab.')},
         ],
-        'updated': '2026-12-16',
-        'change_note': T('سند القبض من المورد (استرداد) بيزوّد الرصيد بدل ما يقلله، ومش بيظهر كدفعة في «المدفوعات غير المكتملة» سواء اتسحب قبل التعديل أو بعده؛ العملاء نوع 10 بس',
-                         'A receipt from a supplier (refund) now raises the balance instead of lowering it, and is not listed as a payment under "incomplete payments" whether it was mirrored before or after the fix; customers are type 10 only'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'finance.gl_close',

@@ -9,12 +9,14 @@
  * Keys (useGridKeyboard): ↑↓ move · Space select · Enter approve the focused row · M edit the device · Ctrl+A select all (pending).
  * The grid stays mounted while the list refetches (the refetch state shows in the header).
  */
-import { useCallback, useMemo, useState } from 'react'
+import { Fragment, useCallback, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { accessApi, branchesApi } from '../api/client'
 import useGridKeyboard from '../hooks/useGridKeyboard'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 import useHelpTab from '../help/useHelpTab'
 import MultiSelectFilter from '../components/MultiSelectFilter'
 import BranchMultiSelect from '../components/BranchMultiSelect'
@@ -155,6 +157,104 @@ export default function DevicesPage() {
     rows, getKey: r => r.id, onToggle: toggle, onConfirm: approveRow, onOpen: editRow, onSelectAll: selectAll,
   })
 
+  // movable columns (the checkbox and the action buttons stay put); cells are the same inline editors
+  const columns = [
+    { key: 'sel', pinned: true, th: 'p-2 w-8', cell: r => (
+      <td className="p-2">
+        {r.status === 'pending' && (
+          <input type="checkbox" className="accent-brand-600"
+                 checked={selected.has(r.id)} onChange={() => toggle(r)} aria-label="تحديد" />
+        )}
+      </td>) },
+    { key: 'name', label: 'الجهاز', th: 'p-2 text-start',
+      cell: r => {
+        const editable = r.status !== 'retired'
+        return (
+          <td className="p-2">
+            <div className="flex items-center gap-1">
+              <input className="input w-44" key={`n${r.id}-${r.name}`} data-device-name={r.id} defaultValue={r.name} disabled={!editable}
+                     aria-label="اسم الجهاز"
+                     onBlur={e => { const v = e.target.value.trim(); if (v && v !== r.name) edit.mutate({ id: r.id, data: { name: v } }) }} />
+            </div>
+            <span className={`inline-block mt-1 text-xs rounded px-1.5 py-0.5 ${STATUS_TONE[r.status]}`}>{r.status_label}</span>
+            {r.status_note && <span className="text-xs text-muted ms-2">{r.status_note}</span>}
+          </td>)
+      } },
+    { key: 'kind', label: 'النوع', th: 'p-2 text-start',
+      cell: r => {
+        const editable = r.status !== 'retired'
+        return (
+          <td className="p-2">
+            <select className="input" value={r.kind} disabled={!editable}
+                    onChange={e => edit.mutate({ id: r.id, data: { kind: e.target.value } })}>
+              {KINDS.map(k => <option key={k.value} value={k.value}>{k.label}</option>)}
+            </select>
+          </td>)
+      } },
+    { key: 'branch', label: 'الفرع', th: 'p-2 text-start',
+      cell: r => {
+        const editable = r.status !== 'retired'
+        return (
+          <td className="p-2">
+            <select className="input" value={r.branch ?? ''} disabled={!editable}
+                    onChange={e => edit.mutate({ id: r.id, data: { branch: e.target.value === '' ? null : Number(e.target.value) } })}>
+              <option value="">— بدون فرع —</option>
+              {branches.map(b => <option key={b.id} value={b.id}>{b.name_ar || b.name}</option>)}
+            </select>
+          </td>)
+      } },
+    { key: 'users', label: 'المستخدمون', th: 'p-2 text-start', cell: r => (
+      <td className="p-2">
+        {r.users?.length ? r.users.map(u => (
+          <div key={u.id} className="whitespace-nowrap">
+            {u.name}{u.mfa_remembered && <span title="التحقق بخطوتين محفوظ"> 🔐</span>}
+          </div>
+        )) : <span className="text-muted">—</span>}
+      </td>) },
+    { key: 'network', label: 'الشبكة / IP', th: 'p-2 text-start', cell: r => (
+      <td className="p-2">
+        <div>{r.last_network_label || '—'}</div>
+        <div className="font-mono text-xs text-muted" dir="ltr">{r.last_ip || ''}</div>
+      </td>) },
+    { key: 'first_seen', label: 'أول ظهور', type: 'date', th: 'p-2 text-start', cell: r => (
+      <td className="p-2 whitespace-nowrap">{fmt(r.first_seen)}</td>) },
+    { key: 'last_seen', label: 'آخر ظهور', type: 'date', th: 'p-2 text-start', cell: r => (
+      <td className="p-2 whitespace-nowrap">{fmt(r.last_seen)}</td>) },
+    { key: 'actions', pinned: true, th: 'p-2',
+      cell: r => {
+        const editable = r.status !== 'retired'
+        const canBlock = r.status === 'pending' || r.status === 'approved'
+        return (
+          <td className="p-2 text-end">
+            <div className="flex items-center gap-1 justify-end flex-wrap">
+              {(r.status === 'pending' || r.status === 'blocked') && (
+                <button className="btn-primary text-xs px-3 py-1" disabled={act.isPending}
+                        onClick={() => act.mutate({ id: r.id, kind: 'approve' })}>اعتماد</button>
+              )}
+              {canBlock && (
+                <>
+                  <input className="input w-36 text-xs" placeholder="سبب الحظر" aria-label="سبب الحظر" value={notes[r.id] || ''}
+                         onChange={e => setNotes(n => ({ ...n, [r.id]: e.target.value }))}
+                         onKeyDown={e => { if (e.key === 'Enter') act.mutate({ id: r.id, kind: 'block', note: notes[r.id] || '' }) }} />
+                  <button data-tour="admin-devices-block" className="text-xs text-red-600 font-semibold px-2" disabled={act.isPending}
+                          onClick={() => act.mutate({ id: r.id, kind: 'block', note: notes[r.id] || '' })}>حظر</button>
+                </>
+              )}
+              {editable && (
+                retireArm === r.id ? (
+                  <button className="text-xs text-red-600 font-semibold px-2" disabled={act.isPending}
+                          onClick={() => { setRetireArm(null); act.mutate({ id: r.id, kind: 'retire' }) }}>تأكيد التقاعد؟</button>
+                ) : (
+                  <button className="text-xs text-muted px-2" disabled={act.isPending}
+                          onClick={() => armRetire(r.id)}>تقاعد</button>
+                )
+              )}
+            </div>
+          </td>)
+      } },
+  ]
+  const co = useColumnOrder('admin.devices', columns)
+
   const pickedPending = rows.filter(r => selected.has(r.id) && r.status === 'pending').map(r => r.id)
 
   function switchTab(k) { setTab(k); setSelected(new Set()); setBanner('') }
@@ -194,107 +294,34 @@ export default function DevicesPage() {
           </button>
         )}
         {banner && <span className="text-sm text-muted">{banner}</span>}
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       </div>
 
       <div data-tour="admin-devices-table" className="card p-0 overflow-x-auto" {...kb.containerProps}>
         <table className="w-full text-sm">
           <thead>
             <tr className="text-muted border-b border-line">
-              <th className="p-2 w-8" />
-              <SortTh {...headerProps('name')} className="p-2 text-start">الجهاز</SortTh>
-              <SortTh {...headerProps('kind')} className="p-2 text-start">النوع</SortTh>
-              <SortTh {...headerProps('branch')} className="p-2 text-start">الفرع</SortTh>
-              <SortTh {...headerProps('users')} className="p-2 text-start">المستخدمون</SortTh>
-              <SortTh {...headerProps('network')} className="p-2 text-start">الشبكة / IP</SortTh>
-              <SortTh {...headerProps('first_seen', 'date')} className="p-2 text-start">أول ظهور</SortTh>
-              <SortTh {...headerProps('last_seen', 'date')} className="p-2 text-start">آخر ظهور</SortTh>
-              <th className="p-2" />
+              {co.ordered.map(c => (
+                <SortTh key={c.key} {...(c.label ? headerProps(c.key, c.type) : {})} className={c.th}
+                        colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>))}
             </tr>
           </thead>
           <tbody>
             {rows.map(r => {
               const rp = kb.rowProps(r)
-              const editable = r.status !== 'retired'
-              const canBlock = r.status === 'pending' || r.status === 'approved'
               return (
                 <RowFragment key={r.id}>
                   <tr {...rp} className={`border-b border-line align-top ${rp.className} ${r.status === 'retired' ? 'opacity-60' : ''}`}>
-                    <td className="p-2">
-                      {r.status === 'pending' && (
-                        <input type="checkbox" className="accent-brand-600"
-                               checked={selected.has(r.id)} onChange={() => toggle(r)} aria-label="تحديد" />
-                      )}
-                    </td>
-                    <td className="p-2">
-                      <div className="flex items-center gap-1">
-                        <input className="input w-44" key={`n${r.id}-${r.name}`} data-device-name={r.id} defaultValue={r.name} disabled={!editable}
-                               aria-label="اسم الجهاز"
-                               onBlur={e => { const v = e.target.value.trim(); if (v && v !== r.name) edit.mutate({ id: r.id, data: { name: v } }) }} />
-                      </div>
-                      <span className={`inline-block mt-1 text-xs rounded px-1.5 py-0.5 ${STATUS_TONE[r.status]}`}>{r.status_label}</span>
-                      {r.status_note && <span className="text-xs text-muted ms-2">{r.status_note}</span>}
-                    </td>
-                    <td className="p-2">
-                      <select className="input" value={r.kind} disabled={!editable}
-                              onChange={e => edit.mutate({ id: r.id, data: { kind: e.target.value } })}>
-                        {KINDS.map(k => <option key={k.value} value={k.value}>{k.label}</option>)}
-                      </select>
-                    </td>
-                    <td className="p-2">
-                      <select className="input" value={r.branch ?? ''} disabled={!editable}
-                              onChange={e => edit.mutate({ id: r.id, data: { branch: e.target.value === '' ? null : Number(e.target.value) } })}>
-                        <option value="">— بدون فرع —</option>
-                        {branches.map(b => <option key={b.id} value={b.id}>{b.name_ar || b.name}</option>)}
-                      </select>
-                    </td>
-                    <td className="p-2">
-                      {r.users?.length ? r.users.map(u => (
-                        <div key={u.id} className="whitespace-nowrap">
-                          {u.name}{u.mfa_remembered && <span title="التحقق بخطوتين محفوظ"> 🔐</span>}
-                        </div>
-                      )) : <span className="text-muted">—</span>}
-                    </td>
-                    <td className="p-2">
-                      <div>{r.last_network_label || '—'}</div>
-                      <div className="font-mono text-xs text-muted" dir="ltr">{r.last_ip || ''}</div>
-                    </td>
-                    <td className="p-2 whitespace-nowrap">{fmt(r.first_seen)}</td>
-                    <td className="p-2 whitespace-nowrap">{fmt(r.last_seen)}</td>
-                    <td className="p-2 text-end">
-                      <div className="flex items-center gap-1 justify-end flex-wrap">
-                        {(r.status === 'pending' || r.status === 'blocked') && (
-                          <button className="btn-primary text-xs px-3 py-1" disabled={act.isPending}
-                                  onClick={() => act.mutate({ id: r.id, kind: 'approve' })}>اعتماد</button>
-                        )}
-                        {canBlock && (
-                          <>
-                            <input className="input w-36 text-xs" placeholder="سبب الحظر" aria-label="سبب الحظر" value={notes[r.id] || ''}
-                                   onChange={e => setNotes(n => ({ ...n, [r.id]: e.target.value }))}
-                                   onKeyDown={e => { if (e.key === 'Enter') act.mutate({ id: r.id, kind: 'block', note: notes[r.id] || '' }) }} />
-                            <button data-tour="admin-devices-block" className="text-xs text-red-600 font-semibold px-2" disabled={act.isPending}
-                                    onClick={() => act.mutate({ id: r.id, kind: 'block', note: notes[r.id] || '' })}>حظر</button>
-                          </>
-                        )}
-                        {editable && (
-                          retireArm === r.id ? (
-                            <button className="text-xs text-red-600 font-semibold px-2" disabled={act.isPending}
-                                    onClick={() => { setRetireArm(null); act.mutate({ id: r.id, kind: 'retire' }) }}>تأكيد التقاعد؟</button>
-                          ) : (
-                            <button className="text-xs text-muted px-2" disabled={act.isPending}
-                                    onClick={() => armRetire(r.id)}>تقاعد</button>
-                          )
-                        )}
-                      </div>
-                    </td>
+                    {co.ordered.map(c => <Fragment key={c.key}>{c.cell(r)}</Fragment>)}
                   </tr>
                   {errors[r.id] && (
-                    <tr><td colSpan={9} className="px-3 pb-2 text-xs text-red-600">{errors[r.id]}</td></tr>
+                    <tr><td colSpan={co.ordered.length} className="px-3 pb-2 text-xs text-red-600">{errors[r.id]}</td></tr>
                   )}
                 </RowFragment>
               )
             })}
             {!rows.length && !list.isLoading && (
-              <tr><td colSpan={9} className="p-6 text-center text-muted">
+              <tr><td colSpan={co.ordered.length} className="p-6 text-center text-muted">
                 {tab === 'pending' ? 'لا توجد أجهزة بانتظار الاعتماد.' : 'لا توجد أجهزة هنا.'}
               </td></tr>
             )}

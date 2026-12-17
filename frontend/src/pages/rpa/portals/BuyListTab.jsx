@@ -10,6 +10,8 @@ import { rpaPortalApi } from '../../../api/client'
 import useSortableRows from '../../../hooks/useSortableRows'
 import useHelpTab from '../../../help/useHelpTab'
 import SortTh from '../../../components/SortTh'
+import ColumnOrderReset from '../../../components/ColumnOrderReset'
+import useColumnOrder from '../../../hooks/useColumnOrder'
 import ProgressBar from '../../../components/ProgressBar'
 import {
   Badge, BASKET_STATUS, JOB_STATUS, LIST_STATUS, ModeBadge, NeedsPersonBadge, SOURCE, asList, credit,
@@ -17,6 +19,37 @@ import {
 } from './shared.jsx'
 
 const listValue = (r, k) => (k === 'source_kind' ? SOURCE[r.source_kind] : r[k])
+
+// header cells for a column list: sortable when the column names its sort field
+function Heads({ co, headerProps }) {
+  return co.ordered.map(c => (
+    <SortTh key={c.key} {...(c.sort ? headerProps(...c.sort) : {})} className={c.th}
+            colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+  ))
+}
+const Cells = ({ co, row }) => co.ordered.map(c => (
+  <td key={c.key} className={c.td} dir={c.ltr ? 'ltr' : undefined}>{c.cell(row)}</td>
+))
+
+const JOB_BASKET_COLUMNS = [
+  { key: 'seq', label: 'السلة', sort: ['seq', 'number'], th: 'p-1.5 text-start', td: 'p-1.5 tabular-nums', cell: b => b.seq },
+  { key: 'status', label: 'الحالة', sort: ['status'], th: 'p-1.5 text-start', td: 'p-1.5',
+    cell: b => <><Badge map={BASKET_STATUS} value={b.status} /> <NeedsPersonBadge show={b.needs_person && b.status !== 'needs_person'} /></> },
+  { key: 'line_count', label: 'الأصناف', sort: ['line_count', 'number'], th: 'p-1.5 text-end', td: 'p-1.5 text-end tabular-nums', cell: b => b.line_count },
+  { key: 'portal_ref', label: 'رقم الطلب', sort: ['portal_ref'], th: 'p-1.5 text-start', td: 'p-1.5', ltr: true, cell: b => b.portal_ref || '—' },
+]
+
+const LIST_COLUMNS = [
+  { key: 'id', label: '#', sort: ['id', 'number'], th: 'p-2 text-start', td: 'p-2 tabular-nums', cell: r => r.id },
+  { key: 'created_at', label: 'الوقت', sort: ['created_at', 'date'], th: 'p-2 text-start', td: 'p-2 text-xs whitespace-nowrap',
+    cell: r => fmtTime(r.created_at) },
+  { key: 'source_kind', label: 'المصدر', sort: ['source_kind'], th: 'p-2 text-start', td: 'p-2',
+    cell: r => <>{SOURCE[r.source_kind]} <span className="text-xs text-muted">{r.source_ref}</span></> },
+  { key: 'created_by_name', label: 'بواسطة', sort: ['created_by_name'], th: 'p-2 text-start', td: 'p-2', cell: r => r.created_by_name },
+  { key: 'line_count', label: 'الأسطر', sort: ['line_count', 'number'], th: 'p-2 text-end', td: 'p-2 text-end tabular-nums', cell: r => r.line_count },
+  { key: 'open_count', label: 'لم تكتمل', sort: ['open_count', 'number'], th: 'p-2 text-end', td: 'p-2 text-end tabular-nums', cell: r => r.open_count },
+  { key: 'status', label: 'الحالة', sort: ['status'], th: 'p-2 text-start', td: 'p-2', cell: r => <Badge map={LIST_STATUS} value={r.status} /> },
+]
 
 function NewList({ onCreated }) {
   const qc = useQueryClient()
@@ -97,6 +130,7 @@ function JobPanel({ jobId }) {
   const baskets = useMemo(() => asList(job?.baskets), [job])
   const { sorted, headerProps } = useSortableRows(baskets, { persistKey: 'portal-job-baskets',
     getValue: (b, k) => (k === 'status' ? BASKET_STATUS[b.status]?.label : b[k]) })
+  const co = useColumnOrder('rpa.portals.job_baskets', JOB_BASKET_COLUMNS)
 
   if (q.isLoading) return <div className="text-muted text-sm p-2">جارٍ التحميل…</div>
   if (q.isError || !job) return <div className="text-red-600 text-sm p-2">تعذّر تحميل المهمة.</div>
@@ -158,24 +192,19 @@ function JobPanel({ jobId }) {
         </table>
       )}
       {baskets.length > 0 && (
-        <table className="w-full text-sm">
-          <thead><tr className="text-muted border-b border-line">
-            <SortTh {...headerProps('seq', 'number')} className="p-1.5 text-start">السلة</SortTh>
-            <SortTh {...headerProps('status')} className="p-1.5 text-start">الحالة</SortTh>
-            <SortTh {...headerProps('line_count', 'number')} className="p-1.5 text-end">الأصناف</SortTh>
-            <SortTh {...headerProps('portal_ref')} className="p-1.5 text-start">رقم الطلب</SortTh>
-          </tr></thead>
-          <tbody>
-            {sorted.map(b => (
-              <tr key={b.id} className="border-b border-line">
-                <td className="p-1.5 tabular-nums">{b.seq}</td>
-                <td className="p-1.5"><Badge map={BASKET_STATUS} value={b.status} /> <NeedsPersonBadge show={b.needs_person && b.status !== 'needs_person'} /></td>
-                <td className="p-1.5 text-end tabular-nums">{b.line_count}</td>
-                <td className="p-1.5" dir="ltr">{b.portal_ref || '—'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <>
+          <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
+          <table className="w-full text-sm">
+            <thead><tr className="text-muted border-b border-line">
+              <Heads co={co} headerProps={headerProps} />
+            </tr></thead>
+            <tbody>
+              {sorted.map(b => (
+                <tr key={b.id} className="border-b border-line"><Cells co={co} row={b} /></tr>
+              ))}
+            </tbody>
+          </table>
+        </>
       )}
     </div>
   )
@@ -250,11 +279,33 @@ function ListDetail({ listId }) {
   const lines = useMemo(() => asList(list?.lines), [list])
   const { sorted, headerProps } = useSortableRows(lines, { persistKey: 'portal-buylist-lines',
     getValue: (r, k) => (k === 'chosen_supplier' ? supplierText(list?.suppliers, r.chosen_supplier) : r[k]) })
+  const lineColumns = [
+    { key: 'seq', label: '#', sort: ['seq', 'number'], th: 'p-2 text-start', td: 'p-2 tabular-nums', cell: ln => ln.seq },
+    { key: 'item_code', label: 'الكود', sort: ['item_code'], th: 'p-2 text-start', td: 'p-2', ltr: true, cell: ln => ln.item_code },
+    { key: 'item_name', label: 'الصنف', sort: ['item_name'], th: 'p-2 text-start', td: 'p-2', cell: ln => ln.item_name },
+    { key: 'needed_qty', label: 'المطلوب', sort: ['needed_qty', 'number'], th: 'p-2 text-end', td: 'p-2 text-end tabular-nums', cell: ln => ln.needed_qty },
+    { key: 'remaining_qty', label: 'الباقي', sort: ['remaining_qty', 'number'], th: 'p-2 text-end', td: 'p-2 text-end tabular-nums',
+      cell: ln => ln.remaining_qty },
+    { key: 'chosen_supplier', label: 'المورد', sort: ['chosen_supplier'], th: 'p-2 text-start', td: 'p-2', cell: ln => {
+      const options = Array.from(new Set([...(ln.ranking || []), ln.chosen_supplier].filter(Boolean)))
+      return ln.frozen || list.status !== 'open' ? (
+        <span>{supplierText(list.suppliers, ln.chosen_supplier)}
+          {ln.frozen && <span className="ms-1 text-xs rounded px-1.5 py-0.5 bg-surface-2 text-muted">مقفول</span>}</span>
+      ) : (
+        <select className="input-field text-sm" value={ln.chosen_supplier} aria-label={`مورد ${ln.item_name}`}
+                onChange={e => pick.mutate({ line: ln.id, supplier: e.target.value })}>
+          {!ln.chosen_supplier && <option value="">اختر المورد</option>}
+          {options.map((c, i) => <option key={c} value={c}>{i === 0 && ln.ranking?.[0] === c ? '★ ' : ''}{supplierText(list.suppliers, c)}</option>)}
+        </select>
+      )
+    } },
+  ]
   const pick = useMutation({
     mutationFn: ({ line, supplier }) => rpaPortalApi.pick(listId, line, supplier),
     onSuccess: () => { setErr(''); qc.invalidateQueries({ queryKey: ['rpa-portal', 'buylist', listId] }) },
     onError: e => setErr(errText(e)),
   })
+  const co = useColumnOrder('rpa.portals.buylist_lines', lineColumns)
   const groups = useMemo(() => {
     const g = {}
     lines.forEach(l => { if (l.chosen_supplier) (g[l.chosen_supplier] = g[l.chosen_supplier] || []).push(l) })
@@ -272,44 +323,19 @@ function ListDetail({ listId }) {
         <h2 className="font-bold">قائمة شراء #{list.id}</h2>
         <Badge map={LIST_STATUS} value={list.status} />
         <span className="text-xs text-muted">{SOURCE[list.source_kind]} {list.source_ref}</span>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         {err && <span className="text-xs text-red-600 ms-auto">{err}</span>}
       </div>
       <div data-tour="rpa-portals-buylist" className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead><tr className="text-muted border-b border-line">
-            <SortTh {...headerProps('seq', 'number')} className="p-2 text-start">#</SortTh>
-            <SortTh {...headerProps('item_code')} className="p-2 text-start">الكود</SortTh>
-            <SortTh {...headerProps('item_name')} className="p-2 text-start">الصنف</SortTh>
-            <SortTh {...headerProps('needed_qty', 'number')} className="p-2 text-end">المطلوب</SortTh>
-            <SortTh {...headerProps('remaining_qty', 'number')} className="p-2 text-end">الباقي</SortTh>
-            <SortTh {...headerProps('chosen_supplier')} className="p-2 text-start">المورد</SortTh>
+            <Heads co={co} headerProps={headerProps} />
           </tr></thead>
           <tbody>
-            {sorted.map(ln => {
-              const options = Array.from(new Set([...(ln.ranking || []), ln.chosen_supplier].filter(Boolean)))
-              return (
-                <tr key={ln.id} className="border-b border-line">
-                  <td className="p-2 tabular-nums">{ln.seq}</td>
-                  <td className="p-2" dir="ltr">{ln.item_code}</td>
-                  <td className="p-2">{ln.item_name}</td>
-                  <td className="p-2 text-end tabular-nums">{ln.needed_qty}</td>
-                  <td className="p-2 text-end tabular-nums">{ln.remaining_qty}</td>
-                  <td className="p-2">
-                    {ln.frozen || !isOpen ? (
-                      <span>{supplierText(list.suppliers, ln.chosen_supplier)}
-                        {ln.frozen && <span className="ms-1 text-xs rounded px-1.5 py-0.5 bg-surface-2 text-muted">مقفول</span>}</span>
-                    ) : (
-                      <select className="input-field text-sm" value={ln.chosen_supplier} aria-label={`مورد ${ln.item_name}`}
-                              onChange={e => pick.mutate({ line: ln.id, supplier: e.target.value })}>
-                        {!ln.chosen_supplier && <option value="">اختر المورد</option>}
-                        {options.map((c, i) => <option key={c} value={c}>{i === 0 && ln.ranking?.[0] === c ? '★ ' : ''}{supplierText(list.suppliers, c)}</option>)}
-                      </select>
-                    )}
-                  </td>
-                </tr>
-              )
-            })}
-            {!sorted.length && <tr><td colSpan={6} className="p-4 text-center text-muted">لا توجد أسطر.</td></tr>}
+            {sorted.map(ln => (
+              <tr key={ln.id} className="border-b border-line"><Cells co={co} row={ln} /></tr>
+            ))}
+            {!sorted.length && <tr><td colSpan={co.ordered.length} className="p-4 text-center text-muted">لا توجد أسطر.</td></tr>}
           </tbody>
         </table>
       </div>
@@ -340,37 +366,27 @@ export default function BuyListTab() {
   const q = useQuery({ queryKey: ['rpa-portal', 'buylists'], queryFn: () => rpaPortalApi.buylists().then(r => r.data) })
   const rows = useMemo(() => asList(q.data), [q.data])
   const { sorted, headerProps } = useSortableRows(rows, { getValue: listValue, persistKey: 'portal-buylists' })
+  const co = useColumnOrder('rpa.portals.buylists', LIST_COLUMNS)
   return (
     <div className="space-y-4">
       <NewList onCreated={setListId} />
+      <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       <div className="card p-0 overflow-x-auto">
         <table className="w-full text-sm">
           <thead><tr className="text-muted border-b border-line">
-            <SortTh {...headerProps('id', 'number')} className="p-2 text-start">#</SortTh>
-            <SortTh {...headerProps('created_at', 'date')} className="p-2 text-start">الوقت</SortTh>
-            <SortTh {...headerProps('source_kind')} className="p-2 text-start">المصدر</SortTh>
-            <SortTh {...headerProps('created_by_name')} className="p-2 text-start">بواسطة</SortTh>
-            <SortTh {...headerProps('line_count', 'number')} className="p-2 text-end">الأسطر</SortTh>
-            <SortTh {...headerProps('open_count', 'number')} className="p-2 text-end">لم تكتمل</SortTh>
-            <SortTh {...headerProps('status')} className="p-2 text-start">الحالة</SortTh>
+            <Heads co={co} headerProps={headerProps} />
           </tr></thead>
           <tbody>
             {sorted.map(r => (
               <tr key={r.id} onClick={() => setListId(r.id)}
                   className={`border-b border-line cursor-pointer hover:bg-surface-2 ${listId === r.id ? 'bg-surface-2' : ''}`}>
-                <td className="p-2 tabular-nums">{r.id}</td>
-                <td className="p-2 text-xs whitespace-nowrap">{fmtTime(r.created_at)}</td>
-                <td className="p-2">{SOURCE[r.source_kind]} <span className="text-xs text-muted">{r.source_ref}</span></td>
-                <td className="p-2">{r.created_by_name}</td>
-                <td className="p-2 text-end tabular-nums">{r.line_count}</td>
-                <td className="p-2 text-end tabular-nums">{r.open_count}</td>
-                <td className="p-2"><Badge map={LIST_STATUS} value={r.status} /></td>
+                <Cells co={co} row={r} />
               </tr>
             ))}
-            {q.isLoading && <tr><td colSpan={7} className="p-6 text-center text-muted">جارٍ التحميل…</td></tr>}
-            {q.isError && <tr><td colSpan={7} className="p-6 text-center text-red-600">تعذّر تحميل القوائم.</td></tr>}
+            {q.isLoading && <tr><td colSpan={co.ordered.length} className="p-6 text-center text-muted">جارٍ التحميل…</td></tr>}
+            {q.isError && <tr><td colSpan={co.ordered.length} className="p-6 text-center text-red-600">تعذّر تحميل القوائم.</td></tr>}
             {!q.isLoading && !q.isError && !rows.length && (
-              <tr><td colSpan={7} className="p-6 text-center text-muted">لا توجد قوائم بعد — أنشئ واحدة من الأعلى.</td></tr>
+              <tr><td colSpan={co.ordered.length} className="p-6 text-center text-muted">لا توجد قوائم بعد — أنشئ واحدة من الأعلى.</td></tr>
             )}
           </tbody>
         </table>

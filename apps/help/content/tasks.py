@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 4 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 MODULE = {
     'key': 'tasks', 'group': 'operations', 'icon': '✅',
     'brief': T('مهام الفروع اليومية: مين يعمل إيه وامتى، ومتابعة اللي اتأخر.',
@@ -293,11 +298,11 @@ SCREENS = [
                  'اضغط على مهمة تفتح صفحتها: التفاصيل، قائمة الأعمال، التعليقات والمرفقات.\n• فوق الشاشة عدد المهام والنشطة والمتأخرة والعاجلة.\n• لو القائمة فاضية فيه زر سريع لإنشاء مهمة.',
                  'Click a task to open its page: details, checklist, comments and attachments.\n• The top of the screen shows the total, active, overdue and urgent counts.\n• If the list is empty there is a quick button to create a task.')},
         ],
-        'tips': [T('بتشوف مهام فرعك ومهام «جميع الفروع» وأي مهمة إنت عاملها أو متكلّف بيها حتى لو في فرع تاني.', 'You see your branch\'s tasks, "all branches" tasks, and any task you created or are assigned to, even in another branch.'),
+        'tips': [_COLUMN_DRAG_TIP, T('بتشوف مهام فرعك ومهام «جميع الفروع» وأي مهمة إنت عاملها أو متكلّف بيها حتى لو في فرع تاني.', 'You see your branch\'s tasks, "all branches" tasks, and any task you created or are assigned to, even in another branch.'),
                  T('يعدّل المهمة أو يلغيها منشئها والمكلَّفون بها والمشرف والمدير فقط.',
                    'Only the task creator, its assignees, supervisors and admins can change or cancel a task.')],
-        'updated': '2026-11-12',
-        'change_note': T('فلاتر الحالة والأولوية والنوع والفرع تقبل الآن أكثر من اختيار معاً', 'Status, priority, type and branch filters now take several choices at once'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'tasks.detail',
@@ -491,7 +496,7 @@ SCREENS = [
         'summary': T('إعداد مهام تتكرر تلقائياً (مثل: جرد يومي لفرع، تدقيق أسبوعي): النظام يُنشئ المهمة في موعدها بالقالب المحدد.',
                      'Set up tasks that repeat automatically (e.g. a daily branch count, a weekly audit): the system creates the task on time from the template.'),
         'audience': T('المديرون والمشرفون.', 'Managers and supervisors.'),
-        'tips': [T('موظف الفرع بيعدّل ويشغّل جداول فرعه بس؛ جداول «جميع الفروع» بيشوفها من غير تعديل.', 'A branch user edits and runs their own branch\'s schedules only; "all branches" schedules are view-only for them.')],
+        'tips': [_COLUMN_DRAG_TIP, T('موظف الفرع بيعدّل ويشغّل جداول فرعه بس؛ جداول «جميع الفروع» بيشوفها من غير تعديل.', 'A branch user edits and runs their own branch\'s schedules only; "all branches" schedules are view-only for them.')],
         'steps': [
             T('«جدول جديد»: اسم الجدول، قالب عنوان المهمة، النوع، الأولوية، الفرع، تعيين إلى (اختياري).', '"New schedule": name, task title template, type, priority, branch, assignee (optional).'),
             T('التكرار (يومي/أسبوعي/شهري) مع يوم الأسبوع أو الشهر، وكم يوماً مسبقاً للاستحقاق، والساعات المقدّرة.', 'Frequency (daily/weekly/monthly) with the weekday or month day, days ahead of due date, and estimated hours.'),
@@ -567,8 +572,8 @@ SCREENS = [
                  '• «تشغيل» بيعمل مهمة حقيقية في القائمة — امسحها أو اقفلها لو كانت تجربة.\n• «تعديل» بيفتح نفس النموذج بالبيانات الحالية.\n• «حذف» بيطلب تأكيد، ولو عايز توقفه بس استخدم علامة «نشط» بدل الحذف.',
                  '• "Run" creates a real task in the list — close it if it was only a test.\n• "Edit" opens the same form with the current data.\n• "Delete" asks for confirmation; to just pause it, untick "Active" instead of deleting.')},
         ],
-        'updated': '2026-10-31',
-        'change_note': T('شرح أوضح لكل زر في جولة «اعرض لي»', 'Clearer explanation of every button in the "Show me" tour'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'tasks.mobile',

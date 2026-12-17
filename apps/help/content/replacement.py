@@ -252,7 +252,7 @@ SCREENS = [
             T('اضغط الحالة لفتح مساحة عملها.', 'Click a case to open its workspace.'),
             {'text': T('«حالة جديدة» لفتح حالة بدل تشغيلية.', '"New case" opens a live replacement case.'), 'roles': ['admin', 'supervisor', 'pharmacist']},
         ],
-        'tips': [T('«سندات تحتاج تأكيد فواتير المنتجات» = سندات صرف يُقترح ربطها بفواتير منتجات؛ أكّدها من صفحة الحالة.', '"Vouchers needing product-invoice confirmation" = vouchers proposed to link to product invoices; confirm them on the case page.')],
+        'tips': [_COLUMN_DRAG_TIP, T('«سندات تحتاج تأكيد فواتير المنتجات» = سندات صرف يُقترح ربطها بفواتير منتجات؛ أكّدها من صفحة الحالة.', '"Vouchers needing product-invoice confirmation" = vouchers proposed to link to product invoices; confirm them on the case page.')],
         'related': ['replacement.new', 'replacement.detail', 'finance.reconciliation'],
         'tour': [
             {'target': 'replacement-cases-new', 'label': T('➕ حالة جديدة', '➕ New case'),
@@ -316,8 +316,8 @@ SCREENS = [
                  'كل صفحة فيها 50 حالة، وجنبها رقم الصفحة وإجمالي عدد الحالات.\n• أي تغيير في الفلاتر بيرجعك لأول صفحة.',
                  'Each page holds 50 cases, with the page number and the total case count.\n• Any filter change takes you back to page one.')},
         ],
-        'updated': '2026-11-12',
-        'change_note': T('فلترا المورد والحالة يقبلان أكثر من اختيار معاً', 'Supplier and status filters take several choices at once'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'replacement.new',

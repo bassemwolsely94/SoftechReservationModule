@@ -12,7 +12,9 @@
  */
 import FirstDay from '../help/FirstDay'
 import WhatsNewCard from '../help/WhatsNewCard'
-import { useState, useEffect, useRef, useMemo } from 'react'
+import { cloneElement, Fragment, useState, useEffect, useRef, useMemo } from 'react'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { personalApi } from '../api/client'
 import useSortableRows from '../hooks/useSortableRows'
@@ -747,6 +749,12 @@ function MySalesBody({ payload }) {
 function MyAnalyticsBody({ payload }) {
   // the server's top-selling list (a ranking): headers re-order the rows shown, default stays the server rank
   const { sorted: items, headerProps } = useSortableRows(payload.top_items || [])
+  const co = useColumnOrder('me.analytics.top_items', [{ key: 'name' }, { key: 'qty' }, { key: 'value' }])
+  const heads = {
+    name: <SortTh {...headerProps('name', 'text')} className="text-right px-1 py-1 font-medium">الصنف</SortTh>,
+    qty: <SortTh {...headerProps('qty', 'number')} className="text-left px-1 font-medium whitespace-nowrap">الكمية</SortTh>,
+    value: <SortTh {...headerProps('value', 'number')} className="text-left px-1 font-medium whitespace-nowrap">القيمة (ج.م)</SortTh>,
+  }
   const channels = payload.channels || []
   return (
     <div className="space-y-4">
@@ -765,28 +773,37 @@ function MyAnalyticsBody({ payload }) {
         </div>
       )}
       <div>
-        <div className="text-[13px] text-gray-400 mb-1.5">أعلى الأصناف مبيعاً</div>
+        <div className="text-[13px] text-gray-400 mb-1.5">أعلى الأصناف مبيعاً <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="ms-2" /></div>
         {items.length === 0 ? <EmptyMini /> : (
           <div className="max-h-[26rem] overflow-auto">
             <table className="w-full text-sm">
               <thead className="text-gray-400 sticky top-0 bg-white z-10">
                 <tr>
-                  <SortTh {...headerProps('name', 'text')} className="text-right px-1 py-1 font-medium">الصنف</SortTh>
-                  <SortTh {...headerProps('qty', 'number')} className="text-left px-1 font-medium whitespace-nowrap">الكمية</SortTh>
-                  <SortTh {...headerProps('value', 'number')} className="text-left px-1 font-medium whitespace-nowrap">القيمة (ج.م)</SortTh>
+                  {co.ordered.map(c => cloneElement(heads[c.key], { key: c.key, colProps: co.colProps(c.key), dropTarget: co.dropTarget }))}
                 </tr>
               </thead>
               <tbody>
-                {items.map((t, i) => (
-                  <tr key={i} className="border-t border-gray-50">
+                {items.map((t, i) => {
+                  const cells = {
+                    name: (
                     <td className="px-1 py-1.5 text-gray-700">
                       <div className="truncate max-w-[300px]" title={t.name}>{t.name}</div>
                       <div className="text-[12px] text-gray-400">كود {t.softech_id || '—'}</div>
                     </td>
+                    ),
+                    qty: (
                     <td className="px-1 text-left align-top">{qtyFmt(t.qty)}</td>
+                    ),
+                    value: (
                     <td className="px-1 text-left align-top text-gray-600">{money2(t.value)}</td>
+                    ),
+                  }
+                  return (
+                  <tr key={i} className="border-t border-gray-50">
+                    {co.ordered.map(c => <Fragment key={c.key}>{cells[c.key]}</Fragment>)}
                   </tr>
-                ))}
+                  )
+                })}
               </tbody>
             </table>
           </div>

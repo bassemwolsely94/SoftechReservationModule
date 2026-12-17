@@ -4,7 +4,9 @@
  * mode, period (never below the minimum), a required reason, Save and Preview. Every refusal comes from
  * the server (policy.set_policy) and is shown inline in Arabic.
  */
-import { Fragment, useState } from 'react'
+import { cloneElement, Fragment, useState } from 'react'
+import useColumnOrder from '../../hooks/useColumnOrder'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { dataHealthApi } from '../../api/client'
 import useSortableRows from '../../hooks/useSortableRows'
@@ -124,6 +126,15 @@ export default function RulesTab() {
   const rules = q.data?.rules || []
   const { sorted, headerProps: h } = useSortableRows(rules, { getValue: ruleValue, persistKey: 'data-health-rules' })
 
+  const co = useColumnOrder('data_health.rules', [{ key: 'label_ar' }, { key: 'kind' }, { key: 'mode' }, { key: 'keep_days' }, { key: 'last_real_at' }, { key: 'last_preview_count' }])
+  const heads = {
+    label_ar: <SortTh {...h('label_ar', 'text')} className={TH}>القاعدة</SortTh>,
+    kind: <SortTh {...h('kind', 'text')} className={TH}>النوع</SortTh>,
+    mode: <SortTh {...h('mode', 'text')} className={TH}>الوضع</SortTh>,
+    keep_days: <SortTh {...h('keep_days', 'number')} className={TH}>المدة (يوم)</SortTh>,
+    last_real_at: <SortTh {...h('last_real_at', 'date')} className={TH}>آخر تشغيل فعلي</SortTh>,
+    last_preview_count: <SortTh {...h('last_preview_count', 'number')} className={TH}>آخر معاينة</SortTh>,
+  }
   if (q.isLoading) return <p className="text-sm text-gray-500">جارٍ التحميل…</p>
   if (q.isError) return <p className="text-sm text-red-600">{errText(q.error)}</p>
   return (
@@ -133,37 +144,50 @@ export default function RulesTab() {
           قواعد الملفات {LOCKED_AR}، فلا تحذف أي ملف حتى يُفعّل ذلك على السيرفر.
         </p>
       )}
+      <div className="flex justify-end px-2"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>
       <table className="w-full">
         <thead className="bg-gray-50"><tr>
-          <SortTh {...h('label_ar', 'text')} className={TH}>القاعدة</SortTh>
-          <SortTh {...h('kind', 'text')} className={TH}>النوع</SortTh>
-          <SortTh {...h('mode', 'text')} className={TH}>الوضع</SortTh>
-          <SortTh {...h('keep_days', 'number')} className={TH}>المدة (يوم)</SortTh>
-          <SortTh {...h('last_real_at', 'date')} className={TH}>آخر تشغيل فعلي</SortTh>
-          <SortTh {...h('last_preview_count', 'number')} className={TH}>آخر معاينة</SortTh>
+          {co.ordered.map(c => cloneElement(heads[c.key], { key: c.key, colProps: co.colProps(c.key), dropTarget: co.dropTarget }))}
         </tr></thead>
         <tbody className="divide-y divide-gray-100">
-          {sorted.map(r => (
-            <Fragment key={r.key}>
-              <tr className={`cursor-pointer hover:bg-gray-50 ${open === r.key ? 'bg-gray-50' : ''}`}
-                  onClick={() => setOpen(open === r.key ? null : r.key)} aria-expanded={open === r.key}>
+          {sorted.map(r => {
+            const cells = {
+              label_ar: (
                 <td className={TD}>{r.label_ar}</td>
+              ),
+              kind: (
                 <td className={TD}>{KIND_LABEL[r.kind] || r.kind}</td>
+              ),
+              mode: (
                 <td className={TD}>
                   <span className={`inline-block rounded border px-1.5 py-0.5 text-xs ${MODE_CLS[r.mode] || ''}`}>{MODE_LABEL[r.mode] || r.mode}</span>
                   {r.locked && <span className="ms-1 text-[11px] text-amber-700">🔒</span>}
                 </td>
+              ),
+              keep_days: (
                 <td className={`${TD} tabular-nums`}>{fmtInt(r.keep_days)}</td>
+              ),
+              last_real_at: (
                 <td className={TD}><LineText line={r.last_real} /></td>
+              ),
+              last_preview_count: (
                 <td className={TD}><LineText line={r.last_preview} preview /></td>
+              ),
+            }
+            return (
+            <Fragment key={r.key}>
+              <tr className={`cursor-pointer hover:bg-gray-50 ${open === r.key ? 'bg-gray-50' : ''}`}
+                  onClick={() => setOpen(open === r.key ? null : r.key)} aria-expanded={open === r.key}>
+                {co.ordered.map(c => <Fragment key={c.key}>{cells[c.key]}</Fragment>)}
               </tr>
               {open === r.key && (
-                <tr><td colSpan={6} className="px-4 py-3 bg-gray-50">
+                <tr><td colSpan={co.ordered.length} className="px-4 py-3 bg-gray-50">
                   <RuleEditor rule={r} fileRulesLocked={q.data.file_rules_locked} onDone={() => setOpen(null)} />
                 </td></tr>
               )}
             </Fragment>
-          ))}
+            )
+          })}
         </tbody>
       </table>
     </div>

@@ -10,6 +10,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { marketplaceApi } from '../../api/client'
 import ItemSearchWidget from '../../components/ItemSearchWidget'
 import SortTh from '../../components/SortTh'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
 import useServerSort from '../../hooks/useServerSort'
 import useGridKeyboard from '../../hooks/useGridKeyboard'
 import useBranchLabels from '../../hooks/useBranchLabels'
@@ -74,6 +76,35 @@ export default function ListingsTab({ canCreate, canApprove }) {
     rows, getKey, enabled: true,
     onConfirm: canApprove ? (r => { if (!toggle.isPending) toggle.mutate(r) }) : undefined,
   })
+  // default order: الكود first, the item name right after it (owner 2026-12-17); each user may drag their own
+  const columns = [
+    { key: 'code', label: 'الكود', sort: ['code'], td: () => 'px-3 py-2 text-gray-500', cell: r => r.item_code },
+    { key: 'item', label: 'الصنف', sort: ['item'], td: () => 'px-3 py-2', ltr: true,
+      cell: r => <>{r.item_name}{r.external_sku && <span className="text-xs text-gray-400"> · {r.external_sku}</span>}</> },
+    { key: 'channel', label: 'المنصة', sort: ['channel'], td: () => 'px-3 py-2', cell: r => r.channel_name },
+    { key: 'problem', label: 'المشكلة', td: r => `px-3 py-2 ${r.problem ? 'text-red-600' : 'text-emerald-700'}`,
+      cell: r => LISTING_PROBLEM[r.problem] ?? r.problem },
+    { key: 'qty', label: 'الكمية المتاحة', td: () => 'px-3 py-2', cell: r => qtyText(r.qty) },
+    { key: 'price', label: 'سعر المنصة', td: () => 'px-3 py-2', cell: r => money(r.price) },
+    { key: 'fridge', label: 'ثلاجة', td: () => 'px-3 py-2 text-xs whitespace-nowrap', cell: r => (
+      !r.fridge ? <span className="text-gray-300">—</span> : canApprove ? (
+        <label className="flex items-center gap-1">
+          <input type="checkbox" checked={!!r.allow_fridge} disabled={fridge.isPending || (!r.approved && r.allow_fridge)}
+            onChange={e => fridge.mutate({ row: r, allow: e.target.checked })} />
+          ❄ يسمح
+        </label>
+      ) : (r.allow_fridge ? <span className="text-sky-700">❄ مسموح</span> : <span className="text-gray-500">❄ غير مسموح</span>)) },
+    { key: 'approved', label: 'الاعتماد', sort: ['approved'], td: () => 'px-3 py-2', cell: r => (
+      canApprove ? (
+        <button disabled={toggle.isPending} onClick={() => toggle.mutate(r)}
+          className={r.approved ? `${btnQuiet} text-emerald-700` : btnQuiet}>
+          {r.approved ? '✓ معتمد — إلغاء' : 'اعتماد'}
+        </button>
+      ) : (r.approved ? <span className="text-emerald-700">✓ معتمد</span> : <span className="text-gray-400">غير معتمد</span>)) },
+    { key: 'approved_at', label: 'اعتُمد في', sort: ['approved_at', 'date'], td: () => 'px-3 py-2 text-xs text-gray-500',
+      cell: r => (r.approved_at ? `${dateTime(r.approved_at)} · ${r.approved_by_name}` : '—') },
+  ]
+  const co = useColumnOrder('marketplace.listings', columns)
 
   return (
     <div className="space-y-3">
@@ -119,58 +150,33 @@ export default function ListingsTab({ canCreate, canApprove }) {
         <table className="w-full text-sm">
           <thead className="bg-gray-50 text-gray-600 text-xs">
             <tr>
-              <SortTh {...sort.headerProps('item')} className="text-start px-3 py-2">الصنف</SortTh>
-              <SortTh {...sort.headerProps('code')} className="text-start px-3 py-2">الكود</SortTh>
-              <SortTh {...sort.headerProps('channel')} className="text-start px-3 py-2">المنصة</SortTh>
-              <th className="text-start px-3 py-2">المشكلة</th>
-              <th className="text-start px-3 py-2">الكمية المتاحة</th>
-              <th className="text-start px-3 py-2">سعر المنصة</th>
-              <th className="text-start px-3 py-2">ثلاجة</th>
-              <SortTh {...sort.headerProps('approved')} className="text-start px-3 py-2">الاعتماد</SortTh>
-              <SortTh {...sort.headerProps('approved_at', 'date')} className="text-start px-3 py-2">اعتُمد في</SortTh>
+              {co.ordered.map(c => (
+                <SortTh key={c.key} {...(c.sort ? sort.headerProps(...c.sort) : {})} className="text-start px-3 py-2"
+                        colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+              ))}
             </tr>
           </thead>
           <tbody>
-            {list.isLoading && <tr><td colSpan={9} className="py-10 text-center text-gray-400">جاري التحميل…</td></tr>}
-            {list.isError && <tr><td colSpan={9} className="py-10 text-center text-red-600">{errText(list.error)}</td></tr>}
+            {list.isLoading && <tr><td colSpan={co.ordered.length} className="py-10 text-center text-gray-400">جاري التحميل…</td></tr>}
+            {list.isError && <tr><td colSpan={co.ordered.length} className="py-10 text-center text-red-600">{errText(list.error)}</td></tr>}
             {!list.isLoading && !list.isError && rows.length === 0 && (
-              <tr><td colSpan={9} className="py-10 text-center text-gray-400">لا توجد أصناف مضافة. لا يُعرض شيء على أي منصة بدون إضافة واعتماد.</td></tr>
+              <tr><td colSpan={co.ordered.length} className="py-10 text-center text-gray-400">لا توجد أصناف مضافة. لا يُعرض شيء على أي منصة بدون إضافة واعتماد.</td></tr>
             )}
             {rows.map(r => {
               const rp = kb.rowProps(r)
               return (
                 <tr key={r.id} {...rp} className={`border-t ${rp.className}`}>
-                  <td className="px-3 py-2" dir="ltr">{r.item_name}{r.external_sku && <span className="text-xs text-gray-400"> · {r.external_sku}</span>}</td>
-                  <td className="px-3 py-2 text-gray-500">{r.item_code}</td>
-                  <td className="px-3 py-2">{r.channel_name}</td>
-                  <td className={`px-3 py-2 ${r.problem ? 'text-red-600' : 'text-emerald-700'}`}>{LISTING_PROBLEM[r.problem] ?? r.problem}</td>
-                  <td className="px-3 py-2">{qtyText(r.qty)}</td>
-                  <td className="px-3 py-2">{money(r.price)}</td>
-                  <td className="px-3 py-2 text-xs whitespace-nowrap">
-                    {!r.fridge ? <span className="text-gray-300">—</span> : canApprove ? (
-                      <label className="flex items-center gap-1">
-                        <input type="checkbox" checked={!!r.allow_fridge} disabled={fridge.isPending || (!r.approved && r.allow_fridge)}
-                          onChange={e => fridge.mutate({ row: r, allow: e.target.checked })} />
-                        ❄ يسمح
-                      </label>
-                    ) : (r.allow_fridge ? <span className="text-sky-700">❄ مسموح</span> : <span className="text-gray-500">❄ غير مسموح</span>)}
-                  </td>
-                  <td className="px-3 py-2">
-                    {canApprove ? (
-                      <button disabled={toggle.isPending} onClick={() => toggle.mutate(r)}
-                        className={r.approved ? `${btnQuiet} text-emerald-700` : btnQuiet}>
-                        {r.approved ? '✓ معتمد — إلغاء' : 'اعتماد'}
-                      </button>
-                    ) : (r.approved ? <span className="text-emerald-700">✓ معتمد</span> : <span className="text-gray-400">غير معتمد</span>)}
-                  </td>
-                  <td className="px-3 py-2 text-xs text-gray-500">{r.approved_at ? `${dateTime(r.approved_at)} · ${r.approved_by_name}` : '—'}</td>
+                  {co.ordered.map(c => <td key={c.key} className={c.td(r)} dir={c.ltr ? 'ltr' : undefined}>{c.cell(r)}</td>)}
                 </tr>
               )
             })}
           </tbody>
         </table>
         <Pager page={page} setPage={setPage} data={list.data} />
-        <div className="px-3 py-1 text-[11px] text-gray-400">⌨ ↑↓ تنقل{canApprove ? ' · Enter اعتماد / إلغاء الاعتماد' : ''}</div>
+        <div className="px-3 py-1 text-[11px] text-gray-400 flex flex-wrap gap-3">
+          <span>⌨ ↑↓ تنقل{canApprove ? ' · Enter اعتماد / إلغاء الاعتماد' : ''}</span>
+          <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
+        </div>
       </div>
     </div>
   )

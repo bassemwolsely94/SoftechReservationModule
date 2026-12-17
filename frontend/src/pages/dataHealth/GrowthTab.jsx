@@ -3,6 +3,9 @@
  * sortable grids for tables, upload types, folders and what the rules did. Display only — every number
  * comes from GET /api/data-health/growth/.
  */
+import { Fragment, cloneElement } from 'react'
+import useColumnOrder from '../../hooks/useColumnOrder'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
 import useSortableRows from '../../hooks/useSortableRows'
 import SortTh from '../../components/SortTh'
 import { TD, TH, fmtBytes, fmtDate, fmtGrowth, fmtInt } from './format'
@@ -78,32 +81,54 @@ function SizeChart({ series }) {
 
 function TablesGrid({ rows }) {
   const { sorted, headerProps: h } = useSortableRows(rows, { persistKey: 'data-health-tables' })
+  const co = useColumnOrder('data_health.tables', [{ key: 'table' }, { key: 'total_bytes' }, { key: 'growth_bytes' }, { key: 'empty_bytes' }, { key: 'row_estimate' }, { key: 'rule_label_ar' }])
+  const heads = {
+    table: <SortTh {...h('table', 'text')} className={TH}>الجدول</SortTh>,
+    total_bytes: <SortTh {...h('total_bytes', 'number')} className={TH}>الحجم</SortTh>,
+    growth_bytes: <SortTh {...h('growth_bytes', 'number')} className={TH}>النمو (٣٠ يوم)</SortTh>,
+    empty_bytes: <SortTh {...h('empty_bytes', 'number')} className={TH}>مساحة فارغة تقديرية</SortTh>,
+    row_estimate: <SortTh {...h('row_estimate', 'number')} className={TH}>عدد السطور (تقريبي)</SortTh>,
+    rule_label_ar: <SortTh {...h('rule_label_ar', 'text')} className={TH}>القاعدة</SortTh>,
+  }
   if (!rows.length) return <p className="text-sm text-gray-500">لم تُقَس أحجام الجداول بعد.</p>
   return (
     <div className="overflow-x-auto">
+      <div className="flex justify-end"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>
       <table className="w-full">
         <thead className="bg-gray-50"><tr>
-          <SortTh {...h('table', 'text')} className={TH}>الجدول</SortTh>
-          <SortTh {...h('total_bytes', 'number')} className={TH}>الحجم</SortTh>
-          <SortTh {...h('growth_bytes', 'number')} className={TH}>النمو (٣٠ يوم)</SortTh>
-          <SortTh {...h('empty_bytes', 'number')} className={TH}>مساحة فارغة تقديرية</SortTh>
-          <SortTh {...h('row_estimate', 'number')} className={TH}>عدد السطور (تقريبي)</SortTh>
-          <SortTh {...h('rule_label_ar', 'text')} className={TH}>القاعدة</SortTh>
+          {co.ordered.map(c => cloneElement(heads[c.key], { key: c.key, colProps: co.colProps(c.key), dropTarget: co.dropTarget }))}
         </tr></thead>
         <tbody className="divide-y divide-gray-100">
-          {sorted.map(t => (
-            <tr key={t.table}>
+          {sorted.map(t => {
+            const cells = {
+              table: (
               <td className={`${TD} font-mono text-xs`} dir="ltr">{t.table}</td>
+              ),
+              total_bytes: (
               <td className={`${TD} tabular-nums`} dir="ltr">{fmtBytes(t.total_bytes)}</td>
+              ),
+              growth_bytes: (
               <td className={`${TD} tabular-nums`} dir="ltr">{fmtGrowth(t.growth_bytes)}</td>
+              ),
+              empty_bytes: (
               <td className={`${TD} tabular-nums`} dir="ltr">{t.empty_bytes ? fmtBytes(t.empty_bytes) : '—'}</td>
+              ),
+              row_estimate: (
               <td className={`${TD} tabular-nums`}>{fmtInt(t.row_estimate)}</td>
+              ),
+              rule_label_ar: (
               <td className={TD}>
                 {t.classified ? t.rule_label_ar
                   : <span className="inline-block rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-xs text-amber-800">غير مصنف</span>}
               </td>
+              ),
+            }
+            return (
+            <tr key={t.table}>
+              {co.ordered.map(c => <Fragment key={c.key}>{cells[c.key]}</Fragment>)}
             </tr>
-          ))}
+            )
+          })}
         </tbody>
       </table>
     </div>
@@ -112,29 +137,47 @@ function TablesGrid({ rows }) {
 
 function MediaGrid({ rows, keyName, title, persistKey }) {
   const { sorted, headerProps: h } = useSortableRows(rows, { persistKey })
+  const co = useColumnOrder(keyName === 'key' ? 'data_health.types' : 'data_health.folders', [{ key: 'name' }, { key: 'bytes' }, { key: 'files' }, { key: 'growth_bytes' }])
+  const heads = {
+    name: <SortTh {...h(keyName === 'key' ? 'label_ar' : keyName, 'text')} className={TH}>{title}</SortTh>,
+    bytes: <SortTh {...h('bytes', 'number')} className={TH}>الحجم</SortTh>,
+    files: <SortTh {...h('files', 'number')} className={TH}>عدد الملفات</SortTh>,
+    growth_bytes: <SortTh {...h('growth_bytes', 'number')} className={TH}>النمو (٣٠ يوم)</SortTh>,
+  }
   if (!rows.length) return <p className="text-sm text-gray-500">لا توجد ملفات مقاسة بعد.</p>
   return (
     <div className="overflow-x-auto">
+      <div className="flex justify-end"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>
       <table className="w-full">
         <thead className="bg-gray-50"><tr>
-          <SortTh {...h(keyName === 'key' ? 'label_ar' : keyName, 'text')} className={TH}>{title}</SortTh>
-          <SortTh {...h('bytes', 'number')} className={TH}>الحجم</SortTh>
-          <SortTh {...h('files', 'number')} className={TH}>عدد الملفات</SortTh>
-          <SortTh {...h('growth_bytes', 'number')} className={TH}>النمو (٣٠ يوم)</SortTh>
+          {co.ordered.map(c => cloneElement(heads[c.key], { key: c.key, colProps: co.colProps(c.key), dropTarget: co.dropTarget }))}
         </tr></thead>
         <tbody className="divide-y divide-gray-100">
-          {sorted.map(r => (
-            <tr key={r[keyName]}>
+          {sorted.map(r => {
+            const cells = {
+              name: (
               <td className={TD}>
                 {keyName === 'key'
                   ? (r.label_ar || <span className="font-mono text-xs" dir="ltr">{r.key}</span>)
                   : <span className="font-mono text-xs" dir="ltr">{r.folder}</span>}
               </td>
+              ),
+              bytes: (
               <td className={`${TD} tabular-nums`} dir="ltr">{fmtBytes(r.bytes)}</td>
+              ),
+              files: (
               <td className={`${TD} tabular-nums`}>{fmtInt(r.files)}</td>
+              ),
+              growth_bytes: (
               <td className={`${TD} tabular-nums`} dir="ltr">{fmtGrowth(r.growth_bytes)}</td>
+              ),
+            }
+            return (
+            <tr key={r[keyName]}>
+              {co.ordered.map(c => <Fragment key={c.key}>{cells[c.key]}</Fragment>)}
             </tr>
-          ))}
+            )
+          })}
         </tbody>
       </table>
     </div>
@@ -143,23 +186,39 @@ function MediaGrid({ rows, keyName, title, persistKey }) {
 
 function RemovedGrid({ rows }) {
   const { sorted, headerProps: h } = useSortableRows(rows, { persistKey: 'data-health-removed' })
+  const co = useColumnOrder('data_health.removed', [{ key: 'label_ar' }, { key: 'count' }, { key: 'bytes' }])
+  const heads = {
+    label_ar: <SortTh {...h('label_ar', 'text')} className={TH}>القاعدة</SortTh>,
+    count: <SortTh {...h('count', 'number')} className={TH}>العدد</SortTh>,
+    bytes: <SortTh {...h('bytes', 'number')} className={TH}>الحجم</SortTh>,
+  }
   if (!rows.length) return <p className="text-sm text-gray-500">لم تحذف القواعد شيئًا في آخر ٣٠ يومًا.</p>
   return (
     <div className="overflow-x-auto">
+      <div className="flex justify-end"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>
       <table className="w-full">
         <thead className="bg-gray-50"><tr>
-          <SortTh {...h('label_ar', 'text')} className={TH}>القاعدة</SortTh>
-          <SortTh {...h('count', 'number')} className={TH}>العدد</SortTh>
-          <SortTh {...h('bytes', 'number')} className={TH}>الحجم</SortTh>
+          {co.ordered.map(c => cloneElement(heads[c.key], { key: c.key, colProps: co.colProps(c.key), dropTarget: co.dropTarget }))}
         </tr></thead>
         <tbody className="divide-y divide-gray-100">
-          {sorted.map(r => (
-            <tr key={r.rule_key}>
+          {sorted.map(r => {
+            const cells = {
+              label_ar: (
               <td className={TD}>{r.label_ar}</td>
+              ),
+              count: (
               <td className={`${TD} tabular-nums`}>{fmtInt(r.count)}</td>
+              ),
+              bytes: (
               <td className={`${TD} tabular-nums`} dir="ltr">{fmtBytes(r.bytes)}</td>
+              ),
+            }
+            return (
+            <tr key={r.rule_key}>
+              {co.ordered.map(c => <Fragment key={c.key}>{cells[c.key]}</Fragment>)}
             </tr>
-          ))}
+            )
+          })}
         </tbody>
       </table>
     </div>

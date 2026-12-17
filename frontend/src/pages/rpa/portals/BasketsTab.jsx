@@ -13,11 +13,56 @@ import { rpaPortalApi } from '../../../api/client'
 import useSortableRows from '../../../hooks/useSortableRows'
 import useHelpTab from '../../../help/useHelpTab'
 import SortTh from '../../../components/SortTh'
+import ColumnOrderReset from '../../../components/ColumnOrderReset'
+import useColumnOrder from '../../../hooks/useColumnOrder'
 import {
   BASKET_STATUS, Badge, FLAG, LINE_STATUS, ModeBadge, NeedsPersonBadge, asList, credit, errText, fmtTime,
 } from './shared.jsx'
 
 const basketValue = (b, k) => (k === 'status' ? BASKET_STATUS[b.status]?.label : b[k])
+
+// header cells for a column list: sortable when the column names its sort field
+function Heads({ co, headerProps }) {
+  return co.ordered.map(c => (
+    <SortTh key={c.key} {...(c.sort ? headerProps(...c.sort) : {})} className={c.th}
+            colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+  ))
+}
+const Cells = ({ co, row }) => co.ordered.map(c => (
+  <td key={c.key} className={c.td} dir={c.ltr ? 'ltr' : undefined}>{c.cell(row)}</td>
+))
+
+const LINE_COLUMNS = [
+  { key: 'item_name', label: 'الصنف', sort: ['item_name'], th: 'p-2 text-start', td: 'p-2',
+    cell: ln => (<>{ln.item_name} <span className="text-xs text-muted" dir="ltr">{ln.item_code}</span>
+      {ln.message && <div className="text-xs text-muted">{ln.message}</div>}</>) },
+  { key: 'supplier_key', label: 'كود المورد', sort: ['supplier_key'], th: 'p-2 text-start', td: 'p-2', ltr: true, cell: ln => ln.supplier_key || '—' },
+  { key: 'wanted_qty', label: 'المطلوب', sort: ['wanted_qty', 'number'], th: 'p-2 text-end', td: 'p-2 text-end tabular-nums', cell: ln => ln.wanted_qty },
+  { key: 'accepted_qty', label: 'المقبول', sort: ['accepted_qty', 'number'], th: 'p-2 text-end', td: 'p-2 text-end tabular-nums',
+    cell: ln => ln.accepted_qty ?? '—' },
+  { key: 'status', label: 'الحالة', sort: ['status'], th: 'p-2 text-start', td: 'p-2', cell: ln => <Badge map={LINE_STATUS} value={ln.status} /> },
+  { key: 'price', label: 'السعر', sort: ['price', 'number'], th: 'p-2 text-end', td: 'p-2 text-end tabular-nums', cell: ln => ln.price ?? '—' },
+  { key: 'discount_pct', label: 'الخصم %', sort: ['discount_pct', 'number'], th: 'p-2 text-end', td: 'p-2 text-end tabular-nums',
+    cell: ln => ln.discount_pct ?? '—' },
+  { key: 'supplier_expiry', label: 'الصلاحية', sort: ['supplier_expiry', 'date'], th: 'p-2 text-start', td: 'p-2 whitespace-nowrap',
+    cell: ln => ln.supplier_expiry || '—' },
+  { key: 'flags', label: 'علامات', sort: ['flags', 'number'], th: 'p-2 text-start', td: 'p-2',
+    cell: ln => (<>{(ln.flags || []).map(f => <span key={f} className="me-1"><Badge map={FLAG} value={f} /></span>)}
+      {ln.bonus_text && <span className="text-xs text-muted">{ln.bonus_text}</span>}</>) },
+]
+
+const BASKET_COLUMNS = [
+  { key: 'id', label: '#', sort: ['id', 'number'], th: 'p-2 text-start', td: 'p-2 tabular-nums', cell: b => b.id },
+  { key: 'job_id', label: 'المهمة', sort: ['job_id', 'number'], th: 'p-2 text-start', td: 'p-2 tabular-nums', cell: b => `#${b.job_id} · ${b.seq}` },
+  { key: 'account_label', label: 'الحساب', sort: ['account_label'], th: 'p-2 text-start', td: 'p-2',
+    cell: b => <>{b.account_label} <ModeBadge dryRun={b.dry_run} /></> },
+  { key: 'status', label: 'الحالة', sort: ['status'], th: 'p-2 text-start', td: 'p-2',
+    cell: b => <><Badge map={BASKET_STATUS} value={b.status} /> <NeedsPersonBadge show={b.needs_person && b.status !== 'needs_person'} /></> },
+  { key: 'line_count', label: 'الأصناف', sort: ['line_count', 'number'], th: 'p-2 text-end', td: 'p-2 text-end tabular-nums', cell: b => b.line_count },
+  { key: 'portal_ref', label: 'رقم الطلب', sort: ['portal_ref'], th: 'p-2 text-start', td: 'p-2', ltr: true, cell: b => b.portal_ref || '—' },
+  { key: 'needs_person_reason', label: 'السبب', sort: ['needs_person_reason'], th: 'p-2 text-start', td: 'p-2 text-xs text-muted', ltr: true,
+    cell: b => b.needs_person_reason },
+]
 
 const canonSku = s => String(s ?? '').replace(/\s+/g, '').replace(/^ID/i, '').replace(/^0+/, '')
 const wholePacks = v => v !== '' && Number.isInteger(Number(v)) && Number(v) >= 0
@@ -216,6 +261,7 @@ function BasketDetail({ basketId }) {
   const lines = useMemo(() => asList(b?.lines), [b])
   const { sorted, headerProps } = useSortableRows(lines, { persistKey: 'portal-basket-lines',
     getValue: (r, k) => (k === 'status' ? LINE_STATUS[r.status]?.label : k === 'flags' ? (r.flags || []).length : r[k]) })
+  const co = useColumnOrder('rpa.portals.basket_lines', LINE_COLUMNS)
   if (q.isLoading) return <div className="card p-4 text-muted text-sm">جارٍ التحميل…</div>
   if (q.isError || !b) return <div className="card p-4 text-red-600 text-sm">تعذّر تحميل السلة.</div>
   const diff = b.diff || {}
@@ -236,34 +282,15 @@ function BasketDetail({ basketId }) {
         <div className="text-sm rounded border border-amber-500/40 bg-amber-500/10 p-2">راجع السلة على صفحة المراجعة في الموقع ثم اضغط Submit بنفسك.</div>
       )}
       <ResolvePanel basket={b} />
+      <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead><tr className="text-muted border-b border-line">
-            <SortTh {...headerProps('item_name')} className="p-2 text-start">الصنف</SortTh>
-            <SortTh {...headerProps('supplier_key')} className="p-2 text-start">كود المورد</SortTh>
-            <SortTh {...headerProps('wanted_qty', 'number')} className="p-2 text-end">المطلوب</SortTh>
-            <SortTh {...headerProps('accepted_qty', 'number')} className="p-2 text-end">المقبول</SortTh>
-            <SortTh {...headerProps('status')} className="p-2 text-start">الحالة</SortTh>
-            <SortTh {...headerProps('price', 'number')} className="p-2 text-end">السعر</SortTh>
-            <SortTh {...headerProps('discount_pct', 'number')} className="p-2 text-end">الخصم %</SortTh>
-            <SortTh {...headerProps('supplier_expiry', 'date')} className="p-2 text-start">الصلاحية</SortTh>
-            <SortTh {...headerProps('flags', 'number')} className="p-2 text-start">علامات</SortTh>
+            <Heads co={co} headerProps={headerProps} />
           </tr></thead>
           <tbody>
             {sorted.map(ln => (
-              <tr key={ln.id} className="border-b border-line">
-                <td className="p-2">{ln.item_name} <span className="text-xs text-muted" dir="ltr">{ln.item_code}</span>
-                  {ln.message && <div className="text-xs text-muted">{ln.message}</div>}</td>
-                <td className="p-2" dir="ltr">{ln.supplier_key || '—'}</td>
-                <td className="p-2 text-end tabular-nums">{ln.wanted_qty}</td>
-                <td className="p-2 text-end tabular-nums">{ln.accepted_qty ?? '—'}</td>
-                <td className="p-2"><Badge map={LINE_STATUS} value={ln.status} /></td>
-                <td className="p-2 text-end tabular-nums">{ln.price ?? '—'}</td>
-                <td className="p-2 text-end tabular-nums">{ln.discount_pct ?? '—'}</td>
-                <td className="p-2 whitespace-nowrap">{ln.supplier_expiry || '—'}</td>
-                <td className="p-2">{(ln.flags || []).map(f => <span key={f} className="me-1"><Badge map={FLAG} value={f} /></span>)}
-                  {ln.bonus_text && <span className="text-xs text-muted">{ln.bonus_text}</span>}</td>
-              </tr>
+              <tr key={ln.id} className="border-b border-line"><Cells co={co} row={ln} /></tr>
             ))}
           </tbody>
         </table>
@@ -310,6 +337,7 @@ export default function BasketsTab() {
                        refetchInterval: 20000 })
   const rows = useMemo(() => asList(q.data), [q.data])
   const { sorted, headerProps } = useSortableRows(rows, { getValue: basketValue, persistKey: 'portal-baskets' })
+  const co = useColumnOrder('rpa.portals.baskets', BASKET_COLUMNS)
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3 text-sm">
@@ -317,35 +345,24 @@ export default function BasketsTab() {
           <input type="checkbox" checked={onlyPerson} onChange={e => setOnlyPerson(e.target.checked)} /> تحتاج موظف فقط
         </label>
         <button type="button" className="btn-ghost text-xs" onClick={() => q.refetch()}>⟳ تحديث</button>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       </div>
       <div data-tour="rpa-portals-baskets" className="card p-0 overflow-x-auto">
         <table className="w-full text-sm">
           <thead><tr className="text-muted border-b border-line">
-            <SortTh {...headerProps('id', 'number')} className="p-2 text-start">#</SortTh>
-            <SortTh {...headerProps('job_id', 'number')} className="p-2 text-start">المهمة</SortTh>
-            <SortTh {...headerProps('account_label')} className="p-2 text-start">الحساب</SortTh>
-            <SortTh {...headerProps('status')} className="p-2 text-start">الحالة</SortTh>
-            <SortTh {...headerProps('line_count', 'number')} className="p-2 text-end">الأصناف</SortTh>
-            <SortTh {...headerProps('portal_ref')} className="p-2 text-start">رقم الطلب</SortTh>
-            <SortTh {...headerProps('needs_person_reason')} className="p-2 text-start">السبب</SortTh>
+            <Heads co={co} headerProps={headerProps} />
           </tr></thead>
           <tbody>
             {sorted.map(b => (
               <tr key={b.id} onClick={() => setBasketId(b.id)}
                   className={`border-b border-line cursor-pointer hover:bg-surface-2 ${basketId === b.id ? 'bg-surface-2' : ''}`}>
-                <td className="p-2 tabular-nums">{b.id}</td>
-                <td className="p-2 tabular-nums">#{b.job_id} · {b.seq}</td>
-                <td className="p-2">{b.account_label} <ModeBadge dryRun={b.dry_run} /></td>
-                <td className="p-2"><Badge map={BASKET_STATUS} value={b.status} /> <NeedsPersonBadge show={b.needs_person && b.status !== 'needs_person'} /></td>
-                <td className="p-2 text-end tabular-nums">{b.line_count}</td>
-                <td className="p-2" dir="ltr">{b.portal_ref || '—'}</td>
-                <td className="p-2 text-xs text-muted" dir="ltr">{b.needs_person_reason}</td>
+                <Cells co={co} row={b} />
               </tr>
             ))}
-            {q.isLoading && <tr><td colSpan={7} className="p-6 text-center text-muted">جارٍ التحميل…</td></tr>}
-            {q.isError && <tr><td colSpan={7} className="p-6 text-center text-red-600">تعذّر تحميل السلال.</td></tr>}
+            {q.isLoading && <tr><td colSpan={co.ordered.length} className="p-6 text-center text-muted">جارٍ التحميل…</td></tr>}
+            {q.isError && <tr><td colSpan={co.ordered.length} className="p-6 text-center text-red-600">تعذّر تحميل السلال.</td></tr>}
             {!q.isLoading && !q.isError && !rows.length && (
-              <tr><td colSpan={7} className="p-6 text-center text-muted">{onlyPerson ? 'لا توجد سلال تحتاج موظف.' : 'لا توجد سلال.'}</td></tr>
+              <tr><td colSpan={co.ordered.length} className="p-6 text-center text-muted">{onlyPerson ? 'لا توجد سلال تحتاج موظف.' : 'لا توجد سلال.'}</td></tr>
             )}
           </tbody>
         </table>

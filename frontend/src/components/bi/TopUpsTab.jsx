@@ -1,8 +1,12 @@
 /** «مصروفات خارج سوفتيك» — accountant top-ups on income-statement lines (month blank = whole year), spread
  *  across the branches by a rule. Every change is saved at once and the server rebuilds the affected months. */
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { biApi, branchesApi } from '../../api/client'
+import SortTh from '../SortTh'
+import ColumnOrderReset from '../ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
+import useSortableRows from '../../hooks/useSortableRows'
 import { MONTHS_AR, ErrorLine, InlineInput, asRows, errText, money, yearOptions } from './shared'
 
 export const RULES = [
@@ -13,6 +17,44 @@ export const RULES = [
 ]
 const ruleLabel = (r) => RULES.find(x => x[0] === r)?.[1] || r
 const EMPTY = { year: new Date().getFullYear(), month: '', line: '', amount: '', rule: 'sales_share', note: '' }
+
+// grid bi.topups: each user may drag their own order; every cell saves its own field (never by position),
+// the delete column stays last. ctx = { patch, remove, rowErr, labelOf }
+const COLUMNS = [
+  { key: 'year', label: 'السنة', th: 'text-start', sort: 'number', cell: r => <td className="px-3 py-1.5 tabular-nums">{r.year}</td> },
+  { key: 'month', label: 'الشهر', th: 'text-start', sort: 'number', cell: r => <td className="px-3 py-1.5">{r.month ? MONTHS_AR[r.month - 1] : 'السنة كلها'}</td> },
+  { key: 'line', label: 'البند', th: 'text-start', sort: 'text', cell: (r, x) => <td className="px-3 py-1.5 whitespace-nowrap">{r.line_label || x.labelOf(r.line)}</td> },
+  { key: 'amount', label: 'المبلغ', th: 'text-end w-36', sort: 'number', cell: (r, x) => (
+    <td className="px-3 py-1">
+      {r.rule === 'fixed' ? (
+        <>
+          <div className="text-end tabular-nums px-2 py-1">{money(r.amount)}</div>
+          <div className="text-xs text-gray-400 text-end">توزيع ثابت: احذف السطر وأضفه بالمبلغ والتوزيع الجديدين</div>
+        </>
+      ) : (
+        <>
+          <InlineInput type="number" value={r.amount} className="text-end tabular-nums"
+            onSave={v => x.patch(r, { amount: v })} />
+          <div className="text-xs text-gray-400 text-end">{money(r.amount)}</div>
+        </>
+      )}
+    </td>) },
+  { key: 'rule', label: 'القاعدة', th: 'text-start', sort: 'text', cell: (r, x) => (
+    <td className="px-3 py-1">
+      <select value={r.rule} disabled={r.rule === 'fixed'}
+        onChange={e => x.patch(r, { rule: e.target.value }).catch(() => {})}
+        className="border border-gray-200 rounded px-2 py-1 text-sm bg-white">
+        {RULES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+      </select>
+      {r.rule === 'fixed' && <div className="text-xs text-gray-400">{ruleLabel('fixed')}</div>}
+    </td>) },
+  { key: 'note', label: 'ملاحظة', th: 'text-start', sort: 'text', cell: (r, x) => <td className="px-3 py-1"><InlineInput value={r.note || ''} onSave={v => x.patch(r, { note: v })} /></td> },
+  { key: 'actions', label: '', th: '', pinned: true, cell: (r, x) => (
+    <td className="px-3 py-1.5">
+      <button onClick={() => x.remove(r)} className="text-red-600 text-xs hover:underline">حذف</button>
+      <ErrorLine>{x.rowErr[r.id]}</ErrorLine>
+    </td>) },
+]
 
 export default function TopUpsTab() {
   const qc = useQueryClient()
@@ -36,6 +78,9 @@ export default function TopUpsTab() {
     qc.invalidateQueries({ queryKey: ['bi', 'recon'] })
   }
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
+  const co = useColumnOrder('bi.topups', COLUMNS)
+  const sortValue = (r, k) => (k === 'line' ? r.line_label || labelOf(r.line) : k === 'rule' ? ruleLabel(r.rule) : r[k])
+  const grid = useSortableRows(topups.data || [], { getValue: sortValue })
 
   const add = async () => {
     setErr('')
@@ -117,57 +162,26 @@ export default function TopUpsTab() {
 
       {topups.isLoading && <div className="text-sm text-gray-500">جارٍ التحميل…</div>}
       {topups.isError && <ErrorLine>{errText(topups.error, 'تعذّر التحميل')}</ErrorLine>}
+      <div className="flex justify-end"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>
 
       <div className="overflow-x-auto bg-white rounded-xl border border-gray-200">
         <table className="min-w-full text-sm">
           <thead className="bg-gray-50 text-gray-600">
             <tr>
-              <th className="px-3 py-2 text-start">السنة</th>
-              <th className="px-3 py-2 text-start">الشهر</th>
-              <th className="px-3 py-2 text-start">البند</th>
-              <th className="px-3 py-2 text-end w-36">المبلغ</th>
-              <th className="px-3 py-2 text-start">القاعدة</th>
-              <th className="px-3 py-2 text-start">ملاحظة</th>
-              <th className="px-3 py-2" />
+              {co.ordered.map(c => (
+                <SortTh key={c.key} {...(c.sort ? grid.headerProps(c.key, c.sort) : {})} className={`px-3 py-2 ${c.th}`.trim()}
+                  colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+              ))}
             </tr>
           </thead>
           <tbody>
-            {(topups.data || []).map(r => (
+            {grid.sorted.map(r => (
               <tr key={r.id} className="border-t border-gray-100 align-top">
-                <td className="px-3 py-1.5 tabular-nums">{r.year}</td>
-                <td className="px-3 py-1.5">{r.month ? MONTHS_AR[r.month - 1] : 'السنة كلها'}</td>
-                <td className="px-3 py-1.5 whitespace-nowrap">{r.line_label || labelOf(r.line)}</td>
-                <td className="px-3 py-1">
-                  {r.rule === 'fixed' ? (
-                    <>
-                      <div className="text-end tabular-nums px-2 py-1">{money(r.amount)}</div>
-                      <div className="text-xs text-gray-400 text-end">توزيع ثابت: احذف السطر وأضفه بالمبلغ والتوزيع الجديدين</div>
-                    </>
-                  ) : (
-                    <>
-                      <InlineInput type="number" value={r.amount} className="text-end tabular-nums"
-                        onSave={v => patch(r, { amount: v })} />
-                      <div className="text-xs text-gray-400 text-end">{money(r.amount)}</div>
-                    </>
-                  )}
-                </td>
-                <td className="px-3 py-1">
-                  <select value={r.rule} disabled={r.rule === 'fixed'}
-                    onChange={e => patch(r, { rule: e.target.value }).catch(() => {})}
-                    className="border border-gray-200 rounded px-2 py-1 text-sm bg-white">
-                    {RULES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-                  </select>
-                  {r.rule === 'fixed' && <div className="text-xs text-gray-400">{ruleLabel('fixed')}</div>}
-                </td>
-                <td className="px-3 py-1"><InlineInput value={r.note || ''} onSave={v => patch(r, { note: v })} /></td>
-                <td className="px-3 py-1.5">
-                  <button onClick={() => remove(r)} className="text-red-600 text-xs hover:underline">حذف</button>
-                  <ErrorLine>{rowErr[r.id]}</ErrorLine>
-                </td>
+                {co.ordered.map(c => <Fragment key={c.key}>{c.cell(r, { patch, remove, rowErr, labelOf })}</Fragment>)}
               </tr>
             ))}
             {topups.data?.length === 0 && (
-              <tr><td colSpan={7} className="px-3 py-6 text-center text-gray-400">لا توجد مصروفات مسجّلة بعد.</td></tr>
+              <tr><td colSpan={co.ordered.length} className="px-3 py-6 text-center text-gray-400">لا توجد مصروفات مسجّلة بعد.</td></tr>
             )}
           </tbody>
         </table>

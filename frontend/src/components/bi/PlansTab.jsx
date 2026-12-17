@@ -1,16 +1,32 @@
 /** «الخطط» — the list of plans and, below it, the selected plan (?tab=plans&plan=<id>). Labels, kinds, statuses and
  *  the horizon limit come from /api/bi/plan-meta/; the server validates and owns every rule. No modals: the new-plan
  *  form is an inline row and the plan opens in the page. */
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { biApi } from '../../api/client'
+import SortTh from '../SortTh'
+import ColumnOrderReset from '../ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
+import useSortableRows from '../../hooks/useSortableRows'
 import { MONTHS_AR, Badge, ErrorLine, asRows, errText } from './shared'
 import PlanEditor from './PlanEditor'
 
 const STATUS_TONE = { draft: 'amber', approved: 'green', locked: 'gray' }
 const inputCls = 'block border border-gray-300 rounded px-2 py-1.5 text-sm w-full bg-white'
 const BLANK = { name: '', kind: 'budget', base_year: String(new Date().getFullYear()), base_month: '12', horizon_months: '12', note: '' }
+
+// the plan list (grid bi.plans): each user may drag their own column order
+const COLUMNS = [
+  { key: 'name', label: 'الاسم', th: 'text-start', sort: 'text', cell: p => <td className="px-3 py-1.5 font-medium">{p.name}</td> },
+  { key: 'kind', label: 'النوع', th: 'text-start', sort: 'text', cell: p => <td className="px-3 py-1.5">{p.kind_label}</td> },
+  { key: 'base', label: 'شهر الأساس', th: 'text-start', sort: 'number', cell: p => <td className="px-3 py-1.5 tabular-nums">{p.base_year} / {p.base_month}</td> },
+  { key: 'horizon_months', label: 'المدة (شهر)', th: 'text-end', sort: 'number', cell: p => <td className="px-3 py-1.5 text-end tabular-nums">{p.horizon_months}</td> },
+  { key: 'status', label: 'الحالة', th: 'text-start', sort: 'text', cell: p => <td className="px-3 py-1.5"><Badge tone={STATUS_TONE[p.status]}>{p.status_label || p.status}</Badge></td> },
+  { key: 'version', label: 'النسخة', th: 'text-end', sort: 'number', cell: p => <td className="px-3 py-1.5 text-end tabular-nums">{p.version}</td> },
+]
+const sortValue = (p, k) => (k === 'base' ? Number(p.base_year) * 100 + Number(p.base_month)
+  : k === 'kind' ? p.kind_label : k === 'status' ? p.status_label || p.status : p[k])
 
 function NewPlanRow({ meta, onCreated, onCancel }) {
   const [form, setForm] = useState(BLANK)
@@ -62,7 +78,8 @@ export default function PlansTab() {
   const plans = useQuery({ queryKey: ['bi', 'plans'], queryFn: () => biApi.plans().then(r => asRows(r.data)) })
 
   const open = (id) => setParams(id ? { tab: 'plans', plan: String(id) } : { tab: 'plans' })
-  const statusLabel = (p) => p.status_label || p.status
+  const co = useColumnOrder('bi.plans', COLUMNS)
+  const grid = useSortableRows(plans.data || [], { getValue: sortValue })
 
   return (
     <div className="space-y-5" dir="rtl">
@@ -72,6 +89,7 @@ export default function PlansTab() {
           {!adding && (
             <button onClick={() => setAdding(true)} className="px-3 py-1 text-sm rounded-lg bg-brand-600 text-white">+ خطة جديدة</button>
           )}
+          <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="ms-auto" />
         </div>
         {adding && <NewPlanRow meta={meta.data} onCancel={() => setAdding(false)}
           onCreated={(p) => { setAdding(false); qc.invalidateQueries({ queryKey: ['bi', 'plans'] }); open(p.id) }} />}
@@ -83,21 +101,17 @@ export default function PlansTab() {
             <table className="min-w-full text-sm">
               <thead className="bg-gray-50 text-gray-600">
                 <tr>
-                  <th className="text-start px-3 py-2">الاسم</th><th className="text-start px-3 py-2">النوع</th>
-                  <th className="text-start px-3 py-2">شهر الأساس</th><th className="text-end px-3 py-2">المدة (شهر)</th>
-                  <th className="text-start px-3 py-2">الحالة</th><th className="text-end px-3 py-2">النسخة</th>
+                  {co.ordered.map(c => (
+                    <SortTh key={c.key} {...grid.headerProps(c.key, c.sort)} className={`${c.th} px-3 py-2`}
+                      colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                  ))}
                 </tr>
               </thead>
               <tbody>
-                {plans.data.map(p => (
+                {grid.sorted.map(p => (
                   <tr key={p.id} onClick={() => open(p.id)}
                     className={`border-t border-gray-100 cursor-pointer hover:bg-gray-50 ${String(p.id) === selected ? 'bg-brand-50' : ''}`}>
-                    <td className="px-3 py-1.5 font-medium">{p.name}</td>
-                    <td className="px-3 py-1.5">{p.kind_label}</td>
-                    <td className="px-3 py-1.5 tabular-nums">{p.base_year} / {p.base_month}</td>
-                    <td className="px-3 py-1.5 text-end tabular-nums">{p.horizon_months}</td>
-                    <td className="px-3 py-1.5"><Badge tone={STATUS_TONE[p.status]}>{statusLabel(p)}</Badge></td>
-                    <td className="px-3 py-1.5 text-end tabular-nums">{p.version}</td>
+                    {co.ordered.map(c => <Fragment key={c.key}>{c.cell(p)}</Fragment>)}
                   </tr>
                 ))}
               </tbody>
