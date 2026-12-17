@@ -165,7 +165,10 @@ class InvoiceOutcomeUnknownTests(TestCase):
         self.assertTrue(inv.erp_error.startswith(writer.DUPLICATE_MISMATCH))
 
     def test_same_document_is_still_adopted(self):
+        # D-07: supplier-number adoption is kept only for an unknown outcome from before the INV<pk> tag
         inv = self._inv(number='123')
+        inv.status, inv.erp_error = 'push_failed', writer.TIMEOUT_UNKNOWN + 'socket closed'
+        inv.save(update_fields=['status', 'erp_error'])
         with mock.patch.object(writer, '_our_invoice_signature', return_value=(1000.0, set(), 1, None)):
             res = self._push(inv, dup_row=(555, 1004))
         self.assertEqual(res['mode'], 'idempotent')

@@ -856,7 +856,7 @@ class SupplierInvoiceViewSet(_DuplicateUploadNotice, viewsets.ModelViewSet):
         suppliers.ensure_invoice_vendor(invoice)
         # Fast duplicate guard (our module): same vendor + printed number already
         # posted here. SOFTECH double-posting is prevented by the writer's own
-        # idempotent dn2 guard. Only an explicit override with a reason passes.
+        # INV<pk> tag lookup (vf2, D-07). Only an explicit override with a reason passes.
         if not od and invoice.vendor_id and (invoice.invoice_number or '').strip():
             if (SupplierInvoice.objects
                     .filter(vendor_id=invoice.vendor_id, invoice_number=invoice.invoice_number)
@@ -882,8 +882,8 @@ class SupplierInvoiceViewSet(_DuplicateUploadNotice, viewsets.ModelViewSet):
     @action(detail=False, methods=['post'], url_path='push-batch')
     def push_batch(self, request):
         """Post several confirmed invoices to SOFTECH in one call — revise each in the
-        grid, then push the group together. Each invoice keeps its own dup-guard
-        (supplier + doccode + docnumber2) and `client_token` idempotency, so a retry
+        grid, then push the group together. Each invoice keeps its own INV<pk> tag lookup
+        (stktransm.vf2, D-07) and PG «pushing» claim, so a retry
         NEVER double-posts; one invoice failing does not block the others. Gated by
         INVOICE_WRITER_ENABLED; requires a privileged role."""
         from . import writer

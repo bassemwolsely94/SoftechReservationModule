@@ -76,7 +76,9 @@ class BigSupplierNumberTests(SimpleTestCase):
     def test_push_duplicate_guard_binds_decimal(self):
         from decimal import Decimal
         from unittest import mock
-        inv = NS(pk=224, softech_docnumber=None, status='review', doc_kind='purchase',
+        # D-07: supplier-number adoption only for an unknown outcome sent before the INV<pk> tag
+        inv = NS(pk=224, softech_docnumber=None, status='push_failed', doc_kind='purchase',
+                 erp_error=IW.TIMEOUT_UNKNOWN + 'socket closed', erp_readback={},
                  invoice_number='8823747203', softech_doccode='10', softech_branchcode='100',
                  store_code='100', client_token='t', vendor=NS(softech_personcode='565'),
                  branch=NS(db_port=5000, db_name='SOFTECHDB9'), save=lambda **k: None)

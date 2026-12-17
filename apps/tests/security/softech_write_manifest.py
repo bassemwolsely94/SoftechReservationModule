@@ -266,8 +266,10 @@ WRITE_SITES = {
                 '(audit PUR-8) also needs PURCHASE_ITEMSSUPPLIERS_FILL_ENABLED', kind='sql-builder'),
     'apps/invoices/writer.py::_run_write_batch': WriteSite(
         tables=('stktransm', 'stktrans', 'lastdocnumbers', 'personsdata', 'itemssuppliers'), flag='INVOICE_WRITER_ENABLED', dry_run_default=True,
-        idempotency='atomic PG flip into pushing (one writer per invoice); PG status/softech_docnumber; purchases: '
-                    'SOFTECH docnumber2 duplicate guard; returns: cumulative received − already-returned check; '
+        idempotency='atomic PG flip into pushing (one writer per invoice); PG status/softech_docnumber; header '
+                    'vf2 = INV<pk> tag looked up (branch + doccode) before every post and guarded inside the '
+                    'batch under the counter holdlock, in both batch modes (D-07); docnumber2 + 2 % only for pre-tag attempts; '
+                    'returns: cumulative received − already-returned check; '
                     'overrides need a written reason (duplicate / warnings, audited); in-batch: with '
                     'PURCHASE_STRICT_BATCH_ERROR_ENABLED @err sums abs(@@error) of every statement, commit only when '
                     '@err = 0 and @@trancount > 0 (audit PUR-3; OFF = the pre-audit row-count rule); numeric '
@@ -276,7 +278,8 @@ WRITE_SITES = {
                     'stkbal.nowqty is refused before sending (PUR-4)',
         audit='SupplierInvoice erp_payload/readback + AuditLog softech_invoice_pushed (who) — P-16 (views)',
         trigger='POST invoices <pk>/push|push-batch/ (finalize + admin/purchasing/supervisor); probe → '
-                'SOFTECH_PROBES_ENABLED; coupons push/probe; cmd push_coupon_batch; cmd clone_purchase; replacement legs'),
+                'SOFTECH_PROBES_ENABLED; coupons push/probe; cmd push_coupon_batch; cmd clone_purchase; replacement legs; '
+                'cmd invoice_tag_probe --run (rollback only, SOFTECH_PROBES_ENABLED + INVOICE_WRITER_ENABLED)'),
     # ── loyalty ─────────────────────────────────────────────────────────────────
     'apps/loyalty/pic_bridge.py::adjust_softech_points': WriteSite(
         tables=('picpoints',), flag='LOYALTY_SOFTECH_WRITE_ENABLED', dry_run_default=False,
