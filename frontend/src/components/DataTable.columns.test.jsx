@@ -36,6 +36,13 @@ describe('DataTable movable columns', () => {
     expect(screen.getByText('استعادة الترتيب')).toBeTruthy()
   })
 
+  it('default order adds no wrapper above the table (no extra gap in space-y parents)', async () => {
+    gridLayoutApi.get.mockResolvedValue({ data: { grid: 't.dt3', order: [] } })
+    const { container } = wrap(<DataTable gridKey="t.dt3" columns={COLS} rows={ROWS} />)
+    await waitFor(() => expect(gridLayoutApi.get).toHaveBeenCalled())
+    expect(container.firstElementChild.className).toContain('overflow-x-auto')
+  })
+
   it('Alt+ArrowLeft on a header moves it one step toward the end', async () => {
     gridLayoutApi.get.mockResolvedValue({ data: { grid: 't.dt2', order: [] } })
     wrap(<DataTable gridKey="t.dt2" columns={COLS} rows={ROWS} />)

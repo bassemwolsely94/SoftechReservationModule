@@ -254,8 +254,8 @@ export default function InventoryDashboard() {
                     rows={data.top_shortages || []}
                     emptyLabel="لا توجد نواقص"
                     columns={[
-                      { key: 'item_name',      label: 'الصنف',        type: 'text',    width: 260 },
                       { key: 'item_code',      label: 'الكود',        type: 'text',    width: 80,  render: v => <span className="font-mono text-xs text-gray-400">{v}</span> },
+                      { key: 'item_name',      label: 'الصنف',        type: 'text',    width: 260 },
                       { key: 'medicine_type',  label: 'نوع الدواء',   type: 'text',    width: 180 },
                       { key: 'supplier',       label: 'المورد',       type: 'text',    width: 200 },
                       { key: 'producer',       label: 'المنتج',       type: 'text',    width: 200 },
@@ -293,8 +293,8 @@ export default function InventoryDashboard() {
                     rows={data.top_overstock || []}
                     emptyLabel="لا يوجد فائض"
                     columns={[
-                      { key: 'item_name',     label: 'الصنف',      type: 'text',   width: 260 },
                       { key: 'item_code',     label: 'الكود',      type: 'text',   width: 80,  render: v => <span className="font-mono text-xs text-gray-400">{v}</span> },
+                      { key: 'item_name',     label: 'الصنف',      type: 'text',   width: 260 },
                       { key: 'medicine_type', label: 'نوع الدواء', type: 'text',   width: 180 },
                       { key: 'supplier',      label: 'المورد',     type: 'text',   width: 200 },
                       { key: 'producer',      label: 'المنتج',     type: 'text',   width: 200 },
@@ -473,8 +473,8 @@ export default function InventoryDashboard() {
                             rows={investData.liquidation || []}
                             emptyLabel="لا توجد مرشحين"
                             columns={[
-                              { key: 'item_name',       label: 'الصنف',          type: 'text',   width: 260 },
                               { key: 'item_code',       label: 'الكود',          type: 'text',   width: 80,  render: v => <span className="font-mono text-xs text-gray-400">{v}</span> },
+                              { key: 'item_name',       label: 'الصنف',          type: 'text',   width: 260 },
                               { key: 'branch',          label: 'الفرع',          type: 'text',   width: 150 },
                               { key: 'abc_class',       label: 'ABC',            type: 'text',   width: 60,  render: v => <span className={`text-xs px-1.5 py-0.5 rounded font-bold ${ABC_COLORS[v] || ''}`}>{v}</span> },
                               { key: 'current_stock',   label: 'المخزون',        type: 'number', width: 100, render: v => <span className="font-mono text-gray-600">{fmt(v, 1)}</span> },

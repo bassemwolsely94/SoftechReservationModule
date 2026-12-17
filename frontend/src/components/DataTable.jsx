@@ -141,7 +141,7 @@ function DataTableCore({
 
   return (
     <>
-    {co && <div className="flex justify-end"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>}
+    {co?.isCustom && <div className="flex justify-end"><ColumnOrderReset isCustom reset={co.reset} /></div>}
     <div className="overflow-x-auto w-full" style={containerStyle}>
       <table
         style={{

@@ -139,7 +139,7 @@ const MEDICINE_COLS = [
   { key: 'item_count',  label: 'الأصناف',    type: 'integer', width: 80,  render: v => <span className="font-mono text-gray-500">{fmt(v)}</span> },
 ]
 
-// code before the item name (owner 2026-12-17); DataTable keeps a fixed order (index-based widths)
+// code before the item name (owner 2026-12-17)
 const ITEM_COLS = [
   { key: '_rank',       label: '#',          type: 'integer', width: 45,  sortable: false, render: (_, __, i) => <span className="text-gray-400 text-xs">{i + 1}</span> },
   { key: 'item_code',   label: 'الكود',      type: 'text',    width: 80,  render: v => <span className="font-mono text-xs text-gray-400">{v}</span> },
@@ -445,7 +445,7 @@ export default function SalesDashboard() {
                       </div>
 
                       {/* Branch-level table */}
-                      <DataTable gridKey="sales.dashboard.top_revenue"
+                      <DataTable gridKey="sales.dashboard.branch_share"
                         theadClass="bg-blue-50 text-xs text-blue-700"
                         defaultSort={{ key: 'net_revenue', dir: 'desc' }}
                         maxHeight="calc(100vh - 460px)"

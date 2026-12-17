@@ -684,7 +684,7 @@ function AccessPanel() {
       <div className="font-bold text-gray-900">مديرو الفروع المسموح لهم</div>
       <p className="text-xs text-gray-500 mb-3">يرى مدير الفرع ملاحظات فرعه فقط ويراجعها ويصدّرها، ولا يغيّر الحدود. الإدارة والمشرفون والجودة يرون كل الفروع بصلاحية دورهم.</p>
       <div className="mb-3 rounded-lg border border-gray-100">
-        <DataTable gridKey="stock_audit.groups" rows={active} rowKey={g => g.id} stickyHeader={false}
+        <DataTable gridKey="stock_audit.manager_access" rows={active} rowKey={g => g.id} stickyHeader={false}
           defaultSort={{ key: 'staff_name', dir: 'asc' }} emptyLabel="لا يوجد مديرو فروع بعد."
           columns={[
             { key: 'staff_name', label: 'الموظف', width: 200, cellClass: 'font-medium' },
