@@ -562,7 +562,7 @@ export default function PricingApprovalsPage() {
                 )}
               </>) },
     ...(isAdmin ? [
-    { key: 'action', label: 'إجراء', pinned: true, td: 'px-4 py-3', tour: 'pricing-approvals-review',
+    { key: 'action', label: 'إجراء', pinned: true, td: 'px-4 py-3',
       cell: req => (<>
                   {(req.status === 'pending' || req.status === 'failed') && (
                     <div className="flex gap-1.5">
@@ -721,7 +721,9 @@ export default function PricingApprovalsPage() {
                 <tbody>
                   {requests.map((req, idx) => (
                     <tr key={req.id} data-tour="pricing-approvals-row" className="border-b border-gray-100 hover:bg-gray-50 transition-colors">
-                      {co.ordered.map(c => <td key={c.key} data-tour={c.tour} className={c.td}>{c.cell(req, idx)}</td>)}
+                      {co.ordered.map(c => c.key === 'action'
+                        ? <td key={c.key} data-tour="pricing-approvals-review" className={c.td}>{c.cell(req, idx)}</td>
+                        : <td key={c.key} className={c.td}>{c.cell(req, idx)}</td>)}
                     </tr>
                   ))}
                 </tbody>
