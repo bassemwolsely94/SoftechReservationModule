@@ -110,6 +110,24 @@ describe('TransferRecsTab acted rows', () => {
     expect(bodyRows().map(r => r.getAttribute('data-row-key'))).toEqual(['1', '2', '3'])
   })
 
+  it('A / R do nothing on a row already acted on, even while the server still returns it pending', async () => {
+    // the server list lags: the decided row still comes back «انتظار»
+    purchasingApi.transferRecStatus.mockImplementation(async (id, { status }) =>
+      ({ data: { ...rec(id), status, undo_until: inTenMin() } }))
+    renderTab()
+    await screen.findByText('Item 3')
+    fireEvent.mouseDown(rowOf(3))
+    fireEvent.click(within(rowOf(3)).getByText('✓ موافق'))   // last row: no next pending row, focus stays
+    await waitFor(() => expect(within(rowOf(3)).getByText('✓ تمت الموافقة')).toBeTruthy())
+    await waitFor(() => expect(purchasingApi.transferRecs.mock.calls.length).toBeGreaterThan(1))
+    await act(async () => {})
+    expect(rowOf(3).getAttribute('aria-selected')).toBe('true')
+    press('KeyR')
+    press('KeyA')
+    await act(async () => {})
+    expect(purchasingApi.transferRecStatus).toHaveBeenCalledTimes(1)
+  })
+
   it('A and R typed in the search box do nothing (RF4)', async () => {
     renderTab()
     await screen.findByText('Item 1')

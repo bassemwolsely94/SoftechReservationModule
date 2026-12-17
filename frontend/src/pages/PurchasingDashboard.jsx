@@ -907,10 +907,16 @@ export function TransferRecsTab({ canReview }) {   // purchasing approve: admin 
   })
 
   // Letter keys on the active row: A approves, R rejects (pending rows only; Enter does nothing here)
-  const keyActions = useMemo(() => (canReview ? {
-    KeyA: r => { if (r.status === 'pending' && !reviewBusy) handleReview(r.id, 'approved') },
-    KeyR: r => { if (r.status === 'pending' && !reviewBusy) handleReview(r.id, 'rejected') },
-  } : {}), [canReview, reviewBusy, handleReview])
+  // (a decided row can still come back «انتظار» until the refetch lands — never send a second decision)
+  const { actedOf } = acted
+  const keyActions = useMemo(() => {
+    if (!canReview) return {}
+    const open = r => r.status === 'pending' && !actedOf(recKey(r)) && !reviewBusy
+    return {
+      KeyA: r => { if (open(r)) handleReview(r.id, 'approved') },
+      KeyR: r => { if (open(r)) handleReview(r.id, 'rejected') },
+    }
+  }, [canReview, reviewBusy, handleReview, actedOf])
   const kb = useGridKeyboard({ rows: acted.rows, getKey: recKey, keyActions })
   const boxRef = kb.containerProps.ref   // the one container ref: keyboard, fill-height and keep-place
   const { height } = useFillHeight(boxRef, { deps: [isLoading, showAdvanced, !!summary] })
