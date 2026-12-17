@@ -32,6 +32,7 @@ import SharedSortTh from '../components/SortTh'
 import MultiSelectFilter from '../components/MultiSelectFilter'
 import BranchMultiSelect from '../components/BranchMultiSelect'
 import SavedViewsMenu from '../components/SavedViewsMenu'
+import Popover from '../components/Popover'
 import useSavedViews, { pickKnown } from '../hooks/useSavedViews'
 import { wildcardMatch } from '../utils/wildcard'
 
@@ -65,6 +66,9 @@ function useColWidths(defaults) {
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
+
+// The export-progress panel stays up until the job ends; a click elsewhere must not hide it.
+const NOOP = () => {}
 
 const fmt  = (n, d = 1) => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: d })
 const fmtP = (n)        => Number(n || 0).toFixed(1) + '%'
@@ -1654,19 +1658,8 @@ export default function PurchasingDashboard() {
   // Pivot demand-sheet horizon (empty = engine's 1-month; e.g. 0.8 = fill to 0.8 mo)
   const [pivotCoverage, setPivotCoverage] = useState('')
   const [pivotRoundAt,  setPivotRoundAt]  = useState('total')   // total | branch
-  const exportRef = useRef(null)
-
-  // Close export dropdown on outside click
-  useEffect(() => {
-    if (!exportOpen) return
-    const handler = (e) => {
-      if (exportRef.current && !exportRef.current.contains(e.target)) {
-        setExportOpen(false)
-      }
-    }
-    document.addEventListener('mousedown', handler)
-    return () => document.removeEventListener('mousedown', handler)
-  }, [exportOpen])
+  const exportRef = useRef(null)   // the تصدير button: anchor for the floating menu (Popover closes it on outside click / Escape)
+  const closeExport = useCallback(() => setExportOpen(false), [])
 
   // Performance Stage 4: the file is built as a background job (start → progress → download);
   // the buyer keeps working meanwhile. Same query, same file as the old direct download.
@@ -2279,8 +2272,8 @@ export default function PurchasingDashboard() {
             <RunStatusBadge run={latestRun} lastAttempt={lastAttempt} />
 
             {/* Export button + dropdown */}
-            <div className="relative" ref={exportRef}>
-              <button data-tour="purchasing-engine-export"
+            <div>
+              <button ref={exportRef} data-tour="purchasing-engine-export"
                 onClick={() => setExportOpen(v => !v)}
                 disabled={exporting}
                 className="text-xs px-3 py-1.5 rounded-lg border border-gray-300 bg-white text-gray-700
@@ -2288,15 +2281,14 @@ export default function PurchasingDashboard() {
               >
                 {exporting ? '⏳ جارٍ التصدير...' : '⬇ تصدير'}
               </button>
-              {!exportOpen && exportJobs.some(j => j.running || j.error) && (
-                <div className="absolute left-0 top-full mt-1 z-40 w-72 rounded-lg border border-gray-200 bg-white p-2 shadow"
-                  data-tour="purchasing-engine-export-progress">
-                  {exportJobs.map((j, i) => <ExportJobStatus key={i} exp={j} className="w-full" />)}
-                </div>
-              )}
+              <Popover open={!exportOpen && exportJobs.some(j => j.running || j.error)} anchorRef={exportRef}
+                onClose={NOOP} role="status" ariaLabel="تقدم التصدير" className="w-72 p-2"
+                data-tour="purchasing-engine-export-progress">
+                {exportJobs.map((j, i) => <ExportJobStatus key={i} exp={j} className="w-full" />)}
+              </Popover>
 
-              {exportOpen && (
-                <div className="absolute left-0 top-full mt-1 z-50 bg-white rounded-xl shadow-xl border border-gray-200 p-3 w-72 max-h-[75vh] overflow-y-auto">
+              <Popover open={exportOpen} anchorRef={exportRef} onClose={closeExport}
+                ariaLabel="خيارات التصدير" className="p-3 w-72">
                   <p className="text-xs font-semibold text-gray-500 mb-2">خيارات التصدير</p>
 
                   {/* Branch filter (only relevant in branch view) */}
@@ -2402,8 +2394,7 @@ export default function PurchasingDashboard() {
                     </button>
                     <p className="text-[10px] text-gray-400 mt-1">صف واحد لكل صنف · قطع كل فرع (وحدات) · شراء بعبوات كاملة · ورقة «الشرح» بالملف.</p>
                   </div>
-                </div>
-              )}
+              </Popover>
             </div>
 
             {canRunEngine && (

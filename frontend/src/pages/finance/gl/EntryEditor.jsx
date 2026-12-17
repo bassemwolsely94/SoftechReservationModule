@@ -7,13 +7,14 @@
  * approve (ledger.approve), delete. Approved: read-only lines + reverse with a reason.
  * Amounts are sent exactly as typed; the server rejects more than 2 decimals.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { glApi } from '../../../api/client'
 import { usePermissions } from '../../../hooks/usePermission'
 import BranchSelect from '../../../components/BranchSelect'
 import { Spinner } from '../../../components/ui'
 import SourcePanel from './SourcePanel'
+import Popover from '../../../components/Popover'
 import { wildcardMatch } from '../../../utils/wildcard'
 import {
   BOOKS, StatusPill, money, errOf, listOf, todayIso, accountOf, useGlBranches,
@@ -57,6 +58,7 @@ export function entryTotals(lines) {
 export function AccountPicker({ value, name, accounts, onPick, disabled }) {
   const [q, setQ] = useState(null)        // null = not typing → show the chosen account
   const [open, setOpen] = useState(false)
+  const inputRef = useRef(null)   // anchor of the floating account list
   const hits = useMemo(() => {
     if (!q) return accounts.slice(0, 30)
     const exact = accounts.filter(a => String(a.code).startsWith(q))
@@ -66,14 +68,15 @@ export function AccountPicker({ value, name, accounts, onPick, disabled }) {
   const pick = (a) => { onPick(a); setQ(null); setOpen(false) }
   return (
     <div className="relative">
-      <input className={`${inputCls} w-full`} disabled={disabled}
+      <input ref={inputRef} className={`${inputCls} w-full`} disabled={disabled}
              value={q ?? (value ? `${value} · ${name}` : '')} placeholder="كود أو اسم الحساب"
              onFocus={() => { setQ(''); setOpen(true) }}
              onChange={e => { setQ(e.target.value); setOpen(true) }}
              onBlur={() => setTimeout(() => { setOpen(false); setQ(null) }, 150)}
              onKeyDown={e => { if (e.key === 'Enter' && hits[0]) { e.preventDefault(); pick(hits[0]) } }} />
-      {open && !disabled && (
-        <div className="absolute z-30 mt-1 w-80 max-h-64 overflow-auto bg-white border border-gray-200 rounded-lg shadow-lg text-sm">
+      <Popover open={open && !disabled} anchorRef={inputRef} onClose={() => setOpen(false)} role="listbox"
+               ariaLabel="الحساب" className="w-80 text-sm">
+        <div className="max-h-64 overflow-auto">
           {hits.length === 0 && <div className="px-3 py-2 text-gray-400">لا يوجد حساب مطابق</div>}
           {hits.map(a => (
             <button key={a.code} type="button" onMouseDown={e => e.preventDefault()} onClick={() => pick(a)}
@@ -87,7 +90,7 @@ export function AccountPicker({ value, name, accounts, onPick, disabled }) {
             </button>
           ))}
         </div>
-      )}
+      </Popover>
     </div>
   )
 }
