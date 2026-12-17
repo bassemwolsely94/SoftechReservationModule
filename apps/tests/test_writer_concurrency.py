@@ -320,6 +320,7 @@ class PurchaseInvoiceRaceTests(TransactionTestCase):
                      mock.patch.object(writer, 'branch_host', return_value='h'),
                      mock.patch.object(writer, 'compute', return_value=([], {})),
                      mock.patch('config.sybase.get_branch_connection', return_value=mock.MagicMock()),
+                     mock.patch('config.sybase.node_identity_error', return_value=''),   # right node (4bf53394)
                      mock.patch.object(writer, '_q1', return_value=None),            # no SOFTECH duplicate yet
                      mock.patch.object(writer, 'read_stkbal', return_value={}),
                      mock.patch.object(writer, 'read_supplier', return_value={'ptclassifcode': '1'}),

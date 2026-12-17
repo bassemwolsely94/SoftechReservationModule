@@ -67,16 +67,15 @@ class GiftPlanTests(TestCase):
 
 
 class SpendPlanTests(TestCase):
-    def test_spend_maps_to_type3(self):
+    def test_spend_refused_until_native_fields_known(self):
+        # OFF-3 (audit 2026-12-16): POS finds a type-3 offer by classifcode; the native value is not
+        # in the recovered SQL, so the spend offer is refused instead of written with ''.
         gift = _item('GIFT')
         o = _offer(name='spend100 get GIFT', offer_type='spend_threshold', target_all=True,
                    min_basket_amount=Decimal('100'), get_qty=1, gift_item=gift)
         plan = plan_channel_b(o)
-        self.assertEqual(plan['softech_type'], 3)
-        row = plan['rows'][0]
-        self.assertEqual(row['specialoffer_itemcode'], '0')
-        self.assertEqual(row['itemqty_from'], 100.0)      # amount range
-        self.assertEqual(row['bonus_itemcode'], 'GIFT')
+        self.assertFalse(plan['eligible'])
+        self.assertEqual(plan['rows'], [])
 
 
 class PercentPlanTests(TestCase):

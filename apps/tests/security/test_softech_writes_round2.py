@@ -142,6 +142,8 @@ class MotalbaOldDateTests(TestCase):
                 mock.patch.object(ds, '_open_branch', return_value=conn), \
                 mock.patch.object(ds, '_read_docdate', return_value=datetime.date(2026, 10, 20)), \
                 mock.patch.object(ds, '_date_issues', return_value=[]), \
+                mock.patch.object(ds, '_read_docdate_raw', return_value=datetime.datetime(2026, 10, 20)), \
+                mock.patch.object(ds, '_date_state_blocks', return_value=[]), \
                 mock.patch.object(ds, '_set_docdate'), \
                 mock.patch.object(ds, '_set_motalba_docdate', return_value=(1, old)):
             out = ds._apply_locked(None, '55', '130', datetime.date(2026, 10, 14), None, '115')
@@ -179,7 +181,8 @@ class MotalbaRevertTests(TestCase):
         hq, br = mock.MagicMock(), mock.MagicMock()
         hq.cursor.return_value, br.cursor.return_value = hcur, bcur
         with mock.patch.object(ds, '_hq_conn', return_value=hq), \
-                mock.patch.object(ds, '_open_branch', return_value=br):
+                mock.patch.object(ds, '_open_branch', return_value=br), \
+                mock.patch.object(ds, '_set_docdate'):        # receipt keying (INS-9) has its own tests
             out = ds._revert_locked(run)
         return out, hcur
 

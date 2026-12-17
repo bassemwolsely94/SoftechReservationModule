@@ -68,6 +68,8 @@ class LinePreviewTests(TestCase):
         self._patches = [
             mock.patch.object(les, '_hq_conn', return_value=_FakeConn()),
             mock.patch.object(les, 'read_item_master', side_effect=_fake_item_master),
+            # receipt state (paid / returned / e-invoice / payment rows) — test_insurance_audit_t1
+            mock.patch.object(les, 'preview_state_issues', return_value=[]),
         ]
         for p in self._patches:
             p.start()
@@ -84,10 +86,17 @@ class LinePreviewTests(TestCase):
     def _codes(self, plan):
         return {i['code'] for i in plan.preview['issues']}
 
-    def test_guard_blocks_omit_last_line(self):
-        plan = self._preview(self.one_line, [{'op': 'omit', 'itemcode': 'A', 'dblitemflag': 1}])
+    def test_guard_refuses_omit(self):
+        # audit INS-1: undoing an omit needs an INSERT, which SOFTECH posts as a sale
+        plan = self._preview(self.two_lines, [{'op': 'omit', 'itemcode': 'A', 'dblitemflag': 1}])
         self.assertTrue(plan.blocked)
-        self.assertIn('omit_last', self._codes(plan))
+        self.assertEqual({'op_posts_stock'}, self._codes(plan))
+
+    def test_guard_refuses_add(self):
+        # audit INS-1: an added line is an INSERT, which SOFTECH posts as a sale
+        plan = self._preview(self.two_lines, [{'op': 'add', 'itemcode': 'A', 'qty': '1', 'price': '100'}])
+        self.assertTrue(plan.blocked)
+        self.assertIn('op_posts_stock', self._codes(plan))
 
     def test_guard_blocks_zero_qty(self):
         ops = [{'op': 'replace', 'from': 'A', 'to': 'A', 'qty': '0', 'price': '100'}]
@@ -138,14 +147,15 @@ class LinePreviewTests(TestCase):
         self.assertTrue(plan.blocked)
         self.assertIn('price_not_positive', self._codes(plan))
 
-    def test_guard_blocks_ambiguous_omit(self):
+    def test_guard_blocks_ambiguous_replace(self):
         lines = [_line('A', 2, '100', flag=1), _line('A', 1, '100', flag=1), _line('X', 1, '50')]
-        plan = self._preview(lines, [{'op': 'omit', 'itemcode': 'A'}])
+        plan = self._preview(lines, [{'op': 'replace', 'from': 'A', 'to': 'A', 'qty': '1', 'price': '100'}])
         self.assertTrue(plan.blocked)
         self.assertIn('ambiguous_line', self._codes(plan))
 
-    def test_guard_blocks_omit_not_on_receipt(self):
-        plan = self._preview(self.two_lines, [{'op': 'omit', 'itemcode': 'Z', 'dblitemflag': 1}])
+    def test_guard_blocks_replace_not_on_receipt(self):
+        plan = self._preview(self.two_lines, [{'op': 'replace', 'from': 'Z', 'dblitemflag': 1,
+                                               'to': 'Z', 'qty': '1', 'price': '10'}])
         self.assertTrue(plan.blocked)
         self.assertIn('not_on_receipt', self._codes(plan))
 

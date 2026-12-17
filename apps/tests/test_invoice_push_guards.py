@@ -107,6 +107,7 @@ class InvoiceOutcomeUnknownTests(TestCase):
                 mock.patch.object(writer, 'branch_host', return_value='h'),
                 mock.patch.object(writer, 'compute', return_value=([], {})),
                 mock.patch('config.sybase.get_branch_connection', return_value=mock.MagicMock()),
+                mock.patch('config.sybase.node_identity_error', return_value=''),
                 mock.patch.object(writer, '_q1', return_value=dup_row),
                 mock.patch.object(writer, 'read_stkbal', return_value={}),
                 mock.patch.object(writer, 'read_supplier', return_value={'ptclassifcode': '1'}),
@@ -118,6 +119,23 @@ class InvoiceOutcomeUnknownTests(TestCase):
             for p in self._patches(dup_row, batch):
                 stack.enter_context(p)
             return writer.push_final(inv, dry_run=False, usercode='1509')
+
+    def test_wrong_database_is_refused_before_any_write(self):
+        # audit PUR-1: a host that is not this branch's own database (e.g. HQ fallback) is refused
+        inv = self._inv()
+        from contextlib import ExitStack
+        batch = mock.MagicMock()
+        with ExitStack() as stack:
+            for p in self._patches(batch=batch):
+                stack.enter_context(p)
+            stack.enter_context(mock.patch('config.sybase.node_identity_error', return_value='wrong node'))
+            res = writer.push_final(inv, dry_run=False, usercode='1509')
+        self.assertEqual(res['mode'], 'wrong_node')
+        self.assertFalse(res['wrote_to_softech'])
+        batch.assert_not_called()
+        inv.refresh_from_db()
+        self.assertEqual(inv.status, 'push_failed')
+        self.assertEqual(inv.erp_error, 'wrong node')
 
     def test_connection_reset_after_send_is_outcome_unknown(self):
         inv = self._inv()

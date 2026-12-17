@@ -19,11 +19,12 @@ import { ar } from 'date-fns/locale'
 // ── helpers ──────────────────────────────────────────────────────────────────
 
 const fmt = (n, decimals = 0) => {
+  if (n === null) return '—'   // the server sends profit blank when the month's SOFTECH cost is not synced
   const num = parseFloat(n || 0)
   if (isNaN(num)) return '—'
   return num.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })
 }
-const pct = (n, d = 1) => `${fmt(n, d)}%`
+const pct = (n, d = 1) => (n === null ? '—' : `${fmt(n, d)}%`)
 
 const KPI_EMPTY = {
   net_revenue: 0, gross_revenue: 0, returns_value: 0,
@@ -172,7 +173,7 @@ export default function FinanceDashboardPage() {
         )}
         {!kpi.is_complete && kpi.net_revenue > 0 && (
           <span className="text-xs bg-amber-100 text-amber-700 px-2 py-1 rounded-full" data-tour="finance-dashboard-incomplete">
-            ⚠ بيانات غير مكتملة
+            ⚠ بيانات غير مكتملة{kpi.cost_basis && kpi.cost_basis !== 'softech' ? ` — ${kpi.cost_basis_label}` : ''}
           </span>
         )}
       </div>
@@ -238,6 +239,12 @@ export default function FinanceDashboardPage() {
                 الاتجاه الشهري — صافي الإيرادات ({year})
               </h2>
               <MiniBarChart data={trend} valueKey="net_revenue" color="#10b981" />
+              {data?.trend_mixed_basis && (
+                <p className="mt-2 text-xs text-amber-700" data-tour="finance-dashboard-trend-basis">
+                  أشهر لم تُعد مزامنتها على أساس سوفتيك بعد (لا تُقارن بغيرها):{' '}
+                  {trend.filter(t => t.cost_basis !== 'softech').map(t => MONTHS_AR[t.period__month - 1]).join('، ')}
+                </p>
+              )}
             </div>
           )}
 

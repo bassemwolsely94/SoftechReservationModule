@@ -1,4 +1,12 @@
-"""Sales readers: ``sales_tenders`` (branch-day-tender) and ``credit_sales`` (one doc per credit invoice)."""
+"""Sales readers: ``sales_tenders`` (branch-day-tender) and ``credit_sales`` (one doc per credit invoice).
+
+FRD-18 (note): days here are ``docdate``. SOFTECH's own day reports group by ``intervaldocdate``, which
+moves a sale made after midnight on a still-open shift to the previous business day — a day-level
+compare with a SOFTECH screen can differ at the edges; month totals are not affected beyond the last
+night of the month.
+FRD-17 (note): paymenttype 25 (local payment / store credit: issued on a 30, spent on a 115) has no
+seed rule and drafts as a ``no_rule`` exception of kind ``pt25``; finance adds its rule in «قواعد
+الترحيل» (condition paymenttype_in ['25']) once it chooses the account."""
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 

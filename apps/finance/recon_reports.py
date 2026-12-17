@@ -254,7 +254,10 @@ def partial_payments(party_type='supplier', personcode=None, f=None):
     import datetime
     from .models import APInvoice, Allocation, MatchCandidate, Payment
     inv_qs = APInvoice.objects.filter(party__party_type=party_type, is_return=False)
-    pay_qs = Payment.objects.filter(party__party_type=party_type, direction='out')
+    from .recon_balances import direction_q, normal_direction
+    # FRD-9: direction from cheqtype (as the balances read it), so vouchers mirrored before and after the
+    # ingest fix are treated alike; a customer's normal voucher is a receipt (in), a supplier's a payment.
+    pay_qs = Payment.objects.filter(direction_q(normal_direction(party_type)), party__party_type=party_type)
     if personcode:
         inv_qs = inv_qs.filter(party__softech_personcode=personcode)
         pay_qs = pay_qs.filter(party__softech_personcode=personcode)

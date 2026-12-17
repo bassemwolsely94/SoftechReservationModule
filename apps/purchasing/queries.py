@@ -150,6 +150,10 @@ PG_AGGREGATE_SQL = """
 # SUMs nowqty per (itemcode, branchcode) because one branch may have multiple
 # storecodes (front counter 100, back store 101, …).  The Excel Power Query
 # used the same grouping logic.
+# RD-9: the SUM is SIGNED (no `nowqty > 0` filter) — dropping negative store balances before summing
+# overstated the branch total; the engine clamps the branch total at 0 AFTER summing.
+# RD-10: also excludes HQ store 110 (the closed-branch residue), as the catalog's unsellable_q does;
+# closed/pending branches are dropped in the engine (_fetch_stkbal).
 #
 QUERY_STKBAL = """
     SELECT
@@ -157,11 +161,11 @@ QUERY_STKBAL = """
         sb.branchcode,
         SUM(sb.nowqty) AS nowqty
     FROM SOFTECHDB9.dbo.stkbal sb
-    WHERE sb.nowqty    >  0
-      AND sb.branchcode IS NOT NULL
+    WHERE sb.branchcode IS NOT NULL
       AND sb.itemcode   IS NOT NULL
       AND sb.itemcode   != ''
       AND sb.storecode  NOT IN ('102', '103', '105')
+      AND NOT (sb.branchcode = '100' AND sb.storecode = '110')
     GROUP BY sb.itemcode, sb.branchcode
 """
 # Quarantine list kept literal (string-built SQL is a bandit B608 finding); fails at import

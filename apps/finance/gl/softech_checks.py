@@ -164,7 +164,7 @@ def supplier_balance(period) -> dict:
 
 
 def supplier_balance_detail(period, branch_code, party_code='') -> list:
-    from apps.finance.recon_balances import ap_balance_as_of
+    from apps.finance.recon_balances import ap_balance_as_of, settled
     from . import plan2_adapter
     personcode = plan2_adapter.party_personcodes([party_code]).get(party_code)
     party = _recon_party(personcode) if personcode else None
@@ -181,7 +181,7 @@ def supplier_balance_detail(period, branch_code, party_code='') -> list:
                      'amount': -i.doc_value if i.is_return else i.doc_value})
     for p in party.payments.filter(voucher_date__gte=period.period_start, voucher_date__lte=period.period_end):
         rows.append({'date': p.voucher_date, 'kind': 'payment', 'ref': f'{p.branchcode}/{p.cheqsno}',
-                     'amount': -p.amount})
+                     'amount': -settled(p, party.party_type)})   # FRD-9: signed by cheqtype
     return sorted(rows, key=lambda r: r['date'])
 
 

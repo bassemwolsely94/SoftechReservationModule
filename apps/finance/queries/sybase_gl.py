@@ -109,6 +109,10 @@ def sql_cheques(d1: date, d2: date) -> str:
         # jConnect drops the alias of a plain column (tb.banktype would come back as 'banktype' and
         # overwrite b.banktype): select both as expressions so the aliases survive
         "CONVERT(varchar(2), b.banktype) banktype, CONVERT(varchar(2), tb.banktype) tf_type, "
+        # FRD-8: SOFTECH settles a voucher by cheqvalue PLUS its deductions (scm400 DW, datawindow
+        # sources :467: cheqvaluediscount + cheqvaluetax + cheqvaluedamgha + cheqvalueother)
+        "(ISNULL(c.cheqvaluediscount, 0) + ISNULL(c.cheqvaluetax, 0) + ISNULL(c.cheqvaluedamgha, 0) "
+        "+ ISNULL(c.cheqvalueother, 0)) deductions, "
         f"(SELECT COUNT(*) FROM {DB}.dailyexpenses e WHERE {_expense_link('e.expensedate')}) has_expense "
         f"FROM {DB}.cheques c, {DB}.banks b, {DB}.banks tb "
         "WHERE b.bankcode = c.bankcode AND c.tf_bankcode *= tb.bankcode "
@@ -203,19 +207,23 @@ _SELECT_ONLY = re.compile(r'^\s*select\b', re.I)
 _INTO = re.compile(r'\binto\b', re.I)
 
 
-@contextmanager
-def open_fetch():
-    """Yield ``fetch(sql) -> list[dict]`` bound to one SOFTECH connection, closed on exit."""
-    conn = get_sybase_connection()
-
+def fetch_on(conn):
+    """``fetch(sql) -> list[dict]`` on an already-open SOFTECH connection the caller owns (and
+    closes) - the same single-SELECT guard as ``open_fetch``."""
     def fetch(sql: str) -> list[dict]:
         if not isinstance(sql, str) or not _SELECT_ONLY.match(sql) or ';' in sql or _INTO.search(sql):
             raise ValueError('GL readers may only run a single SELECT statement')
         rows, cols = _fetch(conn, sql)
         return [dict(zip(cols, r)) for r in rows]
+    return fetch
 
+
+@contextmanager
+def open_fetch():
+    """Yield ``fetch(sql) -> list[dict]`` bound to one SOFTECH connection, closed on exit."""
+    conn = get_sybase_connection()
     try:
-        yield fetch
+        yield fetch_on(conn)
     finally:
         conn.close()
 

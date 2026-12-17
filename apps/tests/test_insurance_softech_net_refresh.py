@@ -143,7 +143,13 @@ def _mot_updates(statements):
 
 @override_settings(INSURANCE_SOFTECH_WRITE_ENABLED=True, WRITER_INSTANCE=True)
 class RepriceMotalbaCopayTests(TestCase):
-    setUp = rg.ApplyRepriceLastLineTests.setUp
+    def setUp(self):
+        rg.ApplyRepriceLastLineTests.setUp(self)
+        # receipt state / payment rows are covered in test_insurance_audit_t1; here: motalba only
+        for p in (mock.patch.object(rs, '_state_blocks', return_value=[]),
+                  mock.patch.object(rs.rg, 'read_tender_rows', return_value=[])):
+            p.start(); self.addCleanup(p.stop)
+        self.br.cursor.return_value.rowcount = 1        # every statement hits exactly one row (INS-3)
 
     def _apply(self, rows):
         self.hq.cursor.return_value.fetchall.return_value = rows
@@ -188,7 +194,7 @@ class RepriceMotalbaCopayTests(TestCase):
         run = m.SoftechRepriceRun.objects.get()
         self.hq.cursor.return_value.execute.reset_mock()
         with mock.patch.object(rs, '_refuse_under_line_edit'), \
-                mock.patch.object(rs, '_open_branch', return_value=mock.MagicMock()):
+                mock.patch.object(rs, '_open_branch', return_value=self.br):
             rs.revert_run(run)
         calls = [(str(c.args[0]), list(c.args[1]))
                  for c in self.hq.cursor.return_value.execute.call_args_list]

@@ -28,6 +28,16 @@ def reservation_enabled(order) -> bool:
     return str(order.branch.softech_branch_id) in set(getattr(settings, 'POS_RESERVATION_BRANCHES', []))
 
 
+def _subtract_pending():
+    from .writer import pending_stock_subtract_enabled
+    return pending_stock_subtract_enabled()
+
+
+def _own_token(order):
+    from .writer import softech_token
+    return softech_token(order)
+
+
 def check_order_stock(order):
     """Return a list of {index, itemcode, available, needed, detail} for SALE lines whose item is
     out of stock at the order's store (live stkbal read). Empty for returns, or when all in stock.
@@ -55,6 +65,21 @@ def check_order_stock(order):
                         [order.softech_branchcode, order.store_code, code])
             r = cur.fetchone()
             avail[code] = float(r[0]) if r and r[0] is not None else 0.0
+            # POS-3 (audit 2026-12-16): nowqty only moves at SETTLEMENT, so subtract what pending sales
+            # (doccode 115 in stktrans5 — any terminal) already promised from this store, except
+            # reservation slices (s_doccode '100', no stock behind them) and THIS order's own pending
+            # rows (a retry of an order that already landed must not count against itself).
+            # Behind POS_PENDING_STOCK_SUBTRACT_ENABLED (default OFF = raw nowqty, as before).
+            if _subtract_pending():
+                cp = conn.cursor()
+                cp.execute("SELECT SUM(t.transqty) FROM stktrans5 t WHERE t.storecode=? AND t.itemcode=? "
+                           "AND t.doccode='115' AND isnull(t.s_doccode, '') <> '100' "
+                           "AND NOT EXISTS (SELECT 1 FROM stktransm5 m WHERE m.branchcode=t.branchcode "
+                           "AND m.doccode=t.doccode AND m.docnumber=t.docnumber AND m.docdate=t.docdate "
+                           "AND m.vf2=?)",
+                           [order.store_code, code, _own_token(order)])
+                pr = cp.fetchone()
+                avail[code] -= float(pr[0]) if pr and pr[0] is not None else 0.0
             # service / non-stocked item (items.itemtrans='0') has no physical stock → always available
             ce = conn.cursor()
             ce.execute("SELECT itemtrans FROM items WHERE itemcode=?", [code])

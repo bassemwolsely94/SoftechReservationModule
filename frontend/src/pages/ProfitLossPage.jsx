@@ -3,6 +3,10 @@
  * Route: /finance/pnl
  *
  * P&L Statement — Revenue → COGS → Gross Profit → Expenses → Net Profit
+ * Cost of sales is SOFTECH's own (Σ qty × cost price, sales − returns); net purchases is a memo line only.
+ * Net revenue is VAT-exclusive the SOFTECH way, while gross sales and returns are VAT-inclusive.
+ * When the month's SOFTECH cost is not synced yet the server sends the profit figures blank (null) and a
+ * cost_basis_label, which is shown in their place.
  */
 
 import { useState } from 'react'
@@ -11,8 +15,11 @@ import { financeApi } from '../api/client'
 import DataFreshnessBar from '../components/DataFreshnessBar'
 import useAuthStore from '../store/authStore'
 
-const fmt  = (n, d = 0) => parseFloat(n || 0).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d })
-const pct  = (n, d = 1) => `${fmt(n, d)}%`
+const fmt  = (n, d = 0) => (n === null || n === undefined ? '—'
+  : parseFloat(n || 0).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }))
+const pct  = (n, d = 1) => (n === null || n === undefined ? '' : `${fmt(n, d)}%`)
+const withPct = (v, p) => (v === null || v === undefined ? '—' : `${fmt(v)}  (${pct(p)})`)
+const tone = v => (v === null || v === undefined ? undefined : parseFloat(v) >= 0 ? 'green' : 'red')
 
 function PnlRow({ label, value, indent = 0, bold = false, separator = false, color }) {
   const colorClass = color === 'green' ? 'text-green-700'
@@ -89,21 +96,21 @@ export default function ProfitLossPage() {
             <tbody>
               {/* Revenue */}
               <PnlRow label="الإيرادات" bold separator />
-              <PnlRow label="إجمالي المبيعات"    value={fmt(data.revenue?.gross_revenue)} indent={1} />
-              <PnlRow label="المرتجعات"           value={`(${fmt(data.revenue?.returns_value)})`} indent={1} color="red" />
-              <PnlRow label="صافي الإيرادات"      value={fmt(data.revenue?.net_revenue)} indent={1} bold color="blue" />
+              <PnlRow label="إجمالي المبيعات (شامل الضريبة)" value={fmt(data.revenue?.gross_revenue)} indent={1} />
+              <PnlRow label="المرتجعات (شاملة الضريبة)"     value={`(${fmt(data.revenue?.returns_value)})`} indent={1} color="red" />
+              <PnlRow label="صافي الإيرادات — بدون ضريبة (بطريقة سوفتيك)" value={fmt(data.revenue?.net_revenue)} indent={1} bold color="blue" />
 
-              {/* COGS */}
-              <PnlRow label="تكلفة البضاعة المباعة" bold separator />
-              <PnlRow label="إجمالي المشتريات"    value={fmt(data.cogs?.total_purchases)} indent={1} />
-              <PnlRow label="مرتجعات المشتريات"   value={`(${fmt(data.cogs?.total_purchase_returns)})`} indent={1} color="red" />
-              <PnlRow label="صافي المشتريات (تكلفة)" value={fmt(data.cogs?.net_purchases)} indent={1} bold />
+              {/* Cost of sales — SOFTECH's own */}
+              <PnlRow label="تكلفة المبيعات (سوفتيك)"
+                value={data.cogs?.cogs === null || data.cogs?.cogs === undefined
+                  ? (data.cost_basis_label || '—') : `(${fmt(data.cogs.cogs)})`}
+                indent={1} bold color={data.cogs?.cogs === null || data.cogs?.cogs === undefined ? undefined : 'red'} />
 
-              {/* Gross Profit */}
+              {/* Gross Profit = net revenue − cost of sales */}
               <PnlRow label="إجمالي الربح"
-                value={`${fmt(data.gross_profit)}  (${pct(data.gross_margin_pct)})`}
+                value={withPct(data.gross_profit, data.gross_margin_pct)}
                 bold separator
-                color={parseFloat(data.gross_profit) >= 0 ? 'green' : 'red'}
+                color={tone(data.gross_profit)}
               />
 
               {/* Expenses */}
@@ -116,15 +123,27 @@ export default function ProfitLossPage() {
 
               {/* Profits */}
               <PnlRow label="الربح التشغيلي" value={fmt(data.operating_profit)} bold separator
-                color={parseFloat(data.operating_profit) >= 0 ? 'green' : 'red'} />
+                color={tone(data.operating_profit)} />
               <PnlRow label="EBITDA"         value={fmt(data.ebitda)} indent={1} />
               <PnlRow label="صافي الربح"
-                value={`${fmt(data.net_profit)}  (${pct(data.net_margin_pct)})`}
+                value={withPct(data.net_profit, data.net_margin_pct)}
                 bold separator
-                color={parseFloat(data.net_profit) >= 0 ? 'green' : 'red'}
+                color={tone(data.net_profit)}
               />
+
+              {/* Memo — purchases are not the cost of sales (branches are stocked by transfer) */}
+              <PnlRow label="للعلم: المشتريات (ليست تكلفة المبيعات)" separator />
+              <PnlRow label="إجمالي المشتريات"    value={fmt(data.cogs?.total_purchases)} indent={1} />
+              <PnlRow label="مرتجعات المشتريات"   value={`(${fmt(data.cogs?.total_purchase_returns)})`} indent={1} />
+              <PnlRow label="صافي المشتريات"      value={fmt(data.cogs?.net_purchases)} indent={1} />
             </tbody>
           </table>
+
+          {data.cost_basis && data.cost_basis !== 'softech' && (
+            <div className="border-t border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700" data-tour="finance-pnl-cost-basis">
+              {data.cost_basis_label} — مجمل الربح وصافي الربح غير معروضين لهذا الشهر حتى تُزامن تكلفة المبيعات من سوفتيك.
+            </div>
+          )}
 
           {!data.is_complete && (
             <div className="border-t border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-700" data-tour="finance-pnl-incomplete">

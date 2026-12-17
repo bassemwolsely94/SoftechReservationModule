@@ -39,7 +39,8 @@ apps/insurance/line_edit_service.py::_revert_check_node
 apps/insurance/line_edit_service.py::_revert_write_node
 apps/insurance/line_edit_service.py::_write_line_node
 apps/insurance/reprice_service.py::_write_receipt
-apps/insurance/reprice_service.py::_revert_locked
+# reprice revert (audit 2026-12-16): moved into _revert_edit — table/field from a fixed whitelist, values bound '?'
+apps/insurance/reprice_service.py::_revert_edit
 apps/invoices/writer.py::_exec_insert
 apps/personal/writeback.py::_write_and_verify
 apps/pos_orders/writer.py::probe_cancel
@@ -71,7 +72,7 @@ apps/finance/queries/sybase_accounting.py::_fetch
 apps/finance/queries/sybase_accounting.py::get_acctrans_by_month
 apps/finance/queries/sybase_accounting.py::get_acctrans_columns
 apps/finance/queries/sybase_accounting.py::get_acctrans_monthly_totals
-apps/finance/queries/sybase_accounting.py::get_actual_cheques_by_month
+apps/finance/queries/sybase_accounting.py::get_vouchers_for_cashflow
 apps/finance/queries/sybase_accounting.py::get_bankstrans_by_month
 apps/finance/queries/sybase_accounting.py::get_branchesales_by_month
 apps/finance/queries/sybase_accounting.py::get_branchesales_monthly_aggregated

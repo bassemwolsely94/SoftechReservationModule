@@ -268,3 +268,34 @@ class OfferApplication(models.Model):
     def __str__(self):
         state = '✓' if self.was_applied else '✗'
         return f'{state} {self.offer} → {self.discount_amount}'
+
+
+class PosdiscpChange(models.Model):
+    """
+    OFF-4 (SOFTECH logic audit 2026-12-16): one Channel-A posdiscp change we wrote to SOFTECH items,
+    with the value SOFTECH held JUST BEFORE our UPDATE (read live, inside the write). A real revert
+    puts `previous_posdiscp` back (only while SOFTECH still holds `applied_posdiscp`); an unreverted
+    row also blocks a Channel-B percent offer on the same item (no double discount).
+    """
+    offer       = models.ForeignKey(Offer, on_delete=models.PROTECT, related_name='posdiscp_changes')
+    item        = models.ForeignKey('catalog.Item', null=True, blank=True, on_delete=models.SET_NULL,
+                                    related_name='+')
+    softech_id  = models.CharField(max_length=20, db_index=True)
+    previous_posdiscp = models.DecimalField(max_digits=5, decimal_places=2)
+    applied_posdiscp  = models.DecimalField(max_digits=5, decimal_places=2)
+    usercode    = models.CharField(max_length=10, blank=True)
+    applied_by  = models.ForeignKey('users.StaffProfile', null=True, blank=True,
+                                    on_delete=models.SET_NULL, related_name='+')
+    applied_at  = models.DateTimeField(auto_now_add=True)
+    reverted_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    reverted_by = models.ForeignKey('users.StaffProfile', null=True, blank=True,
+                                    on_delete=models.SET_NULL, related_name='+')
+    revert_result = models.CharField(max_length=60, blank=True)
+
+    class Meta:
+        ordering = ['-applied_at']
+        verbose_name = 'تغيير posdiscp لعرض'
+        verbose_name_plural = 'تغييرات posdiscp للعروض'
+
+    def __str__(self):
+        return f'{self.softech_id}: {self.previous_posdiscp} → {self.applied_posdiscp}'

@@ -308,6 +308,10 @@ def request_replication(request, pk):
         return Response({'detail': 'تعذر الاتصال بقاعدة بيانات ERP حالياً'}, status=503)
 
 
+def _truthy(v):
+    return str(v).strip().lower() in ('1', 'true', 'yes', 'on')
+
+
 @api_view(['POST'])
 @permission_classes([IsAdminRole])
 def request_force_replication(request, pk):
@@ -322,7 +326,8 @@ def request_force_replication(request, pk):
     # Repair preserves the item's original editor — no approver usercode needed.
     mode = request.data.get('mode', 'restamp')
     from .replication import force_replication
-    out = force_replication(obj.item.softech_id, mode=mode, actor=request.user)
+    out = force_replication(obj.item.softech_id, mode=mode, actor=request.user,
+                            allow_push=_truthy(request.data.get('allow_push')))   # PRC-3
     return Response(out)
 
 
@@ -613,7 +618,8 @@ def repair_gaps(request):
     items = sorted({g.item_softech_id for g in gaps})
     results = {}
     for code in items:
-        out = force_replication(code, mode=mode, actor=request.user)
+        out = force_replication(code, mode=mode, actor=request.user,
+                                allow_push=_truthy(request.data.get('allow_push')))   # PRC-3
         results[code] = out
 
     # Mark gaps repaired + re-verify

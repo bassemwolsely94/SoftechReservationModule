@@ -238,7 +238,8 @@ def _line_row(ln, new_isr, idx, usercode):
         'itemsaleprice': float(ln['itemsaleprice']), 'itemsalestax': 0,
         'itemcostprice': float(ln['itemcostprice']),
         'usercode': usercode, 'trans_time': _NOW,
-        'suppcode': (ln['suppcode'] or None), 'posuppcode': (ln['suppcode'] or None),
+        # _write_isr keeps only lines with a supplier code (ISR-1): both columns are NOT NULL
+        'suppcode': str(ln['suppcode']).strip(), 'posuppcode': str(ln['suppcode']).strip(),
         'itemsource': 4,
     }
 
@@ -254,6 +255,13 @@ def _write_isr(conn, source_branch, dest_branch, lines, usercode, *, do_commit, 
     tran; stockisr has no financial trigger so the sp_expirytrans CHAINED trap that
     the stktrans writers avoid does not apply here.
     """
+    from apps.purchasing import isr_guards
+    lines, dropped = isr_guards.split_supplier_lines(lines)   # ISR-1: suppcode NOT NULL — never send None
+    if dropped:
+        logger.warning('[isr_writer] %d line(s) without a supplier code left out of the ISR: %s', len(dropped),
+                       ', '.join(str(l.get('itemcode', '')) for l in dropped[:20]))
+    if not lines:
+        raise ValueError('كل أسطر الطلب بلا كود مورد — لا يوجد ما يُرحَّل.')
     prefix = isr_prefix(source_branch)                # isrdocnumber middle = SOURCE branch
     n = len(lines)
     jconn = conn._conn
@@ -293,7 +301,8 @@ def _write_isr(conn, source_branch, dest_branch, lines, usercode, *, do_commit, 
             jconn.rollback()
         cur.close()
         return {'isrdocnumber': int(new_isr), 'lines_found': cnt, 'lines_expected': n,
-                'verified': verified, 'committed': committed}
+                'verified': verified, 'committed': committed,
+                'dropped_no_supplier': [str(l.get('itemcode', '')) for l in dropped]}
     except Exception:
         try:
             jconn.rollback()

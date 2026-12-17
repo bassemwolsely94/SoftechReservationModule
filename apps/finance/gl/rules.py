@@ -21,9 +21,10 @@ SOURCE_FIELDS = {
     'sales_tenders': ('net', 'sales', 'returns'),
     'credit_sales': ('credit', 'gross_share', 'discount_share', 'tax_share'),
     'purchases': ('value', 'net', 'vat'),   # Ruling P32: net = value - SOFTECH invoice VAT
-    'supplier_payments': ('amount',),
+    # FRD-8: deductions = cheqvaluediscount + tax + damgha + other (only on vouchers that have them)
+    'supplier_payments': ('amount', 'deductions'),
     'cheque_maturity': ('amount',),
-    'customer_collections': ('amount',),
+    'customer_collections': ('amount', 'deductions'),
     'expenses': ('amount',),
     'treasury_other': ('amount',),
 }

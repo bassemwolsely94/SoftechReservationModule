@@ -4,7 +4,7 @@ and the throttle gate. Pure logic — no DB (SimpleTestCase)."""
 from datetime import timedelta
 from unittest import mock
 
-from django.test import SimpleTestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 
 from apps.sync import tasks
@@ -65,3 +65,39 @@ class SlowThrottleTests(SimpleTestCase):
         with mock.patch.object(tasks, '_in_peak_hours', return_value=True), \
                 mock.patch.object(tasks, '_last_slow_run_start', return_value=None):
             self.assertFalse(tasks._slow_tick_throttled(now=now))
+
+
+class FailedRunDoesNotThrottleTests(TestCase):
+    """2026-12-16: the 16:16 slow run failed (JZ0C0) and the throttle still counted it, so
+    the 18:16 tick waited and customers went 3 h without a refresh. Failed runs are skipped."""
+
+    def _run(self, status, minutes_ago):
+        from apps.sync.models import SyncRun
+        r = SyncRun.objects.create(lane='slow', status=status)
+        SyncRun.objects.filter(pk=r.pk).update(
+            started_at=timezone.now() - timedelta(minutes=minutes_ago))
+
+    @override_settings(SYNC_SLOW_MINUTES_PEAK=180)
+    def test_recent_failed_run_does_not_throttle(self):
+        self._run('success', 240)
+        self._run('failed', 120)
+        with mock.patch.object(tasks, '_in_peak_hours', return_value=True):
+            self.assertFalse(tasks._slow_tick_throttled())
+
+    @override_settings(SYNC_SLOW_MINUTES_PEAK=180)
+    def test_recent_successful_run_still_throttles(self):
+        self._run('failed', 30)
+        self._run('success', 120)
+        with mock.patch.object(tasks, '_in_peak_hours', return_value=True):
+            self.assertTrue(tasks._slow_tick_throttled())
+
+    @override_settings(SYNC_SLOW_MINUTES_PEAK=180)
+    def test_running_run_still_counts(self):
+        self._run('running', 20)
+        with mock.patch.object(tasks, '_in_peak_hours', return_value=True):
+            self.assertTrue(tasks._slow_tick_throttled())
+
+    def test_first_run_after_restart_unchanged(self):
+        # the start-up path still sees every run (failed included)
+        self._run('failed', 10)
+        self.assertIsNotNone(tasks._last_slow_run_start())

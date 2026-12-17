@@ -155,8 +155,9 @@ def _suppliers(g):
     """Post-dated cheques, payables net of unallocated cheques, internal accounts and no-terms."""
     from django.db.models import Sum
     from .models import Allocation, Payment
+    from .recon_balances import direction_q
     internal = ST.internal_codes()
-    cheques = list(Payment.objects.filter(party_type='supplier', direction='out', financial_doc_code='20',
+    cheques = list(Payment.objects.filter(direction_q('out'), party_type='supplier', financial_doc_code='20',
                                           voucher_date__gt=g.as_of)
                    .exclude(chain_role__in=VOIDED).select_related('party'))
     allocated = dict(Allocation.objects.filter(payment__in=cheques, origin__in=NATIVE)

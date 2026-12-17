@@ -371,9 +371,8 @@ class Command(BaseCommand):
                     # ── Reconcile against the receipt (25) document's own lines
                     received_items = []
                     if received_date and receipt_doc:
-                        received_items, _, _ = self._fetch_items(
-                            conn, receipt_doc, recv_code, branch_map, doccode='25'
-                        )
+                        received_items = self._fetch_received_items(
+                            conn, receipt_doc, recv_code, branch_map)
 
                 # ── Determine transit status ──────────────────────────────────
                 if t_status is not None:
@@ -606,10 +605,8 @@ class Command(BaseCommand):
                         last_synced_at=timezone.now())
                     continue
 
-                received_items, _, _ = self._fetch_items(
-                    conn, receipt_doc, tt.erp_receiving_branch_code,
-                    branch_map, doccode='25',
-                )
+                received_items = self._fetch_received_items(
+                    conn, receipt_doc, tt.erp_receiving_branch_code, branch_map)
                 if received_items:
                     recon = compute_reconciliation(tt.items_snapshot, received_items)
                     new_status = 'erp_mismatch' if recon['has_discrepancy'] else 'received'
@@ -660,6 +657,7 @@ class Command(BaseCommand):
 
         ABSOLUTE RULE: SELECT ONLY on Sybase.
         """
+        self._receipt_docs = []
         if not recv_code:
             return None, ''
         try:
@@ -690,7 +688,15 @@ class Command(BaseCommand):
             if not rows:
                 return None, ''
 
-            # Multiple receipts for one issue are not expected; take the latest.
+            # RD-6: one 125 can be received in several 25 documents (partial / split receipts).
+            # Report the latest as the "receipt doc", but remember every matched doc so the
+            # received lines are SUMMED across all of them (_fetch_received_items).
+            self._receipt_docs = []
+            for r in rows:
+                try:
+                    self._receipt_docs.append(str(int(float(str(r[0])))))
+                except (ValueError, TypeError):
+                    self._receipt_docs.append(str(r[0]).strip())
             best = max(rows, key=lambda r: str(r[1] or ''))
             raw_doc, raw_date = best[0], best[1]
             try:
@@ -714,6 +720,19 @@ class Command(BaseCommand):
         except Exception as exc:
             # The receipt row exists but couldn't be parsed — unknown, not "not received".
             raise ReceiptCheckError(f'unparseable receipt row: {exc}') from exc
+
+    def _fetch_received_items(self, conn, receipt_doc, recv_code, branch_map):
+        """RD-6: lines of EVERY 25 document matched to the current 125 (see _detect_receipt),
+        concatenated — compute_reconciliation sums them per item, so remaining qty per line is
+        125 qty − Σ matched 25 lines. Falls back to the single `receipt_doc`."""
+        docs = list(getattr(self, '_receipt_docs', None) or [])
+        if receipt_doc and receipt_doc not in docs:
+            docs.append(receipt_doc)
+        out = []
+        for d in docs:
+            items, _, _ = self._fetch_items(conn, d, recv_code, branch_map, doccode='25')
+            out.extend(items or [])
+        return out
 
     @staticmethod
     def _query_receipt(conn, params):

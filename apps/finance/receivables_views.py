@@ -74,13 +74,14 @@ def receivables_summary(request):
 @permission_classes([IsAuthenticated, FINANCE])
 def receivables_invoices(request, personcode):
     from apps.finance.models import Payment
+    from apps.finance.recon_balances import direction_q
     as_of = _as_of(request)
     rows = R.open_invoices(personcode, as_of)
     if request.query_params.get('overdue') in ('1', 'true'):
         rows = [r for r in rows if r['overdue']]
     if request.query_params.get('bucket'):
         rows = [r for r in rows if r['bucket'] == request.query_params['bucket']]
-    receipts = (Payment.objects.filter(party__softech_personcode=personcode, party_type='customer', direction='in')
+    receipts = (Payment.objects.filter(direction_q('in'), party__softech_personcode=personcode, party_type='customer')
                 .order_by('-voucher_date')[:12])
     return Response({
         'invoices': [{**_j(r), 'expected_basis_label': BASIS_LABELS[r['expected_basis']]} for r in rows],
