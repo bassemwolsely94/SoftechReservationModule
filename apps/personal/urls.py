@@ -1,7 +1,7 @@
 """apps/personal/urls.py — mounted at /api/personal/"""
 from django.urls import path
 
-from . import saved_views_api, views
+from . import grid_layouts_api, saved_views_api, views
 
 urlpatterns = [
     # person search (for claiming)
@@ -29,4 +29,7 @@ urlpatterns = [
     # C23 saved filters per user on worklist screens
     path('saved-views/', saved_views_api.saved_views, name='personal-saved-views'),
     path('saved-views/<int:pk>/', saved_views_api.saved_view_detail, name='personal-saved-view-detail'),
+
+    # grid columns wave 1: own column order per data grid
+    path('grid-layouts/<str:grid>/', grid_layouts_api.grid_layout, name='personal-grid-layout'),
 ]
