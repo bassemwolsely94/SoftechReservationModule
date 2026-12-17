@@ -4,7 +4,9 @@ The server decides whether an undo is allowed; the screen only shows `undo_until
 """
 import datetime
 
+from django.db import connection
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from apps.audit.models import AuditLog
@@ -149,3 +151,15 @@ class TransferRecUndoTests(TestCase):
         self.TR.objects.filter(pk=self.rec.pk).update(status='executed', reviewed_at=timezone.now())
         self.rec.refresh_from_db()
         self.assertIsNone(TransferRecommendationSerializer(self.rec).data['undo_until'])      # executed
+
+    def test_undo_reads_the_row_under_a_lock(self):
+        """The checks and the write run on a locked row, so a concurrent approve->executed or a
+        second undo cannot slip in between (race fix, 2026-12-17)."""
+        self._decide('approved')
+        with CaptureQueriesContext(connection) as ctx:
+            self.assertEqual(self._undo().status_code, 200)
+        self.assertTrue(any('FOR UPDATE' in q['sql'] and 'purchasing_transferrecommendation' in q['sql']
+                            for q in ctx.captured_queries))
+        # the second undo finds a pending row: refused, one audit row only
+        self.assertEqual(self._undo().status_code, 400)
+        self.assertEqual(AuditLog.objects.filter(action='transfer_rec_status_undone').count(), 1)

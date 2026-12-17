@@ -2470,36 +2470,39 @@ def transfer_rec_undo(request, pk):
     either being the one who decided or purchasing finalize (supervisor). Audited; never touches SOFTECH.
     """
     from core.permissions import matrix_allows
-    from django.utils import timezone as _tz
+    from django.db import transaction
     staff = getattr(request.user, 'staff_profile', None)
     if not matrix_allows(staff, 'purchasing', 'approve'):
         return Response({'detail': 'غير مصرح'}, status=403)
 
-    try:
-        rec = TransferRecommendation.objects.get(pk=pk)
-    except TransferRecommendation.DoesNotExist:
-        return Response({'detail': 'التوصية غير موجودة'}, status=404)
+    # lock the row so a concurrent PATCH (approved → executed) or a second undo cannot slip between
+    # the checks and the write
+    with transaction.atomic():
+        try:
+            rec = TransferRecommendation.objects.select_for_update().get(pk=pk)
+        except TransferRecommendation.DoesNotExist:
+            return Response({'detail': 'التوصية غير موجودة'}, status=404)
 
-    if rec.status not in ('approved', 'rejected'):
-        return Response({'detail': 'لا يوجد قرار للتراجع عنه'}, status=400)
-    if rec.transfer_requests.exists():
-        return Response({'detail': 'تم إنشاء طلب تحويل — لا يمكن التراجع'}, status=400)
-    if not transfer_undo_open(rec):
-        return Response({'detail': f'انتهت مهلة التراجع ({TRANSFER_UNDO_MINUTES} دقائق)'}, status=400)
-    if rec.reviewed_by_id != request.user.pk and not matrix_allows(staff, 'purchasing', 'finalize'):
-        return Response({'detail': 'التراجع لصاحب القرار أو المشرف'}, status=403)
+        if rec.status not in ('approved', 'rejected'):
+            return Response({'detail': 'لا يوجد قرار للتراجع عنه'}, status=400)
+        if rec.transfer_requests.exists():
+            return Response({'detail': 'تم إنشاء طلب تحويل — لا يمكن التراجع'}, status=400)
+        if not transfer_undo_open(rec):
+            return Response({'detail': f'انتهت مهلة التراجع ({TRANSFER_UNDO_MINUTES} دقائق)'}, status=400)
+        if rec.reviewed_by_id != request.user.pk and not matrix_allows(staff, 'purchasing', 'finalize'):
+            return Response({'detail': 'التراجع لصاحب القرار أو المشرف'}, status=403)
 
-    old_status, old_by, old_at = rec.status, rec.reviewed_by_id, rec.reviewed_at
-    rec.status = 'pending'
-    rec.reviewed_by = None
-    rec.reviewed_at = None
-    rec.save(update_fields=['status', 'reviewed_by', 'reviewed_at'])
-    from apps.audit.models import AuditLog
-    AuditLog.log('transfer_rec_status_undone', user=staff, obj=rec, request=request,
-                 changes={'status': [old_status, 'pending']},
-                 extra={'original_reviewed_by': old_by,
-                        'original_reviewed_at': old_at.isoformat() if old_at else None})
-    logger.info('[TransferRec] pk=%d undone (%s → pending) by %s', pk, old_status, request.user)
+        old_status, old_by, old_at = rec.status, rec.reviewed_by_id, rec.reviewed_at
+        rec.status = 'pending'
+        rec.reviewed_by = None
+        rec.reviewed_at = None
+        rec.save(update_fields=['status', 'reviewed_by', 'reviewed_at'])
+        from apps.audit.models import AuditLog
+        AuditLog.log('transfer_rec_status_undone', user=staff, obj=rec, request=request,
+                     changes={'status': [old_status, 'pending']},
+                     extra={'original_reviewed_by': old_by,
+                            'original_reviewed_at': old_at.isoformat() if old_at else None})
+        logger.info('[TransferRec] pk=%d undone (%s → pending) by %s', pk, old_status, request.user)
     return Response(TransferRecommendationSerializer(rec).data)
 
 
