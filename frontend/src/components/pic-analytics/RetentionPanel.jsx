@@ -6,7 +6,9 @@
 import useGridKeyboard from '../../hooks/useGridKeyboard'
 import useServerSort from '../../hooks/useServerSort'
 import useSortableRows from '../../hooks/useSortableRows'
+import useColumnOrder from '../../hooks/useColumnOrder'
 import SortTh from '../SortTh'
+import ColumnOrderReset from '../ColumnOrderReset'
 import { BarRow, KpiCard, fmt, fmtDate, fmtPct } from './KpiCards'
 import Explain from './Explain'
 
@@ -34,37 +36,49 @@ function Overdue({ data, page, onPage, factor, ordering, onOrdering }) {
   const pages = Math.max(1, Math.ceil(count / 50))
   const kb = useGridKeyboard({ rows, getKey: r => r.pic })
   const { headerProps } = useServerSort(ordering, onOrdering, { allowed: OVERDUE_SORTS })
+  const N = 'px-3 py-1.5 tabular-nums text-center'
+  const co = useColumnOrder('pic.overdue', [
+    { key: 'name', label: 'العميل', sort: 'text', th: 'px-3 py-2 text-right', td: 'px-3 py-1.5', cell: r => (<>
+      <div className="font-medium text-gray-800">{r.name || '—'}</div>
+      <div className="text-gray-400 tabular-nums">{r.pic}{r.phone ? ` · ${r.phone}` : ''}</div>
+    </>) },
+    { key: 'last_visit', label: 'آخر زيارة', sort: 'date', th: 'px-3 py-2', td: N, title: 'تاريخ آخر يوم شراء حتى نهاية الفترة',
+      cell: r => fmtDate(r.last_visit) },
+    { key: 'cycle_days', label: 'الدورة (يوم)', sort: 'number', th: 'px-3 py-2', td: N, title: 'متوسط الأيام بين زياراته',
+      cell: r => fmt(r.cycle_days, 1) },
+    { key: 'days_overdue', label: 'أيام التأخير', sort: 'number', th: 'px-3 py-2', td: `${N} text-red-600 font-bold`,
+      title: `الأيام من آخر زيارة − ${fmt(factor, 1)}× الدورة`, cell: r => fmt(r.days_overdue) },
+    { key: 'lifetime_net', label: 'إجمالي الشراء', sort: 'number', th: 'px-3 py-2', td: N,
+      title: 'صافي مشترياته (لمدير الفرع: من فرعه فقط)', cell: r => fmt(r.lifetime_net) },
+  ])
   return (
     <div className="bg-white rounded-xl border border-gray-200 overflow-hidden" data-tour="pic-analytics-overdue">
-      <h3 className="text-sm font-bold text-gray-700 px-4 pt-3">عملاء تأخروا عن دورة شرائهم</h3>
+      <div className="flex items-center justify-between gap-2 px-4 pt-3">
+        <h3 className="text-sm font-bold text-gray-700">عملاء تأخروا عن دورة شرائهم</h3>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
+      </div>
       <Explain id="ret-overdue-table" className="px-4 pb-1"
                hint={`الدورة (يوم) = متوسط الأيام بين الزيارات · أيام التأخير = الأيام من آخر زيارة − ${fmt(factor, 1)}× الدورة · إجمالي الشراء = صافي مشترياته (لمدير الفرع: من فرعه فقط)`} />
       <div {...kb.containerProps} className={`overflow-x-auto ${kb.containerProps.className}`}>
         <table className="w-full text-xs">
           <thead className="bg-gray-50 text-gray-500">
-            <tr><SortTh {...headerProps('name', 'text')} className="px-3 py-2 text-right">العميل</SortTh>
-              <SortTh {...headerProps('last_visit', 'date')} className="px-3 py-2" title="تاريخ آخر يوم شراء حتى نهاية الفترة">آخر زيارة</SortTh>
-              <SortTh {...headerProps('cycle_days', 'number')} className="px-3 py-2" title="متوسط الأيام بين زياراته">الدورة (يوم)</SortTh>
-              <SortTh {...headerProps('days_overdue', 'number')} className="px-3 py-2" title={`الأيام من آخر زيارة − ${fmt(factor, 1)}× الدورة`}>أيام التأخير</SortTh>
-              <SortTh {...headerProps('lifetime_net', 'number')} className="px-3 py-2" title="صافي مشترياته (لمدير الفرع: من فرعه فقط)">إجمالي الشراء</SortTh></tr>
+            <tr>
+              {co.ordered.map(c => (
+                <SortTh key={c.key} {...headerProps(c.key, c.sort)} className={c.th} title={c.title}
+                        colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+              ))}
+            </tr>
           </thead>
           <tbody>
             {rows.map(r => {
               const rp = kb.rowProps(r)
               return (
                 <tr key={r.pic} {...rp} className={`border-t border-gray-100 hover:bg-gray-50 ${rp.className}`}>
-                  <td className="px-3 py-1.5">
-                    <div className="font-medium text-gray-800">{r.name || '—'}</div>
-                    <div className="text-gray-400 tabular-nums">{r.pic}{r.phone ? ` · ${r.phone}` : ''}</div>
-                  </td>
-                  <td className="px-3 py-1.5 tabular-nums text-center">{fmtDate(r.last_visit)}</td>
-                  <td className="px-3 py-1.5 tabular-nums text-center">{fmt(r.cycle_days, 1)}</td>
-                  <td className="px-3 py-1.5 tabular-nums text-center text-red-600 font-bold">{fmt(r.days_overdue)}</td>
-                  <td className="px-3 py-1.5 tabular-nums text-center">{fmt(r.lifetime_net)}</td>
+                  {co.ordered.map(c => <td key={c.key} className={c.td}>{c.cell(r)}</td>)}
                 </tr>
               )
             })}
-            {rows.length === 0 && <tr><td colSpan={5} className="px-3 py-6 text-center text-gray-400">لا عملاء متأخرون</td></tr>}
+            {rows.length === 0 && <tr><td colSpan={co.ordered.length} className="px-3 py-6 text-center text-gray-400">لا عملاء متأخرون</td></tr>}
           </tbody>
         </table>
       </div>
