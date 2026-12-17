@@ -5,7 +5,7 @@
  * C1 — Analytics panel: KPIs, avg cycle time, top items, branch flow, rejection rate
  * C3 — Discrepancy report: received vs approved quantity mismatches
  */
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { transfersApi } from '../api/client'
 import { useNavigate } from 'react-router-dom'
@@ -14,6 +14,8 @@ import { fa } from '../utils/flowArrow'
 import SortTh from '../components/SortTh'
 import useSortableRows from '../hooks/useSortableRows'
 import useServerSort from '../hooks/useServerSort'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 
 const fmt    = (n, d = 0) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d })
 const fmtPct = n => `${Number(n || 0).toFixed(1)}%`
@@ -68,6 +70,27 @@ const rejectionValue = (r, k) => (
 
 // ── C1 — Analytics Panel ──────────────────────────────────────────────────────
 
+const REJ_TH = 'text-right py-2 text-xs font-semibold text-gray-400'
+const REJ_COLS = [
+  { key: 'branch', label: 'الفرع المصدر', type: 'text', cell: row => <td className="py-2 font-medium text-gray-800">{row['supplying_branch__name_ar'] || '—'}</td> },
+  { key: 'total', label: 'إجمالي', type: 'number', cell: row => <td className="py-2 tabular-nums text-gray-600">{row.total}</td> },
+  { key: 'rejected', label: 'مرفوض', type: 'number', cell: row => <td className="py-2 tabular-nums text-red-600 font-semibold">{row.rejected}</td> },
+  { key: 'pct', label: 'نسبة الرفض', type: 'number', cell: row => {
+    const pct = row.total > 0 ? (row.rejected / row.total * 100) : 0
+    return (
+      <td className="py-2">
+        <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+          pct > 30 ? 'bg-red-100 text-red-700'
+          : pct > 10 ? 'bg-amber-100 text-amber-700'
+          : 'bg-green-100 text-green-700'
+        }`}>
+          {fmtPct(pct)}
+        </span>
+      </td>
+    )
+  } },
+]
+
 function AnalyticsPanel({ days }) {
   const { data, isLoading } = useQuery({
     queryKey: ['transfers-analytics', days],
@@ -76,6 +99,7 @@ function AnalyticsPanel({ days }) {
   })
   // all branches are loaded → sort in the browser (hook before the early return)
   const rejection = useSortableRows(data?.rejection_by_branch || [], { getValue: rejectionValue })
+  const rco = useColumnOrder('transfers.analytics.rejection', REJ_COLS)
 
   if (isLoading) return (
     <div className="animate-pulse space-y-4">
@@ -144,37 +168,23 @@ function AnalyticsPanel({ days }) {
       {/* Rejection by supplying branch */}
       {rejection_by_branch.length > 0 && (
         <div className="card" data-tour="analytics-transfers-rejections">
-          <div className="text-sm font-bold text-gray-700 mb-4">معدل الرفض حسب الفرع المصدر</div>
+          <div className="text-sm font-bold text-gray-700 mb-4">معدل الرفض حسب الفرع المصدر <ColumnOrderReset isCustom={rco.isCustom} reset={rco.reset} className="ms-2 font-normal" /></div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-gray-100">
-                  <SortTh {...rejection.headerProps('branch', 'text')} className="text-right py-2 text-xs font-semibold text-gray-400">الفرع المصدر</SortTh>
-                  <SortTh {...rejection.headerProps('total', 'number')} className="text-right py-2 text-xs font-semibold text-gray-400">إجمالي</SortTh>
-                  <SortTh {...rejection.headerProps('rejected', 'number')} className="text-right py-2 text-xs font-semibold text-gray-400">مرفوض</SortTh>
-                  <SortTh {...rejection.headerProps('pct', 'number')} className="text-right py-2 text-xs font-semibold text-gray-400">نسبة الرفض</SortTh>
+                  {rco.ordered.map(c => (
+                    <SortTh key={c.key} {...rejection.headerProps(c.key, c.type)} className={REJ_TH}
+                            colProps={rco.colProps(c.key)} dropTarget={rco.dropTarget}>{c.label}</SortTh>
+                  ))}
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-50">
-                {rejection.sorted.map((row, i) => {
-                  const pct = row.total > 0 ? (row.rejected / row.total * 100) : 0
-                  return (
-                    <tr key={i} className="hover:bg-gray-50">
-                      <td className="py-2 font-medium text-gray-800">{row['supplying_branch__name_ar'] || '—'}</td>
-                      <td className="py-2 tabular-nums text-gray-600">{row.total}</td>
-                      <td className="py-2 tabular-nums text-red-600 font-semibold">{row.rejected}</td>
-                      <td className="py-2">
-                        <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
-                          pct > 30 ? 'bg-red-100 text-red-700'
-                          : pct > 10 ? 'bg-amber-100 text-amber-700'
-                          : 'bg-green-100 text-green-700'
-                        }`}>
-                          {fmtPct(pct)}
-                        </span>
-                      </td>
-                    </tr>
-                  )
-                })}
+                {rejection.sorted.map((row, i) => (
+                  <tr key={i} className="hover:bg-gray-50">
+                    {rco.ordered.map(c => <Fragment key={c.key}>{c.cell(row)}</Fragment>)}
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
@@ -185,6 +195,28 @@ function AnalyticsPanel({ days }) {
 }
 
 // ── C3 — Discrepancy Report ───────────────────────────────────────────────────
+
+const DISC_TH = 'text-right px-4 py-2 text-xs font-semibold text-gray-400'
+const DISC_COLS = [
+  { key: 'request_number', label: 'رقم الطلب', type: 'text', cell: d => <td className="px-4 py-2 font-mono font-bold text-brand-700 text-xs">{d.request_number}</td> },
+  { key: 'item_name', label: 'الصنف', type: 'text', cell: d => (
+    <td className="px-4 py-2">
+      <div className="font-medium text-gray-800 text-xs break-words max-w-40">{d.item_name}</div>
+      <div className="text-[10px] text-gray-400 font-mono">{d.item_code}</div>
+    </td>) },
+  { key: 'supplying_branch', label: 'المصدر', type: 'text', cell: d => <td className="px-4 py-2 text-xs text-gray-600">{d.supplying_branch}</td> },
+  { key: 'approved_quantity', label: 'المُرسَل', type: 'number', cell: d => <td className="px-4 py-2 font-bold tabular-nums text-blue-700">{d.expected_quantity ?? d.approved_quantity}</td> },
+  { key: 'received_quantity', label: 'مستلم', type: 'number', cell: d => <td className="px-4 py-2 font-bold tabular-nums text-green-700">{d.received_quantity}</td> },
+  { key: 'discrepancy', label: 'الفرق', type: 'number', cell: d => (
+    <td className="px-4 py-2">
+      <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+        d.short ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'
+      }`}>
+        {d.short ? '-' : '+'}{Math.abs(d.discrepancy)} ({d.discrepancy_pct}%)
+      </span>
+    </td>) },
+  { key: 'completed_at', label: 'التاريخ', type: 'date', cell: d => <td className="px-4 py-2 text-xs text-gray-400">{fmtDate(d.completed_at)}</td> },
+]
 
 function DiscrepancyReport() {
   const navigate = useNavigate()
@@ -199,6 +231,7 @@ function DiscrepancyReport() {
     placeholderData: keepPreviousData,
     staleTime: 300_000,
   })
+  const co = useColumnOrder('transfers.analytics.discrepancy', DISC_COLS)
 
   if (isLoading) return (
     <div className="animate-pulse h-48 bg-gray-100 rounded-xl" />
@@ -219,19 +252,17 @@ function DiscrepancyReport() {
       <div className="px-4 py-3 bg-red-50 border-b border-red-100 flex items-center gap-2">
         <span className="text-sm font-bold text-red-800">تقرير التباينات</span>
         <span className="text-xs bg-red-600 text-white px-2 py-0.5 rounded-full font-bold">{discrepancies.length}</span>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         <div className="text-xs text-red-600 mr-auto">كمية مستلمة تختلف عن المعتمدة</div>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-gray-50 border-b border-gray-100">
             <tr>
-              <SortTh {...headerProps('request_number', 'text')} className="text-right px-4 py-2 text-xs font-semibold text-gray-400">رقم الطلب</SortTh>
-              <SortTh {...headerProps('item_name', 'text')} className="text-right px-4 py-2 text-xs font-semibold text-gray-400">الصنف</SortTh>
-              <SortTh {...headerProps('supplying_branch', 'text')} className="text-right px-4 py-2 text-xs font-semibold text-gray-400">المصدر</SortTh>
-              <SortTh {...headerProps('approved_quantity', 'number')} className="text-right px-4 py-2 text-xs font-semibold text-gray-400">المُرسَل</SortTh>
-              <SortTh {...headerProps('received_quantity', 'number')} className="text-right px-4 py-2 text-xs font-semibold text-gray-400">مستلم</SortTh>
-              <SortTh {...headerProps('discrepancy', 'number')} className="text-right px-4 py-2 text-xs font-semibold text-gray-400">الفرق</SortTh>
-              <SortTh {...headerProps('completed_at', 'date')} className="text-right px-4 py-2 text-xs font-semibold text-gray-400">التاريخ</SortTh>
+              {co.ordered.map(c => (
+                <SortTh key={c.key} {...headerProps(c.key, c.type)} className={DISC_TH}
+                        colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+              ))}
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-50">
@@ -239,22 +270,7 @@ function DiscrepancyReport() {
               <tr key={i}
                 className="hover:bg-red-50 cursor-pointer transition-colors"
                 onClick={() => navigate(`/transfers/${d.request_id}`)}>
-                <td className="px-4 py-2 font-mono font-bold text-brand-700 text-xs">{d.request_number}</td>
-                <td className="px-4 py-2">
-                  <div className="font-medium text-gray-800 text-xs break-words max-w-40">{d.item_name}</div>
-                  <div className="text-[10px] text-gray-400 font-mono">{d.item_code}</div>
-                </td>
-                <td className="px-4 py-2 text-xs text-gray-600">{d.supplying_branch}</td>
-                <td className="px-4 py-2 font-bold tabular-nums text-blue-700">{d.expected_quantity ?? d.approved_quantity}</td>
-                <td className="px-4 py-2 font-bold tabular-nums text-green-700">{d.received_quantity}</td>
-                <td className="px-4 py-2">
-                  <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
-                    d.short ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'
-                  }`}>
-                    {d.short ? '-' : '+'}{Math.abs(d.discrepancy)} ({d.discrepancy_pct}%)
-                  </span>
-                </td>
-                <td className="px-4 py-2 text-xs text-gray-400">{fmtDate(d.completed_at)}</td>
+                {co.ordered.map(c => <Fragment key={c.key}>{c.cell(d)}</Fragment>)}
               </tr>
             ))}
           </tbody>

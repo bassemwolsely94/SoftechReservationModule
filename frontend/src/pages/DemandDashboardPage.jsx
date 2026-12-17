@@ -2,7 +2,7 @@
  * DemandDashboardPage.jsx  —  /demand/dashboard
  * Lost Sales Analytics + Demand Intelligence
  */
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { demandApi } from '../api/client'
@@ -11,6 +11,8 @@ import useAuthStore from '../store/authStore'
 import { tint } from '../theme/theme'
 import SortTh from '../components/SortTh'
 import useSortableRows from '../hooks/useSortableRows'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 import { notify } from '../components/ui'
 
 const BRAND  = 'rgb(var(--c-brand-600))'
@@ -80,6 +82,70 @@ function Section({ icon, title, children }) {
 }
 
 // ── Main Page ─────────────────────────────────────────────────────────────────
+
+// ── Movable columns of the three boards (header class per column; cells get (row, index)) ──
+const dHeads = (co, hp) => co.ordered.map(c => (c.type
+  ? <SortTh key={c.key} {...hp(c.key, c.type)} className={c.th} colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+  : <th key={c.key} className={c.th} data-col={c.key}>{c.label}</th>))
+const dCells = (co, r, i) => co.ordered.map(c => <Fragment key={c.key}>{c.cell(r, i)}</Fragment>)
+const DTH = 'text-right px-3 py-2 text-xs font-semibold text-gray-500'
+const RECON_COLS = [
+  { key: 'name', label: 'الصنف', type: 'text', th: DTH, cell: r => (
+    <td className="px-3 py-2">
+      <div className="text-sm text-gray-800 break-words max-w-[260px]">{r.item_name}</div>
+      <div className="text-[11px] text-gray-400 font-mono">{r.softech_id}</div>
+    </td>) },
+  { key: 'confirmed_lost_value', label: 'مؤكد', type: 'number', th: 'text-left px-3 py-2 text-xs font-semibold text-green-600', cell: r => (
+    <td className="px-3 py-2 text-left tabular-nums text-green-700 font-semibold">
+      {r.confirmed_lost_value.toLocaleString('en-US', { maximumFractionDigits: 0 })}
+    </td>) },
+  { key: 'inferred_lost_revenue', label: 'تقديري', type: 'number', th: 'text-left px-3 py-2 text-xs font-semibold text-red-600', cell: r => (
+    <td className="px-3 py-2 text-left tabular-nums text-red-700">
+      {r.inferred_lost_revenue.toLocaleString('en-US', { maximumFractionDigits: 0 })}
+    </td>) },
+  { key: 'coverage_pct', label: 'الالتقاط', type: 'number', th: 'text-left px-3 py-2 text-xs font-semibold text-blue-600', cell: r => (
+    <td className="px-3 py-2 text-left tabular-nums">
+      <span className={`badge text-xs ${
+        r.coverage_pct == null ? 'bg-gray-100 text-gray-500'
+        : r.coverage_pct >= 50 ? 'bg-green-100 text-green-700'
+        : r.coverage_pct > 0 ? 'bg-orange-100 text-orange-700'
+        : 'bg-red-100 text-red-700'
+      }`}>
+        {r.coverage_pct != null ? `${r.coverage_pct}%` : '—'}
+      </span>
+    </td>) },
+]
+const SUG_COLS = [
+  { key: 'name', label: 'الصنف', type: 'text', th: DTH, cell: r => (
+    <td className="px-3 py-2">
+      <div className="text-sm text-gray-800 break-words max-w-[260px]">{r.item__name}</div>
+      <div className="text-[11px] text-gray-400 font-mono">{r.item__softech_id}</div>
+    </td>) },
+  { key: 'suggested_qty', label: 'الكمية المقترحة', type: 'number', th: 'text-left px-3 py-2 text-xs font-semibold text-brand-600', cell: r => (
+    <td className="px-3 py-2 text-left tabular-nums font-bold" style={{ color: BRAND }}>
+      {Math.round(r.suggested_qty).toLocaleString('en-US')}
+    </td>) },
+  { key: 'demand_count', label: 'عدد الطلبات', type: 'number', th: 'text-left px-3 py-2 text-xs font-semibold text-gray-500', cell: r => <td className="px-3 py-2 text-left tabular-nums text-gray-600">{r.demand_count}</td> },
+  { key: 'lost_value', label: 'قيمة ضائعة', type: 'number', th: 'text-left px-3 py-2 text-xs font-semibold text-red-600', cell: r => (
+    <td className="px-3 py-2 text-left tabular-nums text-red-700">
+      {Math.round(r.lost_value).toLocaleString('en-US')} ج.م
+    </td>) },
+  { key: 'network_stock', label: 'المخزون الآن', type: 'number', th: 'text-left px-3 py-2 text-xs font-semibold text-gray-500', cell: r => (
+    <td className="px-3 py-2 text-left tabular-nums text-gray-500">
+      {Math.round(r.network_stock).toLocaleString('en-US')}
+    </td>) },
+]
+const BOARD_COLS = [
+  { key: 'rank', label: '#', pinned: true, th: DTH, cell: (r, i) => <td className="px-3 py-2 text-gray-400 tabular-nums">{i + 1}</td> },
+  { key: 'name', label: 'الموظف', type: 'text', th: DTH, cell: r => <td className="px-3 py-2 font-semibold text-gray-800">{r.name}</td> },
+  { key: 'branch', label: 'الفرع', type: 'text', th: DTH, cell: r => <td className="px-3 py-2 text-xs text-gray-500">{r.branch}</td> },
+  { key: 'total', label: 'طلبات', type: 'number', th: 'text-left px-3 py-2 text-xs font-semibold text-brand-600', cell: r => <td className="px-3 py-2 text-left tabular-nums font-bold" style={{ color: BRAND }}>{r.total}</td> },
+  { key: 'fulfillment_rate', label: 'توريد %', type: 'number', th: 'text-left px-3 py-2 text-xs font-semibold text-green-600', cell: r => <td className="px-3 py-2 text-left tabular-nums text-green-700">{r.fulfillment_rate}%</td> },
+  { key: 'captured_value', label: 'قيمة مُسجَّلة', type: 'number', th: 'text-left px-3 py-2 text-xs font-semibold text-gray-500', cell: r => (
+    <td className="px-3 py-2 text-left tabular-nums text-gray-600">
+      {Math.round(r.captured_value).toLocaleString('en-US')} ج.م
+    </td>) },
+]
 
 export default function DemandDashboardPage() {
   const navigate = useNavigate()
@@ -162,6 +228,9 @@ export default function DemandDashboardPage() {
   const reconSort = useSortableRows(reconTop, { getValue: (r, k) => (k === 'name' ? r.item_name : r[k]) })
   const sugSort   = useSortableRows(sugTop, { getValue: (r, k) => (k === 'name' ? r.item__name : r[k]) })
   const boardSort = useSortableRows(boardTop)
+  const reconCo = useColumnOrder('demand.dashboard.reconciliation', RECON_COLS)
+  const sugCo   = useColumnOrder('demand.dashboard.suggestions', SUG_COLS)
+  const boardCo = useColumnOrder('demand.dashboard.leaderboard', BOARD_COLS)
 
   return (
     <div className="min-h-full bg-gray-50" dir="rtl">
@@ -438,6 +507,7 @@ export default function DemandDashboardPage() {
               "نسبة الالتقاط" = كم من الخسارة التقديرية تمكّنّا من ربطها بعميل حقيقي.
               ارتفاعها يعني تحسّن انضباط تسجيل الطلب الضائع.
               {recon.latest_calc_date && ` · أحدث تشغيل للمحرك: ${recon.latest_calc_date}`}
+              <ColumnOrderReset isCustom={reconCo.isCustom} reset={reconCo.reset} className="ms-2" />
             </p>
             {(recon.items || []).length === 0 ? (
               <div className="text-center py-6 text-gray-300 text-sm">لا توجد بيانات مطابقة</div>
@@ -446,35 +516,13 @@ export default function DemandDashboardPage() {
                 <table className="w-full text-sm">
                   <thead className="bg-gray-50 border-b border-gray-100">
                     <tr>
-                      <SortTh {...reconSort.headerProps('name', 'text')} className="text-right px-3 py-2 text-xs font-semibold text-gray-500">الصنف</SortTh>
-                      <SortTh {...reconSort.headerProps('confirmed_lost_value', 'number')} className="text-left px-3 py-2 text-xs font-semibold text-green-600">مؤكد</SortTh>
-                      <SortTh {...reconSort.headerProps('inferred_lost_revenue', 'number')} className="text-left px-3 py-2 text-xs font-semibold text-red-600">تقديري</SortTh>
-                      <SortTh {...reconSort.headerProps('coverage_pct', 'number')} className="text-left px-3 py-2 text-xs font-semibold text-blue-600">الالتقاط</SortTh>
+                      {dHeads(reconCo, reconSort.headerProps)}
                     </tr>
                   </thead>
                   <tbody>
-                    {reconSort.sorted.map(r => (
+                    {reconSort.sorted.map((r, i) => (
                       <tr key={r.item_id} className="border-b border-gray-50 last:border-0">
-                        <td className="px-3 py-2">
-                          <div className="text-sm text-gray-800 break-words max-w-[260px]">{r.item_name}</div>
-                          <div className="text-[11px] text-gray-400 font-mono">{r.softech_id}</div>
-                        </td>
-                        <td className="px-3 py-2 text-left tabular-nums text-green-700 font-semibold">
-                          {r.confirmed_lost_value.toLocaleString('en-US', { maximumFractionDigits: 0 })}
-                        </td>
-                        <td className="px-3 py-2 text-left tabular-nums text-red-700">
-                          {r.inferred_lost_revenue.toLocaleString('en-US', { maximumFractionDigits: 0 })}
-                        </td>
-                        <td className="px-3 py-2 text-left tabular-nums">
-                          <span className={`badge text-xs ${
-                            r.coverage_pct == null ? 'bg-gray-100 text-gray-500'
-                            : r.coverage_pct >= 50 ? 'bg-green-100 text-green-700'
-                            : r.coverage_pct > 0 ? 'bg-orange-100 text-orange-700'
-                            : 'bg-red-100 text-red-700'
-                          }`}>
-                            {r.coverage_pct != null ? `${r.coverage_pct}%` : '—'}
-                          </span>
-                        </td>
+                        {dCells(reconCo, r, i)}
                       </tr>
                     ))}
                   </tbody>
@@ -491,7 +539,8 @@ export default function DemandDashboardPage() {
               <p className="text-xs text-gray-400">
                 أصناف طلبها عملاء حقيقيون (مفتوحة + ضائعة) — أعلى إشارة شراء ثقةً. مرتّبة حسب القيمة الضائعة المؤكدة.
               </p>
-              <div className="flex gap-2" data-tour="demand-dashboard-suggestions">
+              <div className="flex gap-2 items-center" data-tour="demand-dashboard-suggestions">
+                <ColumnOrderReset isCustom={sugCo.isCustom} reset={sugCo.reset} />
                 <button onClick={exportSuggestionsCsv} className="btn-secondary text-xs px-3" data-tour="demand-dashboard-export">⬇ تصدير CSV</button>
                 <button onClick={pushSuggestions} disabled={pushing} data-tour="demand-dashboard-push-purchasing"
                   className="text-xs px-3 py-1.5 rounded-lg text-white font-semibold disabled:opacity-50"
@@ -504,30 +553,13 @@ export default function DemandDashboardPage() {
               <table className="w-full text-sm">
                 <thead className="bg-gray-50 border-b border-gray-100">
                   <tr>
-                    <SortTh {...sugSort.headerProps('name', 'text')} className="text-right px-3 py-2 text-xs font-semibold text-gray-500">الصنف</SortTh>
-                    <SortTh {...sugSort.headerProps('suggested_qty', 'number')} className="text-left px-3 py-2 text-xs font-semibold text-brand-600">الكمية المقترحة</SortTh>
-                    <SortTh {...sugSort.headerProps('demand_count', 'number')} className="text-left px-3 py-2 text-xs font-semibold text-gray-500">عدد الطلبات</SortTh>
-                    <SortTh {...sugSort.headerProps('lost_value', 'number')} className="text-left px-3 py-2 text-xs font-semibold text-red-600">قيمة ضائعة</SortTh>
-                    <SortTh {...sugSort.headerProps('network_stock', 'number')} className="text-left px-3 py-2 text-xs font-semibold text-gray-500">المخزون الآن</SortTh>
+                    {dHeads(sugCo, sugSort.headerProps)}
                   </tr>
                 </thead>
                 <tbody>
-                  {sugSort.sorted.map(r => (
+                  {sugSort.sorted.map((r, i) => (
                     <tr key={r.item_id} className="border-b border-gray-50 last:border-0">
-                      <td className="px-3 py-2">
-                        <div className="text-sm text-gray-800 break-words max-w-[260px]">{r.item__name}</div>
-                        <div className="text-[11px] text-gray-400 font-mono">{r.item__softech_id}</div>
-                      </td>
-                      <td className="px-3 py-2 text-left tabular-nums font-bold" style={{ color: BRAND }}>
-                        {Math.round(r.suggested_qty).toLocaleString('en-US')}
-                      </td>
-                      <td className="px-3 py-2 text-left tabular-nums text-gray-600">{r.demand_count}</td>
-                      <td className="px-3 py-2 text-left tabular-nums text-red-700">
-                        {Math.round(r.lost_value).toLocaleString('en-US')} ج.م
-                      </td>
-                      <td className="px-3 py-2 text-left tabular-nums text-gray-500">
-                        {Math.round(r.network_stock).toLocaleString('en-US')}
-                      </td>
+                      {dCells(sugCo, r, i)}
                     </tr>
                   ))}
                 </tbody>
@@ -541,30 +573,19 @@ export default function DemandDashboardPage() {
           <Section icon="🏅" title={`لوحة تسجيل الطلب — الموظفون (آخر ${days} يوم)`}>
             <p className="text-xs text-gray-400 mb-3">
               مَن يسجّل طلبات العملاء غير المُلباة بدل أن يتركهم ينصرفون بصمت — انضباط البيانات يرفع كل المؤشرات.
+              <ColumnOrderReset isCustom={boardCo.isCustom} reset={boardCo.reset} className="ms-2" />
             </p>
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="bg-gray-50 border-b border-gray-100">
                   <tr>
-                    <th className="text-right px-3 py-2 text-xs font-semibold text-gray-500">#</th>
-                    <SortTh {...boardSort.headerProps('name', 'text')} className="text-right px-3 py-2 text-xs font-semibold text-gray-500">الموظف</SortTh>
-                    <SortTh {...boardSort.headerProps('branch', 'text')} className="text-right px-3 py-2 text-xs font-semibold text-gray-500">الفرع</SortTh>
-                    <SortTh {...boardSort.headerProps('total', 'number')} className="text-left px-3 py-2 text-xs font-semibold text-brand-600">طلبات</SortTh>
-                    <SortTh {...boardSort.headerProps('fulfillment_rate', 'number')} className="text-left px-3 py-2 text-xs font-semibold text-green-600">توريد %</SortTh>
-                    <SortTh {...boardSort.headerProps('captured_value', 'number')} className="text-left px-3 py-2 text-xs font-semibold text-gray-500">قيمة مُسجَّلة</SortTh>
+                    {dHeads(boardCo, boardSort.headerProps)}
                   </tr>
                 </thead>
                 <tbody>
                   {boardSort.sorted.map((r, i) => (
                     <tr key={r.created_by} className="border-b border-gray-50 last:border-0">
-                      <td className="px-3 py-2 text-gray-400 tabular-nums">{i + 1}</td>
-                      <td className="px-3 py-2 font-semibold text-gray-800">{r.name}</td>
-                      <td className="px-3 py-2 text-xs text-gray-500">{r.branch}</td>
-                      <td className="px-3 py-2 text-left tabular-nums font-bold" style={{ color: BRAND }}>{r.total}</td>
-                      <td className="px-3 py-2 text-left tabular-nums text-green-700">{r.fulfillment_rate}%</td>
-                      <td className="px-3 py-2 text-left tabular-nums text-gray-600">
-                        {Math.round(r.captured_value).toLocaleString('en-US')} ج.م
-                      </td>
+                      {dCells(boardCo, r, i)}
                     </tr>
                   ))}
                 </tbody>

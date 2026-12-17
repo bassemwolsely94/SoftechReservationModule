@@ -12,7 +12,7 @@
  *  • Export: CSV + Excel (single list)
  *  • Aggregated view across all open lists + Excel download
  */
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { Fragment, useState, useEffect, useCallback, useRef } from 'react'
 import { shortageApi, branchesApi, invoicesApi } from '../api/client'
 import BranchSelect from '../components/BranchSelect'
 import BranchMultiSelect from '../components/BranchMultiSelect'
@@ -23,6 +23,8 @@ import ItemSearchWidget from '../components/ItemSearchWidget'
 import useGridKeyboard from '../hooks/useGridKeyboard'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 import { createWorker } from 'tesseract.js'
 import useHelpTab from '../help/useHelpTab'
 import { fa } from '../utils/flowArrow'
@@ -1528,6 +1530,46 @@ function ShortageDetail({ listId, onBack }) {
 const AGG_STATUS_OPTIONS = [{ code: 'open', name: 'مفتوحة' }, { code: 'submitted', name: 'مُرسَلة' }]
 const LIST_STATUS_OPTIONS = [...AGG_STATUS_OPTIONS, { code: 'resolved', name: 'محلولة' }]
 
+const AGG_COLS = [
+  { key: 'item_name', label: 'الصنف', type: 'text', th: 'px-4 py-2.5 text-right font-semibold text-gray-700', cell: row => (
+    <td className="px-4 py-2.5">
+      <div className="font-medium text-gray-900">{row.item_name}</div>
+      {row.item_code && (
+        <div className="text-[10px] font-mono text-gray-400 mt-0.5">{row.item_code}</div>
+      )}
+    </td>) },
+  { key: 'total_qty', label: 'الكمية', type: 'number', th: 'px-4 py-2.5 text-center font-semibold text-gray-700 w-20', cell: row => (
+    <td className="px-4 py-2.5 text-center font-bold text-gray-800 tabular-nums">
+      {Number(row.total_qty).toFixed(0)}
+    </td>) },
+  { key: 'branches', label: 'توزيع الفروع', th: 'px-4 py-2.5 text-right font-semibold text-gray-700', cell: row => (
+    <td className="px-4 py-2.5">
+      <div className="flex flex-wrap gap-1">
+        {Object.entries(row.branches || {}).map(([br, qty]) => (
+          <span key={br} className="text-[10px] bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded">
+            {br}: {Number(qty).toFixed(0)}
+          </span>
+        ))}
+      </div>
+    </td>) },
+  { key: 'sources', label: 'المصادر', th: 'px-4 py-2.5 text-center font-semibold text-gray-700 w-24', cell: row => (
+    <td className="px-4 py-2.5 text-center">
+      <div className="flex flex-wrap gap-1 justify-center">
+        {(row.sources || []).map(s => <SourceBadge key={s} source={s} />)}
+      </div>
+    </td>) },
+  { key: 'status', label: 'الحالة', type: 'number', th: 'px-4 py-2.5 text-center font-semibold text-gray-700 w-20', cell: row => (
+    <td className="px-4 py-2.5 text-center">
+      {row.unmatched ? (
+        <span className="text-[10px] bg-red-100 text-red-600 px-2 py-0.5 rounded-full">غير مطابق</span>
+      ) : row.confirmed ? (
+        <span className="text-[10px] bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded-full">مُأكَّد</span>
+      ) : (
+        <span className="text-[10px] bg-amber-100 text-amber-600 px-2 py-0.5 rounded-full">جزئي</span>
+      )}
+    </td>) },
+]
+
 function AggregateView({ branches, onClose }) {
   const [data,       setData]       = useState([])
   const [loading,    setLoading]    = useState(false)
@@ -1540,6 +1582,7 @@ function AggregateView({ branches, onClose }) {
   const { sorted: aggRows, headerProps: agH } = useSortableRows(data, {
     getValue: (r, k) => (k === 'status' ? (r.unmatched ? 0 : r.confirmed ? 2 : 1) : r[k]),
   })
+  const co = useColumnOrder('shortage.aggregate', AGG_COLS)
 
   const load = async () => {
     setLoading(true)
@@ -1629,53 +1672,21 @@ function AggregateView({ branches, onClose }) {
           </div>
         ) : (
           <div className="max-w-4xl">
-            <div className="text-xs text-gray-500 mb-3">{data.length} صنف مجمع</div>
+            <div className="text-xs text-gray-500 mb-3">{data.length} صنف مجمع <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="ms-2" /></div>
             <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="bg-gray-50 border-b border-gray-200">
-                    <SortTh {...agH('item_name', 'text')} className="px-4 py-2.5 text-right font-semibold text-gray-700">الصنف</SortTh>
-                    <SortTh {...agH('total_qty', 'number')} className="px-4 py-2.5 text-center font-semibold text-gray-700 w-20">الكمية</SortTh>
-                    <th className="px-4 py-2.5 text-right font-semibold text-gray-700">توزيع الفروع</th>
-                    <th className="px-4 py-2.5 text-center font-semibold text-gray-700 w-24">المصادر</th>
-                    <SortTh {...agH('status', 'number')} className="px-4 py-2.5 text-center font-semibold text-gray-700 w-20">الحالة</SortTh>
+                    {co.ordered.map(c => (
+                      <SortTh key={c.key} {...(c.type ? agH(c.key, c.type) : {})} className={c.th}
+                              colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
                   {aggRows.map((row, i) => (
                     <tr key={i} className={`border-b border-gray-100 ${i % 2 === 0 ? '' : 'bg-gray-50/50'}`}>
-                      <td className="px-4 py-2.5">
-                        <div className="font-medium text-gray-900">{row.item_name}</div>
-                        {row.item_code && (
-                          <div className="text-[10px] font-mono text-gray-400 mt-0.5">{row.item_code}</div>
-                        )}
-                      </td>
-                      <td className="px-4 py-2.5 text-center font-bold text-gray-800 tabular-nums">
-                        {Number(row.total_qty).toFixed(0)}
-                      </td>
-                      <td className="px-4 py-2.5">
-                        <div className="flex flex-wrap gap-1">
-                          {Object.entries(row.branches || {}).map(([br, qty]) => (
-                            <span key={br} className="text-[10px] bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded">
-                              {br}: {Number(qty).toFixed(0)}
-                            </span>
-                          ))}
-                        </div>
-                      </td>
-                      <td className="px-4 py-2.5 text-center">
-                        <div className="flex flex-wrap gap-1 justify-center">
-                          {(row.sources || []).map(s => <SourceBadge key={s} source={s} />)}
-                        </div>
-                      </td>
-                      <td className="px-4 py-2.5 text-center">
-                        {row.unmatched ? (
-                          <span className="text-[10px] bg-red-100 text-red-600 px-2 py-0.5 rounded-full">غير مطابق</span>
-                        ) : row.confirmed ? (
-                          <span className="text-[10px] bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded-full">مُأكَّد</span>
-                        ) : (
-                          <span className="text-[10px] bg-amber-100 text-amber-600 px-2 py-0.5 rounded-full">جزئي</span>
-                        )}
-                      </td>
+                      {co.ordered.map(c => <Fragment key={c.key}>{c.cell(row)}</Fragment>)}
                     </tr>
                   ))}
                 </tbody>

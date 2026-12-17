@@ -16,10 +16,12 @@
  *   • Run history: timeline with status badge + stats
  */
 
-import { useState, useCallback, useRef, useEffect } from 'react'
+import { Fragment, useState, useCallback, useRef, useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 import useServerSort from '../hooks/useServerSort'
 import SortTh from '../components/SortTh'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 import Popover from '../components/Popover'
 import { recommendationsApi, customersApi } from '../api/client'
 import useAuthStore from '../store/authStore'
@@ -233,6 +235,40 @@ const SORT_OPTS = [
   { value: 'score',           label: 'الدرجة ↑' },
 ]
 
+// FBT pairs — movable columns (grid wave 2), saved per user
+const FBT_COLS = [
+  { key: 'item_a__name', type: 'text', label: 'الصنف الأساسي', th: 'text-right px-4 py-3 font-medium', cell: r => (
+    <td className="px-4 py-2.5">
+      <div className="font-medium text-gray-800 leading-tight">{r.item_a_name}</div>
+      <div className="text-xs text-gray-400">{r.item_a_code}</div>
+    </td>) },
+  { key: 'item_b__name', type: 'text', label: 'الصنف المقترن', th: 'text-right px-4 py-3 font-medium', cell: r => (
+    <td className="px-4 py-2.5">
+      <div className="font-medium text-indigo-700 leading-tight">{r.item_b_name}</div>
+      <div className="text-xs text-gray-400">{r.item_b_code}</div>
+    </td>) },
+  { key: 'confidence', type: 'number', label: 'الثقة', th: 'text-right px-4 py-3 font-medium w-32', cell: r => (
+    <td className="px-4 py-2.5">
+      <ConfBar value={r.confidence} />
+    </td>) },
+  { key: 'lift', type: 'number', label: 'الرفع', th: 'text-right px-4 py-3 font-medium w-24', cell: r => (
+    <td className="px-4 py-2.5">
+      <LiftBadge value={r.lift} />
+    </td>) },
+  { key: 'support', type: 'number', label: 'الدعم', th: 'text-right px-4 py-3 font-medium w-20', cell: r => (
+    <td className="px-4 py-2.5 text-xs text-gray-500 tabular-nums">
+      {fmtP(r.support)}
+    </td>) },
+  { key: 'co_occurrences', type: 'number', label: 'التكرار', th: 'text-right px-4 py-3 font-medium w-20', cell: r => (
+    <td className="px-4 py-2.5 text-xs text-gray-700 tabular-nums font-medium">
+      {fmt(r.co_occurrences)}
+    </td>) },
+  { key: 'score', type: 'number', label: 'الدرجة', th: 'text-right px-4 py-3 font-medium w-24', cell: r => (
+    <td className="px-4 py-2.5 text-xs text-gray-700 tabular-nums font-semibold">
+      {fmtF(r.score, 3)}
+    </td>) },
+]
+
 function FBTPairsTab() {
   const [search,   setSearch]   = useState('')
   const [ordering, setOrdering] = useState('-score')
@@ -256,6 +292,7 @@ function FBTPairsTab() {
   const rows  = data?.results || data || []
   const count = data?.count   || rows.length
   const pages = Math.ceil(count / PAGE_SIZE)
+  const co = useColumnOrder('catalog.recommendations.fbt', FBT_COLS)
 
   const handleSearch = useCallback(e => {
     setSearch(e.target.value)
@@ -281,6 +318,7 @@ function FBTPairsTab() {
           {SORT_OPTS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
         <span className="text-xs text-gray-400">{fmt(count)} اقتران</span>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         {isFetching && <span className="text-xs text-indigo-500 animate-pulse">تحميل…</span>}
       </div>
 
@@ -294,13 +332,9 @@ function FBTPairsTab() {
           <table className="w-full text-sm">
             <thead>
               <tr className="bg-gray-50 border-b border-gray-100 text-gray-500 text-xs">
-                <SortTh {...headerProps('item_a__name', 'text')} className="text-right px-4 py-3 font-medium">الصنف الأساسي</SortTh>
-                <SortTh {...headerProps('item_b__name', 'text')} className="text-right px-4 py-3 font-medium">الصنف المقترن</SortTh>
-                <SortTh {...headerProps('confidence', 'number')} className="text-right px-4 py-3 font-medium w-32">الثقة</SortTh>
-                <SortTh {...headerProps('lift', 'number')} className="text-right px-4 py-3 font-medium w-24">الرفع</SortTh>
-                <SortTh {...headerProps('support', 'number')} className="text-right px-4 py-3 font-medium w-20">الدعم</SortTh>
-                <SortTh {...headerProps('co_occurrences', 'number')} className="text-right px-4 py-3 font-medium w-20">التكرار</SortTh>
-                <SortTh {...headerProps('score', 'number')} className="text-right px-4 py-3 font-medium w-24">الدرجة</SortTh>
+                {co.ordered.map(c => (
+                  <SortTh key={c.key} {...headerProps(c.key, c.type)} className={c.th}
+                          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>))}
               </tr>
             </thead>
             <tbody>
@@ -308,29 +342,7 @@ function FBTPairsTab() {
                 <tr key={r.id}
                   className={`border-b border-gray-50 hover:bg-indigo-50/30 transition-colors
                               ${i % 2 === 0 ? 'bg-white' : 'bg-gray-50/40'}`}>
-                  <td className="px-4 py-2.5">
-                    <div className="font-medium text-gray-800 leading-tight">{r.item_a_name}</div>
-                    <div className="text-xs text-gray-400">{r.item_a_code}</div>
-                  </td>
-                  <td className="px-4 py-2.5">
-                    <div className="font-medium text-indigo-700 leading-tight">{r.item_b_name}</div>
-                    <div className="text-xs text-gray-400">{r.item_b_code}</div>
-                  </td>
-                  <td className="px-4 py-2.5">
-                    <ConfBar value={r.confidence} />
-                  </td>
-                  <td className="px-4 py-2.5">
-                    <LiftBadge value={r.lift} />
-                  </td>
-                  <td className="px-4 py-2.5 text-xs text-gray-500 tabular-nums">
-                    {fmtP(r.support)}
-                  </td>
-                  <td className="px-4 py-2.5 text-xs text-gray-700 tabular-nums font-medium">
-                    {fmt(r.co_occurrences)}
-                  </td>
-                  <td className="px-4 py-2.5 text-xs text-gray-700 tabular-nums font-semibold">
-                    {fmtF(r.score, 3)}
-                  </td>
+                  {co.ordered.map(c => <Fragment key={c.key}>{c.cell(r)}</Fragment>)}
                 </tr>
               ))}
             </tbody>

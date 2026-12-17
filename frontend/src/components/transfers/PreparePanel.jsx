@@ -8,12 +8,14 @@
  * Grid per line: item · qty · lots (batch · expiry (qty)) · sending live stock · receiving
  * stock · receiving sales per month · in transit. Keys: useGridKeyboard (↑↓ move the row).
  */
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { transfersApi } from '../../api/client'
 import SortTh from '../SortTh'
 import useSortableRows from '../../hooks/useSortableRows'
 import useGridKeyboard from '../../hooks/useGridKeyboard'
+import useColumnOrder from '../../hooks/useColumnOrder'
+import ColumnOrderReset from '../ColumnOrderReset'
 import { fmtExpiry, errText, num, qtyOk } from './transferUi'
 
 const LOT_EDIT_STATUSES = ['draft', 'needs_revision']
@@ -137,6 +139,43 @@ export default function PreparePanel({ tr, onChanged }) {
 
   const down = !!view.data && rows.some(r => r.send_stock == null)
   const th = 'text-right pb-2 px-2 text-xs font-semibold text-gray-400'
+  // movable columns: ↑↓ (useGridKeyboard) moves rows only, so the column order changes nothing there
+  const cols = [
+    { key: 'name', label: 'الصنف', type: 'text', cell: r => <td className="py-2 px-2 font-medium text-gray-800">{r.name}</td> },
+    { key: 'qty', label: canApprove ? 'الكمية المعتمدة' : 'الكمية', type: 'number', cell: r => (
+      <td className="py-2 px-2">
+        {canApprove ? (
+          <input type="number" min="0" step="0.001" value={qtyOf(r)}
+            onChange={e => setQtyEdits(p => ({ ...p, [r.id]: e.target.value }))}
+            className={`w-20 border rounded-lg px-2 py-1 text-center font-bold text-sm ${qtyOk(qtyOf(r)) ? 'border-blue-300' : 'border-red-400'}`}
+            aria-label={`الكمية المعتمدة — ${r.name}`} />
+        ) : (
+          <span className="font-bold">{r.qty ?? '—'}</span>
+        )}
+        {canApprove && !qtyOk(qtyOf(r)) && (
+          <div role="alert" className="text-[11px] text-red-600 mt-0.5">أدخل الكمية</div>
+        )}
+      </td>) },
+    { key: 'lots', label: 'التشغيلة / الصلاحية', cell: r => (
+      <td className="py-2 px-2">
+        {canEditLots && lotEdits[r.id]
+          ? <LotsEditor line={r} lots={lotsOf(r)} onChange={l => setLotEdits(p => ({ ...p, [r.id]: l }))} />
+          : <LotsCell lots={r.lots} />}
+        {canEditLots && !lotEdits[r.id] && (
+          <button type="button" onClick={() => startEdit(r)} className="text-xs text-blue-600 hover:underline">
+            تعديل التشغيلات
+          </button>
+        )}
+      </td>) },
+    { key: 'send_stock', label: 'رصيد المصدر (لحظي)', type: 'number', cell: r => (
+      <td className="py-2 px-2">
+        {r.send_stock == null ? <span className="text-amber-600">؟</span> : r.send_stock}
+      </td>) },
+    { key: 'receive_stock', label: 'رصيد المستلم', type: 'number', cell: r => <td className="py-2 px-2">{r.receive_stock}</td> },
+    { key: 'receive_rate', label: 'بيع المستلم/ش', type: 'number', cell: r => <td className="py-2 px-2">{r.receive_rate}</td> },
+    { key: 'in_transit', label: 'بالطريق', type: 'number', cell: r => <td className="py-2 px-2">{r.in_transit}</td> },
+  ]
+  const co = useColumnOrder('transfers.prepare', cols)
 
   return (
     <div className="card animate-fade-in" data-tour="transfers-prepare-panel">
@@ -163,6 +202,7 @@ export default function PreparePanel({ tr, onChanged }) {
       {view.data && (
         <>
           <div className="text-xs text-gray-400 mb-2">
+            <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="float-left" />
             رصيد المصدر حتى {view.data.as_of}
             {(view.data.notes || []).map((n, i) => <span key={i} className="block text-amber-600">{n}</span>)}
             {down && <span className="block text-amber-600">رصيد فرع المصدر غير متاح الآن</span>}
@@ -171,13 +211,10 @@ export default function PreparePanel({ tr, onChanged }) {
             <table className="w-full text-sm" dir="rtl">
               <thead>
                 <tr className="border-b border-gray-100">
-                  <SortTh {...headerProps('name', 'text')} className={th}>الصنف</SortTh>
-                  <SortTh {...headerProps('qty', 'number')} className={th}>{canApprove ? 'الكمية المعتمدة' : 'الكمية'}</SortTh>
-                  <th className={th}>التشغيلة / الصلاحية</th>
-                  <SortTh {...headerProps('send_stock', 'number')} className={th}>رصيد المصدر (لحظي)</SortTh>
-                  <SortTh {...headerProps('receive_stock', 'number')} className={th}>رصيد المستلم</SortTh>
-                  <SortTh {...headerProps('receive_rate', 'number')} className={th}>بيع المستلم/ش</SortTh>
-                  <SortTh {...headerProps('in_transit', 'number')} className={th}>بالطريق</SortTh>
+                  {co.ordered.map(c => (c.type
+                    ? <SortTh key={c.key} {...headerProps(c.key, c.type)} className={th}
+                              colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                    : <SortTh key={c.key} className={th} colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>))}
                 </tr>
               </thead>
               <tbody>
@@ -185,36 +222,7 @@ export default function PreparePanel({ tr, onChanged }) {
                   const rp = kb.rowProps(r)
                   return (
                     <tr key={r.id} {...rp} className={`border-b border-gray-50 align-top ${rp.className}`}>
-                      <td className="py-2 px-2 font-medium text-gray-800">{r.name}</td>
-                      <td className="py-2 px-2">
-                        {canApprove ? (
-                          <input type="number" min="0" step="0.001" value={qtyOf(r)}
-                            onChange={e => setQtyEdits(p => ({ ...p, [r.id]: e.target.value }))}
-                            className={`w-20 border rounded-lg px-2 py-1 text-center font-bold text-sm ${qtyOk(qtyOf(r)) ? 'border-blue-300' : 'border-red-400'}`}
-                            aria-label={`الكمية المعتمدة — ${r.name}`} />
-                        ) : (
-                          <span className="font-bold">{r.qty ?? '—'}</span>
-                        )}
-                        {canApprove && !qtyOk(qtyOf(r)) && (
-                          <div role="alert" className="text-[11px] text-red-600 mt-0.5">أدخل الكمية</div>
-                        )}
-                      </td>
-                      <td className="py-2 px-2">
-                        {canEditLots && lotEdits[r.id]
-                          ? <LotsEditor line={r} lots={lotsOf(r)} onChange={l => setLotEdits(p => ({ ...p, [r.id]: l }))} />
-                          : <LotsCell lots={r.lots} />}
-                        {canEditLots && !lotEdits[r.id] && (
-                          <button type="button" onClick={() => startEdit(r)} className="text-xs text-blue-600 hover:underline">
-                            تعديل التشغيلات
-                          </button>
-                        )}
-                      </td>
-                      <td className="py-2 px-2">
-                        {r.send_stock == null ? <span className="text-amber-600">؟</span> : r.send_stock}
-                      </td>
-                      <td className="py-2 px-2">{r.receive_stock}</td>
-                      <td className="py-2 px-2">{r.receive_rate}</td>
-                      <td className="py-2 px-2">{r.in_transit}</td>
+                      {co.ordered.map(c => <Fragment key={c.key}>{c.cell(r)}</Fragment>)}
                     </tr>
                   )
                 })}

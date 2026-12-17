@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render as rtlRender, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
+
+// the item grid keeps a per-user column order (useColumnOrder → react-query + gridLayoutApi)
+vi.mock('../../api/client', async (importOriginal) => ({
+  ...(await importOriginal()),
+  gridLayoutApi: { get: () => Promise.resolve({ data: { order: [] } }), put: () => Promise.resolve({}), reset: () => Promise.resolve({}) },
+}))
+const render = (ui) => rtlRender(
+  <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>)
 
 vi.mock('../../hooks/useBranchLabels', () => {
   const bl = (c) => `${c} · فرع`

@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 2 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 MODULE = {
     'key': 'reservations', 'group': 'operations', 'icon': '📋',
     'brief': T('صنف مش موجود؟ احجزه للعميل وتابعه لحد ما يستلمه — من غير ورق.',
@@ -882,6 +887,7 @@ SCREENS = [
             T('غير ذلك؟ «رفض» واختر السبب.', 'Otherwise? "Reject" and pick the reason.'),
         ],
         'tips': [
+            _COLUMN_DRAG_TIP,
             T('الشريط فوق القائمة بيقول سجل «المبيعات غير المخزنة» من SOFTECH اتحدّث إمتى (كل ليلة).', 'The bar above the list says when the SOFTECH "unsaved sales" log was last refreshed (nightly).'),
             T('رقم العميل يظهر مُخفى (آخر 3 أرقام) لمن لا يملك صلاحية رؤية أرقام العملاء.', 'The customer number shows masked (last 3 digits) to staff without the see-customer-phones permission.'),
             T('المصدر كاشير النظام الجديد، لأن SOFTECH لا يسجل العميل الحقيقي في سجل المبيعات غير المخزنة. '
@@ -940,8 +946,7 @@ SCREENS = [
              'warn': T('كل سطر بيترفض لوحده ويتسجل باسمك، والرفض نهائي.', 'Each line is rejected on its own and logged under your name; a rejection is final.'),
              'open_hint': T('يظهر لما تحدد سطر أو أكتر في «جديدة».', 'Appears once you tick one or more rows under "New".')},
         ],
-        'updated': '2026-11-20',
-        'change_note': T('مصدر جديد (بمفتاح): أصناف طلبها العميل في مكالمة؛ فلتر «المصدر» و«📍 الفروع»؛ وتحديد أكتر من اقتراح ورفضهم بسبب واحد.',
-                         'A new (switched) source: items asked for on a call; a "Source" filter and «📍 Branches»; and tick several suggestions to reject with one reason.'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
 ]

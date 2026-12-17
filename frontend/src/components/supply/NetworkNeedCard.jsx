@@ -13,7 +13,9 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import useBranchLabels from '../../hooks/useBranchLabels'
-import { q, SortTh, useSort, txt, ROLE_LABELS, btnPrimary } from '../../pages/supply/supplyUi'
+import useColumnOrder from '../../hooks/useColumnOrder'
+import ColumnOrderReset from '../ColumnOrderReset'
+import { q, useSort, txt, ROLE_LABELS, btnPrimary, OrderedHeads, orderedCells } from '../../pages/supply/supplyUi'
 
 function Stat({ label, value, tone = '', title }) {
   return (
@@ -23,6 +25,33 @@ function Stat({ label, value, tone = '', title }) {
     </div>
   )
 }
+
+// movable columns (grid wave 2); the item cell keeps «كود اسم» together
+const TH = 'px-2 py-2 font-medium'
+const COLUMNS = [
+  { key: 'name', label: 'الصنف', th: `${TH} text-start`, cell: it => (
+    <td className="px-2 py-1.5 text-start">
+      <span className="font-mono text-xs text-content/60 me-1">{it.code}</span>{it.name}
+    </td>) },
+  { key: 'branches', label: 'الفروع المحتاجة (الكمية)', th: `${TH} text-start`, cell: (it, bl) => (
+    <td className="px-2 py-1.5 text-start text-xs">
+      {(it.needy || []).map(b => {
+        const r = it.rows?.[b] || {}
+        return (
+          <div key={b} title={`${ROLE_LABELS[r.role] || ''}`}>
+            {bl(b)}: <span className="font-semibold">{q(r.plan ?? r.need)}</span>
+          </div>
+        )
+      })}
+    </td>) },
+  { key: 'need', label: 'احتياج غير مطلوب', th: TH, cell: it => <td className="px-2 py-1.5">{q(it.need_unrequested)}</td> },
+  { key: 'from_branches', label: 'من الفروع', th: TH, cell: it => <td className="px-2 py-1.5">{q(it.from_branches)}</td> },
+  { key: 'from_hq', label: 'من الرئيسي', th: TH, cell: it => <td className="px-2 py-1.5">{q(it.from_hq)}</td> },
+  { key: 'shortage', label: 'إجمالي الشراء', th: TH, cell: it => (
+    <td className={`px-2 py-1.5 font-semibold ${Number(it.shortage) > 0 ? 'text-rose-700' : 'text-emerald-700'}`}>
+      {Number(it.shortage) > 0 ? q(it.shortage) : '✓'}
+    </td>) },
+]
 
 export default function NetworkNeedCard({ network, onCreate, canCreate = false }) {
   const bl = useBranchLabels()
@@ -47,6 +76,7 @@ export default function NetworkNeedCard({ network, onCreate, canCreate = false }
     name: txt(it => it.name), need: it => it.need_unrequested, from_branches: it => it.from_branches,
     from_hq: it => it.from_hq, shortage: it => it.shortage, branches: it => (it.needy || []).length,
   })
+  const co = useColumnOrder('supply.network_need', COLUMNS)
   if (!network) return null
   return (
     <section data-tour="purchasing-supply-isr-network" className="rounded-lg border border-line">
@@ -79,40 +109,14 @@ export default function NetworkNeedCard({ network, onCreate, canCreate = false }
             ? <p className="text-sm text-content/60">لا يوجد احتياج غير مطلوب.</p>
             : (
               <div className="overflow-x-auto">
+                <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
                 <table className="w-full text-sm">
                   <thead className="text-content/70 text-xs">
-                    <tr className="border-b border-line">
-                      <SortTh k="name" {...grid} className="px-2 py-2 text-start font-medium">الصنف</SortTh>
-                      <SortTh k="branches" {...grid} className="px-2 py-2 text-start font-medium">الفروع المحتاجة (الكمية)</SortTh>
-                      <SortTh k="need" {...grid} className="px-2 py-2 font-medium">احتياج غير مطلوب</SortTh>
-                      <SortTh k="from_branches" {...grid} className="px-2 py-2 font-medium">من الفروع</SortTh>
-                      <SortTh k="from_hq" {...grid} className="px-2 py-2 font-medium">من الرئيسي</SortTh>
-                      <SortTh k="shortage" {...grid} className="px-2 py-2 font-medium">إجمالي الشراء</SortTh>
-                    </tr>
+                    <tr className="border-b border-line"><OrderedHeads co={co} grid={grid} /></tr>
                   </thead>
                   <tbody>
                     {grid.sorted.map(it => (
-                      <tr key={it.code} className="border-b border-line text-center">
-                        <td className="px-2 py-1.5 text-start">
-                          <span className="font-mono text-xs text-content/60 me-1">{it.code}</span>{it.name}
-                        </td>
-                        <td className="px-2 py-1.5 text-start text-xs">
-                          {(it.needy || []).map(b => {
-                            const r = it.rows?.[b] || {}
-                            return (
-                              <div key={b} title={`${ROLE_LABELS[r.role] || ''}`}>
-                                {bl(b)}: <span className="font-semibold">{q(r.plan ?? r.need)}</span>
-                              </div>
-                            )
-                          })}
-                        </td>
-                        <td className="px-2 py-1.5">{q(it.need_unrequested)}</td>
-                        <td className="px-2 py-1.5">{q(it.from_branches)}</td>
-                        <td className="px-2 py-1.5">{q(it.from_hq)}</td>
-                        <td className={`px-2 py-1.5 font-semibold ${Number(it.shortage) > 0 ? 'text-rose-700' : 'text-emerald-700'}`}>
-                          {Number(it.shortage) > 0 ? q(it.shortage) : '✓'}
-                        </td>
-                      </tr>
+                      <tr key={it.code} className="border-b border-line text-center">{orderedCells(co, it, bl)}</tr>
                     ))}
                   </tbody>
                 </table>

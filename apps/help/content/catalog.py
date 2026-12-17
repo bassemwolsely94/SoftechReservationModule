@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 2 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 CHANGE_NOTE = T('شرح أوضح لكل زر في جولة «اعرض لي»', 'Clearer explanation of every button in the "Show me" tour')
 
 MODULE = {
@@ -647,8 +652,9 @@ SCREENS = [
              'text': T('يفتح صفحة الصنف اللي بيتشرى عادةً مع الصنف ده.', 'Opens the page of the item usually bought with this one.'),
              'open_hint': T('في قسم «🔀 يُشترى معاً» بعد تشغيل محرك التوصيات.', 'In the "🔀 Bought together" section, after the recommendation engine has run.')},
         ],
-        'updated': '2026-11-01',
-        'change_note': T('شرح أوضح لكل زر في جولة «اعرض لي»', 'Clearer explanation of every button in the "Show me" tour'),
+        'tips': [_COLUMN_DRAG_TIP],
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'catalog.inventory',
@@ -665,7 +671,7 @@ SCREENS = [
             {'key': 'by_medicine', 'title': T('💊 بنوع الدواء', '💊 By medicine type'), 'body': T('النواقص والفائض والتغطية لكل نوع دواء.', 'Shortages, overstock and coverage per medicine type.')},
             {'key': 'investment', 'title': T('💰 رأس المال', '💰 Capital'), 'body': T('إجمالي رأس المال في المخزون، الراكد ونسبته، المرشحون للتصفية، والتوزيع حسب فئة ABC والفرع. يتطلب تشغيل محرك الطلب أولاً.', 'Total capital in stock, dead capital and its share, liquidation candidates, and distribution by ABC class and branch. Requires the demand engine to have run.')},
         ],
-        'tips': [T('فئة A = الأصناف الأهم قيمةً؛ أي نقص فيها أولوية قصوى.', 'Class A = the most valuable items; any shortage there is top priority.')],
+        'tips': [_COLUMN_DRAG_TIP, T('فئة A = الأصناف الأهم قيمةً؛ أي نقص فيها أولوية قصوى.', 'Class A = the most valuable items; any shortage there is top priority.')],
         'related': ['purchasing.engine', 'batches.main', 'transfers.new'],
         'tour': [
             {'target': 'catalog-inventory-refresh', 'label': T('تحديث', 'Refresh'),
@@ -723,8 +729,8 @@ SCREENS = [
              'text': T('يشيل كل فلاتر الصنف مرة واحدة.', 'Removes all item filters at once.'),
              'open_hint': T('يظهر لما يكون فيه فلتر صنف شغال.', 'Shown when an item filter is on.')},
         ],
-        'updated': '2026-11-20',
-        'change_note': T('الشاشة تتبع موديول «المخزون والتشغيلات» في «الصلاحيات»؛ الكول سنتر والبائع يفتحانها الآن', 'The screen follows the "Stock and batches" module on Permissions; call center and salespeople now open it'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'catalog.intelligence',
@@ -738,7 +744,7 @@ SCREENS = [
             {'key': 'fbt', 'title': T('🧩 يُشترى معه عادةً', '🧩 Frequently bought together'), 'body': T('أزواج الأصناف التي تُشترى معاً بالتكرار والثقة (للقراءة؛ يحسبها محرك التوصيات).', 'Item pairs bought together with frequency and confidence (read-only; computed by the recommendation engine).')},
             {'key': 'enrichment', 'title': T('🤖 إثراء الكتالوج', '🤖 Catalog enrichment'), 'body': T('تقرير جودة الكتالوج (مكتمل/ناقص/فارغ)، ودفعات إثراء بالذكاء الاصطناعي لنطاق (كل الكتالوج، تصنيف، مورد، أصناف) مع حد نشر تلقائي للبيانات الوصفية فقط — الجرعة والدواعي والتحذيرات والتداخلات بتستنى مراجعة الصيدلي دايماً — ومراجعة الاقتراحات المعلّقة.', 'Catalog quality report (complete/partial/empty), and AI enrichment batches for a scope (whole catalog, class, supplier, items) with an auto-publish threshold for descriptive data only (dose, indications, warnings and interactions always wait for a pharmacist), and review of pending suggestions.')},
         ],
-        'tips': [T('تقدر تضيف كذا صنف مرة واحدة: Ctrl+مسافة يعلّم الصنف المظلّل ثم Enter، أو Ctrl+F1 وعلّم الأصناف ثم «إضافة المحدد».', 'Add several items at once: Ctrl+Space ticks the highlighted row, then Enter; or Ctrl+F1, tick the rows, then «Add selected».'),
+        'tips': [_COLUMN_DRAG_TIP, T('تقدر تضيف كذا صنف مرة واحدة: Ctrl+مسافة يعلّم الصنف المظلّل ثم Enter، أو Ctrl+F1 وعلّم الأصناف ثم «إضافة المحدد».', 'Add several items at once: Ctrl+Space ticks the highlighted row, then Enter; or Ctrl+F1, tick the rows, then «Add selected».'),
                  T('اقتراحات الذكاء الاصطناعي تُراجع قبل النشر؛ لا تعتمد البدائل الدوائية تلقائياً.', 'AI suggestions are reviewed before publishing; drug alternatives are never applied automatically.')],
         'related': ['catalog.images', 'catalog.recommendations'],
         'tour': [
@@ -880,8 +886,8 @@ SCREENS = [
              'text': T('يلغي الصنف المختار ويرجّع خانة البحث عشان تختار صنف تاني.', 'Clears the chosen item and brings the search box back so you can pick another.'),
              'when': T('لو اخترت صنف غلط أو العميل غيّر رأيه.', 'When you picked the wrong item or the customer changed their mind.')},
         ],
-        'updated': '2026-11-20',
-        'change_note': T('الشاشة تتبع موديول «أدوات الأصناف» في «الصلاحيات»؛ الصيدلي لم يعد يفتحها', 'The screen follows the "Catalog tools" module on Permissions; pharmacists no longer open it'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'catalog.images',
@@ -1113,8 +1119,9 @@ SCREENS = [
                  '• «الثقة»: من اللي اشتروا الصنف الأساسي، كام في المية اشتروا المقترن معاه.\n• «الرفع» أعلى من 1 يعني ارتباط حقيقي مش صدفة.\n• «التكرار»: عدد الفواتير اللي اتجمعوا فيها.',
                  '• "Confidence": of those who bought the main item, what percent also bought the paired one.\n• "Lift" above 1 means a real association, not chance.\n• "Frequency": how many invoices they appeared on together.')},
         ],
-        'updated': '2026-11-20',
-        'change_note': T('الشاشة تتبع موديول «التوصيات» في «الصلاحيات»؛ المشرف ومدير الجودة يفتحانها الآن، وتشغيل المحرك للمدير والمشرف فقط', 'The screen follows the "Recommendations" module on Permissions; supervisor and quality manager now open it, and running the engine stays with admin and supervisor'),
+        'tips': [_COLUMN_DRAG_TIP],
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'catalog.vision',

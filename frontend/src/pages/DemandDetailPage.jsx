@@ -15,6 +15,8 @@ import ItemSearchWidget from '../components/ItemSearchWidget'
 import useHelpTab from '../help/useHelpTab'
 import SortTh from '../components/SortTh'
 import useSortableRows from '../hooks/useSortableRows'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 import { useToast } from '../components/ui'
 import { ConfirmButton, useConfirm } from '../components/InlineConfirm'
 
@@ -549,6 +551,90 @@ const itemLineValue = (l, k) => (
   k === 'name' ? l.item_name : k === 'type' ? l.demand_type_label || l.demand_type
   : k === 'status' ? l.item_status_label : l[k])
 
+const DEMAND_TYPE_STYLE = {
+  out_of_stock: { bg: '#fef2f2', text: RED,       label: 'نفد' },
+  low_stock:    { bg: '#fffbeb', text: ORANGE,    label: 'منخفض' },
+  new_item:     { bg: 'rgb(var(--c-brand-50))', text: BRAND,     label: 'جديد' },
+  price_check:  { bg: '#eff6ff', text: '#2563eb', label: 'سعر' },
+}
+const ITEM_STATUS_CLS = {
+  pending:         'bg-gray-100 text-gray-600',
+  sourcing:        'bg-orange-100 text-orange-700',
+  available_again: 'bg-blue-100 text-blue-700',
+  recovered:       'bg-green-100 text-green-700',
+  fulfilled:       'bg-green-100 text-green-700',
+  lost:            'bg-red-100 text-red-700',
+  cancelled:       'bg-gray-100 text-gray-400',
+}
+const DLINE_TH = 'text-right pb-2 px-2 text-xs font-semibold text-gray-400'
+const demandLineCols = ({ isEditable, demand, onRefresh }) => [
+  { key: 'name', label: 'الصنف', type: 'text', cell: line => (
+    <td className="py-3 px-2">
+      <div className="font-semibold text-gray-800 text-sm">{line.item_name}</div>
+      <div className="text-xs text-gray-400 font-mono">{line.item_softech_id}</div>
+      {line.item_scientific && (
+        <div className="text-xs text-gray-400 italic">{line.item_scientific}</div>
+      )}
+      {line.is_long_shortage && (
+        <span className="text-xs bg-orange-100 text-orange-600 px-1 rounded mt-0.5 inline-block">
+          نقص طويل الأمد
+        </span>
+      )}
+      {line.is_discontinued && (
+        <span className="text-xs bg-red-100 text-red-600 px-1 rounded mt-0.5 inline-block">
+          متوقف
+        </span>
+      )}
+    </td>) },
+  { key: 'quantity', label: 'الكمية', type: 'number', cell: line => <td className="py-3 px-2 font-bold tabular-nums">{line.quantity}</td> },
+  { key: 'type', label: 'التصنيف', type: 'text', cell: line => {
+    const typeColors = DEMAND_TYPE_STYLE[line.demand_type] || { bg: '#f9fafb', text: GRAY, label: line.demand_type_label || '—' }
+    return (
+      <td className="py-3 px-2">
+        <span className="badge text-xs px-2 py-0.5"
+          style={{ background: typeColors.bg, color: typeColors.text }}>
+          {typeColors.label}
+        </span>
+      </td>
+    )
+  } },
+  { key: 'stock_at_branch', label: 'المخزون بالفرع', type: 'number', cell: line => (
+    <td className="py-3 px-2">
+      <span className={`font-bold tabular-nums text-sm ${
+        line.stock_at_branch > 10 ? 'text-green-700'
+        : line.stock_at_branch > 0 ? 'text-orange-600'
+        : 'text-red-500'
+      }`}>
+        {line.stock_at_branch > 0 ? `${line.stock_at_branch} وحدة` : 'نفد'}
+      </span>
+    </td>) },
+  { key: 'line_value', label: 'القيمة المقدرة', type: 'number', cell: line => (
+    <td className="py-3 px-2 text-xs tabular-nums">
+      {line.line_value != null ? (
+        <span className="text-gray-600 inline-flex items-center gap-1">
+          {Math.round(line.line_value).toLocaleString('en-US')} ج.م
+          {line.price_is_manual && (
+            <span className="badge bg-amber-100 text-amber-700 text-[9px]"
+              title="سعر مُدخَل يدوياً — غير مؤكد ولم يُجلب من ERP">يدوي</span>
+          )}
+        </span>
+      ) : '—'}
+    </td>) },
+  { key: 'status', label: 'الحالة', type: 'text', cell: line => (
+    <td className="py-3 px-2">
+      <span className={`badge text-xs ${ITEM_STATUS_CLS[line.item_status] || 'bg-gray-100 text-gray-500'}`}>
+        {line.item_status_label || '—'}
+      </span>
+    </td>) },
+  ...(isEditable ? [{ key: 'remove', label: '', pinned: true, plain: true, cell: line => (
+    <td className="py-3 px-2">
+      <button data-tour="demand-detail-item-remove" onClick={async () => {
+        await demandApi.removeItem(demand.id, line.id)
+        onRefresh()
+      }} className="text-gray-300 hover:text-red-400 text-lg leading-none">✕</button>
+    </td>) }] : []),
+]
+
 function ItemsTab({ demand, onRefresh }) {
   const [adding, setAdding] = useState(false)
   const [selItem, setSelItem] = useState(null)
@@ -572,9 +658,11 @@ function ItemsTab({ demand, onRefresh }) {
   const isEditable = ['new', 'assigned', 'follow_up'].includes(demand.status)
   // every line is loaded → sort in the browser; the substitutes sub-row stays under its line
   const lines = useSortableRows(demand.items, { getValue: itemLineValue })
+  const co = useColumnOrder('demand.detail.items', demandLineCols({ isEditable, demand, onRefresh }))
 
   return (
     <div>
+      {demand.items.length > 0 && <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="mb-2" />}
       {demand.items.length === 0 ? (
         <div className="text-center py-10 text-gray-400">
           <div className="text-4xl mb-2">💊</div>
@@ -584,105 +672,27 @@ function ItemsTab({ demand, onRefresh }) {
         <table className="w-full text-sm mb-5">
           <thead>
             <tr className="border-b border-gray-100">
-              <SortTh {...lines.headerProps('name', 'text')} className="text-right pb-2 px-2 text-xs font-semibold text-gray-400">الصنف</SortTh>
-              <SortTh {...lines.headerProps('quantity', 'number')} className="text-right pb-2 px-2 text-xs font-semibold text-gray-400">الكمية</SortTh>
-              <SortTh {...lines.headerProps('type', 'text')} className="text-right pb-2 px-2 text-xs font-semibold text-gray-400">التصنيف</SortTh>
-              <SortTh {...lines.headerProps('stock_at_branch', 'number')} className="text-right pb-2 px-2 text-xs font-semibold text-gray-400">المخزون بالفرع</SortTh>
-              <SortTh {...lines.headerProps('line_value', 'number')} className="text-right pb-2 px-2 text-xs font-semibold text-gray-400">القيمة المقدرة</SortTh>
-              <SortTh {...lines.headerProps('status', 'text')} className="text-right pb-2 px-2 text-xs font-semibold text-gray-400">الحالة</SortTh>
-              {isEditable && <th className="pb-2 px-2" />}
+              {co.ordered.map(c => (c.plain
+                ? <th key={c.key} className="pb-2 px-2" data-col={c.key} />
+                : <SortTh key={c.key} {...lines.headerProps(c.key, c.type)} className={DLINE_TH}
+                          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>))}
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-50">
-            {lines.sorted.map(line => {
-              const typeColors = {
-                out_of_stock: { bg: '#fef2f2', text: RED,       label: 'نفد' },
-                low_stock:    { bg: '#fffbeb', text: ORANGE,    label: 'منخفض' },
-                new_item:     { bg: 'rgb(var(--c-brand-50))', text: BRAND,     label: 'جديد' },
-                price_check:  { bg: '#eff6ff', text: '#2563eb', label: 'سعر' },
-              }[line.demand_type] || { bg: '#f9fafb', text: GRAY, label: line.demand_type_label || '—' }
-
-              const itemStatusCls = {
-                pending:         'bg-gray-100 text-gray-600',
-                sourcing:        'bg-orange-100 text-orange-700',
-                available_again: 'bg-blue-100 text-blue-700',
-                recovered:       'bg-green-100 text-green-700',
-                fulfilled:       'bg-green-100 text-green-700',
-                lost:            'bg-red-100 text-red-700',
-                cancelled:       'bg-gray-100 text-gray-400',
-              }[line.item_status] || 'bg-gray-100 text-gray-500'
-
-              return (
-                <Fragment key={line.id}>
+            {lines.sorted.map(line => (
+              <Fragment key={line.id}>
                 <tr className="hover:bg-gray-50">
-                  <td className="py-3 px-2">
-                    <div className="font-semibold text-gray-800 text-sm">{line.item_name}</div>
-                    <div className="text-xs text-gray-400 font-mono">{line.item_softech_id}</div>
-                    {line.item_scientific && (
-                      <div className="text-xs text-gray-400 italic">{line.item_scientific}</div>
-                    )}
-                    {line.is_long_shortage && (
-                      <span className="text-xs bg-orange-100 text-orange-600 px-1 rounded mt-0.5 inline-block">
-                        نقص طويل الأمد
-                      </span>
-                    )}
-                    {line.is_discontinued && (
-                      <span className="text-xs bg-red-100 text-red-600 px-1 rounded mt-0.5 inline-block">
-                        متوقف
-                      </span>
-                    )}
-                  </td>
-                  <td className="py-3 px-2 font-bold tabular-nums">{line.quantity}</td>
-                  <td className="py-3 px-2">
-                    <span className="badge text-xs px-2 py-0.5"
-                      style={{ background: typeColors.bg, color: typeColors.text }}>
-                      {typeColors.label}
-                    </span>
-                  </td>
-                  <td className="py-3 px-2">
-                    <span className={`font-bold tabular-nums text-sm ${
-                      line.stock_at_branch > 10 ? 'text-green-700'
-                      : line.stock_at_branch > 0 ? 'text-orange-600'
-                      : 'text-red-500'
-                    }`}>
-                      {line.stock_at_branch > 0 ? `${line.stock_at_branch} وحدة` : 'نفد'}
-                    </span>
-                  </td>
-                  <td className="py-3 px-2 text-xs tabular-nums">
-                    {line.line_value != null ? (
-                      <span className="text-gray-600 inline-flex items-center gap-1">
-                        {Math.round(line.line_value).toLocaleString('en-US')} ج.م
-                        {line.price_is_manual && (
-                          <span className="badge bg-amber-100 text-amber-700 text-[9px]"
-                            title="سعر مُدخَل يدوياً — غير مؤكد ولم يُجلب من ERP">يدوي</span>
-                        )}
-                      </span>
-                    ) : '—'}
-                  </td>
-                  <td className="py-3 px-2">
-                    <span className={`badge text-xs ${itemStatusCls}`}>
-                      {line.item_status_label || '—'}
-                    </span>
-                  </td>
-                  {isEditable && (
-                    <td className="py-3 px-2">
-                      <button data-tour="demand-detail-item-remove" onClick={async () => {
-                        await demandApi.removeItem(demand.id, line.id)
-                        onRefresh()
-                      }} className="text-gray-300 hover:text-red-400 text-lg leading-none">✕</button>
-                    </td>
-                  )}
+                  {co.ordered.map(c => <Fragment key={c.key}>{c.cell(line)}</Fragment>)}
                 </tr>
                 {isEditable && line.item && line.item_status !== 'fulfilled' && (
                   <tr>
-                    <td colSpan={7} className="px-2 pb-1">
+                    <td colSpan={co.ordered.length} className="px-2 pb-1">
                       <DetailSubstitutesRow demand={demand} line={line} onRefresh={onRefresh} />
                     </td>
                   </tr>
                 )}
-                </Fragment>
-              )
-            })}
+              </Fragment>
+            ))}
           </tbody>
         </table>
       )}

@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 2 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 MODULE = {
     'key': 'batches', 'group': 'inventory', 'icon': '🧪',
     'brief': T('صلاحية المخزون الفعلي في كل فرع: القريب من الانتهاء وإنقاذه قبل ما يضيع.',
@@ -169,7 +174,7 @@ SCREENS = [
                        'When the return document (120) is entered in SOFTECH, the line closes by itself on supplier and item — the return document carries no expiry date, so the match cannot tell batches apart. Branch lines say "send to HQ before…" (14 days before the window closes by default); the move is a normal SOFTECH transfer. '
                        'Supplier policies at the bottom of the tab are edited by purchasing, and every change is logged.')},
         ],
-        'tips': [T('التشغيلات وتنبيهات قرب الانتهاء وتقارير الصلاحية وقرارات الإتلاف والمرتجع بتظهر لموظف الفرع لفرعه بس. اقتراحات إعادة التوزيع بتفضل تشوف كل الفروع علشان تعرف تبعت لمين.', 'Batches, near-expiry alerts, expiry reports and disposal / return decisions show a branch user their own branch only. Rebalance suggestions still look at every branch so you know where to send stock.'),
+        'tips': [_COLUMN_DRAG_TIP, T('التشغيلات وتنبيهات قرب الانتهاء وتقارير الصلاحية وقرارات الإتلاف والمرتجع بتظهر لموظف الفرع لفرعه بس. اقتراحات إعادة التوزيع بتفضل تشوف كل الفروع علشان تعرف تبعت لمين.', 'Batches, near-expiry alerts, expiry reports and disposal / return decisions show a branch user their own branch only. Rebalance suggestions still look at every branch so you know where to send stock.'),
                  
             T('اقتراحات الإنقاذ تحتاج تشغيل محرك الطلب لحساب معدلات البيع.', 'Rescue suggestions need the demand engine to have run to compute sales rates.'),
             T('أرقام الصلاحية مقسومة حسب المخزن: المخزون القابل للبيع، مرشح المرتجع (105)، الإتلاف (102)، التجميل المنتهي (103). مخزن الفرع المغلق (110) مستبعد من كل الأرقام والقوائم.',
@@ -403,8 +408,7 @@ SCREENS = [
              'when': T('النافذة الافتراضية من شهرين قبل شهر الانتهاء لشهر بعده.', 'The default window is two months before the expiry month to one month after.'),
              'open_hint': T('بعد «+ مورد» أو «تعديل».', 'After "+ Supplier" or "Edit".')},
         ],
-        'updated': '2026-12-16',
-        'change_note': T('أرصدة الصلاحية بتتصافى دلوقتي: كميات SOFTECH السالبة (خروج من غير تشغيلة) بتتخصم من أقرب صلاحية ومجموع الصلاحيات ما يعدّيش رصيد المخزن، والرصيد اللي من غير تاريخ صلاحية مسجّل (سطر تقريبي في SOFTECH) ما بيظهرش كمنتهي · عمر المخزون بيحسب استلام الرئيسي (15) و(40) كوصول',
-                         'Expiry balances are now netted: negative SOFTECH quantities (an out with no batch) come off the earliest expiry and the batches never total more than the store balance; stock with no recorded expiry (a placeholder row in SOFTECH) no longer shows as expired · Stock age now counts receipts from HQ (15) and 40 as arrivals'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
 ]

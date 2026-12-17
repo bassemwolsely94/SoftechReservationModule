@@ -6,13 +6,15 @@
  * and prices the gap at cost. It then shows how much of that cash fits at 75 / 100 / 125% of last month's purchases,
  * funding A first. Nothing is ordered or written anywhere: the buyer decides.
  */
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { purchasingApi } from '../../api/client'
 import DataFreshnessBar from '../../components/DataFreshnessBar'
 import useServerSort from '../../hooks/useServerSort'
 import useSortableRows from '../../hooks/useSortableRows'
 import SortTh from '../../components/SortTh'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
 import BranchMultiSelect from '../../components/BranchMultiSelect'
 
 const egp = (n) => (n ?? 0).toLocaleString('en-US', { maximumFractionDigits: 0 })
@@ -23,6 +25,42 @@ const TIER_TONE = { A: 'bg-emerald-50 text-emerald-700', B: 'bg-sky-50 text-sky-
 const LINE_SORT = ['itemcode', 'name', 'branch_name', 'tier', 'rate', 'sales_value', 'stock', 'transit', 'cover_months',
   'target_months', 'need_qty', 'cost', 'stock_value', 'need_value', 'excess_value']
 const branchValue = (row, key) => (key === 'branch_name' ? row.branch_name : row.tiers?.[key]?.need_value ?? row.total?.[key])
+
+// movable columns (grid wave 2): headers + cells follow the user's saved order; «الكود» before «الصنف»
+const LTH = 'px-2 py-2'
+const LINE_COLS = [
+  { key: 'itemcode', sort: 'itemcode', label: 'الكود', cell: l => <td className="px-2 py-1 tabular-nums text-gray-500">{l.itemcode}</td> },
+  { key: 'name', sort: 'name', label: 'الصنف', cell: l => <td className="px-2 py-1">{l.name}</td> },
+  { key: 'branch_name', sort: 'branch_name', label: 'الفرع', cell: l => <td className="px-2 py-1 text-xs">{l.branch_code} · {l.branch_name}</td> },
+  { key: 'tier', sort: 'tier', label: 'الفئة',
+    cell: l => <td className="px-2 py-1"><span className={`px-2 py-0.5 rounded-full text-xs font-bold ${TIER_TONE[l.tier]}`}>{l.tier}</span></td> },
+  { key: 'rate', sort: 'rate', type: 'number', label: 'المعدل/شهر', cell: l => <td className="px-2 py-1 tabular-nums">{l.rate.toFixed(2)}</td> },
+  { key: 'stock', sort: 'stock', type: 'number', label: 'الرصيد',
+    cell: l => <td className={`px-2 py-1 tabular-nums ${l.at_zero ? 'text-red-600 font-semibold' : ''}`}>{l.stock}</td> },
+  { key: 'transit', sort: 'transit', type: 'number', label: 'بالطريق', cell: l => <td className="px-2 py-1 tabular-nums text-gray-500">{l.transit || ''}</td> },
+  { key: 'cover_months', sort: 'cover_months', type: 'number', label: 'التغطية', cell: l => <td className="px-2 py-1 tabular-nums">{mo(l.cover_months)}</td> },
+  { key: 'target_months', sort: 'target_months', type: 'number', label: 'الهدف',
+    cell: l => <td className="px-2 py-1 tabular-nums text-gray-500">{mo(l.target_months)}</td> },
+  { key: 'need_qty', sort: 'need_qty', type: 'number', label: 'المطلوب', cell: l => <td className="px-2 py-1 tabular-nums font-semibold">{l.need_qty || ''}</td> },
+  { key: 'cost', sort: 'cost', type: 'number', label: 'التكلفة',
+    cell: l => <td className="px-2 py-1 tabular-nums text-gray-500">{l.no_cost ? <span className="text-amber-600">بلا تكلفة</span> : egp(l.cost)}</td> },
+  { key: 'need_value', sort: 'need_value', type: 'number', label: 'الكاش', cell: l => <td className="px-2 py-1 tabular-nums">{egp(l.need_value)}</td> },
+  { key: 'excess_value', sort: 'excess_value', type: 'number', label: 'فوق الهدف',
+    cell: l => <td className="px-2 py-1 tabular-nums text-gray-500">{egp(l.excess_value)}</td> },
+]
+const BRANCH_COLS = [
+  { key: 'branch_name', sort: 'branch_name', label: 'الفرع', cell: b => <td className="px-3 py-1.5">{b.branch_code} · {b.branch_name}</td> },
+  ...TIERS.map(t => ({ key: t, sort: t, type: 'number', label: `كاش ${t}`,
+    cell: b => <td className="px-3 py-1.5 tabular-nums">{egp(b.tiers[t].need_value)}</td> })),
+  ...TIERS.map(t => ({ key: `c${t}`, label: `تغطية ${t}`,
+    cell: b => <td className="px-3 py-1.5 tabular-nums text-gray-500">{mo(b.tiers[t].cover_months)}</td> })),
+  { key: 'excess_value', sort: 'excess_value', type: 'number', label: 'فوق الهدف',
+    cell: b => <td className="px-3 py-1.5 tabular-nums text-gray-500">{egp(b.total.excess_value)}</td> },
+]
+const heads = (co, hp, th) => co.ordered.map(c => (
+  <SortTh key={c.key} {...(c.sort ? hp(c.sort, c.type) : {})} className={th}
+          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>))
+const cells = (co, row) => co.ordered.map(c => <Fragment key={c.key}>{c.cell(row)}</Fragment>)
 
 export default function CoverTiersTab() {
   const [branch, setBranch] = useState([])
@@ -45,6 +83,8 @@ export default function CoverTiersTab() {
   const { sorted: branchRows, headerProps: branchHeader } = useSortableRows(s?.branches, {
     defaultSort: { key: 'A', dir: 'desc', type: 'number' }, getValue: branchValue,
   })
+  const lco = useColumnOrder('cash.cover_tiers.lines', LINE_COLS)
+  const bco = useColumnOrder('cash.cover_tiers.branches', BRANCH_COLS)
   const exportX = () => purchasingApi.coverTiersExport(filters).then(res => {
     const url = window.URL.createObjectURL(new Blob([res.data]))
     const a = document.createElement('a'); a.href = url; a.download = 'cover_tiers.xlsx'
@@ -125,21 +165,12 @@ export default function CoverTiersTab() {
 
       {branchRows.length > 0 && (
         <div data-tour="purchasing-cash-cover-branches" className="overflow-x-auto bg-white rounded-xl border border-gray-200">
+          {bco.isCustom && <div className="px-3 pt-2 text-left"><ColumnOrderReset isCustom={bco.isCustom} reset={bco.reset} /></div>}
           <table className="w-full text-sm text-right">
-            <thead className="bg-gray-50 text-xs text-gray-500"><tr>
-              <SortTh {...branchHeader('branch_name')} className="px-3 py-2">الفرع</SortTh>
-              {TIERS.map(t => <SortTh key={t} {...branchHeader(t, 'number')} className="px-3 py-2">كاش {t}</SortTh>)}
-              {TIERS.map(t => <th key={`c${t}`} className="px-3 py-2">تغطية {t}</th>)}
-              <SortTh {...branchHeader('excess_value', 'number')} className="px-3 py-2">فوق الهدف</SortTh>
-            </tr></thead>
+            <thead className="bg-gray-50 text-xs text-gray-500"><tr>{heads(bco, branchHeader, 'px-3 py-2')}</tr></thead>
             <tbody>
               {branchRows.map(b => (
-                <tr key={b.branch_code} className="border-t">
-                  <td className="px-3 py-1.5">{b.branch_code} · {b.branch_name}</td>
-                  {TIERS.map(t => <td key={t} className="px-3 py-1.5 tabular-nums">{egp(b.tiers[t].need_value)}</td>)}
-                  {TIERS.map(t => <td key={`c${t}`} className="px-3 py-1.5 tabular-nums text-gray-500">{mo(b.tiers[t].cover_months)}</td>)}
-                  <td className="px-3 py-1.5 tabular-nums text-gray-500">{egp(b.total.excess_value)}</td>
-                </tr>
+                <tr key={b.branch_code} className="border-t">{cells(bco, b)}</tr>
               ))}
             </tbody>
           </table>
@@ -156,45 +187,18 @@ export default function CoverTiersTab() {
         </label>
         <input value={q} onChange={e => setQ(e.target.value)} placeholder="بحث بالصنف أو الكود" className="border rounded px-2 py-1" />
         <span className="flex-1" />
+        <ColumnOrderReset isCustom={lco.isCustom} reset={lco.reset} />
         <span className="text-xs text-gray-500">{lines.data?.count ?? 0} سطر</span>
       </div>
 
       <div data-tour="purchasing-cash-cover-lines" className="overflow-x-auto bg-white rounded-xl border border-gray-200">
         <table className="w-full text-sm text-right">
-          <thead className="bg-gray-50 text-xs text-gray-500"><tr>
-            <SortTh {...headerProps('itemcode')} className="px-2 py-2">الكود</SortTh>
-            <SortTh {...headerProps('name')} className="px-2 py-2">الصنف</SortTh>
-            <SortTh {...headerProps('branch_name')} className="px-2 py-2">الفرع</SortTh>
-            <SortTh {...headerProps('tier')} className="px-2 py-2">الفئة</SortTh>
-            <SortTh {...headerProps('rate', 'number')} className="px-2 py-2">المعدل/شهر</SortTh>
-            <SortTh {...headerProps('stock', 'number')} className="px-2 py-2">الرصيد</SortTh>
-            <SortTh {...headerProps('transit', 'number')} className="px-2 py-2">بالطريق</SortTh>
-            <SortTh {...headerProps('cover_months', 'number')} className="px-2 py-2">التغطية</SortTh>
-            <SortTh {...headerProps('target_months', 'number')} className="px-2 py-2">الهدف</SortTh>
-            <SortTh {...headerProps('need_qty', 'number')} className="px-2 py-2">المطلوب</SortTh>
-            <SortTh {...headerProps('cost', 'number')} className="px-2 py-2">التكلفة</SortTh>
-            <SortTh {...headerProps('need_value', 'number')} className="px-2 py-2">الكاش</SortTh>
-            <SortTh {...headerProps('excess_value', 'number')} className="px-2 py-2">فوق الهدف</SortTh>
-          </tr></thead>
+          <thead className="bg-gray-50 text-xs text-gray-500"><tr>{heads(lco, headerProps, LTH)}</tr></thead>
           <tbody>
-            {lines.isLoading ? <tr><td colSpan={13} className="py-8 text-center text-gray-400">جارٍ التحميل…</td></tr>
-              : !rows.length ? <tr><td colSpan={13} className="py-8 text-center text-gray-400">لا توجد أسطر</td></tr>
+            {lines.isLoading ? <tr><td colSpan={lco.ordered.length} className="py-8 text-center text-gray-400">جارٍ التحميل…</td></tr>
+              : !rows.length ? <tr><td colSpan={lco.ordered.length} className="py-8 text-center text-gray-400">لا توجد أسطر</td></tr>
                 : rows.map(l => (
-                  <tr key={`${l.item_id}-${l.branch_code}`} className="border-t">
-                    <td className="px-2 py-1 tabular-nums text-gray-500">{l.itemcode}</td>
-                    <td className="px-2 py-1">{l.name}</td>
-                    <td className="px-2 py-1 text-xs">{l.branch_code} · {l.branch_name}</td>
-                    <td className="px-2 py-1"><span className={`px-2 py-0.5 rounded-full text-xs font-bold ${TIER_TONE[l.tier]}`}>{l.tier}</span></td>
-                    <td className="px-2 py-1 tabular-nums">{l.rate.toFixed(2)}</td>
-                    <td className={`px-2 py-1 tabular-nums ${l.at_zero ? 'text-red-600 font-semibold' : ''}`}>{l.stock}</td>
-                    <td className="px-2 py-1 tabular-nums text-gray-500">{l.transit || ''}</td>
-                    <td className="px-2 py-1 tabular-nums">{mo(l.cover_months)}</td>
-                    <td className="px-2 py-1 tabular-nums text-gray-500">{mo(l.target_months)}</td>
-                    <td className="px-2 py-1 tabular-nums font-semibold">{l.need_qty || ''}</td>
-                    <td className="px-2 py-1 tabular-nums text-gray-500">{l.no_cost ? <span className="text-amber-600">بلا تكلفة</span> : egp(l.cost)}</td>
-                    <td className="px-2 py-1 tabular-nums">{egp(l.need_value)}</td>
-                    <td className="px-2 py-1 tabular-nums text-gray-500">{egp(l.excess_value)}</td>
-                  </tr>
+                  <tr key={`${l.item_id}-${l.branch_code}`} className="border-t">{cells(lco, l)}</tr>
                 ))}
           </tbody>
         </table>
