@@ -174,7 +174,8 @@ SCREENS = [
                        'When the return document (120) is entered in SOFTECH, the line closes by itself on supplier and item — the return document carries no expiry date, so the match cannot tell batches apart. Branch lines say "send to HQ before…" (14 days before the window closes by default); the move is a normal SOFTECH transfer. '
                        'Supplier policies at the bottom of the tab are edited by purchasing, and every change is logged.')},
         ],
-        'tips': [_COLUMN_DRAG_TIP, T('التشغيلات وتنبيهات قرب الانتهاء وتقارير الصلاحية وقرارات الإتلاف والمرتجع بتظهر لموظف الفرع لفرعه بس. اقتراحات إعادة التوزيع بتفضل تشوف كل الفروع علشان تعرف تبعت لمين.', 'Batches, near-expiry alerts, expiry reports and disposal / return decisions show a branch user their own branch only. Rebalance suggestions still look at every branch so you know where to send stock.'),
+        'tips': [T('في «📆 تقويم المرتجع»: علّم السطور بالمربع أو مسافة، وShift+نقر (أو Shift+↑/↓) يعلّم مدى كامل، والمربع في العنوان يعلّم كل ما يمكن تعليمه. «طلب مرتجع» ورد المورد للمحدد في الشريط تحت الجدول، والسطر اللي تمّ بيفضل باهت مكانه ومعاه النتيجة.', 'In "📆 Return calendar": tick lines with the box or Space; Shift+click (or Shift+↑/↓) ticks a range and the header box ticks everything tickable. "Request return" and the supplier answer for the ticked lines are in the bar under the table, and a done line stays in place, faded, with its result.'),
+            _COLUMN_DRAG_TIP, T('التشغيلات وتنبيهات قرب الانتهاء وتقارير الصلاحية وقرارات الإتلاف والمرتجع بتظهر لموظف الفرع لفرعه بس. اقتراحات إعادة التوزيع بتفضل تشوف كل الفروع علشان تعرف تبعت لمين.', 'Batches, near-expiry alerts, expiry reports and disposal / return decisions show a branch user their own branch only. Rebalance suggestions still look at every branch so you know where to send stock.'),
                  
             T('اقتراحات الإنقاذ تحتاج تشغيل محرك الطلب لحساب معدلات البيع.', 'Rescue suggestions need the demand engine to have run to compute sales rates.'),
             T('أرقام الصلاحية مقسومة حسب المخزن: المخزون القابل للبيع، مرشح المرتجع (105)، الإتلاف (102)، التجميل المنتهي (103). مخزن الفرع المغلق (110) مستبعد من كل الأرقام والقوائم.',
@@ -408,7 +409,7 @@ SCREENS = [
              'when': T('النافذة الافتراضية من شهرين قبل شهر الانتهاء لشهر بعده.', 'The default window is two months before the expiry month to one month after.'),
              'open_hint': T('بعد «+ مورد» أو «تعديل».', 'After "+ Supplier" or "Edit".')},
         ],
-        'updated': '2026-12-17',
+        'updated': '2026-12-18',
         'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
 ]

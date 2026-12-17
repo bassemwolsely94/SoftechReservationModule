@@ -887,6 +887,7 @@ SCREENS = [
             T('غير ذلك؟ «رفض» واختر السبب.', 'Otherwise? "Reject" and pick the reason.'),
         ],
         'tips': [
+            T('علّم الاقتراحات بالمربع أو مسافة، وShift+نقر (أو Shift+↑/↓) يعلّم مدى كامل، والمربع في العنوان يعلّم الكل. سبب الرفض وزر «رفض المحدد» في الشريط تحت الجدول؛ الصف المرفوض بيفضل باهت مكانه، واللي تعذّر بيفضل معلّم ومعاه السبب.', 'Tick suggestions with the box or Space; Shift+click (or Shift+↑/↓) ticks a range and the header box ticks all. The reject reason and the "Reject selected" button are in the bar under the table; a rejected row stays in place, faded, and a refused one stays ticked with its reason.'),
             _COLUMN_DRAG_TIP,
             T('الشريط فوق القائمة بيقول سجل «المبيعات غير المخزنة» من SOFTECH اتحدّث إمتى (كل ليلة).', 'The bar above the list says when the SOFTECH "unsaved sales" log was last refreshed (nightly).'),
             T('رقم العميل يظهر مُخفى (آخر 3 أرقام) لمن لا يملك صلاحية رؤية أرقام العملاء.', 'The customer number shows masked (last 3 digits) to staff without the see-customer-phones permission.'),
@@ -946,7 +947,7 @@ SCREENS = [
              'warn': T('كل سطر بيترفض لوحده ويتسجل باسمك، والرفض نهائي.', 'Each line is rejected on its own and logged under your name; a rejection is final.'),
              'open_hint': T('يظهر لما تحدد سطر أو أكتر في «جديدة».', 'Appears once you tick one or more rows under "New".')},
         ],
-        'updated': '2026-12-17',
+        'updated': '2026-12-18',
         'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
 ]

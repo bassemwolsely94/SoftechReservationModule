@@ -23,7 +23,7 @@ test.describe('approvals inbox', () => {
     await boxes[0].check()
     await boxes[1].check()
     await boxes[2].check()
-    await expect(page.getByTestId('approvals-bulk-bar')).toContainText('محدد: 3')
+    await expect(page.getByTestId('approvals-bulk-bar')).toContainText('3 محدد من 3')
 
     await page.getByRole('button', { name: /موافقة على المحدد \(3\)/ }).click()
     await expect(page.getByTestId('approvals-bulk-result')).toContainText('تمت الموافقة على 3')

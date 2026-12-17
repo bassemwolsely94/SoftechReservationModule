@@ -3,20 +3,15 @@
 # note: ReconciliationPage candidates grid stays wave 2b (SOFTECH write/reverse); the file leaves this list when its exceptions grid converts in Task 7, so track the candidates grid here until 2b.
 frontend/src/components/InTransitTab.jsx
 frontend/src/components/NearExpiryWorklistTab.jsx
-frontend/src/components/ReturnWindowTab.jsx
-frontend/src/pages/ApprovalsPage.jsx
 frontend/src/pages/DemandPage.jsx
 frontend/src/pages/DevicesPage.jsx
 frontend/src/pages/DispatchBoard.jsx
-frontend/src/pages/ExceptionCenterPage.jsx
 frontend/src/pages/FollowUpsPage.jsx
 frontend/src/pages/InsuranceClaimsPage.jsx
-frontend/src/pages/MissedSalesPage.jsx
 frontend/src/pages/NotificationsInboxPage.jsx
 frontend/src/pages/ReconciliationPage.jsx
 frontend/src/pages/ReservationsPage.jsx
 frontend/src/pages/StockAuditPage.jsx
-frontend/src/pages/cash/DeadStockTab.jsx
 frontend/src/pages/supply/AvailabilityInboxTab.jsx
 # reason: wave 2b — SOFTECH write (item origin/discount class)
 frontend/src/pages/DiscountAlignmentPage.jsx

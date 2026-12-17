@@ -497,7 +497,7 @@ SCREENS = [
                        'Final for the step. The server refuses if you are not the right approver or the request is yours.'),
              'open_hint': _DECIDE},
         ],
-        'updated': '2026-12-17',
+        'updated': '2026-12-18',
         'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
@@ -909,6 +909,7 @@ SCREENS = [
         'audience': T('صيادلة الفرع ومدير الجودة والمشرفين.', 'Branch pharmacists, the quality manager and supervisors.'),
         'workflows': [],
         'tips': [
+            T('علّم الطلبات بالمربع أو مسافة، وShift+نقر (أو Shift+↑/↓) يعلّم مدى كامل؛ المربع في العنوان يعلّم الكل أو يلغي التحديد. الشريط تحت الجدول فيه الملاحظة وأزرار القرار، والطلب اللي اتقرر بيفضل مكانه باهت ومعاه النتيجة.', 'Tick requests with the box or Space; Shift+click (or Shift+↑/↓) ticks a whole range; the header box ticks all or clears. The bar under the table holds the note and the decision buttons, and a decided request stays in place, faded, with its result.'),
             T('القراءة مش بتتعدّل ولا تتمسح بعد الحفظ — لو غلطت اكتب التصحيح في ملاحظة القراءة الجاية.',
               'A reading cannot be edited or deleted once saved — if you made a mistake, write the correction in the note of the next reading.'),
             T('ممكن تسجّل قراءة النهارده أو امبارح بس؛ المتأخرة بتظهر «متأخر» في ورقة الشهر.',

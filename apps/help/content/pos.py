@@ -849,7 +849,8 @@ SCREENS = [
             T('المشرف: قسم «مبيعات بدون فحص مباشر» — راجع الخصم واكتب ملاحظة، وأضف النقاط الناقصة بعد التحصيل.',
               'Supervisor: the "Sales without a live check" section — review the discount with a note, and add the missing points after collection.'),
         ],
-        'tips': [_COLUMN_DRAG_TIP, T('الصيدلي بيشوف المبيعات الضايعة لفرعه بس؛ المشرف بيشوف كل الفروع.', "A pharmacist sees their own branch's lost sales only; a supervisor sees every branch."),
+        'tips': [T('في قسم «مبيعات بدون فحص مباشر»: علّم بالمربع أو مسافة، وShift+نقر يعلّم مدى كامل، والمربع في العنوان يعلّم المفتوح كله. الملاحظة وزر «تمت مراجعة المحدد» في الشريط تحت الجدول، والسطر اللي اتراجع بيفضل باهت، واللي رفضه السيرفر بيفضل معلّم ومعاه السبب.', 'In the "Sales without a live check" section: tick with the box or Space, Shift+click ticks a range, and the header box ticks every open row. The note and the "Reviewed (selected)" button sit in the bar under the table; a reviewed row stays faded, and one the server refused stays ticked with its reason.'),
+            _COLUMN_DRAG_TIP, T('الصيدلي بيشوف المبيعات الضايعة لفرعه بس؛ المشرف بيشوف كل الفروع.', "A pharmacist sees their own branch's lost sales only; a supervisor sees every branch."),
                  T('الصفحة تتحدّث تلقائياً كل 30 ثانية، ولا تكتب في SOFTECH من نفسها.', 'The page refreshes every 30 seconds and never writes to SOFTECH on its own.'),
                  T('سبب المراجعة «pending_deleted_at_cashier» يعني إن SOFTECH نفسه سجّل إن الأمر المعلّق اتحذف من عند الكاشير. الأمر مش بيتلغي لوحده ومش بيتبعت تاني لوحده: اتأكد من الفرع قبل أي إجراء، ولو محتاج تتصرّف فيه كلّم المشرف.',
                    'The review reason "pending_deleted_at_cashier" means SOFTECH itself recorded that the pending order was deleted at the cashier. The order is never cancelled or resent by itself: check with the branch before doing anything, and ask a supervisor if it needs action.'),
@@ -943,7 +944,7 @@ SCREENS = [
              'text': T('يجهّز رسالة بالتفاصيل ويفتح واتساب — على رقم العميل لو معروف، وإلا تختار المحادثة.', "Builds a message with the details and opens WhatsApp — to the customer's number when known, else you pick the chat."),
              'when': T('الرسالة مش بتتبعت لوحدها: راجعها واضغط إرسال في واتساب.', 'Nothing is sent by itself: review it and press send in WhatsApp.')},
         ],
-        'updated': '2026-12-17',
+        'updated': '2026-12-18',
         'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {

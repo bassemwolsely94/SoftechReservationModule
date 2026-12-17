@@ -2,7 +2,7 @@
  * ApprovalsPage — Generic approval inbox + history
  * All approval workflows: HR requests, batch quarantine, pricing, etc.
  */
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { approvalsApi } from '../api/client'
 import useHelpTab from '../help/useHelpTab'
@@ -10,6 +10,11 @@ import SortTh from '../components/SortTh'
 import useSortableRows from '../hooks/useSortableRows'
 import useServerSort from '../hooks/useServerSort'
 import useGridKeyboard from '../hooks/useGridKeyboard'
+import useRowSelection from '../hooks/useRowSelection'
+import useActedRows from '../hooks/useActedRows'
+import SelectAllBox from '../components/SelectAllBox'
+import SelectionBar from '../components/SelectionBar'
+import { settleBulk } from '../utils/bulkSettle'
 import useColumnOrder from '../hooks/useColumnOrder'
 import ColumnOrderReset from '../components/ColumnOrderReset'
 import { canBulkDecide, decideMany } from './approvalsBulk'
@@ -21,6 +26,11 @@ const getValue = (r, k) => ({
   title: r.title, workflow: r.workflow_name, by: r.requested_by_name,
   status: (STATUS_LABELS[r.status] || {}).label || r.status, date: r.requested_at,
 }[k])
+
+const getKey = r => r.id
+// only a request still awaiting a decision can be ticked (a row just decided stays listed, faded)
+const isOpen = r => r.status === 'pending' || r.status === 'in_review'
+const ACTED_LABELS = { approved: '✓ تمت الموافقة', rejected: '✕ تم الرفض' }
 
 const STATUS_LABELS = {
   pending:   { label: 'بانتظار القرار', color: 'bg-amber-100 text-amber-800' },
@@ -128,23 +138,25 @@ export default function ApprovalsPage() {
             className="px-4 py-3 text-right font-semibold text-gray-600"
             colProps={co.colProps(key)} dropTarget={co.dropTarget}>{label}</SortTh>
   )
-  const rows = tab === 'pending' ? client.sorted : requests
+  const sortedRows = tab === 'pending' ? client.sorted : requests
 
-  // FE-10: tick rows (Space / Ctrl+A / the box) and decide them together; Enter opens the
+  // FE-10: tick rows (Space / Ctrl+A / the box / Shift ranges) and decide them together; Enter opens the
   // active row's decision window. Only on «بانتظار القرار» — history is read-only.
   const pending = tab === 'pending'
-  const [ticked, setTicked] = useState(() => new Set())
+  const resetKey = `${tab}|${tab === 'history' ? ordering : ''}`
+  const acted = useActedRows({ rows: sortedRows, getKey, resetKey })
+  const rows = acted.rows
+  // (a row we just decided can still come back pending from a stale refetch: acted rows are not selectable)
+  const { actedOf } = acted
+  const isSelectable = useCallback(r => isOpen(r) && !actedOf(r.id), [actedOf])
+  const sel = useRowSelection({ rows: pending ? rows : [], getKey, isSelectable, resetKey })
   const [bulkNote, setBulkNote] = useState('')
   const [bulkBusy, setBulkBusy] = useState(false)
   const [bulkResult, setBulkResult] = useState(null)
-  const visibleIds = pending ? rows.map(r => r.id) : []
-  const tickedIds = visibleIds.filter(id => ticked.has(id))        // rows that left the list drop out
-  const allTicked = visibleIds.length > 0 && tickedIds.length === visibleIds.length
-  const toggle = (id) => setTicked(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
-  const toggleAll = () => setTicked(allTicked ? new Set() : new Set(visibleIds))
+  const [failedBy, setFailedBy] = useState({})
   const kb = useGridKeyboard({
-    rows: pending ? rows : [], getKey: r => r.id, enabled: pending && !selected && !bulkBusy,
-    onToggle: r => toggle(r.id), onSelectAll: toggleAll, onConfirm: r => setSelected(r),
+    rows: pending ? rows : [], getKey, enabled: pending && !selected && !bulkBusy,
+    ...sel.kbProps, onConfirm: r => setSelected(r),
   })
 
   // movable columns (checkbox + decide button stay put); the checkbox exists on «بانتظار القرار» only
@@ -152,15 +164,21 @@ export default function ApprovalsPage() {
     ...(pending ? [{ key: 'sel', pinned: true,
       head: () => (
         <th key="sel" className="px-3 py-3 w-8" {...co.colProps('sel')}>
-          <input type="checkbox" aria-label="تحديد الكل" checked={allTicked} onChange={toggleAll} />
+          <SelectAllBox selection={sel} />
         </th>),
       cell: req => (
         <td key="sel" className="px-3 py-3">
-          <input type="checkbox" aria-label={`تحديد ${req.title}`} checked={ticked.has(req.id)}
-                 onChange={() => toggle(req.id)} />
+          <input type="checkbox" aria-label={`تحديد ${req.title}`} {...sel.boxProps(req)} />
         </td>) }] : []),
     { key: 'title', head: () => th('title', 'text', 'العنوان'),
-      cell: req => <td key="title" className="px-4 py-3 font-medium text-gray-900">{req.title}</td> },
+      cell: req => (
+        <td key="title" className="px-4 py-3 font-medium text-gray-900">
+          {req.title}
+          {acted.actedOf(req.id) && (
+            <span className="ms-2 text-xs font-semibold text-gray-700">{ACTED_LABELS[acted.actedOf(req.id).result]}</span>
+          )}
+          {failedBy[req.id] && <div className="text-[11px] font-normal text-amber-700">{failedBy[req.id]}</div>}
+        </td>) },
     { key: 'workflow', head: () => th('workflow', 'text', 'النوع'),
       cell: req => <td key="workflow" className="px-4 py-3 text-gray-500">{req.workflow_name || '—'}</td> },
     { key: 'by', head: () => th('by', 'text', 'مقدم الطلب'),
@@ -176,7 +194,7 @@ export default function ApprovalsPage() {
       head: () => <th key="actions" className="px-4 py-3" {...co.colProps('actions')}></th>,
       cell: req => (
         <td key="actions" className="px-4 py-3">
-          {tab === 'pending' && (
+          {tab === 'pending' && !acted.actedOf(req.id) && (
             <button
               data-tour="hr-approvals-decide"
               onClick={() => setSelected(req)}
@@ -190,14 +208,19 @@ export default function ApprovalsPage() {
   const co = useColumnOrder('hr.approvals', columns)
 
   const runBulk = async (decision) => {
-    if (!canBulkDecide(decision, tickedIds.length, bulkNote) || bulkBusy) return
+    const ids = [...sel.selected]
+    if (!canBulkDecide(decision, ids.length, bulkNote) || bulkBusy) return
     setBulkBusy(true); setBulkResult(null)
     // titles kept now: decided rows leave the list when it refreshes
-    const titles = Object.fromEntries(tickedIds.map(id => [id, requests.find(r => r.id === id)?.title]))
+    const titles = Object.fromEntries(ids.map(id => [id, rows.find(r => r.id === id)?.title]))
     try {
-      const res = await decideMany(tickedIds, { decision, notes: bulkNote.trim() }, approvalsApi.decide)
+      const res = await decideMany(ids, { decision, notes: bulkNote.trim() }, approvalsApi.decide)
       setBulkResult({ decision, titles, ...res })
-      setTicked(new Set(res.failed.map(f => f.id)))                // keep only what still needs attention
+      // failed rows stay ticked with their reason; done rows untick and stay listed, faded
+      setFailedBy(settleBulk(res, {
+        selection: sel, acted, rowOf: id => rows.find(r => r.id === id),
+        doneResult: decision, doneRow: r => ({ ...r, status: decision }),
+      }))
       if (!res.failed.length) setBulkNote('')
     } finally {
       setBulkBusy(false)
@@ -220,7 +243,7 @@ export default function ApprovalsPage() {
           { key: 'pending', label: 'بانتظار القرار' },
           { key: 'history', label: 'السجل' },
         ].map(t => (
-          <button key={t.key} onClick={() => { setTab(t.key); setBulkResult(null) }}
+          <button key={t.key} onClick={() => { setTab(t.key); setBulkResult(null); setFailedBy({}) }}
             className={`px-4 py-2 rounded-md text-sm font-medium transition ${
               tab === t.key ? 'bg-white shadow text-gray-900' : 'text-gray-500 hover:text-gray-700'
             }`}>
@@ -246,36 +269,13 @@ export default function ApprovalsPage() {
 
       {isLoading ? (
         <div className="text-center py-16 text-gray-400">جاري التحميل...</div>
-      ) : requests.length === 0 ? (
+      ) : rows.length === 0 ? (
         <div className="text-center py-16 text-gray-400">
           <div className="text-4xl mb-3">✅</div>
           <p>{tab === 'pending' ? 'لا توجد طلبات بانتظار القرار' : 'لا يوجد سجل'}</p>
         </div>
       ) : (
         <>
-        {pending && (
-          <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-gray-200 bg-white p-3"
-               data-tour="hr-approvals-bulk" data-testid="approvals-bulk-bar">
-            <span className="text-sm text-gray-600 min-w-[5.5rem]">
-              {tickedIds.length ? `محدد: ${tickedIds.length}` : 'لا شيء محدد'}
-            </span>
-            <input value={bulkNote} onChange={e => setBulkNote(e.target.value)} disabled={bulkBusy}
-                   aria-label="ملاحظة للقرار الجماعي"
-                   placeholder="ملاحظة (مطلوبة مع الرفض)..."
-                   className="flex-1 min-w-[12rem] border rounded-lg px-3 py-1.5 text-sm" />
-            <button onClick={() => runBulk('approved')}
-                    disabled={bulkBusy || !canBulkDecide('approved', tickedIds.length, bulkNote)}
-                    className="px-3 py-1.5 rounded-lg text-sm font-medium bg-green-600 text-white hover:bg-green-700 disabled:opacity-40">
-              {bulkBusy ? 'جاري...' : `✅ موافقة على المحدد${tickedIds.length ? ` (${tickedIds.length})` : ''}`}
-            </button>
-            <button onClick={() => runBulk('rejected')}
-                    disabled={bulkBusy || !canBulkDecide('rejected', tickedIds.length, bulkNote)}
-                    title={tickedIds.length && !bulkNote.trim() ? 'اكتب سبب الرفض في الملاحظة' : undefined}
-                    className="px-3 py-1.5 rounded-lg text-sm font-medium border border-red-300 text-red-700 hover:bg-red-50 disabled:opacity-40">
-              {`❌ رفض المحدد${tickedIds.length ? ` (${tickedIds.length})` : ''}`}
-            </button>
-          </div>
-        )}
         <div className="mb-1 flex justify-end"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>
         <div {...kb.containerProps}
              className={`bg-white rounded-xl border border-gray-200 overflow-hidden ${kb.containerProps.className}`}
@@ -291,7 +291,7 @@ export default function ApprovalsPage() {
                 const rp = pending ? kb.rowProps(req) : {}
                 return (
                 <tr key={req.id} {...rp}
-                    className={`border-b border-gray-100 hover:bg-gray-50 ${ticked.has(req.id) && pending ? 'bg-brand-50' : ''} ${rp.className || ''}`}>
+                    className={`border-b border-gray-100 hover:bg-gray-50 ${sel.selected.has(req.id) && pending ? 'bg-brand-50' : ''} ${acted.actedOf(req.id) ? 'opacity-50' : ''} ${rp.className || ''}`}>
                   {co.ordered.map(c => c.cell(req))}
                 </tr>
                 )
@@ -299,6 +299,27 @@ export default function ApprovalsPage() {
             </tbody>
           </table>
         </div>
+        {pending && (
+          <SelectionBar selection={sel} testId="approvals-bulk-bar">
+            <div className="flex flex-1 flex-wrap items-center gap-2" data-tour="hr-approvals-bulk">
+              <input value={bulkNote} onChange={e => setBulkNote(e.target.value)} disabled={bulkBusy}
+                     aria-label="ملاحظة للقرار الجماعي"
+                     placeholder="ملاحظة (مطلوبة مع الرفض)..."
+                     className="flex-1 min-w-[12rem] border rounded-lg px-3 py-1.5 text-sm" />
+              <button onClick={() => runBulk('approved')}
+                      disabled={bulkBusy || !canBulkDecide('approved', sel.count, bulkNote)}
+                      className="px-3 py-1.5 rounded-lg text-sm font-medium bg-green-600 text-white hover:bg-green-700 disabled:opacity-40">
+                {bulkBusy ? 'جاري...' : `✅ موافقة على المحدد${sel.count ? ` (${sel.count})` : ''}`}
+              </button>
+              <button onClick={() => runBulk('rejected')}
+                      disabled={bulkBusy || !canBulkDecide('rejected', sel.count, bulkNote)}
+                      title={sel.count && !bulkNote.trim() ? 'اكتب سبب الرفض في الملاحظة' : undefined}
+                      className="px-3 py-1.5 rounded-lg text-sm font-medium border border-red-300 text-red-700 hover:bg-red-50 disabled:opacity-40">
+                {`❌ رفض المحدد${sel.count ? ` (${sel.count})` : ''}`}
+              </button>
+            </div>
+          </SelectionBar>
+        )}
         {pending && (
           <p className="mt-2 text-xs text-gray-400">
             ⌨ ↑↓ تنقّل · مسافة تحديد · Ctrl+A تحديد الكل · Enter يفتح القرار (Enter مرة ثانية يؤكد، Esc يقفل)
