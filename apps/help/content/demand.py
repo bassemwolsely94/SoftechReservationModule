@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 2 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 # Longer explanations ("more") shared by the screen tours and the module tours.
 DM_MORE_NEW = T(
     'استخدمه كل مرة عميل يطلب صنف مش قادرين نصرفه دلوقتي (نفد، قليل، مش متخزّن، أو بيسأل على السعر) — حتى لو العميل ماشي.\n'
@@ -549,7 +554,7 @@ SCREENS = [
             T('حدد عدة طلبات ثم «تعيين إلى…» لموظف أو «إرسال للمشتريات».', 'Select several requests, then "Assign to…" an employee or "Send to purchasing".'),
             T('اضغط أي طلب لفتح تفاصيله ومتابعته.', 'Click a request to open and follow it.'),
         ],
-        'tips': [T('بعد ما تختار صنف، خانة البحث بتفضى وتفضل جاهزة — اكتب الصنف اللي بعده على طول من غير ما تدوس على حاجة.', 'After you pick an item the search box clears and stays ready — type the next item right away, no extra click.'),
+        'tips': [_COLUMN_DRAG_TIP, T('بعد ما تختار صنف، خانة البحث بتفضى وتفضل جاهزة — اكتب الصنف اللي بعده على طول من غير ما تدوس على حاجة.', 'After you pick an item the search box clears and stays ready — type the next item right away, no extra click.'),
                  T('موظف الفرع بيشوف طلبات فرعه (وأي فرع إضافي متاح له) بس، ومينفعش يسجّل طلب على فرع تاني. المشرف ومدير الجودة بيشوفوا كل الفروع.', "Branch staff see their branch's requests (and any extra branch they are given) only, and cannot record a request for another branch. Supervisors and the quality manager see every branch."),
             T('علامة «تجاوز» تعني أن الطلب تخطى زمن SLA — عالجه فوراً.', 'The "breached" mark means the request passed its SLA time — handle it now.'),
             T('سجّل الطلب حتى لو العميل سيمشي؛ الطلب المسجّل باسم عميل حقيقي هو «خسارة مؤكدة» وهي أقوى إشارة للمشتريات.',
@@ -689,8 +694,8 @@ SCREENS = [
              'when': T('بعد ما تراجعها — بعدها مش هتظهر كجديدة.', 'After you have gone through them — they will no longer show as new.'),
              'open_hint': T('جوه قائمة جرس الإشعارات، لما يكون فيه غير مقروء.', 'Inside the bell list, when there are unread ones.')},
         ],
-        'updated': '2026-11-19',
-        'change_note': T('خانة البحث بتفضى بعد كل صنف وتفضل جاهزة للصنف اللي بعده', 'The search box clears after each item and stays ready for the next one'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'demand.detail',
@@ -730,6 +735,7 @@ SCREENS = [
               'At the end: "Fulfilled" (invoice number optional) or "Lost" with a reason.'),
         ],
         'tips': [
+            _COLUMN_DRAG_TIP,
             T('الأزرار النهائية بتتحقق من صلاحيتك على السيرفر (موديول الطلبات): «تم الصرف» يحتاج «إنهاء»، «مبيعة ضائعة» يحتاج «تعديل»، و«إلغاء» يحتاج «حذف».',
               'The final buttons are checked on the server (demand module): "Fulfilled" needs "finalize", "Lost sale" needs "edit", and "Cancel" needs "delete".'),
             T('اختيار سبب البيع الضائع بدقة مهم؛ التقارير والمشتريات تعتمد عليه.', 'Choosing the exact lost-sale reason matters; reports and purchasing rely on it.'),
@@ -868,8 +874,8 @@ SCREENS = [
              'text': T('يلغي الصنف المختار ويرجّع خانة البحث عشان تختار صنف تاني.', 'Clears the chosen item and brings the search box back so you can pick another.'),
              'when': T('لو اخترت صنف غلط أو العميل غيّر رأيه.', 'When you picked the wrong item or the customer changed their mind.')},
         ],
-        'updated': '2026-11-19',
-        'change_note': T('الطلبات الذاتية بتوصل غير مربوطة — اربطها بـ «بحث في ERP»', 'Self-service requests arrive unmatched — match them with "Search ERP"'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'demand.dashboard',
@@ -894,6 +900,7 @@ SCREENS = [
               '"Recording board": which employees record unmet requests — recording discipline improves every indicator.'),
         ],
         'tips': [
+            _COLUMN_DRAG_TIP,
             T('«نسبة الالتقاط» = كم من الخسارة التقديرية ربطناها بعميل حقيقي؛ ارتفاعها يعني تحسّن تسجيل الطلب الضائع.',
               '"Capture rate" = how much of the estimated loss we tied to a real customer; higher means better recording.'),
         ],
@@ -953,8 +960,8 @@ SCREENS = [
              'when': T('لما الشريط يقول إن البيانات قديمة وإنت محتاج أرقام دلوقتي.', 'When the bar says the data is old and you need current figures.'),
              'open_hint': T('للمدير ومسؤول النظام بس.', 'Admins and system staff only.')},
         ],
-        'updated': '2026-11-19',
-        'change_note': T('رابط جديد في قائمة التحليلات «تحليلات الطلب الضائع» لكل من له صلاحية التحليلات (منهم المشتريات)', 'New Analytics menu link «تحليلات الطلب الضائع» for anyone with analytics access (purchasing included)'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'demand.recovery',
@@ -1046,8 +1053,9 @@ SCREENS = [
              'warn': T('بعدها العميل مش هيتصل بيه ولا هيوصله واتساب على الصنف ده. اتأكد من رغبته الأول.', 'After this the customer is not called or messaged about this item. Confirm their wish first.'),
              'open_hint': T('اضغط «🔕» أو «🚫» على أي سطر.', 'Press "🔕" or "🚫" on any row.')},
         ],
-        'updated': '2026-11-01',
-        'change_note': T('شرح أوضح لكل زر في جولة «اعرض لي»', 'Clearer explanation of every button in the "Show me" tour'),
+        'tips': [_COLUMN_DRAG_TIP],
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'demand.mobile_list',

@@ -221,7 +221,7 @@ function MatrixGrid({ rules, branches, onOpenRule }) {
     { key: 'value_open', label: 'القيمة (ج.م)', type: 'currency', width: 130, align: 'center', render: v => fmt(v) },
   ], [rules, onOpenRule])
   return (
-    <DataTable columns={columns} rows={rows} rowKey={b => b.branchcode} stickyHeader={false}
+    <DataTable gridKey="stock_audit.matrix" columns={columns} rows={rows} rowKey={b => b.branchcode} stickyHeader={false}
       defaultSort={{ key: 'value_open', dir: 'desc' }}
       emptyLabel="✅ لا توجد ملاحظات مفتوحة في هذه الفترة" />
   )
@@ -245,7 +245,7 @@ function EvidenceLines({ ev }) {
   if (!lines.length) return null
   return (
     <div className="mt-2 bg-white rounded-lg border border-gray-100">
-      <DataTable columns={EVIDENCE_COLUMNS} rows={lines} stickyHeader={false} />
+      <DataTable gridKey="stock_audit.evidence" columns={EVIDENCE_COLUMNS} rows={lines} stickyHeader={false} />
     </div>
   )
 }
@@ -526,7 +526,7 @@ function UserRanking({ f }) {
     <div className="mt-6" data-tour="stock-audit-main-ranking">
       <h3 className="font-bold text-gray-900 mb-2">التسويات حسب المستخدم <span className="text-xs font-normal text-gray-500">(كل التسويات في الفترة، بدون حد)</span></h3>
       <div className="bg-white rounded-xl border border-gray-200">
-        <DataTable columns={RANKING_COLUMNS} rows={rows} rowKey={r => `${r.branchcode}-${r.usercode}`}
+        <DataTable gridKey="stock_audit.ranking" columns={RANKING_COLUMNS} rows={rows} rowKey={r => `${r.branchcode}-${r.usercode}`}
           stickyHeader={false} defaultSort={{ key: 'value_egp', dir: 'desc' }} emptyLabel="لا توجد تسويات في الفترة" />
       </div>
     </div>
@@ -684,7 +684,7 @@ function AccessPanel() {
       <div className="font-bold text-gray-900">مديرو الفروع المسموح لهم</div>
       <p className="text-xs text-gray-500 mb-3">يرى مدير الفرع ملاحظات فرعه فقط ويراجعها ويصدّرها، ولا يغيّر الحدود. الإدارة والمشرفون والجودة يرون كل الفروع بصلاحية دورهم.</p>
       <div className="mb-3 rounded-lg border border-gray-100">
-        <DataTable rows={active} rowKey={g => g.id} stickyHeader={false}
+        <DataTable gridKey="stock_audit.groups" rows={active} rowKey={g => g.id} stickyHeader={false}
           defaultSort={{ key: 'staff_name', dir: 'asc' }} emptyLabel="لا يوجد مديرو فروع بعد."
           columns={[
             { key: 'staff_name', label: 'الموظف', width: 200, cellClass: 'font-medium' },

@@ -1,7 +1,7 @@
 """Grid columns guard (wave 1, 2026-12-17): every data grid lets the user move its columns.
 
-A .jsx file with a <table> must use the column-order hook (useColumnOrder, or the /supply helpers
-OrderedHeads / orderedCells built on it) unless it is listed in baselines/grid_columns_pending.txt.
+A .jsx file with a <table> must use the column-order hook (useColumnOrder, the /supply helpers
+OrderedHeads / orderedCells built on it, or <DataTable gridKey=…>) unless it is listed in baselines/grid_columns_pending.txt.
 The list only shrinks: waves 2-4 convert the rest. Fixed tables (forms, editors, detail lists) stay
 listed with a `# reason:` comment on the line above.
 
@@ -15,7 +15,7 @@ from unittest import TestCase
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / 'frontend' / 'src'
 BASELINE = Path(__file__).resolve().parent / 'baselines' / 'grid_columns_pending.txt'
-CONVERTED = re.compile(r'\b(useColumnOrder|OrderedHeads|orderedCells)\b')
+CONVERTED = re.compile(r'\b(useColumnOrder|OrderedHeads|orderedCells)\b|<DataTable gridKey=')
 
 
 def _unconverted():

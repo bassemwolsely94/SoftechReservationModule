@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 2 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 MODULE = {
     'key': 'analytics', 'group': 'analytics', 'icon': '📈',
     'brief': T('تقارير المبيعات والأداء والتارجت والتحقيق لكل فرع.',
@@ -248,7 +253,7 @@ SCREENS = [
             {'key': 'contribution', 'title': T('🏦 مساهمة الفروع', '🏦 Branch contribution'), 'body': T('هامش المساهمة لكل فرع = إجمالي الربح − مصروفات الفرع.', 'Each branch\'s contribution margin = gross profit − branch expenses.')},
             {'key': 'churn', 'title': T('👻 العملاء الغائبون', '👻 Lapsed customers'), 'body': T('عملاء انقطعوا عن الشراء مع الخسارة السنوية المقدّرة — قائمة للتواصل.', 'Customers who stopped buying with the estimated annual loss — a contact list.')},
         ],
-        'tips': [T('موظف الفرع بيشوف مبيعات فروعه بس، حتى لو اختار فرع تاني في الفلتر. تبويب «مساهمة الفروع» (أرباح كل الفروع) للإدارة ومدير الجودة والمركز الرئيسي. البحث عن عميل بالاسم بيلاقي عملاء فرعك؛ برقم الموبايل كامل بيلاقي أي عميل والرقم مخفي.', 'A branch user sees their own branches\' sales only, even if they pick another branch in the filter. The "branch contribution" tab (every branch\'s profit) is for management, the quality manager and HQ. Searching a customer by name finds your branch\'s customers; by full mobile number it finds anyone, with the number hidden.'),
+        'tips': [_COLUMN_DRAG_TIP, T('موظف الفرع بيشوف مبيعات فروعه بس، حتى لو اختار فرع تاني في الفلتر. تبويب «مساهمة الفروع» (أرباح كل الفروع) للإدارة ومدير الجودة والمركز الرئيسي. البحث عن عميل بالاسم بيلاقي عملاء فرعك؛ برقم الموبايل كامل بيلاقي أي عميل والرقم مخفي.', 'A branch user sees their own branches\' sales only, even if they pick another branch in the filter. The "branch contribution" tab (every branch\'s profit) is for management, the quality manager and HQ. Searching a customer by name finds your branch\'s customers; by full mobile number it finds anyone, with the number hidden.'),
                  _FILTERS,
                  T('فلتر «العميل» = حساب البيع في SOFTECH (تعاقد، نقابة…). الفاتورة بتتنسب للعميل صاحب الـPIC؛ '
                    'الفاتورة اللي من غير PIC (نقدي، أغلب التعاقدات) بتتسجّل على سجل الحساب نفسه — وده مش شخص، '
@@ -339,8 +344,8 @@ SCREENS = [
              'when': T('لما الشريط يقول إن المبيعات قديمة.', 'When the bar says sales are old.'),
              'open_hint': T('للمدير ومسؤول النظام بس.', 'Admins and system staff only.')},
         ],
-        'updated': '2026-11-20',
-        'change_note': T('تبويب جديد «💹 الهامش: قناة × فرع» بالهامش من غير ضريبة القيمة المضافة، والهامش من غير ضريبة تحت «صافي الربح».', 'New «💹 Margin: channel × branch» tab with margin without VAT, and the margin without VAT under «Net profit».'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'analytics.performance',
@@ -354,7 +359,7 @@ SCREENS = [
             {'key': 'branches', 'title': T('🏪 الفروع', '🏪 Branches'), 'body': T('عدد الموظفين وتوزيع الإيراد عليهم لكل فرع.', 'Number of employees and revenue distribution per branch.')},
             {'key': 'time', 'title': T('🕐 التوزيع الزمني', '🕐 Time distribution'), 'body': T('الإيراد بالساعة ويوم الأسبوع.', 'Revenue by hour and weekday.')},
         ],
-        'tips': [T('موظف الفرع بيشوف أداء فروعه بس.', "A branch user sees their own branches' performance only."),
+        'tips': [_COLUMN_DRAG_TIP, T('موظف الفرع بيشوف أداء فروعه بس.', "A branch user sees their own branches' performance only."),
                  _FILTERS],
         'related': ['incentives.programs', 'analytics.targets'],
         'tour': [
@@ -410,8 +415,8 @@ SCREENS = [
              'text': T('يشيل كل الفلاتر المتقدمة ويسيب الفترة زي ما هي.', 'Removes every advanced filter and keeps the date range as it is.'),
              'open_hint': T('يظهر لما يكون فيه فلتر متقدم شغال.', 'Shown when an advanced filter is on.')},
         ],
-        'updated': '2026-11-01',
-        'change_note': T('شرح أوضح لكل زر في جولة «اعرض لي»', 'Clearer explanation of every button in the "Show me" tour'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'analytics.reservations',
@@ -526,8 +531,9 @@ SCREENS = [
                        'The latest 200 completed lines: approved, received and the difference. Click a row to open the transfer.'),
              'open_hint': T('تبويب «⚠️ تقرير التباينات» — للأدمن والمشتريات والمشرفين.', 'The "⚠️ Discrepancy report" tab — admin, purchasing and supervisors.')},
         ],
-        'updated': '2026-11-19',
-        'change_note': T('التقرير يحتاج صلاحية التحليلات؛ صلاحية التحويلات وحدها لا تكفي', 'The report needs analytics access; transfers access alone is not enough'),
+        'tips': [_COLUMN_DRAG_TIP],
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'analytics.forecasting',

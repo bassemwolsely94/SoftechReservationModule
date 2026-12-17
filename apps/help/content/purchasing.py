@@ -604,6 +604,7 @@ SCREENS = [
              'open_hint': T('على صف ذروة مؤكدة.', 'On a confirmed spike row.')},
         ],
         'tips': [
+            _COLUMN_DRAG_TIP,
             T('تأكيد الذروة أو إلغاء تأكيدها بيتحقق من صلاحيتك على السيرفر: يحتاج «تعديل» أو «اعتماد» في موديول المشتريات؛ العرض متاح لكل من يفتح الشاشة.',
               'Confirming or un-confirming a spike is checked on the server: it needs "edit" or "approve" on the purchasing module; viewing is open to everyone who can open the screen.'),
             T('في «مخزون راكد» موظف الفرع بيشوف فرعه بس. الاستبعاد والاحتفاظ الاستراتيجي محتاجين «تعديل» أو «اعتماد» في المشتريات.',
@@ -619,9 +620,8 @@ SCREENS = [
                        'Save the current filters under a name, and pick a view to apply it in one click. ★ = the screen opens with it. "Share" shows it to colleagues with your role.'),
              'when': T('العرض يحفظ الفلاتر فقط — صلاحياتك وفروعك كما هي.', 'A view keeps filters only — your rights and branches stay the same.')},
         ],
-        'updated': '2026-11-20',
-        'change_note': T('«⭐ العروض» في المخزون الراكد: احفظ المسار والمواقع والفروع والبحث باسم',
-                         '"⭐ Views" on dead stock: save the lane, locations, branches and search under a name'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'purchasing.supply',

@@ -69,7 +69,7 @@ export default function DiscountPolicyTab({ f }) {
       </div>
       <div className="bg-white rounded-xl border border-gray-200" data-tour="stock-audit-main-discount-samples">
         <h3 className="font-bold text-gray-900 text-sm px-3 pt-3">عينات للمراجعة في SOFTECH ({data.samples.length})</h3>
-        <DataTable columns={SAMPLE_COLUMNS} rows={data.samples} rowKey={r => `${r.branchcode}-${r.docnumber}-${r.itemcode}`}
+        <DataTable gridKey="stock_audit.discount_samples" columns={SAMPLE_COLUMNS} rows={data.samples} rowKey={r => `${r.branchcode}-${r.docnumber}-${r.itemcode}`}
           stickyHeader={false} emptyLabel="لا توجد سطور فوق السياسة في الفترة" />
       </div>
       <div className="bg-white rounded-xl border border-gray-200 p-3 text-sm">

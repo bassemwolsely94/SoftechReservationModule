@@ -247,7 +247,7 @@ export default function InventoryDashboard() {
                     <p className="text-sm text-gray-500">{data.top_shortages?.length || 0} أعلى الأصناف احتياجاً</p>
                     <span className="text-xs text-gray-400">مرتبة حسب الأولوية تنازلياً</span>
                   </div>
-                  <DataTable
+                  <DataTable gridKey="inventory.reorder"
                     theadClass="bg-red-50 text-xs text-red-600"
                     defaultSort={{ key: 'priority', dir: 'desc' }}
                     maxHeight="calc(100vh - 460px)"
@@ -286,7 +286,7 @@ export default function InventoryDashboard() {
                     <p className="text-sm text-gray-500">{data.top_overstock?.length || 0} أعلى الأصناف فائضاً</p>
                     <span className="text-xs text-gray-400">مرتبة حسب قيمة الفائض</span>
                   </div>
-                  <DataTable
+                  <DataTable gridKey="inventory.value"
                     theadClass="bg-blue-50 text-xs text-blue-600"
                     defaultSort={{ key: 'value', dir: 'desc' }}
                     maxHeight="calc(100vh - 460px)"
@@ -358,7 +358,7 @@ export default function InventoryDashboard() {
 
               {activeTab === 'by_medicine' && (
                 <div className="p-5">
-                  <DataTable
+                  <DataTable gridKey="inventory.shortage"
                     theadClass="bg-purple-50 text-xs text-purple-700"
                     defaultSort={{ key: 'shortage_count', dir: 'desc' }}
                     maxHeight="calc(100vh - 460px)"
@@ -441,7 +441,7 @@ export default function InventoryDashboard() {
                       {/* Per-branch table */}
                       <div>
                         <h3 className="text-sm font-semibold text-gray-700 mb-3">توزيع رأس المال بالفروع</h3>
-                        <DataTable
+                        <DataTable gridKey="inventory.branch_stock"
                           theadClass="bg-brand-50 text-xs text-brand-700"
                           defaultSort={{ key: 'stock_value', dir: 'desc' }}
                           maxHeight="280px"
@@ -466,7 +466,7 @@ export default function InventoryDashboard() {
                             </h3>
                             <span className="text-xs text-gray-400">{investData.liquidation.length} صنف</span>
                           </div>
-                          <DataTable
+                          <DataTable gridKey="inventory.coverage"
                             theadClass="bg-red-50 text-xs text-red-700"
                             defaultSort={{ key: 'coverage_months', dir: 'desc' }}
                             maxHeight="calc(100vh - 560px)"
