@@ -630,11 +630,10 @@ function ScenarioDetail({ id, canEdit, onDeleted }) {
                   <thead>
                     <tr className="text-gray-400 bg-gray-50/50 select-none">
                       {rCo.ordered.map(c => (
-                        <SortTh key={c.key} onClick={() => rOnSort(c.key)}
-                          className={`py-1.5 cursor-pointer hover:text-gray-700 ${c.th}`}
+                        <SortTh key={c.key} onSort={() => rOnSort(c.key)} active={rSort.field === c.key} dir={rSort.dir}
+                          className={`py-1.5 hover:text-gray-700 ${c.th}`}
                           colProps={rCo.colProps(c.key)} dropTarget={rCo.dropTarget}>
                           {c.key === 'scope_label' ? (SCOPES[sc.scope_type] || 'الفرع') : c.label}
-                          {rSort.field === c.key ? (rSort.dir === 'asc' ? ' ▲' : ' ▼') : ''}
                         </SortTh>
                       ))}
                     </tr>

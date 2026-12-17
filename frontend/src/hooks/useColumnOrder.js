@@ -12,6 +12,8 @@
  * Drag a header onto another to move it there; Alt+← / Alt+→ moves the focused header one step
  * (RTL: ← = toward the end). Enter / Space stay with the sort button. One PUT 600 ms after the
  * last move (flushed on unmount); `reset()` deletes the saved order. A failed load = default order.
+ * Moves go straight into the shared query cache, so two tables on one screen with the same gridKey
+ * (one per bucket / per plan) always show the same order.
  * Exports never follow this order — they keep their fixed columns.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -39,7 +41,10 @@ export default function useColumnOrder(gridKey, columns) {
   const defaultKeys = useMemo(() => shape.map(c => c.key), [shape])
   const pinnedKeys = useMemo(() => shape.filter(c => c.pinned).map(c => c.key), [shape])
 
-  const [local, setLocal] = useState(null) // this session's moves, until reset
+  // `local` shows a move in this table at once; the shared cache carries it to every other table with
+  // this gridKey, and whenever the cache changes (here or there) it takes over again
+  const [local, setLocal] = useState(null)
+  useEffect(() => { setLocal(null) }, [saved])
   const order = useMemo(() => mergeOrder(local ?? (saved && saved.length ? saved : null), shape), [local, saved, shape])
   const orderRef = useRef(order)
   orderRef.current = order
@@ -60,28 +65,30 @@ export default function useColumnOrder(gridKey, columns) {
     const next = pending.current
     pending.current = null
     if (!next || !gridRef.current) return
-    qc.setQueryData(['grid-layout', gridRef.current], next)
     Promise.resolve(gridLayoutApi.put(gridRef.current, next)).catch(() => {}) // order still holds this session
-  }, [qc])
+  }, [])
   useEffect(() => flush, [flush])
 
   const apply = useCallback(next => {
     if (next === orderRef.current) return
     orderRef.current = next
     setLocal(next)
+    qc.cancelQueries({ queryKey }, { revert: false }) // a load still in flight must not overwrite the move
+    qc.setQueryData(queryKey, next) // every table with this gridKey re-renders with it
     pending.current = next
     clearTimeout(timer.current)
     timer.current = setTimeout(flush, SAVE_DELAY_MS)
-  }, [flush])
+  }, [flush, qc, queryKey])
 
   const reset = useCallback(() => {
     clearTimeout(timer.current)
     timer.current = null
     pending.current = null
-    setLocal(null)
+    setLocal(defaultKeys) // shown at once; the emptied cache takes over right after
+    qc.cancelQueries({ queryKey }, { revert: false })
     qc.setQueryData(queryKey, [])
     if (gridKey) Promise.resolve(gridLayoutApi.reset(gridKey)).catch(() => {})
-  }, [qc, queryKey, gridKey])
+  }, [qc, queryKey, gridKey, defaultKeys])
 
   // after a keyboard move React re-inserts the header and the browser may drop focus: put it back
   const refocus = useRef(null)

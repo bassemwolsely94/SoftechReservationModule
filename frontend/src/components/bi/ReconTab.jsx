@@ -12,6 +12,9 @@ import { YearSelect, Badge, ErrorLine, InlineInput, asRows, errText, money } fro
 const hasDiffOf = (r) => r.difference !== null && r.difference !== undefined && Number(r.difference) !== 0
 
 // grid bi.recon: each user may drag their own order; the difference is the server's number, shown as-is
+// an edited note keeps its row where it is under a sort (same key as the <tr>)
+const rowId = r => r.line || r.code
+
 const COLUMNS = [
   { key: 'label', label: 'البند', th: 'text-start', sort: 'text', cell: r => <td className="px-3 py-1.5 whitespace-nowrap">{r.label}</td> },
   { key: 'system', label: 'النظام', th: 'text-end', sort: 'number', cell: r => <td className="px-3 py-1.5 text-end tabular-nums">{money(r.system)}</td> },
@@ -37,7 +40,7 @@ export default function ReconTab() {
     qc.invalidateQueries({ queryKey: ['bi', 'recon'] })
   }
   const co = useColumnOrder('bi.recon', COLUMNS)
-  const grid = useSortableRows(rows)
+  const grid = useSortableRows(rows, { stableBy: rowId })
 
   return (
     <div className="space-y-4">
