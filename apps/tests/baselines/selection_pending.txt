@@ -1,5 +1,6 @@
 # Selection screens not yet on useRowSelection (table UX wave 2, spec docs/superpowers/specs/2026-12-17-table-ux-design.md). Only shrinks.
-# Only shrinks. Lines with no reason are converted in this wave.
+# Lines with no reason are converted in this wave.
+# note: ReconciliationPage candidates grid stays wave 2b (SOFTECH write/reverse); the file leaves this list when its exceptions grid converts in Task 7, so track the candidates grid here until 2b.
 frontend/src/components/InTransitTab.jsx
 frontend/src/components/NearExpiryWorklistTab.jsx
 frontend/src/components/ReturnWindowTab.jsx
@@ -47,7 +48,7 @@ frontend/src/counselling/SendCardDrawer.jsx
 frontend/src/pages/CatalogIntelligencePage.jsx
 # reason: not row selection (form options: chronic flag, customer types, ingredients)
 frontend/src/pages/ChronicClassifierPage.jsx
-# reason: not row selection (export only: picks claims for a read-only export, plus group-by toggle)
+# reason: later wave — export of picked claims (read-only)
 frontend/src/pages/InsuranceReportsPage.jsx
 # reason: POS checkout — untouched (CLAUDE.md)
 frontend/src/pages/POSOrderPage.jsx
