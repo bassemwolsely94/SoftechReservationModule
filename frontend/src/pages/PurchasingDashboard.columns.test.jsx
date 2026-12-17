@@ -78,4 +78,20 @@ describe('PurchasingDashboard network grid columns', () => {
     expect(head('code').getAttribute('draggable')).toBe('true')
     expect(screen.getByText('استعادة الترتيب')).toBeTruthy()
   })
+  it('the refreshing note sits above the scroll box, and rows carry data-row-key', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const ui = ord => (
+      <QueryClientProvider client={qc}>
+        <AggregatedTab abcFilter="all" search="" ordering={ord} onSort={() => {}} runId={7} />
+      </QueryClientProvider>
+    )
+    const { rerender } = render(ui('-total_monthly_value'))
+    await screen.findByText('Panadol 500')
+    expect(screen.getByText('Panadol 500').closest('tr').getAttribute('data-row-key')).toBe('1')
+    purchasingApi.aggregated.mockReturnValue(new Promise(() => {}))
+    rerender(ui('item__name'))
+    const note = await screen.findByText('جارٍ التحديث...')
+    const box = screen.getByText('Panadol 500').closest('table').parentElement
+    expect(box.contains(note)).toBe(false)
+  })
 })

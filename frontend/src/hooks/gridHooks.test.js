@@ -189,4 +189,70 @@ describe('useGridKeyboard', () => {
     press('ArrowDown'); press('Escape')
     expect(onClose).toHaveBeenCalledWith(ROWS[0])
   })
+
+  describe('keyActions + focusRow', () => {
+    it('a letter action runs for the active row; none when no row is active', () => {
+      const fn = vi.fn()
+      const { press } = setup({ keyActions: { KeyA: fn } })
+      const e0 = press('KeyA'); expect(fn).not.toHaveBeenCalled(); expect(e0.preventDefault).not.toHaveBeenCalled()
+      press('ArrowDown')
+      const e = press('KeyA')
+      expect(fn).toHaveBeenCalledWith(ROWS[0])
+      expect(e.preventDefault).toHaveBeenCalled()
+    })
+
+    it('does nothing while typing in an input', () => {
+      const fn = vi.fn()
+      const { press } = setup({ keyActions: { KeyA: fn } })
+      press('ArrowDown')
+      const e = press('KeyA', { target: Object.assign(document.createElement('input'), { type: 'text' }) })
+      expect(fn).not.toHaveBeenCalled()
+      expect(e.preventDefault).not.toHaveBeenCalled()
+    })
+
+    it('Ctrl+A still selects all and never calls the KeyA action (also Alt/Meta)', () => {
+      const fn = vi.fn()
+      const { press, handlers } = setup({ keyActions: { KeyA: fn } })
+      press('ArrowDown')
+      press('KeyA', { ctrlKey: true })
+      expect(handlers.onSelectAll).toHaveBeenCalledOnce()
+      press('KeyA', { altKey: true }); press('KeyA', { metaKey: true })
+      expect(fn).not.toHaveBeenCalled()
+    })
+
+    it('Ctrl+A without onSelectAll does not fire the action either', () => {
+      const fn = vi.fn()
+      const hook = renderHook(() => useGridKeyboard({ rows: ROWS, getKey: r => r.id, keyActions: { KeyA: fn } }))
+      act(() => hook.result.current.setActive(1))
+      act(() => hook.result.current.containerProps.onKeyDown(key('KeyA', { ctrlKey: true })))
+      expect(fn).not.toHaveBeenCalled()
+    })
+
+    it('built-in J / K / M keep their meaning even if a screen maps them', () => {
+      const a = vi.fn(), b = vi.fn(), c = vi.fn()
+      const { press, active, handlers } = setup({ keyActions: { KeyJ: a, KeyK: b, KeyM: c } })
+      press('ArrowDown'); press('KeyJ'); expect(active()).toBe(2)
+      press('KeyK'); expect(active()).toBe(1)
+      press('KeyM'); expect(handlers.onOpen).toHaveBeenCalledWith(ROWS[0])
+      expect(a).not.toHaveBeenCalled(); expect(b).not.toHaveBeenCalled(); expect(c).not.toHaveBeenCalled()
+    })
+
+    it('without onConfirm Enter does nothing', () => {
+      const { press } = setup({ onConfirm: undefined, keyActions: { KeyA: vi.fn() } })
+      press('ArrowDown')
+      expect(press('Enter').preventDefault).not.toHaveBeenCalled()
+    })
+
+    it('focusRow makes the row active and focuses the container', () => {
+      const { hook } = setup()
+      const div = document.createElement('div'); div.tabIndex = 0; document.body.appendChild(div)
+      hook.result.current.containerProps.ref.current = div
+      act(() => hook.result.current.focusRow('3'))
+      expect(hook.result.current.active).toBe(3)
+      expect(document.activeElement).toBe(div)
+      act(() => hook.result.current.focusRow(99))
+      expect(hook.result.current.active).toBe(3)
+      div.remove()
+    })
+  })
 })

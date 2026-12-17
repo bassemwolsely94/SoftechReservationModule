@@ -13,6 +13,12 @@
  * textarea. The grid container gets `tabIndex=0`, so clicking a row or tabbing in enables
  * the keys. Handlers are optional — a grid without an "approve" simply ignores Enter.
  *
+ * `keyActions: { KeyA: row => … }` adds screen-specific letter keys for the active row (no
+ * Ctrl / Meta / Alt, never while typing). Built-in keys win: J, K, Ctrl+A, and M when
+ * `onOpen` is given keep their meaning — an action runs only for codes not built in.
+ * `focusRow(key)` makes that row active and focuses the grid (e.g. after an action, to move
+ * on to the next row).
+ *
  *   const kb = useGridKeyboard({ rows, getKey: r => r.id, onToggle, onConfirm, onOpen, onSelectAll })
  *   <div {...kb.containerProps}> … <tr {...kb.rowProps(r)}> …
  */
@@ -24,7 +30,7 @@ export const ACTIVE_ROW = '[&>td]:shadow-[inset_0_2px_0_rgb(var(--c-brand-600)),
 const ACTIVE_BLOCK = 'ring-2 ring-inset ring-primary/60'      // rows built from <div>s
 
 export default function useGridKeyboard({
-  rows, getKey, onToggle, onConfirm, onOpen, onClose, onSelectAll, enabled = true,
+  rows, getKey, onToggle, onConfirm, onOpen, onClose, onSelectAll, keyActions, enabled = true,
   advanceOnConfirm = false,      // Enter confirms and moves to the next row (review flow)
 }) {
   const [active, setActive] = useState(null)
@@ -47,6 +53,13 @@ export default function useGridKeyboard({
     if (!rows.length) return
     const n = Math.max(0, Math.min(rows.length - 1, to))
     setActive(getKey(rows[n]))
+  }, [rows, getKey])
+
+  const focusRow = useCallback((k) => {
+    const r = rows.find(x => String(getKey(x)) === String(k))
+    if (!r) return
+    setActive(getKey(r))
+    containerRef.current?.focus({ preventScroll: true })
   }, [rows, getKey])
 
   const onKeyDown = useCallback((e) => {
@@ -74,7 +87,11 @@ export default function useGridKeyboard({
     else if (code === 'Escape') {
       if (onClose) { handled(); onClose(row) } else containerRef.current?.blur()
     }
-  }, [enabled, idx, rows, move, onToggle, onConfirm, onOpen, onClose, onSelectAll, advanceOnConfirm])
+    else if (row && keyActions && !e.ctrlKey && !e.metaKey && !e.altKey
+             && Object.prototype.hasOwnProperty.call(keyActions, code)) {
+      handled(); keyActions[code](row)
+    }
+  }, [enabled, idx, rows, move, onToggle, onConfirm, onOpen, onClose, onSelectAll, keyActions, advanceOnConfirm])
 
   const rowProps = useCallback((r, { block = false } = {}) => {
     const key = getKey(r)
@@ -91,7 +108,7 @@ export default function useGridKeyboard({
   }, [active, getKey])
 
   return {
-    active, setActive, rowProps,
+    active, setActive, focusRow, rowProps,
     containerProps: { ref: containerRef, tabIndex: 0, onKeyDown,
                       className: 'focus:outline-none focus-visible:ring-1 focus-visible:ring-primary/40' },
   }
