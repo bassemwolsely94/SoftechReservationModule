@@ -76,6 +76,14 @@ describe('useRowSelection', () => {
     expect(result.current.clearedNote).toBeNull()
   })
 
+  it('the note shows when rows swap to [] in the same render as the resetKey change', () => {
+    const { result, rerender } = setup()
+    act(() => result.current.toggle(1))
+    rerender({ rows: [], resetKey: 'b' })
+    expect(result.current.count).toBe(0)
+    expect(result.current.clearedNote).toBe(NOTE)
+  })
+
   it('a resetKey change with nothing ticked shows no note', () => {
     const { result, rerender } = setup()
     rerender({ rows: ROWS, resetKey: 'b' })

@@ -39,9 +39,14 @@ export default function useRowSelection({ rows, getKey, isSelectable = always, r
     return out
   }, [fresh, state.keys, orderSet])
 
+  // what was visibly ticked before this render: rows may change in the same render as resetKey
+  const lastCount = useRef(0)
   // resetKey changed: forget the ticks (no effect needed); say so if there were any
   if (!fresh) {
-    setState({ resetKey, keys: EMPTY, anchor: null, note: state.keys.size > 0 && selectedOf(state.keys, orderSet) > 0 })
+    setState({ resetKey, keys: EMPTY, anchor: null, note: lastCount.current > 0 })
+    lastCount.current = 0
+  } else {
+    lastCount.current = selected.size
   }
 
   const note = fresh && state.note
@@ -148,10 +153,4 @@ export default function useRowSelection({ rows, getKey, isSelectable = always, r
     selected, count, total, isSelected, toggle, extendTo, selectVisible, clear, setOnly,
     headerState, headerProps, boxProps, kbProps, clearedNote: note ? CLEARED_NOTE : null,
   }
-}
-
-function selectedOf(keys, orderSet) {
-  let n = 0
-  keys.forEach(k => { if (orderSet.has(k)) n += 1 })
-  return n
 }
