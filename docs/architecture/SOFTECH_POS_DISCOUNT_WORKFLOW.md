@@ -131,16 +131,27 @@ END
 
 ## 4. Replication Mechanism
 
+> **Correction 2026-12-16 (SOFTECH logic audit PRC-8).** The `tr_items_update` body has since been
+> recovered (`Softech-Copycat/recovered/decrypted/trigger_tr_items_update.sql`). It does **nothing at
+> HQ**: its only data work runs under `if @ver_branchcode != '100'` — on a **branch** node it inserts the
+> branch's own item row into `r3britems` (branch → HQ direction, keyed by the node's `itemlastupdate`;
+> `raiserror 21100` + rollback on error), and on an `itemname` change it stamps `stkbal.modif_lastupdate`.
+> HQ → branch item replication is done by the SSB9 service bus polling `items.itemlastupdate`
+> (see `apps/discount_approvals/services.py`), not by this trigger. Also: ASE 12.5 binds only one
+> UPDATE trigger per table, so which of `tr_items` / `tr_items_update` / `item_etax_vat_trigger` is
+> bound must be checked in `sysobjects.updtrig`. Statements below that say `tr_items_update` pushes HQ
+> changes to branches are **wrong** and kept only as history.
+
 ### Primary mechanism: ENCRYPTED TRIGGER-BASED replication
 
-The `tr_items_update` trigger (UPDATE on items) is the replication driver. Sybase RepAgent or a custom trigger-queue solution pushes changes from HQ to branch servers.
+~~The `tr_items_update` trigger (UPDATE on items) is the replication driver.~~ (Wrong — see the correction above: HQ → branch is the SSB9 service bus polling `itemlastupdate`.)
 
 **Supporting evidence:**
 - `tr_items` confirms the HQ/branch distinction pattern (`ver_branch='1'` → branchcode='100')
 - `tr_dm_stktrans` and `tr_dm_stktransm` show the same pattern for delivery module: branch triggers insert into `r3dm_stktrans` / `r3dm_stktransm` queue tables, which are then pulled by HQ
 - `cars_itemschanges` and `items_changefollow` tables exist but are currently empty and belong to vehicle/model tracking, not item price sync
 
-**The HQ→Branch replication path for items is handled entirely by `tr_items_update` whose body we cannot read.**
+~~The HQ→Branch replication path for items is handled entirely by `tr_items_update` whose body we cannot read.~~ (Wrong — body recovered; it does nothing at HQ.)
 
 ### What we know from the `tr_dm_*` pattern (readable equivalent for stktrans)
 
@@ -158,7 +169,7 @@ BEGIN
 END
 ```
 
-The item replication trigger (`tr_items_update`) is the HQ counterpart — it fires on HQ and pushes to branches.
+~~The item replication trigger (`tr_items_update`) is the HQ counterpart — it fires on HQ and pushes to branches.~~ (Wrong — it is the BRANCH-side queue writer into `r3britems`, the same pattern as `tr_dm_*`.)
 
 ---
 
@@ -289,7 +300,7 @@ WHERE  itemcode = ?
 
 This single statement triggers the full chain:
 - `itemlastupdate` stamped automatically (tr_items)
-- Branch sync queued automatically (tr_items_update encrypted)
+- Branch sync: the SSB9 service bus picks the row up by `itemlastupdate` (tr_items_update does nothing at HQ — correction 2026-12-16)
 - E-tax VAT table updated automatically (item_etax_vat_trigger on branches)
 
 ### What NOT to do
@@ -390,7 +401,7 @@ def execute_approved_discount_change(request: DiscountChangeRequest):
 | Is there a stored procedure for discount changes? | **No** — direct UPDATE only |
 | What triggers fire? | `tr_items` (timestamps it), `tr_items_update` (replicates, encrypted), `item_etax_vat_trigger` (e-tax copy) |
 | Does the ERP maintain an audit history of discount changes? | **No** — only `usercode` + `itemlastupdate` on the row itself |
-| How do branch servers get the updated value? | `tr_items_update` trigger (encrypted, fires automatically on HQ UPDATE) |
+| How do branch servers get the updated value? | SSB9 service bus polling `items.itemlastupdate` (corrected 2026-12-16: `tr_items_update` does nothing at HQ) |
 | Does our sync job pick up the change automatically? | **Yes** — `tr_items` updates `itemlastupdate` and our sync reads that field |
 | Can we safely write via the same credentials? | **Yes** — using the same SQL path, same triggers fire, same branch sync occurs |
 | Is `posdiscp` widely used? | **Yes** — 87.5% of all active items have `posdiscp > 0` (10% is the current most common value) |

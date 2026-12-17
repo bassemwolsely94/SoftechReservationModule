@@ -1,8 +1,9 @@
 /**
  * KpiBoardPage.jsx — /kpi-board  (doc 16)
- * Daily follow-up: branch × KPI matrix (تارجت/تحقيق). Achieved from KpiActualRollup;
- * targets are the EDITABLE SalesTargets (inline edit, or bulk «اعتمد من سيناريو»).
- * % is achievement vs the target pro-rated to the latest COMPLETE data day.
+ * Daily follow-up: branch × KPI matrix (تارجت/تحقيق). The server's kpi_board.board_snapshot
+ * decides every number (the Excel export writes the same snapshot): achieved runs to the last
+ * FULL day of data (data_through — never a partial today), targets are the APPROVED SalesTargets
+ * (inline edit, or bulk «اعتمد من سيناريو»), % is vs the target pro-rated to that same day.
  */
 import { Fragment, useState, useMemo } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -166,30 +167,26 @@ function CallCenterBlock({ cc, canEdit, onSave, onPull, pullingKey }) {
   )
 }
 
-const EXPORT_MODELS = [
-  { value: 'a,b,avg', label: 'كل النماذج (A · B · المتوسط)' },
-  { value: 'avg',     label: 'المتوسط (A+B)' },
-  { value: 'a',       label: 'Model A — نمو الهدف' },
-  { value: 'b',       label: 'Model B — مزيج مرجّح' },
-]
-
 export default function KpiBoardPage() {
-  const now = new Date()
   const qc = useQueryClient()
   const { user } = useAuthStore()
   const canEdit = ['admin', 'supervisor', 'purchasing'].includes(user?.role)
-  const [year, setYear]   = useState(now.getFullYear())
-  const [month, setMonth] = useState(now.getMonth() + 1)
-  const [exportModel, setExportModel] = useState('a,b,avg')
+  // no period picked yet → the server opens the month of the last full day of data
+  const [picked, setPicked] = useState(null)
   const [exporting, setExporting]     = useState(false)
   const [exportErr, setExportErr]     = useState('')
   const [pullSid, setPullSid]         = useState('')
   const [msg, setMsg]                 = useState('')
 
   const { data, isLoading, isError } = useQuery({
-    queryKey: ['kpi-board', year, month],
-    queryFn: () => kpiApi.board({ year, month }).then(r => r.data),
+    queryKey: ['kpi-board', picked?.year ?? 'default', picked?.month ?? 'default'],
+    queryFn: () => kpiApi.board(picked || {}).then(r => r.data),
   })
+  const year  = picked?.year  ?? data?.year  ?? new Date().getFullYear()
+  const month = picked?.month ?? data?.month ?? new Date().getMonth() + 1
+  const setYear  = y => setPicked({ year: y, month })
+  const setMonth = m => setPicked({ year, month: m })
+  const boardKey = ['kpi-board', picked?.year ?? 'default', picked?.month ?? 'default']
 
   const { data: scenarios = [] } = useQuery({
     queryKey: ['scenarios-for-board'],
@@ -207,12 +204,12 @@ export default function KpiBoardPage() {
       : targetsApi.create({ ...(crew_id ? { scope_type: 'crew', crew: crew_id } : { scope_type: 'branch', branch: branch_id }), metric,
           period_start: monthStart, period_end: monthEnd, target_value: value,
           label: `${MONTHS[month - 1]} ${year}` }),
-    onSuccess: () => { setMsg('تم حفظ الهدف'); qc.invalidateQueries({ queryKey: ['kpi-board', year, month] }) },
+    onSuccess: () => { setMsg('تم حفظ الهدف'); qc.invalidateQueries({ queryKey: boardKey }) },
     onError: () => setMsg('تعذّر حفظ الهدف'),
   })
   const pull = useMutation({
     mutationFn: (sid) => forecastApi.commit(sid),
-    onSuccess: (r) => { setMsg(`تم اعتماد الأهداف من السيناريو (${r?.data?.targets_committed ?? ''})`); qc.invalidateQueries({ queryKey: ['kpi-board', year, month] }) },
+    onSuccess: (r) => { setMsg(`تم اعتماد الأهداف من السيناريو (${r?.data?.targets_committed ?? ''})`); qc.invalidateQueries({ queryKey: boardKey }) },
     onError: () => setMsg('تعذّر الاعتماد من السيناريو'),
   })
   // per-cell pull: set ONE target from the selected scenario's forecast for that branch×metric
@@ -221,7 +218,7 @@ export default function KpiBoardPage() {
     mutationFn: ({ branch_id, scope_key, metric }) => forecastApi.commitCell(pullSid,
       scope_key ? { scope_key, metric } : { branch_id, metric }),
     onMutate: ({ branch_id, scope_key, metric }) => setPullingKey(`${scope_key || branch_id}:${metric}`),
-    onSuccess: () => { setMsg('تم اعتماد هذا الهدف من النموذج'); qc.invalidateQueries({ queryKey: ['kpi-board', year, month] }) },
+    onSuccess: () => { setMsg('تم اعتماد هذا الهدف من النموذج'); qc.invalidateQueries({ queryKey: boardKey }) },
     onError: (e) => setMsg(e?.response?.data?.detail || 'تعذّر اعتماد الهدف من النموذج'),
     onSettled: () => setPullingKey(''),
   })
@@ -230,8 +227,9 @@ export default function KpiBoardPage() {
   async function handleExport() {
     setExporting(true); setExportErr('')
     try {
-      await downloadExport(() => kpiApi.exportSheet({ year, month, models: exportModel }),
-        `kpi_target_${year}_${pad(month)}.xlsx`)
+      // the file is the same snapshot as the screen; its name carries the data-through day
+      await downloadExport(() => kpiApi.exportSheet({ year, month }),
+        `kpi_target_${year}_${pad(month)}${data?.data_through ? `_thru_${data.data_through}` : ''}.xlsx`)
     } catch (e) { setExportErr(e?.message || 'تعذّر إنشاء ملف الإكسل') } finally { setExporting(false) }
   }
 
@@ -239,6 +237,7 @@ export default function KpiBoardPage() {
   const onSave = (p) => saveTarget.mutate(p)
 
   // sortable grid — click a sub-header to sort branches by that metric's column
+  // (unsorted = the owner's branch display order, the same order as the Excel file)
   const [sort, setSort] = useState(null)
   const onSort = (metric, field) => setSort(s =>
     (s && s.metric === metric && s.field === field)
@@ -259,7 +258,9 @@ export default function KpiBoardPage() {
       <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">📊 لوحة مؤشرات الفروع</h1>
-          <p className="text-sm text-gray-500 mt-0.5">المتابعة اليومية — {MONTHS[month - 1]} {year}</p>
+          <p className="text-sm text-gray-500 mt-0.5">المتابعة اليومية — {MONTHS[month - 1]} {year}
+            {data?.data_through && <> · <b className="text-gray-700" data-tour="analytics-kpi-board-through">البيانات حتى {data.data_through}</b> · الأهداف المعتمدة</>}
+          </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap" data-tour="analytics-kpi-board-period">
           <select className="input-field !w-auto" value={month} onChange={e => setMonth(+e.target.value)}>
@@ -283,11 +284,8 @@ export default function KpiBoardPage() {
             </>
           )}
           <span className="w-px h-6 bg-gray-200 mx-1" />
-          <select data-tour="analytics-kpi-board-export-model" className="input-field !w-auto" value={exportModel} onChange={e => setExportModel(e.target.value)}
-                  title="نموذج التنبؤ للتارجت في ملف الإكسل">
-            {EXPORT_MODELS.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
-          </select>
           <button data-tour="analytics-kpi-board-export" onClick={handleExport} disabled={exporting}
+                  title="نفس أرقام الشاشة: الأهداف المعتمدة والبيانات حتى آخر يوم مكتمل"
                   className="btn-primary !py-2 whitespace-nowrap disabled:opacity-60">
             {exporting ? '… جارٍ' : '⬇️ تصدير إكسل'}
           </button>
@@ -297,12 +295,13 @@ export default function KpiBoardPage() {
       {/* data freshness + sync (like التقارير السردية) */}
       {data && (
         <div data-tour="analytics-kpi-board-freshness">
-        <DataFreshnessBar dataThrough={data.data_through} daysElapsed={data.days_elapsed}
-          daysTotal={data.days_total} canEdit={canEdit} invalidateKeys={[['kpi-board', year, month]]} />
+        <DataFreshnessBar dataThrough={data.data_through} expectedThrough={data.expected_through}
+          rebuildPending={data.rebuild_pending} daysElapsed={data.days_elapsed}
+          daysTotal={data.days_total} canEdit={canEdit} invalidateKeys={[boardKey]} />
         </div>
       )}
       <p className="text-[11px] text-gray-400 mb-2">
-        الترتيب: محقق · حتى تاريخه (الهدف المحسوب حتى اليوم) · تارجت الشهر (الهدف الكامل) · % التحقيق (= المحقق ÷ حتى تاريخه). كل الأرقام بنظام الشهر حتى تاريخه (MTD).
+        الترتيب: محقق · حتى تاريخه (الهدف المعتمد محسوباً حتى آخر يوم مكتمل) · تارجت الشهر (الهدف المعتمد كاملاً) · % التحقيق (= المحقق ÷ حتى تاريخه). كل الأرقام حتى نهاية آخر يوم مكتمل — اليوم الجارى لا يدخل — وملف الإكسل بنفس الأرقام.
       </p>
       {msg && <div className="mb-2 text-sm text-emerald-700 bg-emerald-50 rounded-lg px-3 py-1.5">{msg}</div>}
       {exportErr && <div className="mb-3 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{exportErr}</div>}

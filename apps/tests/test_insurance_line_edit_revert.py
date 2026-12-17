@@ -96,6 +96,11 @@ class StatefulCursor(base.FakeCursor):
             hit = keymatch(n.lines, p[-2], p[-1])
             n.lines = [r for r in n.lines if r not in hit]
             return len(hit)
+        pd = re.match(r'UPDATE SOFTECHDB9\.dbo\.personsdata SET persondebit=persondebit([+-])\? '
+                      r'WHERE personcode=\?$', s)
+        if pd:                                   # INS-2 in-place shift (HQ)
+            n.persondebit += Decimal(str(p[0])) * (1 if pd.group(1) == '+' else -1)
+            return 1
         m_ = re.match(r'UPDATE SOFTECHDB9\.dbo\.(\w+) SET (.*) WHERE (.*)$', s)
         assert m_, s
         table, sets, where = m_.groups()
@@ -103,8 +108,15 @@ class StatefulCursor(base.FakeCursor):
         for a in _split_top(sets):
             col, expr = a.split('=', 1)
             assigns.append((col.strip(), _eval(expr.strip(), p)))
+        if table == 'branchesales' and where.startswith('branchcode=? AND paymentsno=?'):
+            rows = [r for r in n.branchesales if r['paymentsno'] == p[1]]       # INS-4: by its PK
+            for r in rows:
+                for c, v in assigns:
+                    r[c] = Decimal(str(v)) if isinstance(v, float) else v
+            return len(rows)
         assert where.startswith(rec), where
-        rest = p[3:]
+        dated = where.startswith(rec + ' AND docdate=CONVERT(datetime,?)')   # INS-9 full key
+        rest = p[4:] if dated else p[3:]
         if table == 'stktrans':
             rows = keymatch(n.lines, rest[0], rest[1])
         elif table == 'stktransm':
@@ -130,7 +142,7 @@ def _state(node):
     key = lambda r: (str(r['itemcode']), int(r['dblitemflag'] or 0))   # noqa: E731 (local sort key)
     return {'lines': sorted((copy.deepcopy(r) for r in node.lines), key=key),
             'header': dict(node.header), 'branchesales': copy.deepcopy(node.branchesales),
-            'motalba': copy.deepcopy(node.motalba)}
+            'motalba': copy.deepcopy(node.motalba), 'persondebit': node.persondebit}
 
 
 class LineRevertTests(base.LineApplyTests):
@@ -264,15 +276,16 @@ class LineRevertTests(base.LineApplyTests):
         self.assertIsNone(run.softech_reverted_by)
 
     @override_settings(**ON)
-    def test_revert_refuses_changed_added_line_price(self):
-        run = self._applied([{'op': 'add', 'itemcode': 'B', 'qty': '2', 'price': '30'}])
-        self.assertTrue(run.before_image['written_lines'])
-        for n in (self.hq, self.br):
-            ln = next(l for l in n.lines if l['itemcode'] == 'B')
-            ln['itemsaleprice'] = Decimal('31')            # docvalue unchanged
+    def test_revert_refuses_legacy_omit(self):
+        # audit INS-1: undoing an omit re-INSERTs the line, which SOFTECH posts as a sale
+        run = self._applied()
+        img = dict(run.before_image)
+        img['deleted'] = [['Q', 1]]
+        run.before_image = img
+        run.save(update_fields=['before_image'])
         with self.assertRaises(RepriceError):
-            les.revert_line_edit(run)
-        self.assertFalse(self.hq.writes() or self.br.writes())
+            les.revert_line_edit(run, target='both')
+        self.assertFalse([s for s, p in self.hq.writes() + self.br.writes() if s.startswith('INSERT')])
         run.refresh_from_db()
         self.assertEqual(run.status, 'applied')
 
@@ -289,8 +302,7 @@ class LineRevertTests(base.LineApplyTests):
             n.branchesales[0]['paymentvalue'] = n.header['docvalue']
         before = (_state(self.hq), _state(self.br))
         ops = [{'op': 'replace', 'from': 'X', 'dblitemflag': 1, 'to': 'B', 'qty': '2', 'price': '60'},
-               {'op': 'omit', 'itemcode': 'A', 'dblitemflag': 1},
-               {'op': 'add', 'itemcode': 'Z', 'qty': '3', 'price': '25'}]
+               {'op': 'replace', 'from': 'Z', 'dblitemflag': 1, 'to': 'Z', 'qty': '3', 'price': '25'}]
         try:
             run = self._applied(ops)
             self.assertNotEqual(_state(self.hq), before[0])
@@ -383,8 +395,7 @@ class LineRevertTests(base.LineApplyTests):
 
     @override_settings(**ON)
     def test_revert_never_touches_stkbal(self):
-        ops = [{'op': 'omit', 'itemcode': 'X', 'dblitemflag': 1},
-               {'op': 'add', 'itemcode': 'B', 'qty': '2', 'price': '30'},
+        ops = [{'op': 'replace', 'from': 'X', 'dblitemflag': 1, 'to': 'B', 'qty': '2', 'price': '30'},
                {'op': 'replace', 'from': 'A', 'to': 'A', 'qty': '3', 'price': '100'}]
         run = self._applied(ops)
         les.revert_line_edit(run)

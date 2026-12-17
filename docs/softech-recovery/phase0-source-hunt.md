@@ -7,6 +7,32 @@ search moves to the **developer's own machine(s) and accounts**.
 
 Treat this with the family's consent and keep a record of where each item was found.
 
+> **Why this is now THE critical path (2026-12-14):** our own reverse-engineering confirmed the
+> PowerScript's embedded SQL is stored as **encrypted `cloud;sqlHandle` blobs** (737 key-groups,
+> entropy ~7.8) that resist known-plaintext / many-time-pad / decompression attacks
+> (`Softech-Copycat\POWERSCRIPT-RE-ATTEMPT.md`). So a decompiler alone will **not** recover the SQL
+> without the key. **The original unencrypted `.pbl` source sidesteps all of this** — finding it is
+> worth more than any decompile. The signing key is equally critical for issuing licences.
+
+**Ready-to-run search:** `Softech-Copycat\tools\phase0_search.ps1` — a comprehensive **read-only**
+sweep of every drive for `.pbl/.pbw/.pbt/.sr*`, keys (`.pfx/.snk/.pem/.p12`), licence generators
+(`makelic/keygen/licgen`), the PB IDE (`PB220.exe`), and `SSB9*` archives; writes `phase0_findings.txt`.
+Run it on each machine below (with consent) instead of the manual `dir` commands.
+
+## Concrete source locations — recovered from DLL PDB paths (2026-12-14)
+Read-only string inspection of `C:\SSB9\SofTechLib*.dll` exposed the developer's **build paths**
+(embedded PDB strings). These are the exact folders to target on **his machine** (this office PC has
+only `C:`; the source was on his `D:`/`E:` drives):
+- **`D:\SSB\`** — main SSB source tree (`SofTechLib`, `SofTechLib2` live here).
+- **`D:\SoftWare\PB125\SSB7\`** — PowerBuilder **12.5** source for **SSB7** (older version).
+- **`D:\SoftWare\PB2022\SofTech\SSB9\`** — **the exact SSB9 / PB 2022 source path** (confirmed from an
+  exe string: `…\SSB9\Mmedia\SSB9_Icon.ico`). **This is the primary target.**
+- **`E:\My_Work\LEARN\C#\Project_DLL_To_PowerBuilder\`** — the C# helper-DLL projects.
+Also: `pbcrypt.dll` = **Crypto++** (AES/Rijndael/CTR/OFB/CFB) and `SofTechLib4.dll` = e-invoice
+signing/QR/email — so the **sqlHandle key is in the PowerScript p-code**, not these DLLs. A hardcoded
+**backup password** exists in `fun_ssb.dll` (value kept out of git; see private notes) — useful for
+restoring old `SOFTECHDB8` backups.
+
 ## What we are looking for (how to recognise it)
 
 | Target | Looks like | Why it matters |
@@ -30,6 +56,10 @@ Treat this with the family's consent and keep a record of where each item was fo
 5. **His password manager / notes** — for the signing key passphrase or a code-signing cert.
 6. **SofTech paperwork** — the hard-copy licence and the original sales invoice the `.Lic` file
    says should exist; and any dealer/reseller contact, now that you own the product.
+7. **The IONOS licence servers (parallel target):** the **signing key** and the **`mylicense` service
+   source** live on the company's IONOS servers (`87.106.74.236` / `109.228.35.158`), not on any office
+   PC. Recovering them is the **IONOS ownership-recovery** track (`IONOS-RECOVERY-PACK.md`) — once in,
+   retrieve the key + the service code + the seat DB. This runs in parallel with the machine search.
 
 ## How to search a Windows machine quickly (read-only)
 

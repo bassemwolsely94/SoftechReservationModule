@@ -1,6 +1,7 @@
 /** «الفعلي» — the 12-month grid of the chosen year: System view or Official view, optional branch filter.
  *  Figures come ready from GET /api/bi/actuals/; provisional months are marked «مبدئي», months spread from the
- *  official statements «رسمي»; the Official view adds «فرق التسوية» rows under the lines. */
+ *  official statements «رسمي», months whose SOFTECH cost of sales is not synced yet «بلا تكلفة» (their profit
+ *  totals come blank from the server); the Official view adds «فرق التسوية» rows under the lines. */
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { biApi, branchesApi } from '../../api/client'
@@ -23,6 +24,7 @@ export default function ActualsTab() {
   const d = q.data
   const provisional = new Set((d?.provisional_months || []).map(Number))
   const fromOfficial = new Set((d?.official_months || []).map(Number))
+  const noCost = new Set((d?.cost_missing_months || []).map(Number))
   const recon = d?.reconciliation || []
   const counts = backfill.data?.counts || {}
 
@@ -79,6 +81,7 @@ export default function ActualsTab() {
                     {MONTHS_AR[m - 1]}
                     {provisional.has(Number(m)) && <div><Badge tone="amber">مبدئي</Badge></div>}
                     {fromOfficial.has(Number(m)) && <div><Badge tone="green">رسمي</Badge></div>}
+                    {noCost.has(Number(m)) && <div><Badge tone="red">بلا تكلفة</Badge></div>}
                   </th>
                 ))}
                 <th className="px-3 py-2 text-end">الإجمالي</th>
@@ -115,6 +118,13 @@ export default function ActualsTab() {
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {noCost.size > 0 && (
+        <div className="text-sm text-red-700" data-tour="bi-actuals-nocost">
+          التكلفة لم تُزامن بعد للأشهر المعلّمة «بلا تكلفة» — مجمل الربح وصافي الربح يظهران فارغين لها حتى تُزامن
+          تكلفة المبيعات من سوفتيك ويُعاد بناء الشهر.
         </div>
       )}
 

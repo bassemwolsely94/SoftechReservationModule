@@ -145,14 +145,14 @@ class IngestClassificationTests(TestCase):
     def test_customer_sale_direction_in(self):
         stats = recon_ingest.ingest(
             invoices=[_inv_row(doccode='115', docnumber='7001')],
-            vouchers=[_vou_row(cheqsno='7001', personcode='9001', ptcode='10')],
+            vouchers=[_vou_row(cheqsno='7001', personcode='9001', ptcode='10', cheqtype='10')],
             party_type='customer',
         )
         self.assertEqual(stats['invoices'], 1)
         inv = APInvoice.objects.get(docnumber='7001')
         self.assertEqual(inv.party_type, 'customer')
         pay = Payment.objects.get(cheqsno=7001)
-        self.assertEqual(pay.direction, 'in')             # customer ⇒ money in
+        self.assertEqual(pay.direction, 'in')             # receipt (cheqtype 10) ⇒ money in
 
     def test_return_doc_flagged(self):
         recon_ingest.ingest(invoices=[_inv_row(doccode='120', docnumber='9')],

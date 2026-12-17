@@ -199,6 +199,11 @@ class Command(BaseCommand):
         code = branch.softech_branch_id
         conn = self._connect(branch)
         try:
+            # audit PUR-1: only on the branch's own database — elsewhere SOFTECH's triggers post differently
+            from config.sybase import node_identity_error
+            wrong_node = node_identity_error(conn, code)
+            if wrong_node:
+                raise CommandError(wrong_node)
             live_item = _row(conn, 'SELECT itemcode, itemname, itemarchive, itemnomoreuse, itemtrans3, itempartno, '
                                    'itemexpiry, itemcostprice, itemsaleprice FROM items WHERE itemcode = ?', [item.softech_id])
             bad = check_item(live_item)

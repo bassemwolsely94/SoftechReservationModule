@@ -36,6 +36,11 @@ RIDER_PATHS = (
     (re.compile(r'^/api/delivery/app/'), None),
     (re.compile(r'^/api/delivery/\d+/$'), ('GET', 'HEAD', 'OPTIONS')),
     (re.compile(r'^/api/delivery/\d+/(accept|dispatch|complete|partial|unavailable|fail|collect-cash|items)/$'), None),
+    # «إجازاتي» on the rider screen (owner 2026-12-14): own leave requests only — the views keep the
+    # hr view / create grants and list a non-manager's own rows (apps/hr/views.py)
+    (re.compile(r'^/api/hr/(leave-types|leave-balances|leave-requests)/$'), ('GET', 'HEAD', 'OPTIONS')),
+    (re.compile(r'^/api/hr/leave-requests/submit/$'), ('POST',)),
+    (re.compile(r'^/api/hr/leave-requests/\d+/cancel/$'), ('POST',)),
 )
 
 # I2 recovery: an admin on an unapproved browser inside the network (Z2) may still approve devices

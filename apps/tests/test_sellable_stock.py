@@ -220,7 +220,7 @@ class QuarantineSetUnchangedTests(SimpleTestCase):
         class Plan:
             branchcode = '130'
             created_at = timezone.now()
-            lines_snapshot = [{'itemcode': 'A1', 'itemqty': 2}]
+            lines_snapshot = [{'itemcode': 'A1', 'itemqty': 2, 'suppcode': 'S1'}]   # no supplier → dropped (ISR-1)
         result = isr_guards.review_push(Plan(), conn)
         self.assertIn('issues', result)       # ran to the end on an empty SOFTECH answer
         stk = [s for s in conn.cur.sql if 'stkbal' in s]

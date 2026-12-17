@@ -413,10 +413,10 @@ SCREENS = [
                        'Cancelling is instant with no confirmation — the request will not come back; you submit a new one.'),
              'open_hint': T('يظهر بس على الطلبات اللي لسه ما اتقررتش.', 'Shown only on requests not decided yet.')},
         ],
-        'updated': '2026-11-17',
+        'updated': '2026-12-14',
     
-        'change_note': T('تقديم أي طلب (إجازة، إذن، إضافي، سلفة، مصروفات) بقى محتاج صلاحية «إنشاء» في الموارد البشرية — «المشاهد» و«مدير الجودة» يشوفوا بس.',
-                         'Filing any request (leave, permit, overtime, advance, expense) now needs «create» on HR — viewer and quality manager can only look.'),
+        'change_note': T('«مدير الجودة» يقدر يقدّم طلباته (إجازة، إذن، إضافي، سلفة، مصروفات). تقديم أي طلب محتاج صلاحية «إنشاء» في الموارد البشرية — «المشاهد» يشوف بس.',
+                         'The quality manager can now file their own requests (leave, permit, overtime, advance, expense). Filing any request needs «create» on HR — the viewer can only look.'),
     },
     {
         'key': 'hr.approvals',

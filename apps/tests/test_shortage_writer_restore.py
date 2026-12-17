@@ -51,7 +51,7 @@ class _FakeItems:
         return conn
 
 
-@override_settings(SHORTAGE_SOFTECH_WRITE_ENABLED=True, WRITER_INSTANCE=True)
+@override_settings(SHORTAGE_SOFTECH_WRITE_ENABLED=True, WRITER_INSTANCE=True, ERP_SERVICE_USERCODE='1509')
 class ShortageRestoreTests(TestCase):
     def setUp(self):
         self.item = make_item(softech_id='55501')

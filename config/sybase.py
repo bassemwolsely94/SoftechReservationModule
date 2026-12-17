@@ -731,6 +731,38 @@ def get_branch_connection(db_host, db_port=5000, db_name='SOFTECHDB9', charset=N
     return conn
 
 
+def node_own_branch(conn):
+    """The branch code a SOFTECH database belongs to: its single `lastdocnumbers` row with
+    ver_branch='1' (HQ → '100', a branch node → its own code).  None when there is not exactly
+    one such row.  Read-only."""
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT branchcode FROM lastdocnumbers WHERE ver_branch = '1'")
+        rows = cur.fetchall()
+    finally:
+        cur.close()
+    if len(rows) != 1 or rows[0][0] is None:
+        return None
+    return str(rows[0][0]).strip()
+
+
+def node_identity_error(conn, expected_branch) -> str:
+    """'' when `conn` is the SOFTECH database of `expected_branch`, else an Arabic refusal.
+
+    Audit PUR-1/T125-2 (docs/softech-recovery/2026-12-16-SOFTECH-LOGIC-AUDIT.md): SOFTECH's
+    tr_stktrans / tr_stktransm post a document differently when its branchcode is not the
+    database's own (ver_branch) — e.g. HQ credits the supplier balance itself and skips the
+    expiry lots.  A stock document must only ever be written on its own branch's database."""
+    expected = str(expected_branch or '').strip()
+    own = node_own_branch(conn)
+    if own is None:
+        return 'تعذّر التحقق من هوية قاعدة بيانات سوفتك (لا يوجد صف ver_branch واحد) — أُلغى الترحيل.'
+    if own != expected:
+        return (f'قاعدة بيانات سوفتك المتصلة تخص الفرع {own} وليس الفرع {expected} — '
+                'راجع إعداد خادم الفرع (db_host). أُلغى الترحيل.')
+    return ''
+
+
 def probe_connection(host, port=5000, db_name='SOFTECHDB9', login_timeout=None):
     """
     Fast, SINGLE-attempt reachability probe for one Sybase node (HQ or a branch).

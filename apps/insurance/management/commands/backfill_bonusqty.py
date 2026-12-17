@@ -9,8 +9,13 @@ receipts print the OLD strip price while their totals are already correct.
 This finds every line we re-priced whose bonusqty drifted, computes the correct
 value from the item's NATIVE packing (the mode of itemsaleprice/bonusqty across all
 of that item's lines — our few broken lines are the outliers), and — with --apply —
-writes it on HQ (+ branch when reachable), recording each change on a revertible
+writes it on HQ + branch together, recording each node's own before-value on a revertible
 SoftechRepriceRun.
+
+Audit 2026-12-16: INS-11 — a receipt whose branch node is offline is SKIPPED (listed), never
+written on HQ alone; each node's before-value is read from that node.  INS-3/INS-9 — every
+UPDATE carries the full document key (docdate), matches a NULL dblitemflag as 0, and must hit
+exactly one row.
 
     python manage.py backfill_bonusqty            # dry-run: print the list
     python manage.py backfill_bonusqty --apply     # write + audit
@@ -22,6 +27,9 @@ from decimal import Decimal
 from django.core.management.base import BaseCommand
 
 
+# INS-9 receipt key incl. docdate — literal copy of rg.RECEIPT_WHERE (the SQL guard trusts module literals)
+_RECEIPT_WHERE = 'docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=? AND docdate=CONVERT(datetime,?)'
+
 class Command(BaseCommand):
     help = 'Fix stale stktrans.bonusqty (per-strip receipt price) on re-priced receipts.'
 
@@ -31,8 +39,9 @@ class Command(BaseCommand):
 
     def handle(self, *args, **opts):
         from apps.insurance.reprice_service import (
-            _hq_conn, _open_branch, r2, _d, _DOCCODE, write_enabled,
+            _hq_conn, _open_branch, r2, _d, _DOCCODE, write_enabled, RepriceError,
         )
+        from apps.insurance import receipt_guards as rg
         from apps.insurance.models import SoftechRepriceRun, SoftechRepriceEdit
 
         apply = opts['apply']
@@ -109,63 +118,94 @@ class Command(BaseCommand):
             hcur.close(); hq.close()
             return
 
-        # 5) apply per receipt: HQ always, branch when reachable; audited + revertible
+        # 5) apply per receipt: HQ + branch together (branch offline → skipped); audited + revertible
         reprinted = []
-        hq_only = []
+        skipped = []
+        line_where = (f'WHERE {_RECEIPT_WHERE} AND itemcode=? AND isnull(dblitemflag,0)=?')
+
+        def one(cur, sql, params):
+            cur.execute(sql, params)
+            rc = getattr(cur, 'rowcount', None)
+            if not isinstance(rc, int) or rc != 1:
+                raise RepriceError(f'تعديل bonusqty أصاب {rc} صفاً بدل صف واحد — أُلغى.')
+
+        def node_before(cur, key, item, flag):
+            cur.execute(f'SELECT bonusqty FROM SOFTECHDB9.dbo.stktrans {line_where}', key + [item, flag])
+            rows = cur.fetchall() or []
+            if len(rows) != 1:
+                raise RepriceError(f'البند {item}/{flag} غير موجود مرة واحدة — أُلغى.')
+            return _d(rows[0][0])
+
+        def receipt_date(cur, doc, branch, doccode):
+            cur.execute('SELECT docdate FROM SOFTECHDB9.dbo.stktransm WHERE docnumber=CONVERT(numeric(6),?) '
+                        'AND branchcode=? AND doccode=?', [doc, branch, doccode])
+            rows = cur.fetchall() or []
+            if len(rows) != 1:
+                raise RepriceError(f'الإيصال #{doc} موجود {len(rows)} مرة — أُلغى.')
+            return rg.docdate_param(rows[0][0])
+
         for (doc, branch, doccode) in sorted(fixes):
             lines = fixes[(doc, branch, doccode)]
-            bconn = None
+            bconn = bcur = None
             try:
-                bconn = _open_branch(branch, charset='cp1256'); bconn.begin()
+                bconn = _open_branch(branch, charset='cp1256')
             except Exception:
-                bconn = None  # branch offline → fix HQ only
-            run = SoftechRepriceRun.objects.create(
-                docnumber=str(doc), branchcode=str(branch), doccode=doccode,
-                new_prices={'_bonusqty_backfill': ','.join(sorted({l[0] for l in lines}))},
-                net_delta=0, nodes=['HQ'] + ([branch] if bconn else []),
-                status=SoftechRepriceRun.STATUS_PREVIEW)
-            edits = []
+                skipped.append((doc, branch))       # INS-11: never HQ alone
+                self.stdout.write(self.style.WARNING(f'  ⤼ #{doc} فرع {branch}: الفرع غير متاح — تم التخطى'))
+                continue
+            run = None
             try:
-                hq.begin()
-                bcur = bconn.cursor() if bconn else None
-                for (item, flag, before, after) in lines:
-                    rk = {'docnumber': str(doc), 'branchcode': str(branch),
-                          'doccode': doccode, 'itemcode': item, 'dblitemflag': flag}
-                    for node, cur in [('HQ', hcur)] + ([(branch, bcur)] if bcur else []):
-                        cur.execute(
-                            'UPDATE SOFTECHDB9.dbo.stktrans SET bonusqty=? '
-                            'WHERE docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=? '
-                            'AND itemcode=? AND dblitemflag=?',
-                            [after, doc, branch, doccode, item, flag])
+                bcur = bconn.cursor()
+                dd = receipt_date(hcur, doc, branch, doccode)
+                if receipt_date(bcur, doc, branch, doccode) != dd:
+                    raise RepriceError(f'تاريخ الإيصال #{doc} فى الفرع يختلف عن HQ — أُلغى.')
+                key = [doc, branch, doccode, dd]
+                befores = {(item, flag): (node_before(hcur, key, item, flag), node_before(bcur, key, item, flag))
+                           for (item, flag, _b, _a) in lines}
+                run = SoftechRepriceRun.objects.create(
+                    docnumber=str(doc), branchcode=str(branch), doccode=doccode,
+                    new_prices={'_bonusqty_backfill': ','.join(sorted({l[0] for l in lines}))},
+                    net_delta=0, nodes=['HQ', branch], status=SoftechRepriceRun.STATUS_PREVIEW)
+                edits = []
+                hq.begin(); bconn.begin()
+                for (item, flag, _before, after) in lines:
+                    rk = {'docnumber': str(doc), 'branchcode': str(branch), 'doccode': doccode,
+                          'docdate': dd, 'itemcode': item, 'dblitemflag': flag}
+                    for node, cur, before in (('HQ', hcur, befores[(item, flag)][0]),
+                                              (branch, bcur, befores[(item, flag)][1])):
+                        one(cur, f'UPDATE SOFTECHDB9.dbo.stktrans SET bonusqty=? {line_where}',
+                            [after] + key + [item, flag])
                         edits.append(SoftechRepriceEdit(
                             run=run, node=node, table='stktrans', row_key=rk,
                             field='bonusqty', before=str(before), after=str(after)))
-                if bconn:
-                    bconn.commit()
+                bconn.commit()
                 hq.commit()
                 SoftechRepriceEdit.objects.bulk_create(edits, batch_size=500)
                 run.status = SoftechRepriceRun.STATUS_APPLIED
                 run.save(update_fields=['status'])
                 reprinted.append((doc, branch))
-                if not bconn:
-                    hq_only.append((doc, branch))
             except Exception as e:
                 try: hq.rollback()
                 except Exception: pass
                 if bconn:
                     try: bconn.rollback()
                     except Exception: pass
-                run.status = SoftechRepriceRun.STATUS_FAILED
-                run.error = str(e)[:2000]
-                run.save(update_fields=['status', 'error'])
+                if run is not None:
+                    run.status = SoftechRepriceRun.STATUS_FAILED
+                    run.error = str(e)[:2000]
+                    run.save(update_fields=['status', 'error'])
                 self.stdout.write(self.style.ERROR(f'  ✗ #{doc} فرع {branch}: {e}'))
             finally:
-                if bconn:
-                    try: bcur.close(); bconn.close()
-                    except Exception: pass
+                for x in (bcur, bconn):
+                    if x is not None:
+                        try: x.close()
+                        except Exception: pass
 
         hcur.close(); hq.close()
         self.stdout.write(self.style.SUCCESS(
             f'\n✓ تم إصلاح {len(reprinted)} إيصال. أعد طباعتها من سوفتك:'))
         for (doc, branch) in reprinted:
-            self.stdout.write(f'  #{doc} (فرع {branch})' + ('  [HQ فقط — الفرع غير متاح]' if (doc, branch) in hq_only else ''))
+            self.stdout.write(f'  #{doc} (فرع {branch})')
+        if skipped:
+            self.stdout.write(self.style.WARNING(
+                f'\nتم تخطى {len(skipped)} إيصال (الفرع غير متاح) — أعد التشغيل عندما يتاح الفرع.'))

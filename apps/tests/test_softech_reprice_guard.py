@@ -5,7 +5,7 @@ Motivating incident (2026-11-01): receipt number 931120 typed as the price of it
 111062 on receipt #931120 → written to SOFTECH at 931,120 (+772,692.65).
 SOFTECH is mocked throughout — nothing here touches a real node.
 """
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from unittest import mock
 
@@ -93,11 +93,11 @@ RECEIPTS = {
     ('931120', '160'): ([_line('111062', '165')],
                         {'docvalue': Decimal('2435.63'), 'docvalue1': Decimal('2851'),
                          'docvalue2': Decimal('0'), 'docvalue3': Decimal('0'), 'cust_branch_code': '4227',
-                         'trans_time': None}),
+                         'trans_time': None, 'docdate': datetime(2026, 10, 3)}),
     ('930593', '160'): ([_line('80052', '200'), _line('124793', '700')],
                         {'docvalue': Decimal('747'), 'docvalue1': Decimal('900'),
                          'docvalue2': Decimal('0'), 'docvalue3': Decimal('0'), 'cust_branch_code': '4227',
-                         'trans_time': None}),
+                         'trans_time': None, 'docdate': datetime(2026, 10, 3)}),
 }
 
 
@@ -126,8 +126,9 @@ class PlanFlowTests(TestCase):
                                                     item_name='صنف', unit_price=price)
         self.p_conn = mock.patch('apps.insurance.importer._get_connection')
         self.p_read = mock.patch.object(rs, '_read_receipt', side_effect=_fake_read)
-        self.p_conn.start(); self.p_read.start()
-        self.addCleanup(self.p_conn.stop); self.addCleanup(self.p_read.stop)
+        self.p_state = mock.patch.object(rs, 'preview_state_issues', return_value=[])
+        self.p_conn.start(); self.p_read.start(); self.p_state.start()
+        self.addCleanup(self.p_conn.stop); self.addCleanup(self.p_read.stop); self.addCleanup(self.p_state.stop)
 
     def _preview(self, receipts, user=None):
         return rs.preview_plan(self.claim, receipts, user=user or self.user, source='item')

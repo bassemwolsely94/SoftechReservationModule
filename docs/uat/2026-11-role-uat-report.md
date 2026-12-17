@@ -239,9 +239,14 @@ vouchers (5% of 300 = 15), the approvals inbox and the HR leave chain worked.
 
 ## Open after this round
 
-- **Owner decisions:** D4 real roles (then switch `SELF_APPROVAL_ADMIN_EXEMPT` off); voucher OTP visible to
-  staff; `DAILY_COUNT_ENABLED` at go-live; quality manager `hr:create`; delivery cash rules (above);
-  office `DEBUG` off; the rider-shell menu (W2 P2).
+- **Owner decisions (answered 2026-12-14):** voucher OTP stays visible to staff (QR + WhatsApp link, as is);
+  `DAILY_COUNT_ENABLED` on for every branch after cutover (cutover sheet); quality manager gains `hr:create`
+  (users 0067); delivery cash: an entered 0 on a cash / mixed order is a full shortfall (prepaid orders have
+  no cash row), mixed orders keep the full total as expected cash, collect-cash parses Decimal; the office
+  keeps `DEBUG` on until cutover (VPS off, cutover sheet W8); D4 real roles: the owner corrects a local
+  sheet of the 87 active accounts, applied with an audit row each, then `SELF_APPROVAL_ADMIN_EXEMPT` off.
+  Rider menu: the 16 refusals were the harness opening desktop routes; a rider is redirected to `/rider`
+  by design (N3 H4) and never sees that menu — back to the owner.
 - **Follow-up fixes:** ~~the 60 W2 P1 screens~~ (resolved, `claude/uat-server-gates`, see W2); ~~126 unhandled-403 screens~~ (fixed, `claude/uat-403-screens`: the 13 screens route-guard on their module, so a role without it lands on the dashboard);
   ~~`/market-shortage` loading~~ (fixed, PR 188); ~~backend role lists still looser than
   the matrix (`CanPushPosOrders`, procurement trigger, insights generate, vouchers coupons)~~ (fixed, `claude/uat-backend-role-lists`: all four ask the matrix; only procurement changes who may act — the purchasing role gains run / reclassify / override, a bare is_staff account loses them); ~~the 103

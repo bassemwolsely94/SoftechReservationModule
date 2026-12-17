@@ -36,6 +36,7 @@ from .classifier import (
     classify_item, aggregate_prescription_totals, calculate_line_discount,
     load_classification_overrides,
 )
+from .sync import status_code   # FRD-16 flag (sync imports only models)
 from .sybase_queries import (
     QUERY_MOTALBA_HEADER_FROM_DETAIL,
     QUERY_MOTALBA_LINES_BY_NO,
@@ -450,6 +451,7 @@ def _classify_prefetched_lines(
     return classified_lines, totals, patient_name
 
 
+
 def _write_prescription_snapshot(
     claim: InsuranceClaim,
     seq: int,
@@ -464,10 +466,12 @@ def _write_prescription_snapshot(
     imported_disc: Decimal,
     tarsia_disc: Decimal,
     doccode: str = '',
+    softech_status: str = '',
 ) -> InsuranceClaimPrescription:
     """Create one frozen InsuranceClaimPrescription + its InsuranceClaimLine records."""
     rx = InsuranceClaimPrescription.objects.create(
         claim              = claim,
+        softech_status     = (softech_status or '')[:4],
         softech_docnumber  = docnumber,
         softech_docdate    = docdate,
         softech_branchcode = branchcode,
@@ -680,6 +684,7 @@ def import_claim_by_motalbano_batch(
                 classified_lines=classified_lines, totals=totals,
                 local_disc=local_disc, imported_disc=imported_disc, tarsia_disc=tarsia_disc,
                 doccode=doccode,
+                softech_status=(status_code(prx_row[12]) if len(prx_row) > 12 else ''),   # FRD-16 flag
             )
 
             claim_local    += totals['local_before']
@@ -853,6 +858,7 @@ def import_claim_from_softech(
                 classified_lines=classified_lines, totals=totals,
                 local_disc=local_disc, imported_disc=imported_disc, tarsia_disc=tarsia_disc,
                 doccode=doccode,
+                softech_status=(status_code(line_row[12]) if len(line_row) > 12 else ''),  # FRD-16 flag
             )
 
             claim_local    += totals['local_before']

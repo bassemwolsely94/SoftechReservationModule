@@ -28,6 +28,7 @@ from .models import (
     InsuranceClaim, SoftechRepriceRun, SoftechRepriceEdit, SoftechWritePlan,
 )
 from . import softech_guard as guard
+from . import receipt_guards as rg
 from apps.branches.models import Branch
 
 _DOCCODE = '115'
@@ -36,7 +37,11 @@ _LINE_COLS = ['itemcode', 'transqty', 'itemsaleprice', 'itemsaleprice_tax', 'ite
               'bonusqty',      # per-strip price SOFTECH prints on the receipt for pack-split
                                # items = itemsaleprice/packing; must scale with the new price
               'dblitemflag']   # SOFTECH's duplicate-line discriminator (1,2,… per item)
-_HDR_COLS = ['docvalue', 'docvalue1', 'docvalue2', 'docvalue3', 'cust_branch_code', 'trans_time']
+_HDR_COLS = ['docvalue', 'docvalue1', 'docvalue2', 'docvalue3', 'cust_branch_code', 'trans_time',
+             'docdate']    # INS-9: the document key is branch+doccode+docnumber+docdate
+# INS-9 receipt key incl. docdate — literal copy of rg.RECEIPT_WHERE (the SQL guard trusts module literals)
+_RECEIPT_WHERE = 'docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=? AND docdate=CONVERT(datetime,?)'
+_PARTY_FLAG = 'INSURANCE_PARTY_BALANCE_SYNC_ENABLED'
 
 
 # pg advisory lock, × 1e6 + run pk: one rebalance / revert of a run at a time (Batch 2, P-15)
@@ -54,6 +59,11 @@ def _run_lock(run):
 
 def write_enabled() -> bool:
     return writer_allowed('INSURANCE_SOFTECH_WRITE_ENABLED')
+
+
+def party_sync_enabled() -> bool:
+    """INS-2: move personsdata.persondebit (HQ) with the receipt's net — its own switch."""
+    return writer_allowed(_PARTY_FLAG)
 
 
 def _hq_conn(charset=None):
@@ -76,15 +86,87 @@ def _open_branch(branch, charset=None):
 
 
 def _read_receipt(cur, docno, branch, doccode):
-    cur.execute("SELECT " + ",".join(_LINE_COLS) +
-                " FROM SOFTECHDB9.dbo.stktrans WHERE docnumber=CONVERT(numeric(6),?) "
-                "AND branchcode=? AND doccode=?", [docno, branch, doccode])
-    lines = [dict(zip(_LINE_COLS, r)) for r in cur.fetchall()]
+    """(lines, header) of one receipt.  INS-9: the header is read first; two headers with the same
+    number (different docdate) are refused, and the lines are read by the header's own docdate."""
     cur.execute("SELECT " + ",".join(_HDR_COLS) +
                 " FROM SOFTECHDB9.dbo.stktransm WHERE docnumber=CONVERT(numeric(6),?) "
                 "AND branchcode=? AND doccode=?", [docno, branch, doccode])
-    hr = cur.fetchone()
-    return lines, (dict(zip(_HDR_COLS, hr)) if hr else None)
+    hrs = cur.fetchall() or []
+    if not hrs:
+        return [], None
+    if len(hrs) > 1:
+        raise RepriceError(f'رقم الإيصال #{docno} فرع {branch} موجود بأكثر من تاريخ فى سوفتك — '
+                           'لا يمكن تحديد الإيصال بأمان.')
+    header = dict(zip(_HDR_COLS, hrs[0]))
+    try:
+        dd = rg.docdate_param(header.get('docdate'))
+    except ValueError:
+        raise RepriceError(f'تاريخ الإيصال #{docno} غير معروف — لا يمكن تحديده بأمان.')
+    cur.execute("SELECT " + ",".join(_LINE_COLS) +
+                f" FROM SOFTECHDB9.dbo.stktrans WHERE {_RECEIPT_WHERE}", [docno, branch, doccode, dd])
+    lines = [dict(zip(_LINE_COLS, r)) for r in cur.fetchall()]
+    return lines, header
+
+
+def _ddp(header, docno):
+    """The receipt's docdate as a CONVERT(datetime,?) parameter (INS-9) or a refusal."""
+    try:
+        return rg.docdate_param((header or {}).get('docdate'))
+    except ValueError:
+        raise RepriceError(f'تاريخ الإيصال #{docno} غير معروف — لا يمكن تحديده بأمان.')
+
+
+def _exec_one(cur, sql, params, what='تعديل الإيصال'):
+    """Execute a write that must hit exactly one row (INS-3); an unknown count fails too."""
+    cur.execute(sql, params)
+    rc = getattr(cur, 'rowcount', None)
+    if not isinstance(rc, int) or rc != 1:
+        raise RepriceError(f'{what} أصاب {rc} صفاً بدل صف واحد — أُلغى التطبيق.')
+
+
+def _refuse_open_date_edit(docno, branch, doccode, what='التعديل'):
+    """An applied date edit moved stktransm/stktrans/motalba to another date but not branchesales:
+    keys would not line up — the date edit is reverted first (INS-9)."""
+    from .models import SoftechDateEditRun
+    open_date = SoftechDateEditRun.objects.filter(
+        docnumber=str(docno), branchcode=str(branch), doccode=str(doccode),
+        status=SoftechDateEditRun.STATUS_APPLIED).first()
+    if open_date:
+        raise RepriceError(f'تاريخ الإيصال #{docno} مُعدَّل حالياً (العملية #{open_date.pk}) — '
+                           f'استرجع تعديل التاريخ أولاً ثم نفّذ {what}.')
+
+
+def preview_state_issues(cur, docno, branch, doccode, header, more_blocks=None):
+    """READ-ONLY preview blocks (audit 2026-12-16): paid / returned / e-invoiced receipt
+    (INS-5/INS-8), a payment layout we cannot move exactly (INS-4), an open date edit (INS-9).
+    `more_blocks(state)` adds caller-specific blocks."""
+    out = []
+    st, iss = rg.state_or_block(cur, docno, branch, doccode, (header or {}).get('docdate'))
+    out += iss
+    if st is not None:
+        out += rg.edit_issues(st, docno) + (more_blocks(st) if more_blocks else [])
+        try:
+            rg.tender_plan(rg.read_tender_rows(cur, docno, branch, doccode, header.get('docdate')),
+                           header['docvalue'], header['docvalue'], 'HQ', docno)
+        except ValueError as e:
+            out.append(guard._issue('block', 'tender_rows', str(e)))
+        except Exception as e:
+            from core.errors import redact
+            out.append(guard._issue('block', 'state_unreadable',
+                                    f'تعذّرت قراءة صفوف السداد للإيصال #{docno}: {redact(str(e))[:100]}'))
+    try:
+        _refuse_open_date_edit(docno, branch, doccode)
+    except RepriceError as e:
+        out.append(guard._issue('block', 'date_open', str(e)))
+    return out
+
+
+def _state_blocks(cur, docno, branch, doccode, header, more_blocks=None):
+    """INS-5/INS-8 read-only blocks on the live receipt (HQ); `more_blocks(state)` adds more."""
+    st, issues = rg.state_or_block(cur, docno, branch, doccode, (header or {}).get('docdate'))
+    if st is not None:
+        issues = rg.edit_issues(st, docno) + (more_blocks(st) if more_blocks else [])
+    return [i['message'] for i in issues]
 
 
 def _compute(lines, header, new_prices):
@@ -226,25 +308,40 @@ def _guard(claim, branch, confirm):
         raise RepriceError('المطالبة ليست مسودة — تعديل سوفتك محظور على المطالبات المُرسَلة/المدفوعة.')
 
 
-def _write_receipt(cur, docno, branch, doccode, new_lines, header_new, tender_new, record):
+_PRICE_FIELDS = ('itemsaleprice', 'itemsaleprice_tax', 'itemsalestax', 'transprice', 'transprice_total',
+                 'bonusqty')
+
+
+def _write_receipt(cur, docno, branch, doccode, new_lines, header_new, tenders, docdate_p):
     """Apply line + header + tender updates on ONE node's open (autocommit-off) cursor.
-    `record(table, row_key, field, before, after)` logs each change for revert."""
+    INS-3/INS-9: every statement is keyed by the full document key (docdate included), a line by
+    itemcode + isnull(dblitemflag,0) (SOFTECH stores NULL flags), and must hit exactly one row.
+    INS-4: `tenders` = [(paymentsno, before, after)] — only the receipt's single payment row."""
+    p = [docno, branch, doccode, docdate_p]
     for ln in new_lines:
+        fields = [f for f in _PRICE_FIELDS if f in ln and isinstance(ln[f], Decimal)]   # recomputed only
+        if not fields:
+            continue
         code = str(ln['itemcode']).strip()
         flag = int(_d(ln.get('dblitemflag')))
-        for f in ('itemsaleprice', 'itemsaleprice_tax', 'itemsalestax', 'transprice', 'transprice_total', 'bonusqty'):
-            if f in ln and isinstance(ln[f], Decimal):   # only recomputed fields carry Decimals
-                cur.execute(f"UPDATE SOFTECHDB9.dbo.stktrans SET {f}=? "
-                            "WHERE docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=? "
-                            "AND itemcode=? AND dblitemflag=?",
-                            [float(ln[f]), docno, branch, doccode, code, flag])
-    for f in ('docvalue1', 'docvalue', 'docvalue3'):
-        cur.execute(f"UPDATE SOFTECHDB9.dbo.stktransm SET {f}=? "
-                    "WHERE docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=?",
-                    [float(header_new[f]), docno, branch, doccode])
-    cur.execute("UPDATE SOFTECHDB9.dbo.branchesales SET paymentvalue=? "
-                "WHERE docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=?",
-                [float(tender_new), docno, branch, doccode])
+        _exec_one(cur, "UPDATE SOFTECHDB9.dbo.stktrans SET " + ', '.join(f'{f}=?' for f in fields)
+                  + f" WHERE {_RECEIPT_WHERE} AND itemcode=? AND isnull(dblitemflag,0)=?",
+                  [float(ln[f]) for f in fields] + p + [code, flag], 'تعديل البند')
+    _exec_one(cur, "UPDATE SOFTECHDB9.dbo.stktransm SET docvalue1=?, docvalue=?, docvalue3=? "
+                   f"WHERE {_RECEIPT_WHERE}",
+              [float(header_new['docvalue1']), float(header_new['docvalue']), float(header_new['docvalue3'])] + p,
+              'تعديل رأس الإيصال')
+    for sno, _before, after in tenders:
+        _exec_one(cur, rg.TENDER_WRITE_SQL,
+                  [float(after), branch, int(sno), docno, doccode, docdate_p], 'تعديل صف السداد')
+
+
+def _tender_plans(docno, header, hq_rows, br_rows, branch, new_docvalue):
+    try:
+        return (rg.tender_plan(hq_rows, header['docvalue'], new_docvalue, 'HQ', docno),
+                rg.tender_plan(br_rows, header['docvalue'], new_docvalue, branch, docno))
+    except ValueError as e:
+        raise RepriceError(str(e))
 
 
 def apply_reprice(claim, docno, branch, new_prices, user=None, confirm=False, doccode=_DOCCODE,
@@ -256,8 +353,10 @@ def apply_reprice(claim, docno, branch, new_prices, user=None, confirm=False, do
     Always re-runs the plausibility guard on the live receipt: a block refuses, a
     warning needs `reason`.  `expected_docvalue` (from the plan preview) refuses the
     write when the receipt changed in SOFTECH since it was previewed.
+    Audit 2026-12-16: refuses a paid / returned / e-invoiced receipt (INS-5/INS-8), a receipt with
+    more than one payment row (INS-4) and one whose date edit is open (INS-9); moves the contract
+    client's persondebit on HQ when INSURANCE_PARTY_BALANCE_SYNC_ENABLED (INS-2).
     """
-    from .importer import _get_connection
     _guard(claim, branch, confirm)
     raw_prices = {str(k).strip(): v for k, v in new_prices.items()}
     for code, v in raw_prices.items():
@@ -287,20 +386,41 @@ def apply_reprice(claim, docno, branch, new_prices, user=None, confirm=False, do
         warns = [i for i in issues if i['level'] == 'warn']
         if warns and not guard.reason_ok(reason):
             raise RepriceError('تحذيرات تتطلب كتابة سبب: ' + ' · '.join(i['message'] for i in warns))
+        _refuse_open_date_edit(docno, branch, doccode, 'تعديل السعر')
+        dd = _ddp(header, docno)
+        # Read the branch node's own before-values (it may differ from HQ if a prior
+        # edit was one-sided) so a revert restores each node to ITS own prior state.
+        bl_lines, bl_header = _read_receipt(bcur, docno, branch, doccode)
+        if not bl_header or _ddp(bl_header, docno) != dd:
+            raise RepriceError(f'إيصال الفرع #{docno} غير موجود أو بتاريخ مختلف عن HQ — التطبيق محظور.')
+        state_blocks = _state_blocks(hcur, docno, branch, doccode, header)
+        if state_blocks:
+            raise RepriceError('مرفوض: ' + ' · '.join(state_blocks))
+        hq_tender, br_tender = _tender_plans(
+            docno, header, rg.read_tender_rows(hcur, docno, branch, doccode, header['docdate']),
+            rg.read_tender_rows(bcur, docno, branch, doccode, bl_header['docdate']), branch, h['docvalue'])
+        net_d = r2(_d(h['docvalue']) - _d(header['docvalue']))
+        ccode = str(header.get('cust_branch_code') or '').strip()
+        party = None       # INS-2: (personcode, persondebit before, Δ) on HQ, behind its own switch
+        if net_d != 0 and party_sync_enabled() and rg.party_balance_applies(branch, ccode):
+            hcur.execute(rg.PARTY_READ_SQL, [ccode])
+            pr = hcur.fetchall() or []
+            if len(pr) != 1:
+                raise RepriceError(f'جهة التأمين {ccode} غير موجودة مرة واحدة فى personsdata — التطبيق محظور.')
+            party = (ccode, _d(pr[0][0]), net_d)
+        # motalba snapshot (HQ-ONLY): each motalba that included this receipt stored its
+        # payable (docvaluerequired = المطلوب سداده) + grand total (docvalue_grandtotal)
+        # when generated.  Each row moves by the receipt's own change (old + Δ) so a genuine
+        # patient co-pay (payable < net) is preserved — owner 2026-12-02.  No rows = receipt
+        # not yet in any motalba (skip).  motalba's key has no docdate (PK personcode+motalbano+
+        # branchcode+docnumber+motalba_docorder); each row is compare-and-set below.
+        hcur.execute("SELECT motalbano, docvaluerequired, docvalue_grandtotal FROM SOFTECHDB9.dbo.motalba "
+                     "WHERE docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=?",
+                     [docno, branch, doccode])
+        mot_rows = [(str(r[0]).strip(), _d(r[1]), _d(r[2])) for r in hcur.fetchall()]
     except Exception:
         hcur.close(); bcur.close(); hq.close(); bconn.close()
         raise
-    tender_new = h['docvalue']
-
-    # motalba snapshot (HQ-ONLY): each motalba that included this receipt stored its
-    # payable (docvaluerequired = المطلوب سداده) + grand total (docvalue_grandtotal)
-    # when generated.  Each row moves by the receipt's own change (old + Δ) so a genuine
-    # patient co-pay (payable < net) is preserved — owner 2026-12-02.  No rows = receipt
-    # not yet in any motalba (skip).
-    hcur.execute("SELECT motalbano, docvaluerequired, docvalue_grandtotal FROM SOFTECHDB9.dbo.motalba "
-                 "WHERE docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=?",
-                 [docno, branch, doccode])
-    mot_rows = [(str(r[0]).strip(), _d(r[1]), _d(r[2])) for r in hcur.fetchall()]
 
     run = SoftechRepriceRun.objects.create(
         claim=claim, docnumber=str(docno), branchcode=branch, doccode=doccode,
@@ -310,15 +430,6 @@ def apply_reprice(claim, docno, branch, new_prices, user=None, confirm=False, do
         status=SoftechRepriceRun.STATUS_PREVIEW,
         plan=plan, reason=(reason or '').strip(), warnings=[i['message'] for i in warns])
     edits = []
-
-    # Read the branch node's own before-values (it may differ from HQ if a prior
-    # edit was one-sided) so a revert restores each node to ITS own prior state.
-    bl_lines, bl_header = _read_receipt(bcur, docno, branch, doccode)
-    b_line = {str(l['itemcode']).strip(): l for l in bl_lines}
-
-    def _before(node, ln_map, hdr, field, table, code=None):
-        src = ln_map.get(code) if table == 'stktrans' else hdr
-        return str(_d(src[field])) if src and field in src else ''
 
     try:
         # Record before→after per PHYSICAL line, keyed by (itemcode, dblitemflag) so a
@@ -332,9 +443,9 @@ def apply_reprice(claim, docno, branch, new_prices, user=None, confirm=False, do
                 continue
             flag = _flag(nl)
             rk = {'docnumber': str(docno), 'branchcode': branch, 'doccode': doccode,
-                  'itemcode': code, 'dblitemflag': flag}
+                  'docdate': dd, 'itemcode': code, 'dblitemflag': flag}
             hqs, brs = hq_line.get((code, flag)), br_line.get((code, flag))
-            for f in ('itemsaleprice', 'itemsaleprice_tax', 'itemsalestax', 'transprice', 'transprice_total', 'bonusqty'):
+            for f in _PRICE_FIELDS:
                 # bonusqty is recorded only when it was actually scaled (Decimal on nl)
                 if f == 'bonusqty' and not isinstance(nl.get('bonusqty'), Decimal):
                     continue
@@ -342,30 +453,41 @@ def apply_reprice(claim, docno, branch, new_prices, user=None, confirm=False, do
                     field=f, before=str(_d(hqs[f])) if hqs else '', after=str(nl[f])))
                 edits.append(SoftechRepriceEdit(run=run, node=branch, table='stktrans', row_key=rk,
                     field=f, before=str(_d(brs[f])) if brs else '', after=str(nl[f])))
-        rk_h = {'docnumber': str(docno), 'branchcode': branch, 'doccode': doccode}
+        rk_h = {'docnumber': str(docno), 'branchcode': branch, 'doccode': doccode, 'docdate': dd}
         for f in ('docvalue1', 'docvalue', 'docvalue3'):
             edits.append(SoftechRepriceEdit(run=run, node='HQ', table='stktransm', row_key=rk_h,
                 field=f, before=str(_d(header[f])), after=str(h[f])))
             edits.append(SoftechRepriceEdit(run=run, node=branch, table='stktransm', row_key=rk_h,
                 field=f, before=str(_d(bl_header[f])) if bl_header else '', after=str(h[f])))
-        edits.append(SoftechRepriceEdit(run=run, node='HQ', table='branchesales', row_key=rk_h,
-            field='paymentvalue', before=str(_d(header['docvalue'])), after=str(tender_new)))
-        edits.append(SoftechRepriceEdit(run=run, node=branch, table='branchesales', row_key=rk_h,
-            field='paymentvalue', before=str(_d(bl_header['docvalue'])) if bl_header else '', after=str(tender_new)))
-        net_d = r2(_d(h['docvalue']) - _d(header['docvalue']))
+        # INS-4: one edit per REAL payment row, with that row's own before-value
+        for node, plan_rows in (('HQ', hq_tender), (branch, br_tender)):
+            for sno, before, after in plan_rows:
+                edits.append(SoftechRepriceEdit(run=run, node=node, table='branchesales',
+                    row_key=dict(rk_h, paymentsno=int(sno)), field='paymentvalue',
+                    before=str(before), after=str(after)))
+        if party:
+            code, pd_before, delta = party
+            edits.append(SoftechRepriceEdit(run=run, node='HQ', table='personsdata',
+                row_key={'personcode': code}, field='persondebit',
+                before=str(pd_before), after=str(pd_before + delta)))
         gross_d = r2(_d(h['docvalue1']) - _d(header['docvalue1']))
         mot_new = [(no, r2(req + net_d), r2(grand + gross_d), req, grand)
                    for no, req, grand in mot_rows]
         for no, req_n, grand_n, req, grand in mot_new:
             rk_m = dict(rk_h, motalbano=no)
+            rk_m.pop('docdate')
             edits.append(SoftechRepriceEdit(run=run, node='HQ', table='motalba', row_key=rk_m,
                 field='docvaluerequired', before=str(req), after=str(req_n)))
             edits.append(SoftechRepriceEdit(run=run, node='HQ', table='motalba', row_key=rk_m,
                 field='docvalue_grandtotal', before=str(grand), after=str(grand_n)))
 
+        # only the re-priced lines are written (a driver may return Decimals for untouched ones too)
+        changed = [nl for nl in new_lines if str(nl['itemcode']).strip() in new_prices]
         hq.begin(); bconn.begin()
-        _write_receipt(hcur, docno, branch, doccode, new_lines, h, tender_new, None)
-        _write_receipt(bcur, docno, branch, doccode, new_lines, h, tender_new, None)
+        _write_receipt(hcur, docno, branch, doccode, changed, h, hq_tender, dd)
+        _write_receipt(bcur, docno, branch, doccode, changed, h, br_tender, dd)
+        if party:                       # INS-2: HQ only, in place (+Δ), exactly one client row
+            _exec_one(hcur, rg.PARTY_SHIFT_SQL, [float(party[2]), party[0]], 'تعديل رصيد جهة التأمين')
         for no, req_n, grand_n, _r, _g in mot_new:   # motalba lives on HQ only; per row
             hcur.execute("UPDATE SOFTECHDB9.dbo.motalba SET docvaluerequired=?, docvalue_grandtotal=? "
                          "WHERE docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=? "
@@ -376,11 +498,13 @@ def apply_reprice(claim, docno, branch, new_prices, user=None, confirm=False, do
             if not isinstance(rc, int) or rc != 1:
                 raise RepriceError(f'تحديث المطالبة {no} أصاب {rc} صفاً بدل صف واحد (تغيّرت فى سوفتك؟) '
                                    '— أُلغى التطبيق.')
-        bconn.commit(); hq.commit()
-
-        SoftechRepriceEdit.objects.bulk_create(edits, batch_size=500)
-        run.status = SoftechRepriceRun.STATUS_APPLIED
-        run.save(update_fields=['status'])
+        # P-15 order (as _rebalance_locked): the PG record first, SOFTECH LAST.  If recording fails,
+        # nothing reaches SOFTECH — never a committed persondebit/price shift without its edit rows.
+        with transaction.atomic():
+            SoftechRepriceEdit.objects.bulk_create(edits, batch_size=500)
+            run.status = SoftechRepriceRun.STATUS_APPLIED
+            run.save(update_fields=['status'])
+            bconn.commit(); hq.commit()
     except Exception as e:
         try: hq.rollback()
         except Exception: pass
@@ -509,22 +633,23 @@ def _rebalance_locked(run):
         cur.close(); hq.close()
         raise RepriceError(f'هذا الحساب لا يحمل رصيداً تراكمياً صالحاً (فحص {checked} عملية) — '
                            'أُلغيت إعادة الضبط لتجنّب إفساد رصيد غير دفتري.')
-    cur.execute("SELECT branchcode,docnumber,doccode,personnewbal FROM SOFTECHDB9.dbo.stktransm "
+    cur.execute("SELECT branchcode,docnumber,doccode,personnewbal,docdate FROM SOFTECHDB9.dbo.stktransm "
                 "WHERE cust_branch_code=? AND personnewbal >= ? ORDER BY personnewbal",
                 [run.cust_branch_code, float(b_edit)], timeout=180)
-    rows = [(str(r[0]), str(int(_d(r[1]))), str(r[2]).strip(), _d(r[3])) for r in cur.fetchall()]
+    rows = [(str(r[0]), str(int(_d(r[1]))), str(r[2]).strip(), _d(r[3]), r[4]) for r in cur.fetchall()]
 
     edits, updated = [], 0
     hq.begin()
     try:
         with transaction.atomic():
-            for br, dn, dc, oldbal in rows:
+            for br, dn, dc, oldbal, ddate in rows:
                 newbal = oldbal + delta
-                cur.execute("UPDATE SOFTECHDB9.dbo.stktransm SET personnewbal=? "
-                            "WHERE docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=?",
-                            [float(newbal), dn, br, dc])
+                dd = _ddp({'docdate': ddate}, dn)          # INS-9: full document key, one row each
+                _exec_one(cur, "UPDATE SOFTECHDB9.dbo.stktransm SET personnewbal=? "
+                               f"WHERE {_RECEIPT_WHERE}", [float(newbal), dn, br, dc, dd],
+                          'إعادة ضبط الرصيد')
                 edits.append(SoftechRepriceEdit(run=run, node='HQ', table='stktransm',
-                             row_key={'docnumber': dn, 'branchcode': br, 'doccode': dc},
+                             row_key={'docnumber': dn, 'branchcode': br, 'doccode': dc, 'docdate': dd},
                              field='personnewbal', before=str(oldbal), after=str(newbal)))
                 updated += 1
             SoftechRepriceEdit.objects.bulk_create(edits, batch_size=500)
@@ -552,6 +677,7 @@ def revert_run(run, user=None):
             raise RepriceError('هذه العملية قيد التنفيذ من طلب آخر — أعد المحاولة بعد لحظات.')
         run.refresh_from_db()
         _refuse_under_line_edit(run)
+        _refuse_open_date_edit(run.docnumber, run.branchcode, run.doccode, 'استرجاع تعديل السعر')
         return _revert_locked(run, user)
 
 
@@ -564,8 +690,76 @@ def _refuse_under_line_edit(run):
         raise RepriceError(line_edit_block_message(le, 'تعديل السعر'))
 
 
+_REVERT_TABLES = ('stktrans', 'stktransm', 'branchesales', 'motalba', 'personsdata')
+_REVERT_FIELDS = set(_PRICE_FIELDS) | {'docvalue1', 'docvalue', 'docvalue3', 'personnewbal', 'paymentvalue',
+                                       'docvaluerequired', 'docvalue_grandtotal', 'persondebit'}
+
+
+def _revert_edit(cur, e):
+    """Put ONE recorded field back.  INS-3/INS-9: the full document key (docdate when the run
+    recorded it), isnull(dblitemflag,0) for a line, the payment row's own paymentsno (INS-4), and
+    every statement must hit exactly one row — except a legacy motalba edit with no motalbano."""
+    if e.table not in _REVERT_TABLES or e.field not in _REVERT_FIELDS:
+        raise RepriceError(f'تعديل غير متوقع فى سجل العملية ({e.table}.{e.field}) — أُلغى التراجع.')
+    rk = e.row_key
+    if e.table == 'personsdata':        # INS-2: undo the in-place shift (−Δ), never a stale absolute
+        delta = _d(e.after) - _d(e.before)
+        _exec_one(cur, "UPDATE SOFTECHDB9.dbo.personsdata SET persondebit=persondebit-? WHERE personcode=?",
+                  [float(delta), rk['personcode']], 'استرجاع رصيد جهة التأمين')
+        return
+    where = "docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=?"
+    params = [float(e.before), rk['docnumber'], rk['branchcode'], rk['doccode']]
+    if rk.get('docdate') and e.table != 'motalba':
+        where += " AND docdate=CONVERT(datetime,?)"; params.append(rk['docdate'])
+    one = True
+    if e.table == 'stktrans':
+        where += " AND itemcode=?"; params.append(rk['itemcode'])
+        if 'dblitemflag' in rk:      # target the exact duplicate line (NULL flag = 0)
+            where += " AND isnull(dblitemflag,0)=?"; params.append(int(rk['dblitemflag']))
+    elif e.table == 'branchesales' and 'paymentsno' in rk:
+        where += " AND paymentsno=?"; params.append(int(rk['paymentsno']))
+    elif e.table == 'motalba':
+        if 'motalbano' in rk:        # per-motalba row (older runs: all rows)
+            where += " AND motalbano=CONVERT(int,?)"; params.append(str(rk['motalbano']))
+        else:
+            one = False
+    sql = f"UPDATE SOFTECHDB9.dbo.{e.table} SET {e.field}=? WHERE {where}"
+    if one:
+        _exec_one(cur, sql, params, 'التراجع')
+    else:
+        cur.execute(sql, params)
+
+
+def _party_revert_state(hcur, run, edits):
+    """I-2 (INS-2): the persondebit revert is relative (−Δ), so it must run exactly once.  When the
+    run moved persondebit, read the HQ receipt's live docvalue first:
+      = the applied value  → not reverted yet (False, go on);
+      = the before value   → SOFTECH is already reverted (True: record the status, write nothing);
+      anything else        → the receipt changed since — refuse."""
+    if not any(e.table == 'personsdata' for e in edits):
+        return False
+    hd = [e for e in edits if e.node == 'HQ' and e.table == 'stktransm' and e.field == 'docvalue']
+    if len(hd) != 1:
+        raise RepriceError('سجل العملية لا يحوى صافى الإيصال فى الرئيسى — لا يمكن استرجاع رصيد جهة التأمين بأمان.')
+    rk = hd[0].row_key
+    where = "docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=?"
+    params = [rk['docnumber'], rk['branchcode'], rk['doccode']]
+    if rk.get('docdate'):
+        where += " AND docdate=CONVERT(datetime,?)"; params.append(rk['docdate'])
+    hcur.execute("SELECT docvalue FROM SOFTECHDB9.dbo.stktransm WHERE " + where, params)
+    rows = hcur.fetchall() or []
+    if len(rows) != 1:
+        raise RepriceError(f'الإيصال #{rk["docnumber"]} غير موجود مرة واحدة فى الرئيسى — أُلغى التراجع.')
+    live = r2(_d(rows[0][0]))
+    if live == r2(_d(hd[0].after)):
+        return False
+    if live == r2(_d(hd[0].before)):
+        return True
+    raise RepriceError(f'صافى الإيصال #{rk["docnumber"]} فى الرئيسى ({live}) لا يطابق قيمة التطبيق '
+                       f'({r2(_d(hd[0].after))}) — تغيّر بعد التعديل؛ استرجاع رصيد جهة التأمين محظور.')
+
+
 def _revert_locked(run, user=None):
-    from .importer import _get_connection
     if run.status != SoftechRepriceRun.STATUS_APPLIED:
         raise RepriceError('لا يمكن التراجع إلا عن عملية مُطبَّقة.')
     if not write_enabled():
@@ -574,6 +768,24 @@ def _revert_locked(run, user=None):
     edits = list(run.edits.all())
     branch_codes = {e.node for e in edits if e.node != 'HQ'}   # rebalance can span branches
     hq = _hq_conn(charset='cp1256'); hcur = hq.cursor()
+    try:
+        already = _party_revert_state(hcur, run, edits)
+    except Exception:
+        hcur.close(); hq.close()
+        raise
+    if already:
+        # SOFTECH already holds the before-values (an earlier revert committed there but its
+        # status was not recorded): writing again would subtract the persondebit Δ twice.
+        hcur.close(); hq.close()
+        run.status = SoftechRepriceRun.STATUS_REVERTED
+        run.reverted_at = timezone.now()
+        run.save(update_fields=['status', 'reverted_at'])
+        from .softech_net_sync import safe_adjust
+        warning = safe_adjust(run, False)
+        res = {'run_id': run.pk, 'status': run.status, 'note': 'سوفتك مُسترجَع بالفعل — سُجّلت الحالة فقط.'}
+        if warning:
+            res['warning'] = warning
+        return res
     bconns = {}
     for br in branch_codes:
         bc = _open_branch(br, charset='cp1256'); bc.begin(); bconns[br] = bc
@@ -584,25 +796,23 @@ def _revert_locked(run, user=None):
                 continue
             conn = hq if e.node == 'HQ' else bconns[e.node]
             cur = hcur if e.node == 'HQ' else conn.cursor()
-            rk = e.row_key
-            where = "docnumber=CONVERT(numeric(6),?) AND branchcode=? AND doccode=?"
-            params = [float(e.before), rk['docnumber'], rk['branchcode'], rk['doccode']]
-            if e.table == 'stktrans':
-                where += " AND itemcode=?"; params.append(rk['itemcode'])
-                if 'dblitemflag' in rk:      # target the exact duplicate line
-                    where += " AND dblitemflag=?"; params.append(int(rk['dblitemflag']))
-            elif e.table == 'motalba' and 'motalbano' in rk:   # per-motalba row (older runs: all rows)
-                where += " AND motalbano=CONVERT(int,?)"; params.append(str(rk['motalbano']))
-            cur.execute(f"UPDATE SOFTECHDB9.dbo.{e.table} SET {e.field}=? WHERE {where}", params)
-            if e.node != 'HQ':
-                cur.close()
-        for bc in bconns.values():
-            bc.commit()
-        hq.commit()
-        run.status = SoftechRepriceRun.STATUS_REVERTED
-        run.reverted_at = timezone.now()
-        run.save(update_fields=['status', 'reverted_at'])
+            try:
+                _revert_edit(cur, e)
+            finally:
+                if e.node != 'HQ':
+                    cur.close()
+        # P-15 order: the REVERTED status is recorded first and SOFTECH commits last, so a failed
+        # status save leaves SOFTECH untouched and a retry reverts exactly once.
+        with transaction.atomic():
+            run.status = SoftechRepriceRun.STATUS_REVERTED
+            run.reverted_at = timezone.now()
+            run.save(update_fields=['status', 'reverted_at'])
+            for bc in bconns.values():
+                bc.commit()
+            hq.commit()
     except Exception:
+        try: run.refresh_from_db()          # the atomic block rolled the status back
+        except Exception: pass
         try: hq.rollback()
         except Exception: pass
         for bc in bconns.values():
@@ -786,6 +996,7 @@ def preview_plan(claim, plan, user=None, source='receipt', doccode=_DOCCODE,
                     docno=docno, new_prices=prices, softech_prices=softech,
                     claim_prices=claim_px.get((docno, branch), {}), catalog_prices=catalog,
                     net_delta=delta, known_numbers=numbers)
+                entry['issues'] += preview_state_issues(hcur, docno, branch, doccode, header)
                 for code, price in prices.items():
                     cp = claim_px.get((docno, branch), {}).get(code)
                     entry['items'].append({

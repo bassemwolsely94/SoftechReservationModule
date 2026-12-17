@@ -26,6 +26,11 @@ Status mapping (orderstatus):
   50         → out_for_delivery
   90         → delivered
   100        → cancelled
+  80         → TERMINAL in SOFTECH (FRD-14): tr_piccrmorderstatus_ins updates piccrmorders/piccrmorders5
+               only `WHERE orderstatus <> 80`, so once an order is at 80 no later status ever applies.
+               We record softech_order_status=80, leave our own status as it is, and ignore later
+               90/100 for that order. What 80 MEANS is not in the recovered source (NEEDS NATIVE CAPTURE),
+               so it is deliberately not given a local status.
 """
 import logging
 from django.core.management.base import BaseCommand
@@ -45,8 +50,16 @@ STATUS_MAP = {
 }
 
 
+SOFTECH_TERMINAL_STATUS = 80
+
+
 def _map_status(softech_status):
     return STATUS_MAP.get(softech_status, 'created')
+
+
+def _is_terminal(order):
+    """FRD-14: SOFTECH never moves an order off orderstatus 80 (tr_piccrmorderstatus_ins)."""
+    return order.softech_order_status == SOFTECH_TERMINAL_STATUS
 
 
 def _sync_source(cursor, query, branch_map, customer_map, source_type,
@@ -148,6 +161,11 @@ def _sync_source(cursor, query, branch_map, customer_map, source_type,
                 order      = existing[key]
                 old_status = order.status
                 changed    = False
+                if _is_terminal(order):
+                    skipped_count += 1       # FRD-14: terminal in SOFTECH — nothing later applies
+                    continue
+                if softech_status == SOFTECH_TERMINAL_STATUS:
+                    django_status = old_status   # 80: record it, keep our own status
 
                 if order.softech_order_status != softech_status:
                     order.softech_order_status = softech_status
@@ -281,6 +299,14 @@ def _apply_branch_status_updates(cursor, minutes, existing_by_key, log_prefix=''
                 except DeliveryOrder.DoesNotExist:
                     continue
 
+            if _is_terminal(order):
+                continue                       # FRD-14: terminal in SOFTECH — later 90/100 never apply
+            if orderstatus == SOFTECH_TERMINAL_STATUS:
+                if order.softech_order_status != orderstatus:
+                    order.softech_order_status = orderstatus
+                    order.save(update_fields=['softech_order_status', 'updated_at'])
+                    applied += 1
+                continue
             if order.status != django_status:
                 old_status = order.status
                 order.softech_order_status = orderstatus

@@ -416,6 +416,8 @@ def _push_checks(request, order, *, want_live, confirm, confirmed_not_landed):
     except ValueError as e:
         return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
     result['live'] = (not dry)
+    if getattr(order, '_push_warnings', None):         # POS-8 non-blocking warning (switch OFF)
+        result['warnings'] = list(order._push_warnings)
     _audit_pos(request, 'softech_pos_order_pushed', order, result)
     # Out-of-stock rejection (we don't write حجز) → 400 with the OOS lines (matches native منع الصرف).
     if result.get('stock_errors'):

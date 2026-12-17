@@ -255,7 +255,7 @@ class ResyncReceiptKeyTests(TestCase):
         soft = _soft(('805', '140', '115'), ('805', '150', '115'))
         calls = []
 
-        def fake_import(claim, d, branch, docdate, doccode, *a):
+        def fake_import(claim, d, branch, docdate, doccode, *a, **k):   # k: softech_status (FRD-16)
             calls.append((d, branch, doccode))
             return _rx(claim, d, branch, doccode)
 

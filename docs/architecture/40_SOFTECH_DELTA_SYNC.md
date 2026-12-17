@@ -194,6 +194,19 @@ weekly reconcile (customers, items, barcodes, sales: report only, as today).
 | **Full reconcile** | nightly full (today's step, once) + weekly count/sum. |
 | **Load saved** | 24 × ≈ 390 k = **≈ 9.4 M rows/day** → one full ≈ 390 k + 24–96 deltas × a few hundred ≈ **0.4 M/day (−95 %)**. With the saving, the delta can run every **15 min** (more current customers on the POS) and still read far less than today. That cadence is the owner's choice (**S5**). |
 
+**Status 2026-12-14: SHADOW built, switch `SYNC_DELTA_CUSTOMERS` (default `off`).** Why now: the call centre
+(SOFTECH client from 192.168.5.x straight to HQ) reported heavy lag. Measured on HQ 18:31–18:55 Cairo:
+@@io_busy rose from ~0 % to 38–82 % (1,000–2,300 physical reads/s) during the hourly slow lane, while CPU stayed
+under 12 % and ping stayed at 20–35 ms. So it is the HQ **disk**, not the network. As interim relief the office runs
+the existing peak throttle (`SYNC_PEAK_HOURS=9-1`, slow lane at least 180 min apart, scheduler restarted 20:33).
+
+SHADOW runs the three small reads above after every full customer read and records, per run: misses, which
+changes only one read caught (G2), and each read's rows / ms / HQ disk reads (note column on the Sync page).
+First live check (21:03): `table_dumped` read 92 ms / 3 disk reads; `trans_time` 68 ms / 0; phones 36 ms / 0.
+`localcustomers` (37 k pages) was fully cached, so a plain scan of it is **not** what loads the disk. Which step of
+the slow lane does it (the server-side sorts of phones and barcodes, the join, or another session) is being measured
+per session (`sysprocesses.physical_io`) at the next slow run. `on` mode is built after SHADOW proves 0 misses.
+
 ### 4.3 Items — `items` + lookups (10 %) — rollout 3rd
 
 | | |

@@ -14,7 +14,8 @@ huge base tables are never scanned wholesale (see §25 of the brief):
 Party keys (VERIFIED, mirrors apps/personal/queries.py):
   • stktransm has NO personcode column — the counterparty is `cust_branch_code`,
     disambiguated by doccode (supplier 10/120 vs customer 115/30).
-  • cheques.personcode is the party; personsdata.ptcode = '20' ⇒ supplier.
+  • cheques.personcode is the party; personsdata.ptcode = '20' ⇒ supplier, '10' ⇒ customer
+    (FRD-12); other ptcodes (employees, partners, …) are neither and are not read.
   • chequestrans links to its voucher by (cheqsno, cheqbranchcode) = (cheques.cheqsno, cheques.branchcode).
 
 All functions are parameterised (jConnect bound params, never string-interpolated
@@ -28,6 +29,7 @@ from config.sybase import get_sybase_connection
 
 DB = 'SOFTECHDB9.dbo'
 SUPPLIER_PTCODE = '20'
+CUSTOMER_PTCODE = '10'   # FRD-12: as the GL treasury reader — not "every ptcode other than 20"
 
 DOCCODES = {
     'supplier': ('10', '120'),
@@ -115,7 +117,7 @@ def get_vouchers(party_type: str, date_from: str, date_to: str,
     if party_type == 'supplier':
         where.append('p.ptcode = ?'); params.append(SUPPLIER_PTCODE)
     else:
-        where.append('(p.ptcode <> ? OR p.ptcode IS NULL)'); params.append(SUPPLIER_PTCODE)
+        where.append('p.ptcode = ?'); params.append(CUSTOMER_PTCODE)
     if branch:
         where.append('c.branchcode = ?'); params.append(branch)
     if personcode:

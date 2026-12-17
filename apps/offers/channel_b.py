@@ -16,8 +16,25 @@ Schema verified live 2026-08-30 (`investigate_promo_table`):
 PLANNER is PG-only (dry-run). The INSERT is a SEPARATE gated step
 (POS_OFFERS_PROMO_WRITE_ENABLED, default OFF) + confirm + linked usercode, mirroring
 Channel A. Nothing writes to SOFTECH until all gates pass.
+
+SOFTECH logic audit 2026-12-16:
+  OFF-1  specialoffersitems.itemblock is tinyint NOT NULL (schema_ddl specialoffersitems) and our INSERT
+         omitted it, so every multi-item gift offer failed and rolled back. With
+         OFFERS_ITEMBLOCK_ENABLED the INSERT sends itemblock = 0; with it off, an offer that needs
+         specialoffersitems is refused before SOFTECH is touched.
+  OFF-2  dates were sent as a bare day, so an offer stopped at 00:00 ON its last day. With
+         OFFERS_PROMO_DATETIME_ENABLED the start is the real local start time and the finish is
+         23:59:59 of the last day.
+  OFF-3  type 3 (spend threshold) is looked up by POS through classifcode (sar350
+         `specialoffertype =3 and specialoffers.classifcode = …`); which value a native type-3 row
+         carries there is not in the recovered SQL, and we wrote ''. Refused until a native row is
+         captured.
+  OFF-4  a single-item percent offer is refused while the same item carries an unreverted
+         Channel-A posdiscp from one of our offers (no double discount).
+  OFF-5  note: the INSERTs run in one explicit transaction (conn.begin → commit/rollback). That
+         is harmless here — specialoffers / specialoffersitems have no trigger in the recovered set.
 """
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 
 from django.conf import settings
 from config.writers import writer_allowed
@@ -39,24 +56,46 @@ def promo_write_enabled():
     return writer_allowed('POS_OFFERS_PROMO_WRITE_ENABLED')
 
 
+def itemblock_enabled():
+    return writer_allowed('OFFERS_ITEMBLOCK_ENABLED')
+
+
+def promo_datetime_enabled():
+    return writer_allowed('OFFERS_PROMO_DATETIME_ENABLED')
+
+
+SPEND_REFUSED = ('عرض «مكافأة عند تجاوز مبلغ» (النوع 3) موقوف عبر جدول عروض سوفتك: نقطة البيع تبحث عنه '
+                 'بكود التصنيف (classifcode) وقيمته في العرض الأصلي غير معروفة بعد — يحتاج مثالاً من عرض أصلي.')
+
+
 def is_channel_b_eligible(offer):
     t = offer.offer_type
     if t not in _TYPE_MAP:
         return False, 'النوع لا يُطبَّق عبر جدول عروض سوفتك (فقط هدية/مكافأة مبلغ/خصم صنف واحد)'
     if t in ('gift', 'spend_threshold') and not offer.gift_item_id:
         return False, 'يجب تحديد صنف الهدية'
-    if t == 'spend_threshold' and not offer.min_basket_amount:
-        return False, 'يجب تحديد حد المبلغ (min_basket_amount)'
+    if t == 'spend_threshold':
+        return False, SPEND_REFUSED                       # OFF-3 — guard until a native capture
     # native bonus is FREE-only; a partial gift (2nd at 50%) can't be a native promo.
     if t == 'gift' and float(offer.get_discount_percent or 0) != 100:
         return False, 'عرض الهدية الأصلي يدعم الهدية المجانية فقط (100%) — الجزئي يبقى عبر نقطة البيع'
     return True, ''
 
 
+def _local(dt):
+    from django.utils import timezone
+    return timezone.localtime(dt) if timezone.is_aware(dt) else dt
+
+
 def _dates(offer):
-    start = offer.starts_at or datetime.now()
-    finish = offer.ends_at or _FAR_FUTURE
-    return start.strftime('%Y-%m-%d'), finish.strftime('%Y-%m-%d')
+    if not promo_datetime_enabled():                      # legacy (OFF-2 switch off)
+        start = offer.starts_at or datetime.now()
+        finish = offer.ends_at or _FAR_FUTURE
+        return start.strftime('%Y-%m-%d'), finish.strftime('%Y-%m-%d')
+    start = _local(offer.starts_at) if offer.starts_at else datetime.now()
+    finish_day = _local(offer.ends_at).date() if offer.ends_at else _FAR_FUTURE.date()
+    finish = datetime.combine(finish_day, time(23, 59, 59))
+    return start.strftime('%Y-%m-%d %H:%M:%S'), finish.strftime('%Y-%m-%d %H:%M:%S')
 
 
 def plan_channel_b(offer, *, branch_id=None):
@@ -92,6 +131,8 @@ def plan_channel_b(offer, *, branch_id=None):
         extra_items = rest   # → specialoffersitems (additional trigger items)
         if rest:
             notes.append(f'{len(rest)} صنف تحفيز إضافي → specialoffersitems')
+            if not itemblock_enabled():
+                notes.append('الأصناف الإضافية تحتاج تفعيل OFFERS_ITEMBLOCK_ENABLED قبل الكتابة')
 
     elif offer.offer_type == 'spend_threshold':
         gift = offer.gift_item
@@ -136,12 +177,31 @@ def apply_channel_b(offer, *, actor=None, commit=False, confirm=False):
     uc = (getattr(actor, 'softech_user_id', '') or '').strip()
     if not uc:
         return {'applied': False, 'error': 'no_softech_user', 'plan': plan}
+    if plan.get('extra_items') and not itemblock_enabled():          # OFF-1
+        return {'applied': False, 'error': 'itemblock_disabled', 'plan': plan,
+                'detail': 'العرض له أصناف تحفيز إضافية (specialoffersitems) — الكتابة تحتاج تفعيل '
+                          'OFFERS_ITEMBLOCK_ENABLED أولاً، وإلا يفشل الإدراج في سوفتك.'}
+    clash = _posdiscp_clash(plan)                                      # OFF-4
+    if clash:
+        return {'applied': False, 'error': 'posdiscp_active', 'plan': plan, 'items': clash,
+                'detail': 'الصنف عليه خصم posdiscp من عرض آخر (القناة أ) لم يُرجَع بعد — '
+                          'أرجعه أولاً حتى لا يتضاعف الخصم.'}
     res = _write_specialoffer(plan, uc)
     if res.get('applied'):                                 # who / which offersno (Batch 2, P-16)
         from core.softech_audit import audit_softech_write
         audit_softech_write('softech_promo_written', actor=actor, obj=offer,
                             after={'written': res.get('written'), 'rows': plan['rows']}, usercode=uc)
     return res
+
+
+def _posdiscp_clash(plan):
+    """Item codes of a percent (type 2) row that hold an unreverted Channel-A posdiscp (PG only)."""
+    from .models import PosdiscpChange
+    codes = {r['specialoffer_itemcode'] for r in plan.get('rows', []) if r.get('specialoffertype') == 2}
+    if not codes:
+        return []
+    return sorted(set(PosdiscpChange.objects.filter(softech_id__in=codes, reverted_at__isnull=True)
+                      .values_list('softech_id', flat=True)))
 
 
 def _write_specialoffer(plan, usercode):
@@ -191,9 +251,12 @@ def _insert_specialoffer(plan, usercode):
                  row['offer_by_percent'], offersno, row['storecode'], row['producercode'],
                  row['classifcode']])
             for code in plan.get('extra_items', []):
+                if not itemblock_enabled():          # OFF-1: the NOT NULL column has no value to send
+                    raise RuntimeError('specialoffersitems needs OFFERS_ITEMBLOCK_ENABLED (itemblock NOT NULL)')
                 cur.execute(
                     'INSERT INTO SOFTECHDB9.dbo.specialoffersitems '
-                    '(offersno, itemcode, itemtype, usercode, trans_time) VALUES (?, ?, 1, ?, GETDATE())',
+                    '(offersno, itemcode, itemtype, itemblock, usercode, trans_time) '
+                    'VALUES (?, ?, 1, 0, ?, GETDATE())',
                     [offersno, code, str(usercode)])
             cur.execute('SELECT COUNT(*) FROM SOFTECHDB9.dbo.specialoffers WHERE offersno = ?', [offersno])
             ok = int(cur.fetchone()[0]) > 0

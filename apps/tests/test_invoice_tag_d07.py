@@ -109,6 +109,7 @@ class _Base(TestCase):
                       mock.patch.object(writer, 'branch_host', return_value='h'),
                       mock.patch.object(writer, 'compute', return_value=([], {})),
                       mock.patch('config.sybase.get_branch_connection', side_effect=lambda *a, **k: self.sw.connection()),
+                      mock.patch('config.sybase.node_identity_error', return_value=''),   # audit PUR-1, own tests
                       mock.patch.object(writer, 'read_stkbal', return_value={}),
                       mock.patch.object(writer, 'read_supplier', return_value={'ptclassifcode': '1'}),
                       mock.patch.object(writer, '_our_invoice_signature', return_value=(signature, set(), 1, None)),
@@ -155,9 +156,36 @@ class TagWrittenTests(_Base):
         # the guard runs after the counter holdlock and before any insert
         self.assertLess(sql.index('holdlock'), sql.index(guard))
         self.assertLess(sql.index(guard), sql.index('INSERT INTO stktransm'))
-        self.assertIn('if @exn = 0 and @hdr = 1', sql)
+        self.assertIn('if @exn = 0\nbegin\n', sql)
+        self.assertIn('and @exn = 0 commit tran', sql)
         self.assertTrue(res['ok'])
         self.assertEqual((res['tag'], res['existing']), (tag, 0))
+
+    @override_settings(WRITER_INSTANCE=True, PURCHASE_STRICT_BATCH_ERROR_ENABLED=True)
+    def test_strict_batch_also_guards_on_the_tag(self):
+        # audit PUR-3's strict batch (switch ON) carries the same guard, and a tag hit can never commit
+        inv = self._inv()
+        tag = f'INV{inv.pk}'
+        stmt = _Stmt([['901', '1', '1', '0', '1', '0', '0']])
+        conn = mock.Mock()
+        conn._conn.createStatement.return_value = stmt
+        computed = [{'_line': inv.lines.first(), 'qty': 5.0, 'transprice': 22.0, 'itemsaleprice': 28.0,
+                     'itemsalestax': 0.0, 'itemsaleprice_tax': 28.0, 'pharmacydiscp': 21.4286,
+                     'additionaldiscp': 0.0, 'transprice_total': 110.0, 'origintaxp': 0.0}]
+        with mock.patch.object(writer, '_finish_purchase_line'):
+            res = writer._run_write_batch(conn, inv, computed, {'doc_value': 110.0}, '1', '1509', {'90792': 0.0},
+                                          do_commit=True)
+        sql = stmt.batch
+        guard = f"from stktransm where branchcode = '100' and doccode = '10' and vf2 = '{tag}' and '{tag}' <> ''"
+        self.assertIn(guard, sql)
+        self.assertLess(sql.index('holdlock'), sql.index(guard))
+        self.assertLess(sql.index(guard), sql.index('if @exn = 0\nbegin\n'))
+        self.assertLess(sql.index('if @exn = 0\nbegin\n'), sql.index('INSERT INTO stktransm'))
+        self.assertIn('select @ok = case when @err = 0 and @@trancount > 0 and @hdr = 1', sql)
+        self.assertIn('and @exn = 0 then 1 else 0 end', sql)
+        self.assertIn('isnull(@ex, 0) as existing, isnull(@exn, 0) as existing_count', sql)
+        self.assertTrue(res['ok'])
+        self.assertEqual(res['tag'], tag)
 
     def test_in_batch_guard_hit_is_adopted(self):
         inv = self._inv(number='بدون رقم')
@@ -377,6 +405,22 @@ class ProbeCommandTests(_Base):
             call_command('invoice_tag_probe', '--supplier', '5014', '--item', '90792', '--run', stdout=mock.Mock())
         connect.assert_not_called()
 
+
+    @override_settings(INVOICE_WRITER_ENABLED=True, WRITER_INSTANCE=True, SOFTECH_PROBES_ENABLED=True,
+                       SYBASE_HOST='h')
+    def test_run_refuses_another_branchs_database(self):
+        # audit PUR-1: the probe runs only on the branch's own database, and stops before any read or batch
+        conn = mock.MagicMock()
+        with mock.patch('config.sybase.get_branch_connection', return_value=conn), \
+                mock.patch('config.sybase.node_identity_error', return_value='wrong node') as ident, \
+                mock.patch.object(writer, 'probe_invoice') as probe, \
+                self.assertRaisesRegex(CommandError, 'wrong node'):
+            call_command('invoice_tag_probe', '--branch', '100', '--supplier', '5014', '--item', '90792', '--run',
+                         stdout=mock.Mock())
+        ident.assert_called_once_with(conn, '100')
+        probe.assert_not_called()
+        conn.cursor.assert_not_called()
+        self.assertFalse(SupplierInvoice.objects.filter(invoice_number=probe_cmd.PROBE_INVOICE_NUMBER).exists())
 
 class ProbeHelpersTests(SimpleTestCase):
     def test_archived_or_blocked_items_are_refused(self):
