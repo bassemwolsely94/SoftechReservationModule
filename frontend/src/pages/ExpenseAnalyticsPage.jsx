@@ -11,7 +11,7 @@
  *  - English digits throughout (toLocaleString uses 'en-US')
  */
 
-import { useState, useMemo } from 'react'
+import { Fragment, useState, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { financeApi } from '../api/client'
 import DataFreshnessBar from '../components/DataFreshnessBar'
@@ -19,6 +19,8 @@ import useAuthStore from '../store/authStore'
 import { fa } from '../utils/flowArrow'
 import useServerSort from '../hooks/useServerSort'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 import MultiSelectFilter from '../components/MultiSelectFilter'
 import BranchMultiSelect from '../components/BranchMultiSelect'
 
@@ -300,6 +302,71 @@ export default function ExpenseAnalyticsPage() {
     })
   }
 
+  // the detail list's columns; each user may drag their own order (the server sorts and pages)
+  const expenseCols = [
+    { key: 'expense_date', label: 'التاريخ', sort: ['expense_date', 'date'], cell: e => (
+      <td className="px-4 py-2.5 text-gray-500 whitespace-nowrap" dir="ltr">
+        {e.expense_date}
+      </td>
+    ) },
+    // Category badge — clickable
+    { key: 'category', label: 'الفئة', sort: ['category'], cell: e => (
+      <td className="px-4 py-2.5">
+        <button
+          onClick={() => toggleCategory(e.category)}
+          className={`px-2 py-0.5 rounded-full text-xs border transition-colors whitespace-nowrap ${
+            category.includes(e.category)
+              ? 'bg-orange-200 border-orange-300 text-orange-900'
+              : 'bg-orange-50 border-orange-100 text-orange-700 hover:bg-orange-100'
+          }`}
+        >
+          {e.category_label || CATEGORY_AR[e.category] || e.category}
+        </button>
+      </td>
+    ) },
+    // Sub-category badge — clickable
+    { key: 'sub_category', label: 'التصنيف الفرعي', sort: ['sub_category'], cell: e => (
+      <td className="px-4 py-2.5">
+        {e.sub_category ? (
+          <button
+            onClick={() => toggleSub(e.sub_category)}
+            className={`px-2 py-0.5 rounded-full text-xs border transition-colors max-w-[160px] truncate block ${
+              subCategory.includes(e.sub_category)
+                ? 'bg-blue-200 border-blue-300 text-blue-900'
+                : 'bg-blue-50 border-blue-100 text-blue-700 hover:bg-blue-100'
+            }`}
+            title={e.sub_category}
+          >
+            {e.sub_category}
+          </button>
+        ) : (
+          <span className="text-gray-300 text-xs">—</span>
+        )}
+      </td>
+    ) },
+    { key: 'description', label: 'البيان', sort: ['description'], cell: e => (
+      <td className="px-4 py-2.5 text-gray-700 max-w-xs truncate">
+        {e.description || '—'}
+      </td>
+    ) },
+    { key: 'cost_center', label: 'مركز التكلفة', sort: ['cost_center'], cell: e => (
+      <td className="px-4 py-2.5 text-gray-500 text-xs">
+        {e.cost_center || '—'}
+      </td>
+    ) },
+    { key: 'branch', label: 'الفرع', sort: ['branch__name'], cell: e => (
+      <td className="px-4 py-2.5 text-gray-500 text-xs">
+        {e.branch_name || '—'}
+      </td>
+    ) },
+    { key: 'amount', label: 'المبلغ', sort: ['amount', 'number'], thProps: { dir: 'ltr' }, cell: e => (
+      <td className="px-4 py-2.5 font-semibold text-gray-800 whitespace-nowrap" dir="ltr">
+        {fmt(e.amount, 2)}
+      </td>
+    ) },
+  ]
+  const co = useColumnOrder('finance.expenses', expenseCols)
+
   return (
     <div className="space-y-5" dir="rtl">
 
@@ -483,74 +550,26 @@ export default function ExpenseAnalyticsPage() {
         <Card className="p-0">
           <div className="px-5 py-3 border-b border-gray-100 flex items-center justify-between">
             <h3 className="text-sm font-semibold text-gray-700">تفاصيل المصروفات</h3>
-            <span className="text-xs text-gray-400" dir="ltr">{fmt(totalCount)} سجل</span>
+            <span className="flex items-center gap-3">
+              <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
+              <span className="text-xs text-gray-400" dir="ltr">{fmt(totalCount)} سجل</span>
+            </span>
           </div>
 
           <div className="overflow-x-auto" data-tour="finance-expenses-table">
             <table className="w-full text-sm">
               <thead>
                 <tr className="bg-gray-50 text-xs text-gray-500">
-                  <SortTh {...headerProps('expense_date', 'date')} className="px-4 py-2.5 text-right font-medium">التاريخ</SortTh>
-                  <SortTh {...headerProps('category')} className="px-4 py-2.5 text-right font-medium">الفئة</SortTh>
-                  <SortTh {...headerProps('sub_category')} className="px-4 py-2.5 text-right font-medium">التصنيف الفرعي</SortTh>
-                  <SortTh {...headerProps('description')} className="px-4 py-2.5 text-right font-medium">البيان</SortTh>
-                  <SortTh {...headerProps('cost_center')} className="px-4 py-2.5 text-right font-medium">مركز التكلفة</SortTh>
-                  <SortTh {...headerProps('branch__name')} className="px-4 py-2.5 text-right font-medium">الفرع</SortTh>
-                  <SortTh {...headerProps('amount', 'number')} className="px-4 py-2.5 text-right font-medium" dir="ltr">المبلغ</SortTh>
+                  {co.ordered.map(c => (
+                    <SortTh key={c.key} {...headerProps(...c.sort)} {...(c.thProps || {})} className="px-4 py-2.5 text-right font-medium"
+                      colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                  ))}
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-50">
                 {expenses.map(e => (
                   <tr key={e.id} className="hover:bg-gray-50 transition-colors">
-                    <td className="px-4 py-2.5 text-gray-500 whitespace-nowrap" dir="ltr">
-                      {e.expense_date}
-                    </td>
-
-                    {/* Category badge — clickable */}
-                    <td className="px-4 py-2.5">
-                      <button
-                        onClick={() => toggleCategory(e.category)}
-                        className={`px-2 py-0.5 rounded-full text-xs border transition-colors whitespace-nowrap ${
-                          category.includes(e.category)
-                            ? 'bg-orange-200 border-orange-300 text-orange-900'
-                            : 'bg-orange-50 border-orange-100 text-orange-700 hover:bg-orange-100'
-                        }`}
-                      >
-                        {e.category_label || CATEGORY_AR[e.category] || e.category}
-                      </button>
-                    </td>
-
-                    {/* Sub-category badge — clickable */}
-                    <td className="px-4 py-2.5">
-                      {e.sub_category ? (
-                        <button
-                          onClick={() => toggleSub(e.sub_category)}
-                          className={`px-2 py-0.5 rounded-full text-xs border transition-colors max-w-[160px] truncate block ${
-                            subCategory.includes(e.sub_category)
-                              ? 'bg-blue-200 border-blue-300 text-blue-900'
-                              : 'bg-blue-50 border-blue-100 text-blue-700 hover:bg-blue-100'
-                          }`}
-                          title={e.sub_category}
-                        >
-                          {e.sub_category}
-                        </button>
-                      ) : (
-                        <span className="text-gray-300 text-xs">—</span>
-                      )}
-                    </td>
-
-                    <td className="px-4 py-2.5 text-gray-700 max-w-xs truncate">
-                      {e.description || '—'}
-                    </td>
-                    <td className="px-4 py-2.5 text-gray-500 text-xs">
-                      {e.cost_center || '—'}
-                    </td>
-                    <td className="px-4 py-2.5 text-gray-500 text-xs">
-                      {e.branch_name || '—'}
-                    </td>
-                    <td className="px-4 py-2.5 font-semibold text-gray-800 whitespace-nowrap" dir="ltr">
-                      {fmt(e.amount, 2)}
-                    </td>
+                    {co.ordered.map(c => <Fragment key={c.key}>{c.cell(e)}</Fragment>)}
                   </tr>
                 ))}
               </tbody>

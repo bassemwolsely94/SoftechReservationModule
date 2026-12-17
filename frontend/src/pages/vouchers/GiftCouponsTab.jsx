@@ -16,6 +16,8 @@ import useHelpTab from '../../help/useHelpTab'
 import { fa } from '../../utils/flowArrow'
 import useSortableRows from '../../hooks/useSortableRows'
 import SortTh from '../../components/SortTh'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
 import MultiSelectFilter from '../../components/MultiSelectFilter'
 import useBranchLabels from '../../hooks/useBranchLabels'
 
@@ -66,39 +68,42 @@ function ErrorLine({ msg }) {
 // «المستند» shows branch/doccode/docnumber → sort by that text
 const eventValue = (e, key) => (key === 'doc' ? `${e.branchcode}/${e.doccode}/${e.docnumber}` : e[key])
 
+const EVENT_COLS = [
+  { key: 'docdate', label: 'التاريخ', type: 'date', th: 'py-2 px-2',
+    cell: e => <td className="py-1.5 px-2 whitespace-nowrap">{e.docdate}</td> },
+  { key: 'serial', label: 'السريال', type: 'text', cell: e => <td className="px-2 font-mono" dir="ltr">{e.serial || '—'}</td> },
+  { key: 'kind_label', label: 'الحركة', type: 'text',
+    cell: e => <td className={`px-2 ${KIND_TONE[e.kind] || 'text-gray-500'}`}>{e.kind_label}</td> },
+  { key: 'doc', label: 'المستند', type: 'text',
+    cell: e => <td className="px-2 font-mono whitespace-nowrap" dir="ltr">{e.branchcode}/{e.doccode}/{e.docnumber}</td> },
+  { key: 'qty', label: 'الكمية', type: 'number', cell: e => <td className="px-2">{n(e.qty)}</td> },
+  { key: 'customer_pic', label: 'العميل', type: 'text', cell: e => <td className="px-2 font-mono" dir="ltr">{e.customer_pic || '—'}</td> },
+  { key: 'party_code', label: 'إلى فرع', type: 'text', cell: e => <td className="px-2">{e.party_code || ''}</td> },
+  { key: 'usercode', label: 'مستخدم SOFTECH', type: 'text', cell: e => <td className="px-2">{e.usercode}</td> },
+]
+
 // `sortable`: the lists (customer events, sale lines without a serial). A single serial's history is a
-// chronological ledger, so it keeps its order.
-function EventsTable({ events, showSerial = false, sortable = false }) {
+// chronological ledger, so it keeps its order. `gridKey`: movable columns (each user's own order).
+function EventsTable({ events, showSerial = false, sortable = false, gridKey }) {
   const { sorted, headerProps } = useSortableRows(events || [], { getValue: eventValue })
-  const th = (key, type, label, cls = 'px-2') => (
-    <SortTh {...(sortable ? headerProps(key, type) : {})} className={cls}>{label}</SortTh>)
+  const co = useColumnOrder(gridKey, showSerial ? EVENT_COLS : EVENT_COLS.filter(c => c.key !== 'serial'))
   if (!events?.length) return <div className="text-sm text-gray-400 py-3">لا توجد حركات.</div>
   return (
     <div className="overflow-x-auto">
+      {gridKey && co.isCustom && <div className="flex justify-end"><ColumnOrderReset isCustom reset={co.reset} /></div>}
       <table className="w-full text-sm text-right">
         <thead className="text-xs text-gray-500 border-b">
           <tr>
-            {th('docdate', 'date', 'التاريخ', 'py-2 px-2')}
-            {showSerial && th('serial', 'text', 'السريال')}
-            {th('kind_label', 'text', 'الحركة')}
-            {th('doc', 'text', 'المستند')}
-            {th('qty', 'number', 'الكمية')}
-            {th('customer_pic', 'text', 'العميل')}
-            {th('party_code', 'text', 'إلى فرع')}
-            {th('usercode', 'text', 'مستخدم SOFTECH')}
+            {co.ordered.map(c => (
+              <SortTh key={c.key} {...(sortable ? headerProps(c.key, c.type) : {})} className={c.th || 'px-2'}
+                {...(gridKey ? { colProps: co.colProps(c.key), dropTarget: co.dropTarget } : {})}>{c.label}</SortTh>
+            ))}
           </tr>
         </thead>
         <tbody>
           {sorted.map(e => (
             <tr key={e.id} className="border-b border-gray-50">
-              <td className="py-1.5 px-2 whitespace-nowrap">{e.docdate}</td>
-              {showSerial && <td className="px-2 font-mono" dir="ltr">{e.serial || '—'}</td>}
-              <td className={`px-2 ${KIND_TONE[e.kind] || 'text-gray-500'}`}>{e.kind_label}</td>
-              <td className="px-2 font-mono whitespace-nowrap" dir="ltr">{e.branchcode}/{e.doccode}/{e.docnumber}</td>
-              <td className="px-2">{n(e.qty)}</td>
-              <td className="px-2 font-mono" dir="ltr">{e.customer_pic || '—'}</td>
-              <td className="px-2">{e.party_code || ''}</td>
-              <td className="px-2">{e.usercode}</td>
+              {co.ordered.map(c => <Fragment key={c.key}>{c.cell(e)}</Fragment>)}
             </tr>
           ))}
         </tbody>
@@ -156,7 +161,7 @@ function SerialSearch() {
             </div>
           )}
           {s.conflict_note && <div className="text-xs text-amber-700 mt-1">{s.conflict_note}</div>}
-          <div className="mt-2"><EventsTable events={s.events} /></div>
+          <div className="mt-2"><EventsTable events={s.events} gridKey="vouchers.gift.serial" /></div>
         </div>
       ))}
       {res?.unlinked_events.length > 0 && (
@@ -164,7 +169,7 @@ function SerialSearch() {
           <div className="text-sm font-medium text-red-700 mb-1">
             حركات مسجّلة بهذا النص كسريال وهو ليس سريال كوبون ({res.unlinked_events.length})
           </div>
-          <EventsTable events={res.unlinked_events} />
+          <EventsTable events={res.unlinked_events} gridKey="vouchers.gift.serial" />
         </div>
       )}
     </div>
@@ -224,6 +229,14 @@ function GuardTest() {
 }
 
 // ── Customers over their issued coupons ──────────────────────────────────────
+const CUSTOMER_COLS = [
+  { key: 'pic', label: 'كود العميل', type: 'text', th: 'py-2 px-3', cell: r => <td className="py-1.5 px-3 font-mono" dir="ltr">{r.pic}</td> },
+  { key: 'name', label: 'الاسم', type: 'text', cell: r => <td>{r.name}</td> },
+  { key: 'issued', label: 'صُرف له', type: 'number', cell: r => <td>{n(r.issued)}</td> },
+  { key: 'redeemed', label: 'استخدم', type: 'number', cell: r => <td>{n(r.redeemed)}</td> },
+  { key: 'excess', label: 'زيادة', type: 'number', cell: r => <td className="font-bold text-red-700">{n(r.excess)}</td> },
+  { key: 'last', label: 'آخر استخدام', type: 'date', cell: r => <td>{r.last}</td> },
+]
 function CustomersView() {
   const [data, setData] = useState(null)
   const [all, setAll] = useState(false)
@@ -231,6 +244,7 @@ function CustomersView() {
   const [error, setError] = useState(null)
   // the list is the top 200 by excess; header sorting reorders those rows
   const custSort = useSortableRows(data?.rows || [])
+  const co = useColumnOrder('vouchers.gift.customers', CUSTOMER_COLS)
 
   useEffect(() => {
     setData(null); setError(null)
@@ -251,9 +265,12 @@ function CustomersView() {
           عملاء استخدموا كوبونات أكثر مما صُرف لهم (الاستخدام منذ {data?.since || '…'}).
           {data && <> نشطون آخر 12 شهر: <b>{data.active_over}</b> عميل، <b>{n(data.active_excess)}</b> كوبون زيادة.</>}
         </div>
-        <label className="flex items-center gap-1 text-gray-600">
-          <input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)} /> كل الفترات
-        </label>
+        <span className="flex items-center gap-3">
+          <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
+          <label className="flex items-center gap-1 text-gray-600">
+            <input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)} /> كل الفترات
+          </label>
+        </span>
       </div>
       <ErrorLine msg={error} />
       {!data && !error && <div className="text-sm text-gray-400">جارٍ التحميل…</div>}
@@ -264,12 +281,10 @@ function CustomersView() {
         <table className="w-full text-sm text-right bg-white rounded-xl border border-gray-200">
           <thead className="text-xs text-gray-500 border-b">
             <tr>
-              <SortTh {...custSort.headerProps('pic', 'text')} className="py-2 px-3">كود العميل</SortTh>
-              <SortTh {...custSort.headerProps('name', 'text')}>الاسم</SortTh>
-              <SortTh {...custSort.headerProps('issued', 'number')}>صُرف له</SortTh>
-              <SortTh {...custSort.headerProps('redeemed', 'number')}>استخدم</SortTh>
-              <SortTh {...custSort.headerProps('excess', 'number')}>زيادة</SortTh>
-              <SortTh {...custSort.headerProps('last', 'date')}>آخر استخدام</SortTh>
+              {co.ordered.map(c => (
+                <SortTh key={c.key} {...custSort.headerProps(c.key, c.type)} {...(c.th ? { className: c.th } : {})}
+                  colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+              ))}
             </tr>
           </thead>
           <tbody>
@@ -277,21 +292,16 @@ function CustomersView() {
               <Fragment key={r.pic}>
                 <tr onClick={() => toggle(r.pic)}
                   className={`border-b border-gray-50 cursor-pointer hover:bg-gray-50 ${open?.pic === r.pic ? 'bg-gray-50' : ''}`}>
-                  <td className="py-1.5 px-3 font-mono" dir="ltr">{r.pic}</td>
-                  <td>{r.name}</td>
-                  <td>{n(r.issued)}</td>
-                  <td>{n(r.redeemed)}</td>
-                  <td className="font-bold text-red-700">{n(r.excess)}</td>
-                  <td>{r.last}</td>
+                  {co.ordered.map(c => <Fragment key={c.key}>{c.cell(r)}</Fragment>)}
                 </tr>
                 {open?.pic === r.pic && (
-                  <tr><td colSpan={6} className="p-3 bg-gray-50">
+                  <tr><td colSpan={co.ordered.length} className="p-3 bg-gray-50">
                     {open.data ? <EventsTable events={open.data.events} showSerial sortable /> : <span className="text-gray-400">…</span>}
                   </td></tr>
                 )}
               </Fragment>
             ))}
-            {!data.rows.length && <tr><td colSpan={6} className="py-4 text-center text-gray-400">لا يوجد</td></tr>}
+            {!data.rows.length && <tr><td colSpan={co.ordered.length} className="py-4 text-center text-gray-400">لا يوجد</td></tr>}
           </tbody>
         </table>
       )}
@@ -344,7 +354,7 @@ function NoSerialView() {
             {data.rows.length >= 500 && (
               <div className="text-[11px] text-gray-400 px-2 pb-1">أحدث 500 سطر — الترتيب على القائمة المعروضة فقط</div>
             )}
-            <EventsTable events={data.rows} showSerial sortable />
+            <EventsTable events={data.rows} showSerial sortable gridKey="vouchers.gift.no_serial" />
           </div>
         </>
       )}

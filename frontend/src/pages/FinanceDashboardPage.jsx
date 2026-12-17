@@ -7,12 +7,14 @@
  * Includes monthly trend (bar chart) + branch breakdown table.
  */
 
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { financeApi } from '../api/client'
 import RefreshButton from '../components/RefreshButton'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 import { format } from 'date-fns'
 import { ar } from 'date-fns/locale'
 
@@ -98,12 +100,16 @@ function MiniBarChart({ data, valueKey = 'net_revenue', color = '#10b981' }) {
 
 // ── Branch Row ────────────────────────────────────────────────────────────────
 
-function BranchRow({ snap }) {
-  return (
-    <tr className="hover:bg-gray-50">
-      <td className="px-3 py-2 text-sm font-medium text-gray-800">{snap.branch_name || '—'}</td>
-      <td className="px-3 py-2 text-sm text-gray-700 text-left">{fmt(snap.net_revenue)}</td>
-      <td className="px-3 py-2 text-sm text-gray-700 text-left">{fmt(snap.gross_profit)}</td>
+// each user may drag their own column order; `sort` = [field, type] for useSortableRows
+const BRANCH_COLS = [
+  { key: 'branch_name', label: 'الفرع', sort: ['branch_name'], th: 'px-3 py-2 text-right',
+    cell: snap => <td className="px-3 py-2 text-sm font-medium text-gray-800">{snap.branch_name || '—'}</td> },
+  { key: 'net_revenue', label: 'صافي الإيرادات', sort: ['net_revenue', 'number'], th: 'px-3 py-2 text-left',
+    cell: snap => <td className="px-3 py-2 text-sm text-gray-700 text-left">{fmt(snap.net_revenue)}</td> },
+  { key: 'gross_profit', label: 'إجمالي الربح', sort: ['gross_profit', 'number'], th: 'px-3 py-2 text-left',
+    cell: snap => <td className="px-3 py-2 text-sm text-gray-700 text-left">{fmt(snap.gross_profit)}</td> },
+  { key: 'gross_margin_pct', label: 'هامش الربح', sort: ['gross_margin_pct', 'number'], th: 'px-3 py-2 text-center',
+    cell: snap => (
       <td className="px-3 py-2 text-sm text-center">
         <span className={`px-2 py-0.5 rounded-full text-xs font-medium
           ${parseFloat(snap.gross_margin_pct) >= 20
@@ -116,10 +122,21 @@ function BranchRow({ snap }) {
           {pct(snap.gross_margin_pct)}
         </span>
       </td>
-      <td className="px-3 py-2 text-sm text-gray-700 text-left">{fmt(snap.net_profit)}</td>
+    ) },
+  { key: 'net_profit', label: 'صافي الربح', sort: ['net_profit', 'number'], th: 'px-3 py-2 text-left',
+    cell: snap => <td className="px-3 py-2 text-sm text-gray-700 text-left">{fmt(snap.net_profit)}</td> },
+  { key: 'is_complete', label: 'مكتمل', sort: ['is_complete', 'number'], th: 'px-3 py-2 text-center',
+    cell: snap => (
       <td className="px-3 py-2 text-sm text-center">
         <span className={`inline-block w-2 h-2 rounded-full ${snap.is_complete ? 'bg-green-500' : 'bg-amber-400'}`} />
       </td>
+    ) },
+]
+
+function BranchRow({ snap, cols }) {
+  return (
+    <tr className="hover:bg-gray-50">
+      {cols.map(c => <Fragment key={c.key}>{c.cell(snap)}</Fragment>)}
     </tr>
   )
 }
@@ -141,6 +158,7 @@ export default function FinanceDashboardPage() {
   const trend = data?.monthly_trend || []
   const branches = data?.branch_snapshots || []
   const { sorted: sortedBranches, headerProps } = useSortableRows(data?.branch_snapshots)
+  const co = useColumnOrder('finance.dashboard.branches', BRANCH_COLS)
 
   const MONTHS_AR = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر']
   const YEARS     = Array.from({ length: 5 }, (_, i) => today.getFullYear() - i)
@@ -251,26 +269,25 @@ export default function FinanceDashboardPage() {
           {/* ── Branch breakdown ───────────────────────────────────────────── */}
           {branches.length > 0 && (
             <div className="bg-white rounded-xl border border-gray-200 overflow-hidden" data-tour="finance-dashboard-branches">
-              <div className="px-5 py-3 border-b border-gray-100">
+              <div className="px-5 py-3 border-b border-gray-100 flex items-center justify-between gap-3">
                 <h2 className="text-sm font-semibold text-gray-700">
                   تفصيل الفروع — {MONTHS_AR[month - 1]} {year}
                 </h2>
+                <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full">
                   <thead>
                     <tr className="bg-gray-50 text-xs text-gray-500">
-                      <SortTh {...headerProps('branch_name')} className="px-3 py-2 text-right">الفرع</SortTh>
-                      <SortTh {...headerProps('net_revenue', 'number')} className="px-3 py-2 text-left">صافي الإيرادات</SortTh>
-                      <SortTh {...headerProps('gross_profit', 'number')} className="px-3 py-2 text-left">إجمالي الربح</SortTh>
-                      <SortTh {...headerProps('gross_margin_pct', 'number')} className="px-3 py-2 text-center">هامش الربح</SortTh>
-                      <SortTh {...headerProps('net_profit', 'number')} className="px-3 py-2 text-left">صافي الربح</SortTh>
-                      <SortTh {...headerProps('is_complete', 'number')} className="px-3 py-2 text-center">مكتمل</SortTh>
+                      {co.ordered.map(c => (
+                        <SortTh key={c.key} {...headerProps(...c.sort)} className={c.th}
+                          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                      ))}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
                     {sortedBranches.map(snap => (
-                      <BranchRow key={snap.id} snap={snap} />
+                      <BranchRow key={snap.id} snap={snap} cols={co.ordered} />
                     ))}
                   </tbody>
                 </table>

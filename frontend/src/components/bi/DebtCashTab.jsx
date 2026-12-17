@@ -1,11 +1,15 @@
 /** «الديون والنقدية» — facilities (bank debt), cash and working capital, and the bank ratios, for one year.
  *  Everything shown arrives ready from /api/bi/ (facilities, cash, ratios): the browser adds up and decides
  *  nothing. A missing figure is «—» with the reason; a breached covenant turns the ratio cell red. */
-import { useRef, useState } from 'react'
+import { Fragment, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { biApi } from '../../api/client'
 import { MONTHS_AR, YearSelect, ErrorLine, Badge, Missing, RatioCell, asRows, errText, money, saveBlob } from './shared'
 import FacilityPanel, { KINDS, STATUSES, labelOf } from './FacilityPanel'
+import SortTh from '../SortTh'
+import ColumnOrderReset from '../ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
+import useSortableRows from '../../hooks/useSortableRows'
 
 const SOURCE_AR = { entered: 'مدخل', official: 'رسمي', gl: 'دفتر الأستاذ', captured: 'لقطة شهرية' }
 
@@ -27,6 +31,35 @@ const RATIO_ROWS = [
   ['cash_cycle', 'دورة النقدية (يوم)', null],
   ['current_ratio', 'نسبة التداول', null],
 ]
+
+// the facilities list: each user may drag their own column order; the rows sort in the browser
+const FAC_COLS = [
+  { key: 'lender', label: 'الجهة', th: 'px-3 py-2 text-start', type: 'text',
+    cell: f => <td className="px-3 py-1.5">{f.lender} <span className="text-xs text-gray-400">{f.code}</span></td> },
+  { key: 'kind', label: 'النوع', th: 'px-3 py-2 text-start', type: 'text',
+    cell: f => <td className="px-3 py-1.5">{labelOf(KINDS, f.kind)}</td> },
+  { key: 'limit', label: 'الحد', th: 'px-3 py-2 text-end', type: 'number',
+    cell: f => <td className="px-3 py-1.5 text-end tabular-nums">{money(f.limit)}</td> },
+  { key: 'latest_drawn_balance', label: 'المسحوب', th: 'px-3 py-2 text-end', type: 'number', cell: f => (
+    <td className="px-3 py-1.5 text-end tabular-nums">
+      {f.latest_drawn_balance === null ? <Missing tip="لا توجد أرقام فعلية من البنك بعد" />
+        : <span title={`حتى ${f.latest_month}`}>{money(f.latest_drawn_balance)}</span>}
+    </td>
+  ) },
+  { key: 'rate', label: 'السعر', th: 'px-3 py-2 text-start', type: 'text', cell: f => (
+    <td className="px-3 py-1.5 tabular-nums">
+      {f.rate_type === 'fixed' ? `${money(f.fixed_rate)}% ثابت` : `مرجعي + ${money(f.margin)}%`}
+    </td>
+  ) },
+  { key: 'status', label: 'الحالة', th: 'px-3 py-2 text-start', type: 'text', cell: f => (
+    <td className="px-3 py-1.5">
+      <Badge tone={f.status === 'active' ? 'green' : f.status === 'proposed' ? 'amber' : 'gray'}>{labelOf(STATUSES, f.status)}</Badge>
+    </td>
+  ) },
+]
+const facValue = (f, key) => (key === 'kind' ? labelOf(KINDS, f.kind) : key === 'status' ? labelOf(STATUSES, f.status)
+  : key === 'rate' ? `${f.rate_type === 'fixed' ? 'ثابت' : 'مرجعي'} ${f.rate_type === 'fixed' ? f.fixed_rate : f.margin}`
+    : f?.[key])
 
 /** A balance cell: the amount, its source tag, italic «مبدئي» when captured; an inline field edits the entered figure. */
 function CashCell({ entry, field, year, month, onChanged }) {
@@ -127,6 +160,8 @@ export default function DebtCashTab() {
   }
 
   const fac = facilities.data || []
+  const facSort = useSortableRows(fac, { getValue: facValue })
+  const co = useColumnOrder('bi.debt.facilities', FAC_COLS)
   const activeFac = fac.filter(f => f.status === 'active')
   const loans = outflows.data || []
   const cashMonths = cash.data?.months || []
@@ -152,6 +187,7 @@ export default function DebtCashTab() {
             <button onClick={() => fileRef.current?.click()} className="px-3 py-1.5 text-sm rounded-lg border border-gray-300 bg-white hover:bg-gray-50">⬆ رفع ملف</button>
             <input ref={fileRef} type="file" accept=".xlsx" className="hidden" onChange={upload} />
           </div>
+          <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         </div>
         {msg.text && (
           <div className={`text-sm ${msg.type === 'ok' ? 'text-green-700' : 'text-red-600'}`} role="alert">
@@ -190,32 +226,21 @@ export default function DebtCashTab() {
           <table className="min-w-full text-sm">
             <thead className="bg-gray-50 text-gray-600">
               <tr>
-                <th className="px-3 py-2 text-start">الجهة</th><th className="px-3 py-2 text-start">النوع</th>
-                <th className="px-3 py-2 text-end">الحد</th><th className="px-3 py-2 text-end">المسحوب</th>
-                <th className="px-3 py-2 text-start">السعر</th><th className="px-3 py-2 text-start">الحالة</th>
+                {co.ordered.map(c => (
+                  <SortTh key={c.key} {...facSort.headerProps(c.key, c.type)} className={c.th}
+                    colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                ))}
               </tr>
             </thead>
             <tbody>
-              {fac.map(f => (
+              {facSort.sorted.map(f => (
                 <tr key={f.id} onClick={() => setPanel(f.id)}
                   className={`border-t border-gray-100 cursor-pointer hover:bg-gray-50 ${panel === f.id ? 'bg-brand-50' : ''}`}>
-                  <td className="px-3 py-1.5">{f.lender} <span className="text-xs text-gray-400">{f.code}</span></td>
-                  <td className="px-3 py-1.5">{labelOf(KINDS, f.kind)}</td>
-                  <td className="px-3 py-1.5 text-end tabular-nums">{money(f.limit)}</td>
-                  <td className="px-3 py-1.5 text-end tabular-nums">
-                    {f.latest_drawn_balance === null ? <Missing tip="لا توجد أرقام فعلية من البنك بعد" />
-                      : <span title={`حتى ${f.latest_month}`}>{money(f.latest_drawn_balance)}</span>}
-                  </td>
-                  <td className="px-3 py-1.5 tabular-nums">
-                    {f.rate_type === 'fixed' ? `${money(f.fixed_rate)}% ثابت` : `مرجعي + ${money(f.margin)}%`}
-                  </td>
-                  <td className="px-3 py-1.5">
-                    <Badge tone={f.status === 'active' ? 'green' : f.status === 'proposed' ? 'amber' : 'gray'}>{labelOf(STATUSES, f.status)}</Badge>
-                  </td>
+                  {co.ordered.map(c => <Fragment key={c.key}>{c.cell(f)}</Fragment>)}
                 </tr>
               ))}
               {facilities.data && fac.length === 0 && (
-                <tr><td colSpan={6} className="px-3 py-6 text-center text-gray-400">لا توجد تسهيلات مسجّلة بعد.</td></tr>
+                <tr><td colSpan={co.ordered.length} className="px-3 py-6 text-center text-gray-400">لا توجد تسهيلات مسجّلة بعد.</td></tr>
               )}
             </tbody>
           </table>

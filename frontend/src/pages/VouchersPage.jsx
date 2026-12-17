@@ -7,7 +7,7 @@
  *   Tab 3 — وثائق POS  : look up + mark-used + print + WhatsApp
  *   Tab 4 — تقارير     : usage report
  */
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { Fragment, useState, useEffect, useCallback, useRef } from 'react'
 import OtpDeliveryStatus from '../components/OtpDeliveryStatus'
 import { useSearchParams } from 'react-router-dom'
 import { vouchersApi, customersApi, branchesApi } from '../api/client'
@@ -21,6 +21,8 @@ import useHelpTab from '../help/useHelpTab'
 import { fa } from '../utils/flowArrow'
 import useServerSort from '../hooks/useServerSort'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 import MultiSelectFilter from '../components/MultiSelectFilter'
 import { escapeDeep } from '../utils/escapeHtml'
 import { confirmBar, notify } from '../components/ui'
@@ -477,6 +479,96 @@ function VouchersList({ onRedeem }) {
     setToast({ msg, type }); setTimeout(() => setToast(null), 3000)
   }
 
+  // each user may drag their own column order (the server sorts); the actions column stays put
+  const columns = [
+    { key: 'code', label: 'الكود', sort: ['code', 'text'], cell: v => (
+      <td className="px-3 py-2.5">
+        <span className="font-mono text-xs bg-gray-100 text-gray-700 px-2 py-0.5 rounded">
+          {v.code}
+        </span>
+      </td>
+    ) },
+    { key: 'title', label: 'العنوان', sort: ['title', 'text'], cell: v => (
+      <td className="px-3 py-2.5 max-w-[160px]">
+        <div className="text-sm font-medium text-gray-800 truncate">{v.title}</div>
+        {v.customer_name && (
+          <div className="text-xs text-gray-400 truncate">{v.customer_name}</div>
+        )}
+      </td>
+    ) },
+    { key: 'voucher_category', label: 'الفئة', sort: ['voucher_category', 'text'], cell: v => {
+      const cc = CAT_CFG[v.voucher_category] || {}
+      return (
+        <td className="px-3 py-2.5">
+          <span className={`text-xs px-2 py-0.5 rounded-full ${cc.color}`}>
+            {cc.icon} {cc.label}
+          </span>
+        </td>
+      )
+    } },
+    { key: 'voucher_type', label: 'النوع / القيمة', sort: ['voucher_type', 'text'], cell: v => {
+      const tc = TYPE_CFG[v.voucher_type] || {}
+      return (
+        <td className="px-3 py-2.5">
+          <span className={`text-xs px-2 py-0.5 rounded-full border ${tc.color}`}>
+            {tc.icon} {tc.label}
+          </span>
+          <div className="font-bold text-sm mt-0.5">{valueDisplay(v)}</div>
+        </td>
+      )
+    } },
+    { key: 'times_used', label: 'الاستخدام', sort: ['times_used', 'number'], cell: v => (
+      <td className="px-3 py-2.5 text-center">
+        <div className="text-sm font-semibold text-gray-700">{v.times_used} / {v.max_uses}</div>
+        <div className="w-full bg-gray-100 rounded-full h-1 mt-1">
+          <div
+            className="bg-brand-500 h-1 rounded-full"
+            style={{ width: `${Math.min(100, (v.times_used / v.max_uses) * 100)}%` }}
+          />
+        </div>
+      </td>
+    ) },
+    { key: 'valid_from', label: 'الصلاحية', sort: ['valid_from', 'date'], cell: v => (
+      <td className="px-3 py-2.5 text-xs text-gray-500">
+        <div>{v.valid_from}</div>
+        {v.valid_until && <div className="text-gray-400">{fa()} {v.valid_until}</div>}
+      </td>
+    ) },
+    { key: 'status', label: 'الحالة', sort: ['status', 'text'], cell: v => {
+      const sc = STATUS_CFG[v.status] || {}
+      return (
+        <td className="px-3 py-2.5">
+          <span className={`text-xs px-2 py-0.5 rounded-full ${sc.color}`}>
+            {sc.label}
+          </span>
+          {v.is_expired && !v.is_exhausted && (
+            <div className="text-xs text-red-400 mt-0.5">منتهية الصلاحية</div>
+          )}
+        </td>
+      )
+    } },
+    { key: 'actions', label: 'إجراءات', pinned: true, cell: v => (
+      <td className="px-3 py-2.5">
+        <div className="flex items-center gap-1.5 justify-end flex-wrap">
+          {v.status === 'active' && (
+            <>
+              <Btn data-tour="vouchers-main-redeem" size="sm" variant="primary" onClick={() => onRedeem(v)}>
+                استرداد
+              </Btn>
+              <Btn data-tour="vouchers-main-assign" size="sm" variant="outline" onClick={() => setAssignTarget(v)}>
+                📱 تخصيص
+              </Btn>
+              <Btn data-tour="vouchers-main-cancel" size="sm" variant="danger" onClick={() => handleCancel(v)}>
+                إلغاء
+              </Btn>
+            </>
+          )}
+        </div>
+      </td>
+    ) },
+  ]
+  const co = useColumnOrder('vouchers.list', columns)
+
   const load = useCallback(async () => {
     setLoading(true)
     try {
@@ -535,6 +627,7 @@ function VouchersList({ onRedeem }) {
           options={TYPE_OPTIONS} selected={filterType} onChange={setFilterType} />
         <MultiSelectFilter className="w-[160px]" showCode={false} allLabel="كل الفئات" menuClassName="min-w-[200px]"
           options={CAT_OPTIONS} selected={filterCat} onChange={setFilterCat} />
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         <div className="flex-1" />
         <CanDo module="reservations" action="create"><Btn data-tour="vouchers-main-new" variant="primary" onClick={() => setShowCreate(true)}>+ قسيمة جديدة</Btn></CanDo>
       </div>
@@ -553,83 +646,18 @@ function VouchersList({ onRedeem }) {
           <table className="w-full text-right text-sm">
             <thead className="bg-gray-50 border-b border-gray-200 sticky top-0">
               <tr>
-                {[['الكود', 'code', 'text'], ['العنوان', 'title', 'text'], ['الفئة', 'voucher_category', 'text'],
-                  ['النوع / القيمة', 'voucher_type', 'text'], ['الاستخدام', 'times_used', 'number'],
-                  ['الصلاحية', 'valid_from', 'date'], ['الحالة', 'status', 'text'], ['إجراءات']].map(([h, key, type]) => (
-                  <SortTh key={h} {...(key ? headerProps(key, type) : {})} className="px-3 py-2.5 text-xs font-semibold text-gray-500">{h}</SortTh>
+                {co.ordered.map(c => (
+                  <SortTh key={c.key} {...(c.sort ? headerProps(...c.sort) : {})} className="px-3 py-2.5 text-xs font-semibold text-gray-500"
+                    colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
                 ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-50">
-              {vouchers.map(v => {
-                const tc = TYPE_CFG[v.voucher_type] || {}
-                const cc = CAT_CFG[v.voucher_category] || {}
-                const sc = STATUS_CFG[v.status] || {}
-                return (
-                  <tr key={v.id} className="hover:bg-gray-50 transition-colors">
-                    <td className="px-3 py-2.5">
-                      <span className="font-mono text-xs bg-gray-100 text-gray-700 px-2 py-0.5 rounded">
-                        {v.code}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2.5 max-w-[160px]">
-                      <div className="text-sm font-medium text-gray-800 truncate">{v.title}</div>
-                      {v.customer_name && (
-                        <div className="text-xs text-gray-400 truncate">{v.customer_name}</div>
-                      )}
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <span className={`text-xs px-2 py-0.5 rounded-full ${cc.color}`}>
-                        {cc.icon} {cc.label}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <span className={`text-xs px-2 py-0.5 rounded-full border ${tc.color}`}>
-                        {tc.icon} {tc.label}
-                      </span>
-                      <div className="font-bold text-sm mt-0.5">{valueDisplay(v)}</div>
-                    </td>
-                    <td className="px-3 py-2.5 text-center">
-                      <div className="text-sm font-semibold text-gray-700">{v.times_used} / {v.max_uses}</div>
-                      <div className="w-full bg-gray-100 rounded-full h-1 mt-1">
-                        <div
-                          className="bg-brand-500 h-1 rounded-full"
-                          style={{ width: `${Math.min(100, (v.times_used / v.max_uses) * 100)}%` }}
-                        />
-                      </div>
-                    </td>
-                    <td className="px-3 py-2.5 text-xs text-gray-500">
-                      <div>{v.valid_from}</div>
-                      {v.valid_until && <div className="text-gray-400">{fa()} {v.valid_until}</div>}
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <span className={`text-xs px-2 py-0.5 rounded-full ${sc.color}`}>
-                        {sc.label}
-                      </span>
-                      {v.is_expired && !v.is_exhausted && (
-                        <div className="text-xs text-red-400 mt-0.5">منتهية الصلاحية</div>
-                      )}
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <div className="flex items-center gap-1.5 justify-end flex-wrap">
-                        {v.status === 'active' && (
-                          <>
-                            <Btn data-tour="vouchers-main-redeem" size="sm" variant="primary" onClick={() => onRedeem(v)}>
-                              استرداد
-                            </Btn>
-                            <Btn data-tour="vouchers-main-assign" size="sm" variant="outline" onClick={() => setAssignTarget(v)}>
-                              📱 تخصيص
-                            </Btn>
-                            <Btn data-tour="vouchers-main-cancel" size="sm" variant="danger" onClick={() => handleCancel(v)}>
-                              إلغاء
-                            </Btn>
-                          </>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                )
-              })}
+              {vouchers.map(v => (
+                <tr key={v.id} className="hover:bg-gray-50 transition-colors">
+                  {co.ordered.map(c => <Fragment key={c.key}>{c.cell(v)}</Fragment>)}
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
