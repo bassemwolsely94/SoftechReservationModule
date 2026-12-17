@@ -51,6 +51,11 @@ describe('Popover', () => {
     nested.remove()
   })
 
+  it('opened from a button, focus moves to the first item in the panel', () => {
+    render(<Harness onClose={() => {}} />)
+    expect(document.activeElement).toBe(screen.getByText('Excel'))
+  })
+
   it('renders nothing while closed', () => {
     render(<Harness open={false} onClose={() => {}} />)
     expect(screen.queryByRole('dialog')).toBeNull()

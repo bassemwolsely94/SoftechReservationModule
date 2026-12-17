@@ -172,3 +172,24 @@ describe('SortTh + ColumnOrderReset with the hook', () => {
     expect(th('name').getAttribute('data-drop-target')).toBeNull()
   })
 })
+
+describe('useColumnOrder — keyboard reach (final review)', () => {
+  it('an unsortable movable header is focusable and keeps focus after Alt+ArrowLeft', async () => {
+    const { render, screen, fireEvent, waitFor } = await import('@testing-library/react')
+    const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query')
+    const SortTh = (await import('../components/SortTh')).default
+    const cols = [{ key: 'code' }, { key: 'name' }, { key: 'qty' }]
+    function T() {
+      const co = useColumnOrder('test.kbd', cols)
+      return <table><thead><tr>{co.ordered.map(c =>
+        <SortTh key={c.key} colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.key}</SortTh>)}</tr></thead></table>
+    }
+    render(<QueryClientProvider client={new QueryClient()}><T /></QueryClientProvider>)
+    const th = screen.getByText('code').closest('th')
+    expect(th.tabIndex).toBe(0)
+    th.focus()
+    fireEvent.keyDown(th, { key: 'ArrowLeft', altKey: true })
+    await waitFor(() => expect(screen.getAllByRole('columnheader').map(h => h.textContent.replace('⋮⋮', ''))).toEqual(['name', 'code', 'qty']))
+    expect(document.activeElement).toBe(screen.getByText('code').closest('th'))
+  })
+})

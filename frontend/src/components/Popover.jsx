@@ -29,6 +29,17 @@ export default function Popover({ open, anchorRef, onClose, placement = 'bottom-
 
   useLayoutEffect(() => { if (open) place(); else setPos(null) }, [open, place])
 
+  // opened from a button (not typing in a box): move focus into the panel so Tab walks its items;
+  // a suggestion list under an input leaves focus in the input
+  useEffect(() => {
+    if (!open) return
+    const active = document.activeElement
+    if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)) return
+    const first = panelRef.current?.querySelector(
+      'input:not([disabled]), button:not([disabled]), [href], select, textarea, [tabindex]:not([tabindex="-1"])')
+    first?.focus({ preventScroll: true })
+  }, [open])
+
   useEffect(() => {
     if (!open) return undefined
     const onDown = (e) => {

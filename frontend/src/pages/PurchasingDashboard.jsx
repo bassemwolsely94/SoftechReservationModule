@@ -1168,6 +1168,7 @@ function PlainTh({ children, align = 'center', stickyTop = 0, width, onResizeSta
   return (
     <th
       title={titleProp}
+      tabIndex={colProps?.draggable ? 0 : undefined /* no button inside: focusable for Alt+←/→ */}
       style={{ position: 'sticky', top: stickyTop, zIndex: 20, backgroundColor: '#f9fafb',
                width: width || undefined, minWidth: 60, userSelect: 'none' }}
       {...orderThProps(colProps, dropTarget,
@@ -1243,11 +1244,6 @@ function MultiSelect({ label, options = [], value = [], onChange,
   const [open, setOpen] = useState(false)
   const [q, setQ]       = useState('')
   const ref = useRef(null)
-  useEffect(() => {
-    const h = e => { if (ref.current && !ref.current.contains(e.target)) setOpen(false) }
-    document.addEventListener('mousedown', h)
-    return () => document.removeEventListener('mousedown', h)
-  }, [])
   if (!options.length) return null
   const sel = new Set(value)
   const ql  = q.trim()
@@ -1257,8 +1253,8 @@ function MultiSelect({ label, options = [], value = [], onChange,
   const toggle = v => onChange(sel.has(v) ? value.filter(x => x !== v) : [...value, v])
 
   return (
-    <div className="relative" ref={ref}>
-      <button type="button" onClick={() => setOpen(o => !o)}
+    <div>
+      <button type="button" ref={ref} onClick={() => setOpen(o => !o)}
         className={`${SEL} flex items-center gap-1 ${value.length ? 'border-brand-400 text-brand-700 font-semibold' : 'text-gray-600'}`}>
         <span className="truncate max-w-[140px]">{label}</span>
         {value.length > 0 && (
@@ -1266,8 +1262,7 @@ function MultiSelect({ label, options = [], value = [], onChange,
         )}
         <span className="text-gray-400 text-[10px]">▾</span>
       </button>
-      {open && (
-        <div className={`absolute z-40 mt-1 ${width} bg-white border border-gray-200 rounded-lg shadow-xl`} dir="rtl">
+      <Popover open={open} anchorRef={ref} onClose={() => setOpen(false)} className={width} ariaLabel={label}>
           {searchable && (
             <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="بحث..."
               className="w-full border-b border-gray-100 px-2.5 py-1.5 text-xs focus:outline-none" />
@@ -1293,8 +1288,7 @@ function MultiSelect({ label, options = [], value = [], onChange,
               <div className="px-2.5 py-1 text-[10px] text-gray-400">+{list.length - 300} — ابحث للتضييق</div>
             )}
           </div>
-        </div>
-      )}
+      </Popover>
     </div>
   )
 }

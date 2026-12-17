@@ -14,7 +14,7 @@
  * last move (flushed on unmount); `reset()` deletes the saved order. A failed load = default order.
  * Exports never follow this order — they keep their fixed columns.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { gridLayoutApi } from '../api/client'
 import { mergeOrder, moveKey, shiftKey } from '../utils/columnOrder'
@@ -30,6 +30,7 @@ export default function useColumnOrder(gridKey, columns) {
     enabled: !!gridKey,
     staleTime: 60 * 60_000,
     retry: false,
+    refetchOnWindowFocus: false,
   })
 
   // callers usually rebuild `columns` every render: memo on its content (keys + pinned flags)
@@ -82,6 +83,17 @@ export default function useColumnOrder(gridKey, columns) {
     if (gridKey) Promise.resolve(gridLayoutApi.reset(gridKey)).catch(() => {})
   }, [qc, queryKey, gridKey])
 
+  // after a keyboard move React re-inserts the header and the browser may drop focus: put it back
+  const refocus = useRef(null)
+  useLayoutEffect(() => {
+    const r = refocus.current
+    refocus.current = null
+    if (!r?.row) return
+    const th = Array.from(r.row.children).find(el => el.getAttribute('data-col') === r.key)
+    const target = (r.onButton && th?.querySelector('button')) || th
+    if (target && document.activeElement !== target) target.focus()
+  }, [order])
+
   // ── drag + keyboard props for a header ──
   const dragged = useRef(null)
   const [dropTarget, setDropTarget] = useState(null)
@@ -121,6 +133,8 @@ export default function useColumnOrder(gridKey, columns) {
         if (!e.altKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return
         e.preventDefault() // Alt+← is also the browser's Back
         e.stopPropagation() // and never a keyboard-grid move
+        refocus.current = { row: e.currentTarget?.closest?.('tr'), key,
+                            onButton: !!e.target?.closest?.('button') }
         apply(shiftKey(orderRef.current, key, e.key === 'ArrowLeft' ? 1 : -1, pinnedKeys))
       },
     }

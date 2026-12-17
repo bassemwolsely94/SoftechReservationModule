@@ -29,7 +29,8 @@ export default function SortTh({ active = false, dir, onSort, ariaSort, classNam
   const grip = colProps?.draggable
     ? <span aria-hidden="true" className="me-1 text-gray-400 select-none opacity-0 group-hover:opacity-100 transition-opacity">⋮⋮</span>
     : null
-  if (!onSort) return <th title={title} {...rest} {...extra}>{grip}{children}</th>
+  // no sort button inside: a movable header takes focus itself so Alt+←/→ can reach it
+  if (!onSort) return <th title={title} tabIndex={colProps?.draggable ? 0 : undefined} {...rest} {...extra}>{grip}{children}</th>
   return (
     <th title={title} aria-sort={ariaSort || (active ? (dir === 'asc' ? 'ascending' : 'descending') : 'none')} {...rest} {...extra}>
       <button type="button" onClick={onSort} onKeyDown={keep}
