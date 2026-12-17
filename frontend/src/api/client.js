@@ -920,6 +920,8 @@ export const purchasingApi = {
   transferRecs:       (params) => api.get('/purchasing/transfer-recs/', { params }),
   // Approve / reject a single recommendation
   transferRecStatus:  (id, data) => api.patch(`/purchasing/transfer-recs/${id}/status/`, data),
+  // Undo an approve / reject within the server's window → the row back at «انتظار» (400/403 + {detail} if refused)
+  transferRecUndo:    (id)       => api.post(`/purchasing/transfer-recs/${id}/undo/`),
 
   // Filter-options — distinct values for dropdown population
   // Returns: { medicine_types, supplier_codes, family_codes, categories }

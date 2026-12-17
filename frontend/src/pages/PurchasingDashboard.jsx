@@ -15,7 +15,7 @@
  *   • Admin trigger button to kick off a fresh engine run
  *   • Last-run status badge
  */
-import { Fragment, useState, useCallback, useRef, useEffect } from 'react'
+import { Fragment, useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 import { purchasingApi, branchesApi, syncApi, exportJobsApi } from '../api/client'
 import useAuthStore from '../store/authStore'
@@ -35,6 +35,10 @@ import SavedViewsMenu from '../components/SavedViewsMenu'
 import Popover from '../components/Popover'
 import ColumnOrderReset from '../components/ColumnOrderReset'
 import useColumnOrder from '../hooks/useColumnOrder'
+import useActedRows from '../hooks/useActedRows'
+import useKeepPlace from '../hooks/useKeepPlace'
+import useFillHeight from '../hooks/useFillHeight'
+import useGridKeyboard from '../hooks/useGridKeyboard'
 import useSavedViews, { pickKnown } from '../hooks/useSavedViews'
 import { wildcardMatch } from '../utils/wildcard'
 
@@ -785,11 +789,16 @@ const STATUS_LABELS = {
   pending: 'انتظار', approved: 'موافق', rejected: 'مرفوض', executed: 'منفّذ',
 }
 // multi-select filter options ({code, name})
+// acted-row result shown in place of the buttons
+const ACTED_LABELS = { approved: '✓ تمت الموافقة', rejected: '✕ تم الرفض', executed: '✓ تم التنفيذ' }
+const recKey = r => String(r.id)
+// «تراجع» shows while the server's undo window is open; the server still decides on the click
+const undoOpen = r => !!r.undo_until && r.status !== 'pending' && Date.now() < Date.parse(r.undo_until)
 const TRANSFER_STATUS_OPTIONS = Object.entries(STATUS_LABELS).map(([code, name]) => ({ code, name }))
 const TRANSFER_ABC_OPTIONS = ['A', 'B', 'C'].map(c => ({ code: c, name: c }))
 const EXPORT_ABC_OPTIONS = ['A', 'B', 'C', 'X'].map(c => ({ code: c, name: c }))
 
-function TransferRecsTab({ canReview }) {   // purchasing approve: admin / purchasing / supply groups (Z-12b)
+export function TransferRecsTab({ canReview }) {   // purchasing approve: admin / purchasing / supply groups (Z-12b)
   const qc = useQueryClient()
 
   // Standard filters
@@ -829,7 +838,7 @@ function TransferRecsTab({ canReview }) {   // purchasing approve: admin / purch
   const advParams = buildAdvParams(itemFilters)
 
   // Recommendations list
-  const { data, isLoading, isFetching } = useQuery({
+  const { data, isLoading, isFetching, refetch } = useQuery({
     queryKey: ['purchasing-transfer-recs', statusFilter, abcFilter,
                fromBranchFilter, toBranchFilter, search, ordering, itemFilters],
     queryFn: () => purchasingApi.transferRecs({
@@ -847,21 +856,71 @@ function TransferRecsTab({ canReview }) {   // purchasing approve: admin / purch
     retry: false,
   })
 
-  const rows = data || []
+  const rows = data
 
-  // Approve / reject mutation
+  // A row acted on stays in place (faded, with its result and «تراجع») until a filter change, «تحديث»
+  // or leaving the tab; the next pending row becomes the active one.
+  const resetKey = JSON.stringify([statusFilter, abcFilter, fromBranchFilter, toBranchFilter, search,
+                                   ordering, itemFilters])
+  const acted = useActedRows({ rows, getKey: recKey, resetKey })
+  const [undoErrors, setUndoErrors] = useState({})   // key → server detail of a refused undo
+
+  const invalidateRecs = () => {
+    qc.invalidateQueries({ queryKey: ['purchasing-transfer-recs'] })
+    qc.invalidateQueries({ queryKey: ['purchasing-transfer-summary'] })
+  }
+
+  // Approve / reject / executed mutation
   const reviewMutation = useMutation({
     mutationFn: ({ id, status, notes }) =>
-      purchasingApi.transferRecStatus(id, { status, notes }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['purchasing-transfer-recs'] })
-      qc.invalidateQueries({ queryKey: ['purchasing-transfer-summary'] })
+      purchasingApi.transferRecStatus(id, { status, notes }).then(r => r.data),
+    onSuccess: (row, vars) => {
+      const key = String(vars.id)
+      acted.mark(key, vars.status, row)
+      setUndoErrors(e => { const n = { ...e }; delete n[key]; return n })
+      const list = acted.rows
+      const at = list.findIndex(r => recKey(r) === key)
+      const next = list.slice(at + 1).find(r => r.status === 'pending' && !acted.actedOf(recKey(r)))
+      if (next) kb.focusRow(recKey(next))   // kb is set below; this runs after render
+      invalidateRecs()
       setReviewing(null)
     },
   })
+  const { mutate: reviewMutate, isPending: reviewBusy } = reviewMutation
 
-  const handleReview = (id, action) => {
-    reviewMutation.mutate({ id, status: action, notes: '' })
+  const handleReview = useCallback((id, action) => {
+    reviewMutate({ id, status: action, notes: '' })
+  }, [reviewMutate])
+
+  // Undo: the server decides (window, permission, not yet sent to a transfer request)
+  const undoMutation = useMutation({
+    mutationFn: id => purchasingApi.transferRecUndo(id).then(r => r.data),
+    onSuccess: (row, id) => {
+      const key = String(id)
+      acted.unmark(key, row)
+      setUndoErrors(e => { const n = { ...e }; delete n[key]; return n })
+      invalidateRecs()
+    },
+    onError: (err, id) => {
+      setUndoErrors(e => ({ ...e, [String(id)]: err?.response?.data?.detail || 'تعذّر التراجع' }))
+    },
+  })
+
+  // Letter keys on the active row: A approves, R rejects (pending rows only; Enter does nothing here)
+  const keyActions = useMemo(() => (canReview ? {
+    KeyA: r => { if (r.status === 'pending' && !reviewBusy) handleReview(r.id, 'approved') },
+    KeyR: r => { if (r.status === 'pending' && !reviewBusy) handleReview(r.id, 'rejected') },
+  } : {}), [canReview, reviewBusy, handleReview])
+  const kb = useGridKeyboard({ rows: acted.rows, getKey: recKey, keyActions })
+  const boxRef = kb.containerProps.ref   // the one container ref: keyboard, fill-height and keep-place
+  const { height } = useFillHeight(boxRef, { deps: [isLoading, showAdvanced, !!summary] })
+  const { resetNote } = useKeepPlace({ containerRef: boxRef, rows: acted.rows, getKey: recKey, resetKey,
+                                       persistKey: 'purchasing.transfers' })
+
+  const refresh = () => {
+    acted.clear()
+    setUndoErrors({})
+    refetch()
   }
 
   const s = summary || {}
@@ -920,20 +979,38 @@ function TransferRecsTab({ canReview }) {   // purchasing approve: admin / purch
       ) },
     ...(canReview ? [{
       key: 'action', group: 'xfer', label: 'إجراء', align: 'center', pinned: true,
-      cell: rec => (
+      cell: rec => {
+        const key = recKey(rec)
+        const done = acted.actedOf(key)
+        const undoLink = undoOpen(rec) && (
+          <button type="button" onClick={() => undoMutation.mutate(rec.id)}
+            disabled={undoMutation.isPending}
+            className="text-xs text-brand-600 underline hover:text-brand-800 disabled:opacity-50">
+            تراجع
+          </button>
+        )
+        const err = undoErrors[key] && <div className="text-[11px] text-red-600 mt-0.5">{undoErrors[key]}</div>
+        if (done) return (
+          <td className="px-3 py-2 text-center whitespace-nowrap">
+            <span className="text-xs font-semibold text-gray-700">{ACTED_LABELS[done.result] || done.result}</span>
+            {undoLink && <> · {undoLink}</>}
+            {err}
+          </td>
+        )
+        return (
         <td className="px-3 py-2 text-center">
           {rec.status === 'pending' && (
             <div className="flex gap-1 justify-center">
               <button data-tour="purchasing-engine-transfer-approve"
                 onClick={() => handleReview(rec.id, 'approved')}
-                disabled={reviewMutation.isLoading}
+                disabled={reviewBusy}
                 className="text-xs px-2 py-0.5 rounded bg-green-600 text-white hover:bg-green-700 disabled:opacity-50"
               >
                 ✓ موافق
               </button>
               <button data-tour="purchasing-engine-transfer-reject"
                 onClick={() => handleReview(rec.id, 'rejected')}
-                disabled={reviewMutation.isLoading}
+                disabled={reviewBusy}
                 className="text-xs px-2 py-0.5 rounded bg-red-100 text-red-700 hover:bg-red-200 disabled:opacity-50"
               >
                 ✕ رفض
@@ -943,14 +1020,17 @@ function TransferRecsTab({ canReview }) {   // purchasing approve: admin / purch
           {rec.status === 'approved' && (
             <button data-tour="purchasing-engine-transfer-executed"
               onClick={() => handleReview(rec.id, 'executed')}
-              disabled={reviewMutation.isLoading}
+              disabled={reviewBusy}
               className="text-xs px-2 py-0.5 rounded bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50"
             >
               ✓ منفّذ
             </button>
           )}
+          {undoLink && <div>{undoLink}</div>}
+          {err}
         </td>
-      ),
+        )
+      },
     }] : []),
   ]
   const co = useColumnOrder('purchasing.transfers', columns)
@@ -1012,8 +1092,13 @@ function TransferRecsTab({ canReview }) {   // purchasing approve: admin / purch
           🔍 {showAdvanced ? 'إخفاء الفلاتر' : 'فلاتر متقدمة'}
         </button>
 
+        <button type="button" onClick={refresh}
+          className="text-xs px-2 py-1.5 rounded-lg border border-gray-200 text-gray-500 hover:border-indigo-400 hover:text-indigo-600">
+          تحديث
+        </button>
         {isFetching && <span className="text-xs text-gray-400 animate-pulse">جارٍ التحديث...</span>}
-        <span className="text-xs text-gray-400 mr-auto">{rows.length} توصية</span>
+        <span className="text-xs text-gray-400 mr-auto">{acted.rows.length} توصية</span>
+        {resetNote && <span className="text-xs text-indigo-500">{resetNote}</span>}
         <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       </div>
 
@@ -1028,7 +1113,8 @@ function TransferRecsTab({ canReview }) {   // purchasing approve: admin / purch
 
       {/* Table */}
       {isLoading ? <TableSkeleton /> : (
-        <div className="overflow-x-auto overflow-y-auto" style={{ maxHeight: 'calc(100vh - 490px)', minHeight: '280px' }}>
+        <div {...kb.containerProps} className={`overflow-x-auto overflow-y-auto ${kb.containerProps.className}`}
+             style={{ height }}>
           {/* ROW 1 height ≈ 28px (py-1.5 × 2 = 12px + ~10px text ≈ 26-28px) → row 2 uses top: 28 */}
           <table className="w-full text-sm border-separate border-spacing-0">
             <thead>
@@ -1050,18 +1136,23 @@ function TransferRecsTab({ canReview }) {   // purchasing approve: admin / purch
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
-              {rows.length === 0 && (
+              {acted.rows.length === 0 && (
                 <tr>
                   <td colSpan={co.ordered.length} className="text-center py-12 text-gray-400">
                     لا توجد توصيات — شغّل المحرك لإنشاء توصيات التحويل
                   </td>
                 </tr>
               )}
-              {rows.map(rec => (
-                <tr key={rec.id} className="hover:bg-gray-50 transition-colors">
-                  {co.ordered.map(c => <Fragment key={c.key}>{c.cell(rec)}</Fragment>)}
-                </tr>
-              ))}
+              {acted.rows.map(rec => {
+                const key = recKey(rec)
+                const rp = kb.rowProps(rec)
+                return (
+                  <tr key={key} data-row-key={key} {...rp}
+                      className={`hover:bg-gray-50 transition-colors ${acted.actedOf(key) ? 'opacity-50' : ''} ${rp.className}`}>
+                    {co.ordered.map(c => <Fragment key={c.key}>{c.cell(rec)}</Fragment>)}
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>
