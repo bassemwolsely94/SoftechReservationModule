@@ -21,6 +21,8 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 import { gamificationApi, usersApi } from '../api/client'
 import useLangStore from '../store/langStore'
 import useHelpTab from '../help/useHelpTab'
@@ -259,71 +261,86 @@ function MeTab({ me, t, lang }) {
   )
 }
 
+// movable columns: heads + cells in the user's order (columns carry type, th / td classes, cell)
+const orderedHeads = (co, headerProps) => co.ordered.map(c => (
+  <SortTh key={c.key} {...headerProps(c.sort || c.key, c.type)} className={c.th}
+          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+))
+const orderedCells = (co, r) => co.ordered.map(c => <td key={c.key} className={c.td}>{c.cell(r)}</td>)
+
 function ReportBranchesTable({ branches, t }) {
   const { sorted, headerProps } = useSortableRows(branches || [])
+  const co = useColumnOrder('gamification.reports.branches', [
+    { key: 'rank', type: 'number', label: t('الفرع', 'Branch'), th: 'py-2 text-start', td: 'py-1.5',
+      cell: b => <>{b.rank}. {b.branch}</> },
+    { key: 'avg_per_player', type: 'number', label: t('متوسط اللاعب', 'Avg / player'), th: 'py-2 text-end',
+      td: 'py-1.5 text-end font-bold', cell: b => fmt(b.avg_per_player) },
+    { key: 'clean_day_rate', type: 'number', label: t('أيام نظيفة %', 'Clean %'), th: 'py-2 text-end',
+      td: 'py-1.5 text-end', cell: b => b.clean_day_rate ?? '—' },
+    { key: 'left_behind', type: 'number', label: t('بنود متأخرة', 'Left behind'), th: 'py-2 text-end',
+      td: 'py-1.5 text-end', cell: b => b.left_behind || '' },
+  ])
   return (
-    <table className="w-full text-sm">
-      <thead className="text-xs text-gray-500 border-b border-gray-100">
-        <tr>
-          <SortTh {...headerProps('rank', 'number')} className="py-2 text-start">{t('الفرع', 'Branch')}</SortTh>
-          <SortTh {...headerProps('avg_per_player', 'number')} className="py-2 text-end">{t('متوسط اللاعب', 'Avg / player')}</SortTh>
-          <SortTh {...headerProps('clean_day_rate', 'number')} className="py-2 text-end">{t('أيام نظيفة %', 'Clean %')}</SortTh>
-          <SortTh {...headerProps('left_behind', 'number')} className="py-2 text-end">{t('بنود متأخرة', 'Left behind')}</SortTh>
-        </tr>
-      </thead>
-      <tbody>
-        {sorted.map(b => (
-          <tr key={b.branch_id} className="border-b border-gray-50">
-            <td className="py-1.5">{b.rank}. {b.branch}</td>
-            <td className="py-1.5 text-end font-bold">{fmt(b.avg_per_player)}</td>
-            <td className="py-1.5 text-end">{b.clean_day_rate ?? '—'}</td>
-            <td className="py-1.5 text-end">{b.left_behind || ''}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <>
+      <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
+      <table className="w-full text-sm">
+        <thead className="text-xs text-gray-500 border-b border-gray-100">
+          <tr>{orderedHeads(co, headerProps)}</tr>
+        </thead>
+        <tbody>
+          {sorted.map(b => (
+            <tr key={b.branch_id} className="border-b border-gray-50">{orderedCells(co, b)}</tr>
+          ))}
+        </tbody>
+      </table>
+    </>
   )
 }
 
 // ── الترتيب ──────────────────────────────────────────────────────────────────
 
-export function LeaderboardTable({ rows, meId, t, lang, compact = false }) {
+// `gridKey` = movable columns (the full desktop board); compact boards (reports top/bottom, mobile) stay fixed
+export function LeaderboardTable({ rows, meId, t, lang, compact = false, gridKey = null }) {
   const { roleLabelT: roleLabel } = useRoles()
   const { sorted, headerProps } = useSortableRows(rows || [], {
     getValue: (r, k) => (k === 'level' ? (r.level?.number ?? null) : r[k]),
   })
+  const medal = (r) => ({ 1: '🥇', 2: '🥈', 3: '🥉' }[r] || r)
+  const columns = [
+    { key: 'rank', type: 'number', label: '#', th: 'py-2 px-2 text-start', td: 'py-1.5 px-2', cell: r => medal(r.rank) },
+    { key: 'name', type: 'text', label: t('الموظف', 'Employee'), th: 'py-2 px-2 text-start', td: 'py-1.5 px-2',
+      cell: r => <>{r.name}<div className="text-[11px] text-gray-400">{roleLabel(r.role, t)}</div></> },
+    !compact && { key: 'branch', type: 'text', label: t('الفرع', 'Branch'), th: 'py-2 px-2 text-start',
+      td: 'py-1.5 px-2 text-gray-500', cell: r => r.branch },
+    { key: 'level', type: 'number', label: t('المستوى', 'Level'), th: 'py-2 px-2 text-start', td: 'py-1.5 px-2 whitespace-nowrap',
+      cell: r => (r.level ? `${r.level.icon} ${lang === 'en' ? r.level.title_en : r.level.title_ar}` : '—') },
+    { key: 'net', type: 'number', label: t('النقاط', 'Points'), th: 'py-2 px-2 text-end', td: 'py-1.5 px-2 text-end font-black',
+      cell: r => fmt(r.net) },
+    !compact && { key: 'lost', type: 'number', label: t('الخصومات', 'Deductions'), th: 'py-2 px-2 text-end',
+      td: 'py-1.5 px-2 text-end text-red-600', cell: r => (r.lost ? fmt(r.lost) : '') },
+    !compact && { key: 'streak', type: 'number', label: '🔥', th: 'py-2 px-2 text-end', td: 'py-1.5 px-2 text-end',
+      cell: r => r.streak || '' },
+  ].filter(Boolean)
+  const co = useColumnOrder(gridKey, columns)
   if (!rows?.length) {
     return <p className="text-sm text-gray-400 p-4">{t('لا توجد نقاط في هذه الفترة.', 'No points in this period.')}</p>
   }
-  const medal = (r) => ({ 1: '🥇', 2: '🥈', 3: '🥉' }[r] || r)
   return (
     <div data-tour="gamification-main-leaderboard" className="overflow-x-auto">
+      {gridKey && <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />}
       <table className="w-full text-sm">
         <thead className="text-xs text-gray-500 border-b border-gray-100">
           <tr>
-            <SortTh {...headerProps('rank', 'number')} className="py-2 px-2 text-start">#</SortTh>
-            <SortTh {...headerProps('name', 'text')} className="py-2 px-2 text-start">{t('الموظف', 'Employee')}</SortTh>
-            {!compact && <SortTh {...headerProps('branch', 'text')} className="py-2 px-2 text-start">{t('الفرع', 'Branch')}</SortTh>}
-            <SortTh {...headerProps('level', 'number')} className="py-2 px-2 text-start">{t('المستوى', 'Level')}</SortTh>
-            <SortTh {...headerProps('net', 'number')} className="py-2 px-2 text-end">{t('النقاط', 'Points')}</SortTh>
-            {!compact && <SortTh {...headerProps('lost', 'number')} className="py-2 px-2 text-end">{t('الخصومات', 'Deductions')}</SortTh>}
-            {!compact && <SortTh {...headerProps('streak', 'number')} className="py-2 px-2 text-end">🔥</SortTh>}
+            {co.ordered.map(c => (
+              <SortTh key={c.key} {...headerProps(c.key, c.type)} className={c.th}
+                      colProps={gridKey ? co.colProps(c.key) : undefined} dropTarget={co.dropTarget}>{c.label}</SortTh>
+            ))}
           </tr>
         </thead>
         <tbody>
           {sorted.map(r => (
             <tr key={r.staff_id} className={`border-b border-gray-50 ${r.staff_id === meId ? 'bg-brand-50 font-bold' : ''}`}>
-              <td className="py-1.5 px-2">{medal(r.rank)}</td>
-              <td className="py-1.5 px-2">
-                {r.name}<div className="text-[11px] text-gray-400">{roleLabel(r.role, t)}</div>
-              </td>
-              {!compact && <td className="py-1.5 px-2 text-gray-500">{r.branch}</td>}
-              <td className="py-1.5 px-2 whitespace-nowrap">
-                {r.level ? `${r.level.icon} ${lang === 'en' ? r.level.title_en : r.level.title_ar}` : '—'}
-              </td>
-              <td className="py-1.5 px-2 text-end font-black">{fmt(r.net)}</td>
-              {!compact && <td className="py-1.5 px-2 text-end text-red-600">{r.lost ? fmt(r.lost) : ''}</td>}
-              {!compact && <td className="py-1.5 px-2 text-end">{r.streak || ''}</td>}
+              {orderedCells(co, r)}
             </tr>
           ))}
         </tbody>
@@ -359,7 +376,7 @@ function LeaderboardTab({ me, t, lang }) {
         </p>
       )}
       {isLoading ? <div className="h-40 animate-pulse bg-gray-50 rounded-lg" />
-        : <LeaderboardTable rows={data?.rows} meId={me.staff_id} t={t} lang={lang} />}
+        : <LeaderboardTable rows={data?.rows} meId={me.staff_id} t={t} lang={lang} gridKey="gamification.leaderboard" />}
     </div>
   )
 }
@@ -371,9 +388,27 @@ function BranchesTab({ t }) {
     queryFn: () => gamificationApi.branches({ period }).then(r => r.data),
   })
   const { sorted: branchRows, headerProps } = useSortableRows(data?.rows || [])
+  const co = useColumnOrder('gamification.branches', [
+    { key: 'rank', type: 'number', label: '#', th: 'py-2 px-2 text-start', td: 'py-1.5 px-2',
+      cell: r => ({ 1: '🥇', 2: '🥈', 3: '🥉' }[r.rank]) || r.rank },
+    { key: 'branch', type: 'text', label: t('الفرع', 'Branch'), th: 'py-2 px-2 text-start', td: 'py-1.5 px-2', cell: r => r.branch },
+    { key: 'avg_per_player', type: 'number', label: t('متوسط اللاعب', 'Avg / player'), th: 'py-2 px-2 text-end',
+      td: 'py-1.5 px-2 text-end font-black', cell: r => fmt(r.avg_per_player) },
+    { key: 'net', type: 'number', label: t('إجمالي النقاط', 'Total'), th: 'py-2 px-2 text-end', td: 'py-1.5 px-2 text-end',
+      cell: r => fmt(r.net) },
+    { key: 'players', type: 'number', label: t('اللاعبون', 'Players'), th: 'py-2 px-2 text-end', td: 'py-1.5 px-2 text-end',
+      cell: r => r.players },
+    { key: 'clean_day_rate', type: 'number', label: t('أيام نظيفة %', 'Clean days %'), th: 'py-2 px-2 text-end',
+      td: 'py-1.5 px-2 text-end', cell: r => r.clean_day_rate ?? '—' },
+    { key: 'left_behind', type: 'number', label: t('بنود متأخرة', 'Left behind'), th: 'py-2 px-2 text-end',
+      td: 'py-1.5 px-2 text-end text-amber-700', cell: r => r.left_behind || '' },
+  ])
   return (
     <div data-tour="gamification-main-branches" className="card space-y-3">
-      <Segmented value={period} onChange={setPeriod} options={PERIODS} t={t} />
+      <div className="flex items-center gap-3">
+        <Segmented value={period} onChange={setPeriod} options={PERIODS} t={t} />
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
+      </div>
       <p className="text-xs text-gray-500">
         {t('الترتيب بمتوسط نقاط اللاعب النشط — عادل بين الفروع الكبيرة والصغيرة.',
            'Ranked by average points per active player — fair to big and small branches.')}
@@ -381,27 +416,11 @@ function BranchesTab({ t }) {
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="text-xs text-gray-500 border-b border-gray-100">
-            <tr>
-              <SortTh {...headerProps('rank', 'number')} className="py-2 px-2 text-start">#</SortTh>
-              <SortTh {...headerProps('branch', 'text')} className="py-2 px-2 text-start">{t('الفرع', 'Branch')}</SortTh>
-              <SortTh {...headerProps('avg_per_player', 'number')} className="py-2 px-2 text-end">{t('متوسط اللاعب', 'Avg / player')}</SortTh>
-              <SortTh {...headerProps('net', 'number')} className="py-2 px-2 text-end">{t('إجمالي النقاط', 'Total')}</SortTh>
-              <SortTh {...headerProps('players', 'number')} className="py-2 px-2 text-end">{t('اللاعبون', 'Players')}</SortTh>
-              <SortTh {...headerProps('clean_day_rate', 'number')} className="py-2 px-2 text-end">{t('أيام نظيفة %', 'Clean days %')}</SortTh>
-              <SortTh {...headerProps('left_behind', 'number')} className="py-2 px-2 text-end">{t('بنود متأخرة', 'Left behind')}</SortTh>
-            </tr>
+            <tr>{orderedHeads(co, headerProps)}</tr>
           </thead>
           <tbody>
             {branchRows.map(r => (
-              <tr key={r.branch_id} className="border-b border-gray-50">
-                <td className="py-1.5 px-2">{({ 1: '🥇', 2: '🥈', 3: '🥉' }[r.rank]) || r.rank}</td>
-                <td className="py-1.5 px-2">{r.branch}</td>
-                <td className="py-1.5 px-2 text-end font-black">{fmt(r.avg_per_player)}</td>
-                <td className="py-1.5 px-2 text-end">{fmt(r.net)}</td>
-                <td className="py-1.5 px-2 text-end">{r.players}</td>
-                <td className="py-1.5 px-2 text-end">{r.clean_day_rate ?? '—'}</td>
-                <td className="py-1.5 px-2 text-end text-amber-700">{r.left_behind || ''}</td>
-              </tr>
+              <tr key={r.branch_id} className="border-b border-gray-50">{orderedCells(co, r)}</tr>
             ))}
           </tbody>
         </table>
