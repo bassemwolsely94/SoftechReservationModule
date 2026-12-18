@@ -10,6 +10,7 @@ urlpatterns = [
     path('lines/<int:pk>/', views.line_detail),
     path('actuals/', views.actuals_grid),
     path('actuals/export/', views.actuals_export),
+    path('losses/', views.losses_grid),
     path('official/', views.official_figures),
     path('official/template/', views.official_template),
     path('official/upload/', views.official_upload),

@@ -643,3 +643,38 @@ class FinanceSyncRun(models.Model):
         if self.started_at:
             self.duration_seconds = int((self.finished_at - self.started_at).total_seconds())
         self.save(update_fields=['finished_at', 'status', 'duration_seconds', 'records_synced'])
+
+
+class StockLossMonth(models.Model):
+    """Profit-study fix F4: stock movements that no gross-profit figure contains, per SOFTECH branch and
+    month, at SOFTECH's moving-average cost. Built by apps/finance/loss_bridge.py from the stock-ledger
+    mirror and kept here because that mirror only holds a rolling year. Amounts are stored as SOFTECH
+    counts them (a cost is positive). Report only: nothing is posted from it."""
+    year        = models.PositiveSmallIntegerField(verbose_name='السنة')
+    month       = models.PositiveSmallIntegerField(verbose_name='الشهر')
+    branch_code = models.CharField(max_length=5, verbose_name='كود فرع سوفتيك')
+    expense_issues = models.DecimalField(max_digits=18, decimal_places=2, default=0,
+                                         verbose_name='صرف أصناف مصروفات (170 − 70)')
+    count_deficit  = models.DecimalField(max_digits=18, decimal_places=2, default=0, verbose_name='عجز جرد (150)')
+    count_surplus  = models.DecimalField(max_digits=18, decimal_places=2, default=0, verbose_name='فائض جرد (50)')
+    write_offs     = models.DecimalField(max_digits=18, decimal_places=2, default=0, verbose_name='هالك (160)')
+    return_cost    = models.DecimalField(max_digits=18, decimal_places=2, default=0,
+                                         verbose_name='تكلفة مرتجع الموردين (120)')
+    return_credit  = models.DecimalField(max_digits=18, decimal_places=2, default=0,
+                                         verbose_name='قيمة مرتجع الموردين (120)')
+    # A balance, not a movement: set only while the month is the current one, so it ends as the month's last reading.
+    expired_on_books = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True,
+                                           verbose_name='منتهي الصلاحية على الدفاتر')
+    through     = models.DateField(verbose_name='محسوب حتى')
+    computed_at = models.DateTimeField(verbose_name='وقت الحساب')
+
+    class Meta:
+        ordering = ['year', 'month', 'branch_code']
+        verbose_name = 'خسائر مخزون شهرية'
+        verbose_name_plural = 'خسائر المخزون الشهرية'
+        constraints = [
+            models.UniqueConstraint(fields=['year', 'month', 'branch_code'], name='stock_loss_month_unique'),
+        ]
+
+    def __str__(self):
+        return f'{self.branch_code} {self.year}-{self.month:02d}'

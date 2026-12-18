@@ -127,6 +127,7 @@ BUDGETS: dict[str, Budget] = {
     'stock-audit/discount-policy': Budget('report', 20, 'C07, 2026-11-20: rule row + ledger window + invoices + '
                                                        'items + branches + user names (+ auth); first measured in CI'),
     'bi/actuals': Budget('report', 16, 'BI S1 T7, 2026-12-03: measured 14 (auth + grant + lines + month/provisional sets + one grouped sum + recon year slices)'),
+    'bi/losses': Budget('report', 17, 'F4, 2026-12-18: the actuals grid + company-level ids + stored losses + closed months'),
     'bi/recon': Budget('report', 13, 'BI S1 T7, 2026-12-03: measured 11 (auth + grant + lines + year sums + figures + notes)'),
     'incentives/targets': Budget('report', 16, 'measured 12 → 52 with 10 targets on 2026-11-19; flat after Stage 3 '
                                                '(one KpiResolver + one grouped query per metric and period); '

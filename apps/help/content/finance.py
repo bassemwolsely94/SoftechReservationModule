@@ -447,6 +447,19 @@ SCREENS = [
                        '• Under the statement: purchases and their returns "for information" only — not a cost.\n'
                        'Figures in brackets are deducted, and all are computed by the sync.'),
          },
+            {'target': 'finance-pnl-losses',
+             'label': T('خسائر المخزون تحت إجمالي الربح', 'Stock losses under gross profit'),
+             'text': T('حركات مخزون مش داخلة في إجمالي الربح: صرف المصروفات وكوبونات النقاط، فرق الجرد، الهالك، ومرتجع الموردين — وبعدها «إجمالي الربح بعد الخسائر».',
+                       'Stock losses gross profit leaves out: expense and coupon issues, count differences, write-offs and supplier returns, then "gross profit after losses".'),
+             'when': T('اللي بين قوسين خسارة. الأرقام للعلم ومش بتغيّر الربح التشغيلي ولا صافي الربح.',
+                       'A figure in brackets is a loss. They are for information and change neither operating nor net profit.'),
+             'more': T('• كله بتكلفة سوفتيك، ومحسوب لحد التاريخ المكتوب تحت القائمة.\n'
+                       '• أغلب الصرف (170) بيتسجّل على المركز الرئيسي، فمش بيظهر على الفرع.\n'
+                       '• «منتهي الصلاحية ولسه على الدفاتر» رصيد بحد أدنى، مش مخصوم من الربح.',
+                       '• All at SOFTECH cost, calculated up to the date under the statement.\n'
+                       '• Most issues (170) are booked on head office, so they do not show on a branch.\n'
+                       '• "Expired and still on the books" is a balance and a minimum; it is not deducted.'),
+             'open_hint': T('يظهر لما يكون الشهر محسوب من حركات المخزون.', 'Shown when the month has been calculated from the stock movements.')},
             {'target': 'finance-pnl-cost-basis',
              'label': T('التكلفة لم تُزامن بعد / أساس قديم', 'Cost not synced yet / Old basis'),
              'text': T('تكلفة سوفتيك للشهر ده لسه مش موجودة، فإجمالي الربح وصافي الربح فاضيين.',
@@ -472,9 +485,8 @@ SCREENS = [
              'when': T('لما الشريط يقول إن البيانات قديمة وإنت محتاج أرقام دلوقتي.', 'When the bar says the data is old and you need current figures.'),
              'open_hint': T('للمدير ومسؤول النظام بس.', 'Admins and system staff only.')},
         ],
-        'updated': '2026-12-16',
-        'change_note': T('سطر «تكلفة المبيعات (سوفتيك)» في القائمة والمشتريات للعلم؛ شهر من غير تكلفة سوفتيك ربحه فاضي بعلامة',
-                         'A "Cost of sales (SOFTECH)" row and purchases as a memo; a month without SOFTECH cost shows its profit blank with a label'),
+        'updated': '2026-12-18',
+        'change_note': T('جديد تحت إجمالي الربح: خسائر المخزون (صرف المصروفات والكوبونات، فرق الجرد، الهالك، مرتجع الموردين) و«إجمالي الربح بعد الخسائر».', 'New under gross profit: stock losses (expense and coupon issues, count differences, write-offs, supplier returns) and "gross profit after losses".'),
     },
     {
         'key': 'finance.expenses',

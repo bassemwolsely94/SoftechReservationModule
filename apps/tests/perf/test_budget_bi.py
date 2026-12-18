@@ -58,6 +58,21 @@ class BiBudgets(TestCase):
         assert_budget(self, 'bi/actuals', self.client, f'/api/bi/actuals/?year={YEAR}&view=official',
                       grow=self._actuals, min_rows=12, rows_of=_months_with_data)
 
+    def test_losses(self):
+        from django.utils import timezone
+
+        from apps.finance.models import StockLossMonth
+
+        def grow(months=range(1, 13), branches=6):
+            self._actuals(months=months, branches=2)
+            StockLossMonth.objects.bulk_create([
+                StockLossMonth(year=YEAR, month=m, branch_code=f'L{self.n}{i}', expense_issues=D('5'),
+                               through=date(YEAR, m, 28), computed_at=timezone.now())
+                for m in months for i in range(branches)])
+        grow(months=[1], branches=1)
+        assert_budget(self, 'bi/losses', self.client, f'/api/bi/losses/?year={YEAR}', grow=grow, min_rows=12,
+                      rows_of=lambda resp: len(resp.data['shown_months']))
+
     def test_topups(self):
         def grow(n=20):
             for i in range(n):

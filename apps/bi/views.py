@@ -8,6 +8,7 @@ Owner BI API (/api/bi/). Every view: [IsAuthenticated, matrix_permission('bi'), 
   GET|POST  lines/                {rows: [line]}; POST adds a balance-sheet line      PATCH lines/<id>/
   GET       actuals/?year=&view=system|official&branch=   the 12-month grid (grid.year_grid)
   GET       actuals/export/?year=&view=                   xlsx (core/export_safety)
+  GET       losses/?year=&branch=                         stock losses under gross profit, 12 months
   GET|PUT   official/?year=&period=FY|H1                  {year, period, figures: {code: "amount"}, note}
   GET       official/template/?years=2020,2021            xlsx       POST official/upload/ (file)
   GET       official/balance/?year=&period=               {balanced, difference, ...}
@@ -43,7 +44,7 @@ from apps.audit.models import AuditLog
 from core.errors import public_error
 from core.permissions import matrix_permission
 
-from . import access, actuals, debt, debt_export, grid, official, ratios, recon, working_capital
+from . import access, actuals, debt, debt_export, grid, losses, official, ratios, recon, working_capital
 from .access import BiAccessPermission
 from .models import (BackfillMonth, BiAccess, BiLine, BranchHistory, Facility, FacilityMonth, FacilityRate,
                      OfficialFigure, ReferencePlan, TopUp)
@@ -252,6 +253,18 @@ def actuals_export(request):
         return _bad(str(e))
     suffix = f'-branch{branch.pk}' if branch is not None else ''
     return _xlsx(grid.export_xlsx(year, view, branch=branch), f'bi-actuals-{year}-{view}{suffix}.xlsx')
+
+
+@api_view(['GET'])
+@permission_classes(BI)
+def losses_grid(request):
+    """F4: from gross profit to what was really kept, per month (losses.year_losses_grid)."""
+    try:
+        year = _year(request.query_params.get('year'))
+        branch = _branch(request.query_params.get('branch'))     # same filter as actuals/ (company-level module)
+    except _BadParam as e:
+        return _bad(str(e))
+    return Response(losses.year_losses_grid(year, branch=branch))
 
 
 # ── official figures ───────────────────────────────────────────────────────────────────────────────

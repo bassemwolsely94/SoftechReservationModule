@@ -19,6 +19,8 @@ const fmt  = (n, d = 0) => (n === null || n === undefined ? '—'
   : parseFloat(n || 0).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }))
 const pct  = (n, d = 1) => (n === null || n === undefined ? '' : `${fmt(n, d)}%`)
 const withPct = (v, p) => (v === null || v === undefined ? '—' : `${fmt(v)}  (${pct(p)})`)
+/** A loss in brackets, a gain as is. */
+const signed = v => (parseFloat(v) < 0 ? `(${fmt(Math.abs(parseFloat(v)))})` : fmt(v))
 const tone = v => (v === null || v === undefined ? undefined : parseFloat(v) >= 0 ? 'green' : 'red')
 
 function PnlRow({ label, value, indent = 0, bold = false, separator = false, color }) {
@@ -113,6 +115,24 @@ export default function ProfitLossPage() {
                 color={tone(data.gross_profit)}
               />
 
+              {/* Stock losses no gross-profit figure contains — computed by the server, report only */}
+              {data.losses && (
+                <>
+                  <PnlRow label="خسائر المخزون (للعلم — لا تدخل في الربح التشغيلي تحت)" separator />
+                  {data.losses.lines.map(l => (
+                    <PnlRow key={l.code} label={l.label} value={signed(l.amount)} indent={1}
+                      color={parseFloat(l.amount) < 0 ? 'red' : undefined} />
+                  ))}
+                  <PnlRow label={data.losses.label}
+                    value={withPct(data.losses.gross_profit_after_losses, data.losses.margin_pct)}
+                    indent={1} bold color={tone(data.losses.gross_profit_after_losses)} />
+                  {data.losses.expired_on_books !== null && (
+                    <PnlRow label="منتهي الصلاحية ولسه على الدفاتر (رصيد، غير مخصوم)"
+                      value={fmt(data.losses.expired_on_books)} indent={1} />
+                  )}
+                </>
+              )}
+
               {/* Expenses */}
               <PnlRow label="المصروفات التشغيلية" bold separator />
               <PnlRow label="الرواتب"              value={fmt(data.expenses?.payroll)}    indent={1} />
@@ -138,6 +158,12 @@ export default function ProfitLossPage() {
               <PnlRow label="صافي المشتريات"      value={fmt(data.cogs?.net_purchases)} indent={1} />
             </tbody>
           </table>
+
+          {data.losses && (
+            <div className="border-t border-gray-200 bg-gray-50 px-4 py-2 text-xs text-gray-600" data-tour="finance-pnl-losses">
+              خسائر المخزون بتكلفة سوفتيك، محسوبة حتى {data.losses.through}. لا تغيّر إجمالي الربح ولا صافي الربح.
+            </div>
+          )}
 
           {data.cost_basis && data.cost_basis !== 'softech' && (
             <div className="border-t border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700" data-tour="finance-pnl-cost-basis">

@@ -5,6 +5,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { biApi, branchesApi } from '../../api/client'
+import LossesGrid from './LossesGrid'
 import { MONTHS_AR, YearSelect, ErrorLine, Badge, asRows, money, errText, saveBlob } from './shared'
 
 export default function ActualsTab() {
@@ -127,6 +128,8 @@ export default function ActualsTab() {
           تكلفة المبيعات من سوفتيك ويُعاد بناء الشهر.
         </div>
       )}
+
+      {view === 'system' && <LossesGrid year={year} branch={branch} />}
 
       {fromOfficial.size > 0 && (
         <div className="text-sm text-gray-600">
