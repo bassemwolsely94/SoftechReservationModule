@@ -4,7 +4,6 @@
 # reason: wave 2b — incentive rules
 frontend/src/pages/IncentivesPage.jsx
 # reason: wave 2b — claim amounts
-frontend/src/pages/InsuranceClaimDetailPage.jsx
 # reason: not plain row selection — unticked mixed groups are parked (inverse); one-off cutover import
 frontend/src/pages/finance/gl/PeriodClosePage.jsx
 # reason: wave 2b — ETA tax authority

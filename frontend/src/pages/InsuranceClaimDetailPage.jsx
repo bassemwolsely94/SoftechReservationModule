@@ -28,11 +28,33 @@ import ColumnOrderReset from '../components/ColumnOrderReset'
 import ItemSearchWidget from '../components/ItemSearchWidget'
 import { useToast } from '../components/ui'
 import { useConfirm } from '../components/InlineConfirm'
+import useRowSelection from '../hooks/useRowSelection'
+import SelectionBar from '../components/SelectionBar'
+import SelectAllBox from '../components/SelectAllBox'
+import { settleBulk } from '../utils/bulkSettle'
 
 const DANGER_DELETE = { tone: 'danger', confirmLabel: 'حذف نهائياً' }
 
 const fmt = (n) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })
 const toLatinDigits = (s) => s ? String(s).replace(/[٠-٩]/g, d => String.fromCharCode(d.charCodeAt(0) - 0x660)) : s
+
+// ── Row selection helpers (table UX wave 2b) — the six tick lists below ──
+// Display only: the server decides what happened; these read its answers back onto the ticked rows.
+const _ALWAYS = () => true
+const _NOT_EXCLUDED = (r) => !r.is_excluded
+const _rxKey = (r) => r.id
+const _READ_FAILED = 'تعذر قراءة الحالة بعد الإرسال — حدّث الصفحة'
+const _NOT_EXCLUDED_WHY = 'لم يُستبعد'
+const _failNote = (text) => (text ? <span className="block text-[10px] text-amber-700">{text}</span> : null)
+// the reasons of the run that just ended, shown under a row only while that row is still ticked
+const _failOf = (failedBy, key, ticked) => (ticked ? failedBy[key] : undefined)
+// A / E / F bulk-exclude answers with counts only, so read the claim again: a prescription / manual receipt is done
+// only if the fresh claim lists it as excluded. A failed read means nothing can be said: the caller fails every row.
+const _excludedIn = (claim) => ({
+  rx: new Set((claim?.prescriptions || []).filter(p => p.is_excluded).map(p => p.id)),
+  manual: new Set((claim?.manual_rx || []).filter(m => m.is_excluded).map(m => m.id)),
+})
+const _readExcluded = async (claimId) => _excludedIn((await insuranceApi.claimDetail(claimId)).data)
 
 // ── Movable columns (grid wave 3) — one header / cell renderer for every grid on this page ──
 // column: { key, label, cell: (row, …) => <td>, th?: header class, title?, type?: sort type,
@@ -189,8 +211,10 @@ const RX_COLS = [
   { key: 'actions', pinned: true },
 ]
 const RX_COL_KEYS = RX_COLS.map(c => c.key)
+const RX_DEFAULT_SORT = { key: 'sequence', dir: 'asc', type: 'number' }
+const rxSortVal = (r, key) => (key === 'net_after' ? (r.effective_net_after ?? r.net_after) : r[key])
 
-export function RxRow({ rx, claimId, discPcts, onRefresh, sug, selected, onToggleSelect, overlayDate, order }) {
+export function RxRow({ rx, claimId, discPcts, onRefresh, sug, selected, onToggleSelect, boxProps, failNote, overlayDate, order }) {
   const toast = useToast()
   const { confirm: confirmInline, ask, ui: confirmUi } = useConfirm()
   const [showAdjust, setShowAdjust] = useState(false)
@@ -318,7 +342,8 @@ export function RxRow({ rx, claimId, discPcts, onRefresh, sug, selected, onToggl
   const tds = {
     sel: (
           <td key="sel" className="px-2 py-2 text-center">
-            {onToggleSelect && <input type="checkbox" checked={!!selected} onChange={onToggleSelect} />}
+            {boxProps ? <input type="checkbox" {...boxProps} aria-label={`تحديد ${rx.patient_name || ''}`} />
+              : onToggleSelect && <input type="checkbox" checked={!!selected} onChange={onToggleSelect} />}
           </td>
     ),
     sequence: (
@@ -404,6 +429,7 @@ export function RxRow({ rx, claimId, discPcts, onRefresh, sug, selected, onToggl
                 )}
               </span>
             )}
+            {_failNote(failNote)}
           </td>
     ),
     local_before: (
@@ -1490,10 +1516,11 @@ function PaymentsTab({ claim, onRefresh }) {
 // «اقتراحات من سجل المرضى»: the فئة فوترة each receipt's patient was billed under on
 // earlier claims of this جهة (or a list linked to a فئة). Nothing is pre-ticked.
 const _BG_STATUS = { full: 'مقترح', conflict: 'أكثر من فئة', none: 'بلا سجل', assigned: 'مُخصص' }
+const _sugKey = (r) => r.prescription_id
 function BillingGroupSuggestions({ claimId, onAssigned, version = 0 }) {
   const [data, setData]   = useState(null)
   const [busy, setBusy]   = useState(false)
-  const [sel, setSel]     = useState(() => new Set())
+  const [failedBy, setFailedBy] = useState({})    // rx id → why the last assign left it ticked
   const [pick, setPick]   = useState({})          // rx id → chosen group id (conflicts / overrides)
   const [show, setShow]   = useState('full')      // full | conflict | none | all
   const [msg, setMsg]     = useState(null)
@@ -1501,7 +1528,13 @@ function BillingGroupSuggestions({ claimId, onAssigned, version = 0 }) {
   const load = () => {
     setBusy(true)
     insuranceApi.billingGroupSuggestions(claimId)
-      .then(r => { setData(r.data); setSel(new Set()); setPick({}) })
+      // table UX 2b: ticks are not reset here (a refused group stays ticked); a row that left the list loses its tick by
+      // pruning, and a picked group is kept only for rows still waiting
+      .then(r => {
+        setData(r.data)
+        const waiting = new Set((r.data?.rows || []).filter(x => x.status !== 'assigned').map(x => x.prescription_id))
+        setPick(p => Object.fromEntries(Object.entries(p).filter(([k]) => waiting.has(Number(k)))))
+      })
       .catch(() => setMsg('تعذّر تحميل الاقتراحات'))
       .finally(() => setBusy(false))
   }
@@ -1516,15 +1549,19 @@ function BillingGroupSuggestions({ claimId, onAssigned, version = 0 }) {
     defaultSort: { key: 'sequence', dir: 'asc', type: 'number' },
     getValue: (r, k) => (k === 'group' ? groupName(target(r)) : r[k]),
   })
-  const toggle = (id) => setSel(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n })
+  // table UX 2b: only a row with a target group can be ticked; the ticks follow the rows shown, and a tab change clears them
+  const hasTarget = useCallback(r => !!(pick[r.prescription_id] ?? r.suggested_group_id), [pick])
+  const sel = useRowSelection({ rows, getKey: _sugKey, isSelectable: hasTarget, resetKey: `${claimId}|${show}` })
   const TH = 'text-right px-2 py-1.5 whitespace-nowrap'
   const co = useColumnOrder('insurance.claim.billing_suggest', [
-    { key: 'sel', pinned: true, label: '', th: 'px-2 py-1.5 w-6',
-      cell: r => <td className="px-2 py-1 text-center"><input type="checkbox" disabled={!target(r)}
-        checked={sel.has(r.prescription_id)} onChange={() => toggle(r.prescription_id)} /></td> },
+    { key: 'sel', pinned: true, th: 'px-2 py-1.5 w-6',
+      label: <SelectAllBox selection={sel} label="تحديد كل الاقتراحات الظاهرة" />,
+      cell: r => <td className="px-2 py-1 text-center"><input type="checkbox" {...sel.boxProps(r)}
+        aria-label={`تحديد ${r.patient_name || ''}`} /></td> },
     { key: 'sequence', label: 'م', type: 'number', th: TH,
       cell: r => <td className="px-2 py-1 text-center font-mono text-gray-500">{r.sequence || '—'}</td> },
-    { key: 'patient_name', label: 'المريض', th: TH, cell: r => <td className="px-2 py-1 text-gray-800">{r.patient_name}</td> },
+    { key: 'patient_name', label: 'المريض', th: TH, cell: r => (
+      <td className="px-2 py-1 text-gray-800">{r.patient_name}{_failNote(_failOf(failedBy, r.prescription_id, sel.isSelected(r.prescription_id)))}</td>) },
     { key: 'docnumber', label: 'الإيصال', type: 'number', th: TH,
       cell: r => <td className="px-2 py-1 font-mono text-gray-500">#{r.docnumber}</td> },
     { key: 'group', label: 'فئة الفوترة', th: TH, cell: r => (
@@ -1550,19 +1587,33 @@ function BillingGroupSuggestions({ claimId, onAssigned, version = 0 }) {
   // nothing to suggest (every unassigned patient has no history) → stay out of the way
   if (!data.groups.length || !((data.counts?.full || 0) + (data.counts?.conflict || 0))) return null
 
-  const ready = rows.filter(r => target(r))
-  const chosen = data.rows.filter(r => sel.has(r.prescription_id) && target(r))
+  const chosen = data.rows.filter(r => sel.isSelected(r.prescription_id) && target(r))
   const c = data.counts || {}
 
+  // One assign-rx call per target group, each all-or-nothing (a 409 refuses that whole group). The loop still stops at
+  // the first refusal, as before: its group's rows, and any group not reached, stay ticked with the reason under the row.
   const assign = async () => {
     const byGroup = {}
     for (const r of chosen) (byGroup[target(r)] ||= []).push(r.prescription_id)
-    setBusy(true); setMsg(null)
-    try {
-      for (const [gid, ids] of Object.entries(byGroup)) await insuranceApi.assignRxToGroup(Number(gid), ids, [], [])
-      setMsg(`خُصّصت ${chosen.length} روشتة على ${Object.keys(byGroup).length} فئة`)
-      load(); onAssigned && onAssigned()
-    } catch (e) { setMsg(e.response?.data?.error || 'تعذّر التخصيص') } finally { setBusy(false) }
+    setBusy(true); setMsg(null); setFailedBy({})
+    const done = []
+    const failed = []
+    let refused = null
+    for (const [gid, ids] of Object.entries(byGroup)) {
+      if (refused) { ids.forEach(i => failed.push({ id: i, detail: 'لم يُنفَّذ — توقّف عند خطأ سابق' })); continue }
+      try {
+        await insuranceApi.assignRxToGroup(Number(gid), ids, [], [])
+        done.push(...ids)
+      } catch (e) {
+        refused = e.response?.data?.error || 'تعذّر التخصيص'
+        ids.forEach(i => failed.push({ id: i, detail: refused }))
+      }
+    }
+    setFailedBy(settleBulk({ done, failed }, { selection: sel }))
+    if (refused) setMsg(done.length ? `خُصّصت ${done.length} روشتة قبل الخطأ — ${refused}` : refused)
+    else setMsg(`خُصّصت ${chosen.length} روشتة على ${Object.keys(byGroup).length} فئة`)
+    if (done.length) { load(); onAssigned && onAssigned() }
+    setBusy(false)
   }
 
   return (
@@ -1570,32 +1621,28 @@ function BillingGroupSuggestions({ claimId, onAssigned, version = 0 }) {
       <div className="flex items-center gap-2 flex-wrap mb-2">
         <span className="font-semibold text-gray-800 text-sm">اقتراحات من سجل المرضى</span>
         {[['full', `مقترح ${c.full || 0}`], ['conflict', `أكثر من فئة ${c.conflict || 0}`], ['none', `بلا سجل ${c.none || 0}`], ['all', 'الكل']].map(([k, l]) => (
-          <button key={k} onClick={() => { setShow(k); setSel(new Set()) }}
+          <button key={k} onClick={() => setShow(k)}
             className={`text-xs rounded px-2 py-0.5 border ${show === k ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-600 border-gray-200'}`}>{l}</button>
         ))}
         <span className="text-[11px] text-gray-400">من المطالبات السابقة لنفس الجهة وقوائم الفصل المرتبطة بفئة فوترة — لا يُحدَّد شىء تلقائياً</span>
         <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       </div>
       {msg && <div className="mb-2 text-xs text-blue-800 bg-blue-50 rounded px-2 py-1">{msg}</div>}
-      <div className="flex gap-2 mb-2">
-        <button onClick={() => setSel(new Set(ready.map(r => r.prescription_id)))} disabled={busy || !ready.length}
-          className="px-3 py-1.5 text-xs rounded border border-gray-300 bg-white hover:bg-gray-50 disabled:opacity-40">تحديد كل ما له فئة ({ready.length})</button>
-        <button onClick={() => setSel(new Set())} disabled={busy || !sel.size}
-          className="px-3 py-1.5 text-xs rounded border border-gray-300 bg-white hover:bg-gray-50 disabled:opacity-40">إلغاء التحديد</button>
-        <button onClick={assign} disabled={busy || !chosen.length} data-tour="insurance-claim-billing-suggest-assign"
-          className="px-3 py-1.5 text-xs rounded bg-blue-600 text-white disabled:opacity-40">تخصيص المحدد لفئته ({chosen.length})</button>
-      </div>
       <div className="max-h-80 overflow-auto border border-gray-100 rounded">
         <table className="w-full text-xs">
           <thead className="bg-gray-50 text-gray-500 sticky top-0"><tr>{colHeads(co, headerProps)}</tr></thead>
           <tbody className="divide-y divide-gray-100">
             {rows.map(r => (
-              <tr key={r.prescription_id} className={sel.has(r.prescription_id) ? 'bg-blue-50/50' : ''}>{colCells(co, r)}</tr>
+              <tr key={r.prescription_id} className={sel.isSelected(r.prescription_id) ? 'bg-blue-50/50' : ''}>{colCells(co, r)}</tr>
             ))}
             {!rows.length && <tr><td colSpan={co.ordered.length} className="px-2 py-6 text-center text-gray-400">لا روشتات فى هذا التصنيف.</td></tr>}
           </tbody>
         </table>
       </div>
+      <SelectionBar selection={sel} testId="billing-suggest-bar">
+        <button onClick={assign} disabled={busy || !chosen.length} data-tour="insurance-claim-billing-suggest-assign"
+          className="px-3 py-1 text-xs rounded bg-blue-600 text-white disabled:opacity-40">تخصيص المحدد لفئته ({chosen.length})</button>
+      </SelectionBar>
     </div>
   )
 }
@@ -1612,6 +1659,7 @@ const _BG_COLORS = ['bg-purple-100 text-purple-800 border-purple-300', 'bg-sky-1
 const _BG_KIND = { manual: ['يدوى', 'bg-blue-100 text-blue-700'], sup: ['ملحق', 'bg-green-100 text-green-700'] }
 const _BG_EMPTY_FORM = { code: '', name: '', description: '', filter_relative_degree: '', filter_dept_name: '',
   filter_hi_type_code: '', filter_patient_no_prefix: '' }
+const _bgKey = (r) => r.key
 const _bgIds = (keys) => ({
   p: keys.filter(k => k[0] === 'p').map(k => Number(k.slice(1))),
   m: keys.filter(k => k[0] === 'm').map(k => Number(k.slice(1))),
@@ -1623,7 +1671,6 @@ function BillingGroupsTab({ claim, claimId, onRefresh }) {
   const [board, setBoard]     = useState(null)
   const [busy, setBusy]       = useState(false)
   const [view, setView]       = useState('unassigned')   // 'unassigned' | 'all' | group id
-  const [sel, setSel]         = useState(() => new Set())
   const [q, setQ]             = useState('')
   const [msg, setMsg]         = useState(null)            // { text, tone }
   const [conflict, setConflict] = useState(null)          // { group, keys, list } after a 409
@@ -1635,8 +1682,6 @@ function BillingGroupsTab({ claim, claimId, onRefresh }) {
     try {
       const { data } = await insuranceApi.billingBoard(claimId)
       setBoard(data)
-      const live = new Set(data.rows.map(r => r.key))
-      setSel(s => new Set([...s].filter(k => live.has(k))))
       setView(v => (typeof v === 'number' && !data.groups.some(g => g.id === v)) ? 'unassigned' : v)
     } catch { setMsg({ text: 'تعذّر تحميل فئات الفوترة', tone: 'err' }) }
   }, [claimId])
@@ -1666,10 +1711,13 @@ function BillingGroupsTab({ claim, claimId, onRefresh }) {
     defaultSort: { key: 'sequence', dir: 'asc', type: 'number' },
     getValue: (r, k) => (k === 'group' ? (gName(r.group_id)?.code || '') : r[k]),
   })
-  const toggle = (k) => setSel(s => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n })
-  const kb = useGridKeyboard({ rows, getKey: r => r.key, onToggle: r => toggle(r.key),
-    onSelectAll: () => setSel(new Set(rows.map(r => r.key))) })
-  const selRows = (board?.rows || []).filter(r => sel.has(r.key))
+  // table UX 2b: the ticks follow the rows shown; changing the card (view) or the search clears them, so a tick can
+  // never be sent while hidden. A refused add (409) leaves them ticked under the conflict panel.
+  const sel = useRowSelection({ rows, getKey: _bgKey, isSelectable: _ALWAYS, resetKey: `${claimId}|${view}|${q}` })
+  const kb = useGridKeyboard({ rows, getKey: _bgKey, ...sel.kbProps })
+  // the rows that were acted on untick; any other tick (a row picked with the row's own فئة picker) stays as it was
+  const untick = (keys) => { const gone = new Set(keys); sel.setOnly([...sel.selected].filter(k => !gone.has(k))) }
+  const selRows = (board?.rows || []).filter(r => sel.isSelected(r.key))
   const selNet = selRows.reduce((a, r) => a + Number(r.net_after || 0), 0)
 
   // ── actions ──
@@ -1677,7 +1725,7 @@ function BillingGroupsTab({ claim, claimId, onRefresh }) {
     const ids = _bgIds(keys)
     try {
       const { data } = await insuranceApi.assignRxToGroup(group.id, ids.p, ids.m, ids.s, move)
-      setConflict(null); setSel(new Set())
+      setConflict(null); untick(keys)
       await changed(`أُضيف ${data.updated} إلى «${group.name}»`)
     } catch (e) {
       if (e?.response?.status === 409) { setConflict({ group, keys, list: e.response.data.conflicts || [] }); return }
@@ -1688,12 +1736,21 @@ function BillingGroupsTab({ claim, claimId, onRefresh }) {
     const byGroup = {}
     for (const r of (board?.rows || []).filter(x => keys.includes(x.key) && x.group_id)) (byGroup[r.group_id] ||= []).push(r.key)
     let n = 0
-    for (const [gid, ks] of Object.entries(byGroup)) {
-      const ids = _bgIds(ks)
-      const { data } = await insuranceApi.unassignRxFromGroup(Number(gid), ids.p, ids.m, ids.s)
-      n += data.unassigned
+    const freed = []
+    try {
+      for (const [gid, ks] of Object.entries(byGroup)) {
+        const ids = _bgIds(ks)
+        const { data } = await insuranceApi.unassignRxFromGroup(Number(gid), ids.p, ids.m, ids.s)
+        n += data.unassigned
+        freed.push(...ks)
+      }
+    } catch (e) {
+      // a group that already went through is done: untick it and show the board as it is now; the rest stay ticked
+      if (freed.length) { untick(freed); await changed() }
+      throw e
     }
-    setSel(new Set()); await changed(`أُلغى تخصيص ${n} — عادت «غير مخصص»`)
+    untick(keys)   // rows that were in no فئة had nothing to free and untick with the rest, as before
+    await changed(`أُلغى تخصيص ${n} — عادت «غير مخصص»`)
   }, 'تعذّر إلغاء التخصيص')
   // the row's فئة picker: choosing another فئة IS the explicit move
   const setRowGroup = (r, gid) => (gid ? assignTo(gName(gid), [r.key], true) : unassignKeys([r.key]))
@@ -1730,9 +1787,8 @@ function BillingGroupsTab({ claim, claimId, onRefresh }) {
   const BTH = 'text-right px-2 py-1.5 whitespace-nowrap'
   const co = useColumnOrder('insurance.claim.billing', [
     { key: 'sel', pinned: true, th: 'px-2 py-1.5 w-6',
-      label: <input type="checkbox" checked={rows.length > 0 && rows.every(r => sel.has(r.key))}
-        onChange={e => setSel(e.target.checked ? new Set(rows.map(r => r.key)) : new Set())} />,
-      cell: r => <td className="px-2 py-1 text-center"><input type="checkbox" checked={sel.has(r.key)} onChange={() => toggle(r.key)} /></td> },
+      label: <SelectAllBox selection={sel} label="تحديد كل الروشتات الظاهرة" />,
+      cell: r => <td className="px-2 py-1 text-center"><input type="checkbox" {...sel.boxProps(r)} aria-label={`تحديد ${r.patient_name || ''}`} /></td> },
     { key: 'sequence', label: 'م', type: 'number', th: BTH,
       cell: r => <td className="px-2 py-1 text-center font-mono text-gray-500">{r.sequence || '—'}</td> },
     { key: 'docnumber', label: 'الإيصال', type: 'number', th: BTH,
@@ -1806,14 +1862,14 @@ function BillingGroupsTab({ claim, claimId, onRefresh }) {
 
       {/* category cards */}
       <div className="flex gap-2 overflow-x-auto pb-1" data-tour="insurance-claim-billing-cards">
-        <button onClick={() => { setView('unassigned'); setSel(new Set()) }} className={card(view === 'unassigned')}>
+        <button onClick={() => setView('unassigned')} className={card(view === 'unassigned')}>
           <div className="text-sm font-semibold text-amber-700">غير مخصص</div>
           <div className="text-xs text-gray-500 mt-1">{T.unassigned_count} روشتة</div>
           <div className="font-mono text-sm font-semibold">{fmt(T.unassigned_net)}</div>
         </button>
         {groups.map(g => (
           <div key={g.id} className={card(view === g.id)}>
-            <button onClick={() => { setView(g.id); setSel(new Set()) }} className="w-full text-right">
+            <button onClick={() => setView(g.id)} className="w-full text-right">
               <div className="flex items-center gap-1.5">
                 <span className={`text-[11px] font-mono font-semibold border rounded px-1.5 ${color[g.id]}`}>{g.code}</span>
                 <span className="text-sm font-semibold text-gray-800 truncate max-w-[200px]" title={g.name}>{g.name}</span>
@@ -1833,7 +1889,7 @@ function BillingGroupsTab({ claim, claimId, onRefresh }) {
             </div>
           </div>
         ))}
-        <button onClick={() => { setView('all'); setSel(new Set()) }} className={card(view === 'all')}>
+        <button onClick={() => setView('all')} className={card(view === 'all')}>
           <div className="text-sm font-semibold text-gray-700">الكل</div>
           <div className="text-xs text-gray-500 mt-1">{T.rows} روشتة</div>
           <div className="font-mono text-sm font-semibold">{fmt(T.net)}</div>
@@ -1861,26 +1917,11 @@ function BillingGroupsTab({ claim, claimId, onRefresh }) {
       )}
 
       {/* bulk bar + grid */}
-      <div className="flex items-center gap-2 flex-wrap" data-tour="insurance-claim-billing-bulk">
+      <div className="flex items-center gap-2 flex-wrap">
         <span className="text-sm font-semibold text-gray-700">{viewLabel}</span>
         <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         <input value={q} onChange={e => setQ(e.target.value)} placeholder="بحث بالاسم أو الإيصال… (* و % بدائل)"
           className="border border-gray-300 rounded px-2 py-1 text-xs w-56" />
-        <button onClick={() => setSel(new Set(rows.map(r => r.key)))} disabled={!rows.length}
-          className="px-2 py-1 text-xs rounded border border-gray-300 bg-white disabled:opacity-40">تحديد الظاهر ({rows.length})</button>
-        <button onClick={() => setSel(new Set())} disabled={!sel.size}
-          className="px-2 py-1 text-xs rounded border border-gray-300 bg-white disabled:opacity-40">إلغاء التحديد</button>
-        {sel.size > 0 && !locked && (
-          <span className="flex items-center gap-1 flex-wrap text-xs bg-blue-50 border border-blue-200 rounded px-2 py-1">
-            <b>{sel.size}</b> محدد · {fmt(selNet)}{inOther > 0 && <span className="text-amber-700"> ({inOther} فى فئة)</span>} — أضف إلى:
-            {groups.map(g => (
-              <button key={g.id} onClick={() => assignTo(g, [...sel])} disabled={busy}
-                className={`px-2 py-0.5 rounded border font-mono ${color[g.id]}`} title={g.name}>{g.code}</button>
-            ))}
-            {inOther > 0 && <button onClick={() => unassignKeys([...sel])} disabled={busy}
-              className="px-2 py-0.5 rounded border border-gray-300 bg-white">إلغاء التخصيص</button>}
-          </span>
-        )}
         {!groups.length && <span className="text-xs text-gray-400">أنشئ فئة أولاً بـ «+ فئة جديدة».</span>}
       </div>
       <div {...kb.containerProps} className="max-h-[60vh] overflow-auto border border-gray-200 rounded-lg bg-white" data-tour="insurance-claim-billing-grid">
@@ -1890,7 +1931,7 @@ function BillingGroupsTab({ claim, claimId, onRefresh }) {
             {rows.map(r => {
               const rp = kb.rowProps(r)
               return (
-                <tr key={r.key} {...rp} className={`${sel.has(r.key) ? 'bg-blue-50/60' : 'hover:bg-gray-50'} ${rp.className}`}>{colCells(co, r)}</tr>
+                <tr key={r.key} {...rp} className={`${sel.isSelected(r.key) ? 'bg-blue-50/60' : 'hover:bg-gray-50'} ${rp.className}`}>{colCells(co, r)}</tr>
               )
             })}
             {!rows.length && <tr><td colSpan={co.ordered.length} className="px-2 py-8 text-center text-gray-400">
@@ -1898,6 +1939,19 @@ function BillingGroupsTab({ claim, claimId, onRefresh }) {
           </tbody>
         </table>
       </div>
+      <SelectionBar selection={sel} testId="billing-board-bar">
+        {!locked && (
+          <span className="flex items-center gap-1 flex-wrap text-xs bg-blue-50 border border-blue-200 rounded px-2 py-1" data-tour="insurance-claim-billing-bulk">
+            {fmt(selNet)}{inOther > 0 && <span className="text-amber-700"> ({inOther} فى فئة)</span>} — أضف إلى:
+            {groups.map(g => (
+              <button key={g.id} onClick={() => assignTo(g, [...sel.selected])} disabled={busy}
+                className={`px-2 py-0.5 rounded border font-mono ${color[g.id]}`} title={g.name}>{g.code}</button>
+            ))}
+            {inOther > 0 && <button onClick={() => unassignKeys([...sel.selected])} disabled={busy}
+              className="px-2 py-0.5 rounded border border-gray-300 bg-white">إلغاء التخصيص</button>}
+          </span>
+        )}
+      </SelectionBar>
     </div>
   )
 }
@@ -1917,7 +1971,7 @@ export default function InsuranceClaimDetailPage() {
   const [rxFilter, setRxFilter] = useState(() => (searchParams.get('rx') || '').trim())
   const [rxSort, setRxSort] = useState(null)   // shared sort state (null = sequence order)
   const [nameFilterMode, setNameFilterMode] = useState('')   // '' | 'complete' | 'spelling'
-  const [selRx, setSelRx] = useState(new Set())              // bulk-select prescription ids
+  const [rxFailed, setRxFailed] = useState({})               // rx id → why the last bulk exclude left it ticked
   const [bulkBusy, setBulkBusy] = useState(false)
   const [showWizard, setShowWizard] = useState(false)
   const [showResync, setShowResync] = useState(false)
@@ -1942,6 +1996,7 @@ export default function InsuranceClaimDetailPage() {
     setClaim(data)
     setLoading(false)
     loadNameSug()
+    return data
   }, [id, loadNameSug])
 
   useEffect(() => { load() }, [load])
@@ -1981,6 +2036,20 @@ export default function InsuranceClaimDetailPage() {
   const rxCo = useColumnOrder('insurance.claim.prescriptions', RX_COLS)
   const rxOrder = rxCo.ordered.map(c => c.key)
 
+  // الروشتات as shown (client search / name filter, then sort). Table UX 2b: the ticks follow this list, so a
+  // search or filter that hides a ticked row drops its tick and nothing hidden reaches «استثناء المحدد».
+  const filteredRx = useMemo(() => (claim?.prescriptions || []).filter(rx =>
+    (!rxFilter ||
+      wildcardMatch(rx.patient_name, rxFilter) ||
+      rx.softech_docnumber?.includes(rxFilter) ||
+      (itemMatchIds && itemMatchIds.has(rx.id)))
+    && (!nameFilterMode || nameSug[rx.id]?.type === nameFilterMode)
+  ), [claim, rxFilter, itemMatchIds, nameFilterMode, nameSug])
+  const rxEffSort = rxSort || RX_DEFAULT_SORT
+  const sortedRx = useMemo(() => sortRows(filteredRx, rxEffSort, rxSortVal), [filteredRx, rxEffSort])
+  const rxSel = useRowSelection({ rows: sortedRx, getKey: _rxKey, isSelectable: _NOT_EXCLUDED,
+    resetKey: `${id}|${rxFilter}|${nameFilterMode}` })
+
   if (loading) return <div className="p-8 text-center text-gray-400">جارٍ التحميل...</div>
   if (!claim)  return <div className="p-8 text-center text-red-500">المطالبة غير موجودة</div>
 
@@ -2005,13 +2074,6 @@ export default function InsuranceClaimDetailPage() {
   const completeCount = Object.values(nameSug).filter(s => s.type === 'complete').length
   const spellingCount = Object.values(nameSug).filter(s => s.type === 'spelling').length
 
-  const filteredRx = (claim.prescriptions || []).filter(rx =>
-    (!rxFilter ||
-      wildcardMatch(rx.patient_name, rxFilter) ||
-      rx.softech_docnumber?.includes(rxFilter) ||
-      (itemMatchIds && itemMatchIds.has(rx.id)))
-    && (!nameFilterMode || nameSug[rx.id]?.type === nameFilterMode)
-  )
   const filteredManual = (claim.manual_rx || []).filter(m =>
     !nameFilterMode && (
       !rxFilter ||
@@ -2020,10 +2082,6 @@ export default function InsuranceClaimDetailPage() {
   )
 
   // ── Sortable الروشتات grid (real + manual share these field names; shared sortCompare helpers) ──
-  const RX_DEFAULT_SORT = { key: 'sequence', dir: 'asc', type: 'number' }
-  const rxEffSort = rxSort || RX_DEFAULT_SORT
-  const rxSortVal = (r, key) => (key === 'net_after' ? (r.effective_net_after ?? r.net_after) : r[key])
-  const sortedRx     = sortRows(filteredRx, rxEffSort, rxSortVal)
   const sortedManual = sortRows(filteredManual, rxEffSort, rxSortVal)
   const rxHead = (key, type = 'text') => {
     const active = rxEffSort.key === key
@@ -2031,28 +2089,31 @@ export default function InsuranceClaimDetailPage() {
              onSort: () => setRxSort(nextSort(rxSort, key, type, RX_DEFAULT_SORT)) }
   }
 
-  // ── bulk select + exclude (prescriptions only) ──────────────────────────────
-  const visibleRxIds = sortedRx.map(r => r.id)
-  const allVisibleSelected = visibleRxIds.length > 0 && visibleRxIds.every(i => selRx.has(i))
-  const toggleSelRx = (rxId) => setSelRx(s => { const n = new Set(s); n.has(rxId) ? n.delete(rxId) : n.add(rxId); return n })
-  const toggleSelectAll = () => setSelRx(s => {
-    if (visibleRxIds.every(i => s.has(i))) { const n = new Set(s); visibleRxIds.forEach(i => n.delete(i)); return n }
-    return new Set([...s, ...visibleRxIds])
-  })
+  // ── bulk exclude (prescriptions only) — table UX 2b ──────────────────────────
+  // bulk-exclude answers with counts only ({excluded, claim_net_after}), so the claim is read again: a ticked
+  // prescription is done only if the fresh claim lists it as excluded; the rest stay ticked with «لم يُستبعد».
   const bulkExcludeSelected = async () => {
-    const ids = [...selRx]
+    const ids = [...rxSel.selected]
     if (!ids.length) return
     const reason = await ask(`سبب استثناء ${ids.length} روشتة (اختيارى):`, { confirmLabel: 'التالي' })
     if (reason === null) return
     if (!await confirmInline(`استثناء ${ids.length} روشتة من المطالبة؟ (يمكن إعادة إدراجها لاحقاً)`)) return
-    setBulkBusy(true)
+    setBulkBusy(true); setRxFailed({})
     try {
       await insuranceApi.bulkExclude(id, ids, reason || 'استبعاد جماعى')
-      setSelRx(new Set())
-      await load()
     } catch (e) {
       toast.error(e?.response?.data?.error || 'تعذّر الاستبعاد الجماعى')
-    } finally { setBulkBusy(false) }
+      setBulkBusy(false)
+      return
+    }
+    let fresh = null
+    try { fresh = await load() } catch { fresh = null }
+    const out = fresh ? _excludedIn(fresh).rx : null
+    const result = out
+      ? { done: ids.filter(i => out.has(i)), failed: ids.filter(i => !out.has(i)).map(i => ({ id: i, detail: _NOT_EXCLUDED_WHY })) }
+      : { done: [], failed: ids.map(i => ({ id: i, detail: _READ_FAILED })) }
+    setRxFailed(settleBulk(result, { selection: rxSel }))
+    setBulkBusy(false)
   }
   const discPcts = {
     local:    claim.applied_local_disc_pct,
@@ -2212,16 +2273,6 @@ export default function InsuranceClaimDetailPage() {
               </button>
             </div>
           )}
-          {selRx.size > 0 && (
-            <div className="mb-3 flex items-center gap-3 flex-wrap bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">
-              <span className="text-sm text-blue-800 font-medium">{selRx.size} روشتة محددة</span>
-              <button onClick={bulkExcludeSelected} disabled={bulkBusy} data-tour="insurance-claim-rx-bulk-exclude"
-                className="text-xs px-3 py-1 rounded bg-red-600 text-white hover:bg-red-700 disabled:opacity-50">
-                {bulkBusy ? '…' : `استثناء المحدد (${selRx.size})`}
-              </button>
-              <button onClick={() => setSelRx(new Set())} className="text-xs text-gray-500 hover:text-gray-700">إلغاء التحديد</button>
-            </div>
-          )}
           <div className="bg-white rounded-xl border border-gray-200 overflow-hidden" data-tour="insurance-claim-rx-table">
             <div className="overflow-y-auto overflow-x-auto" style={{ maxHeight: 'calc(100vh - 300px)' }}>
               <table className="w-full text-sm">
@@ -2229,8 +2280,7 @@ export default function InsuranceClaimDetailPage() {
                   <tr>
                     {rxCo.ordered.map(c => c.key === 'sel' ? (
                       <th key="sel" data-col="sel" className="px-2 py-2 w-8 text-center">
-                        <input type="checkbox" checked={allVisibleSelected} onChange={toggleSelectAll}
-                          title="تحديد كل الروشتات الظاهرة" />
+                        <SelectAllBox selection={rxSel} label="تحديد كل الروشتات الظاهرة" />
                       </th>
                     ) : c.pinned ? <th key={c.key} data-col={c.key} className="px-3 py-2"></th> : (
                       <SortTh key={c.key} {...rxHead(c.key, c.type)} colProps={rxCo.colProps(c.key)} dropTarget={rxCo.dropTarget}
@@ -2244,7 +2294,7 @@ export default function InsuranceClaimDetailPage() {
                   {sortedRx.map(rx => (
                     <RxRow key={rx.id} rx={rx} claimId={id} discPcts={discPcts} onRefresh={load} sug={nameSug[rx.id]}
                       overlayDate={dateOverlays[`${rx.softech_docnumber}|${rx.softech_branchcode}`]}
-                      selected={selRx.has(rx.id)} onToggleSelect={() => toggleSelRx(rx.id)} order={rxOrder} />
+                      boxProps={rxSel.boxProps(rx)} failNote={_failOf(rxFailed, rx.id, rxSel.isSelected(rx.id))} order={rxOrder} />
                   ))}
                   {sortedManual.map(m => (
                     <ManualRxRow key={`m${m.id}`} mrx={m} claimId={id} onRefresh={load} onManage={() => setTab('manual')} order={rxOrder} />
@@ -2252,6 +2302,12 @@ export default function InsuranceClaimDetailPage() {
                 </tbody>
               </table>
             </div>
+            <SelectionBar selection={rxSel}>
+              <button onClick={bulkExcludeSelected} disabled={bulkBusy} data-tour="insurance-claim-rx-bulk-exclude"
+                className="text-xs px-3 py-1 rounded bg-red-600 text-white hover:bg-red-700 disabled:opacity-50">
+                {bulkBusy ? '…' : `استثناء المحدد (${rxSel.count})`}
+              </button>
+            </SelectionBar>
           </div>
         </div>
       )}
@@ -2326,6 +2382,7 @@ function ResyncModal({ claimId, claim, onClose, onRefresh }) {
   const [pv, setPv]       = useState(null)
   const [loading, setLoading] = useState(false)
   const [err, setErr]     = useState(null)
+  // table UX 2b: not row selection — a modal's one-off approve list (changed Rx to re-freeze), not a list of ticked rows
   const [approved, setApproved] = useState(new Set())   // changed rx_ids to re-freeze
   const [busy, setBusy]   = useState(false)
   const [done, setDone]   = useState(null)
@@ -2786,17 +2843,18 @@ function RosterCheckView({ claimId, onRefresh }) {
   const [data, setData]   = useState(null)
   const [loading, setLoad] = useState(true)
   const [cats, setCats]   = useState(new Set(['wrong', 'shared']))
-  const [sel, setSel]     = useState(new Set())
+  const [loadVer, setLoadVer] = useState(0)     // bumps when the roster is opened / re-read from scratch → clears the ticks
+  const [failedBy, setFailedBy] = useState({})  // row key → why the last bulk action left it ticked
   const [busy, setBusy]   = useState(false)
   const [msg, setMsg]     = useState(null)
-  const load = () => {
+  // Nothing is ever ticked by itself — not on open. «تحديد المطابقات الكاملة» is explicit. After one of our own actions
+  // the list is read again WITHOUT clearing (keepTicks): a row the action did not finish must stay ticked.
+  const load = (keepTicks = false) => {
     setLoad(true)
     insuranceApi.rosterCheck(claimId)
       .then(r => {
         setData(r.data)
-        // Nothing is ever ticked by itself — not on open, not after an action — so the
-        // next click can only act on rows the user picked. «تحديد المطابقات الكاملة» is explicit.
-        setSel(new Set())
+        if (!keepTicks) setLoadVer(v => v + 1)
       })
       .catch(e => setMsg(e.response?.data?.error || 'تعذّر فحص سجل المرضى'))
       .finally(() => setLoad(false))
@@ -2807,34 +2865,49 @@ function RosterCheckView({ claimId, onRefresh }) {
   const { sorted: rows, headerProps } = useSortableRows(shown, {
     defaultSort: { key: 'category', dir: 'asc', type: 'number' }, getValue: _rosterSortVal,
   })
-  const toggle = (id) => setSel(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n })
-  const kb = useGridKeyboard({
-    rows, getKey: _rosterKey,
-    onToggle: r => toggle(_rosterKey(r)),
-    onSelectAll: () => setSel(new Set(rows.map(_rosterKey))),
-  })
+  // table UX 2b: ticks follow the rows shown; the category filter or a fresh load clears them
+  const sel = useRowSelection({ rows, getKey: _rosterKey, isSelectable: _ALWAYS,
+    resetKey: `${claimId}|${loadVer}|${[...cats].sort().join(',')}` })
+  const kb = useGridKeyboard({ rows, getKey: _rosterKey, ...sel.kbProps })
   const toggleCat = (c) => setCats(s => { const n = new Set(s); n.has(c) ? n.delete(c) : n.add(c); return n })
   const errText = (e, fb) => !e.response ? 'تعذّر الاتصال بالسيرفر'
     : (e.response.data?.error || e.response.data?.detail || `${fb} (خطأ ${e.response.status})`)
 
-  const picked = () => (data?.rows || []).filter(r => sel.has(_rosterKey(r)))
+  const picked = () => (data?.rows || []).filter(r => sel.isSelected(_rosterKey(r)))
   const idsOf = (rs) => ({
     prescription_ids: rs.filter(r => r.kind !== 'manual').map(r => r.prescription_id),
     manual_rx_ids:    rs.filter(r => r.kind === 'manual').map(r => r.manual_rx_id),
   })
-  const decide = async (rs, verdict, target = null) => {
-    const ids = rs
-    if (!ids.length) return
-    setBusy(true); setMsg(null)
+  // rosterDecision records a verdict and answers {updated, verdict}. One call, so it is all-or-nothing from here: the
+  // ticked rows are done only if it answered updated ≥ rows sent. `bulk` = the bar's button (acts on every ticked row);
+  // a row's own button acts on that row alone and never changes the other ticks.
+  const decide = async (rs, verdict, target = null, { bulk = false } = {}) => {
+    if (!rs.length) return
+    const keys = rs.map(_rosterKey)
+    setBusy(true); setMsg(null); setFailedBy({})
     try {
-      await insuranceApi.rosterDecision(claimId, { ...idsOf(rs), verdict, target })
-      setSel(new Set())
-      setMsg(verdict === 'member' ? `سُجّل ${ids.length} اسم كتابع لهذه الجهة — لن يُعلَّم مجدداً`
-        : verdict === 'clear' ? 'أُلغي القرار' : `سُجّل ${ids.length} اسم كغير تابع لهذه الجهة`)
-      load()
-    } catch (e) { setMsg(errText(e, 'تعذّر حفظ القرار')) } finally { setBusy(false) }
+      const { data: res } = await insuranceApi.rosterDecision(claimId, { ...idsOf(rs), verdict, target })
+      if (!(Number(res?.updated) >= rs.length)) {
+        const why = `سُجّل ${res?.updated ?? 0} من ${rs.length} — راجع`
+        if (bulk) setFailedBy(Object.fromEntries(keys.map(k => [k, why])))
+        setMsg(why)
+      } else {
+        if (bulk) setFailedBy(settleBulk({ done: keys, failed: [] }, { selection: sel }))
+        else { const gone = new Set(keys); sel.setOnly([...sel.selected].filter(k => !gone.has(k))) }
+        setMsg(verdict === 'member' ? `سُجّل ${rs.length} اسم كتابع لهذه الجهة — لن يُعلَّم مجدداً`
+          : verdict === 'clear' ? 'أُلغي القرار' : `سُجّل ${rs.length} اسم كغير تابع لهذه الجهة`)
+      }
+      load(true)
+    } catch (e) {
+      const why = errText(e, 'تعذّر حفظ القرار')
+      if (bulk) setFailedBy(Object.fromEntries(keys.map(k => [k, why])))
+      setMsg(why)
+    } finally { setBusy(false) }
   }
 
+  // «استبعاد»: bulk-exclude answers with counts only and the manual receipts go one by one, so the claim is read again
+  // afterwards. A ticked row is done only if the fresh claim lists it as excluded; the rest stay ticked with the reason
+  // (the error, if a call failed). If the claim cannot be read nothing is marked done.
   const doExclude = async () => {
     const rs = picked()
     if (!rs.length) return
@@ -2843,25 +2916,39 @@ function RosterCheckView({ claimId, onRefresh }) {
     const tops = [...new Set(rs.map(r => r.where[0]?.label).filter(Boolean))]
     const reason = tops.length === 1 ? `تخصيص خاطئ ← ${tops[0]}` : 'تخصيص خاطئ — يتبع جهة أخرى'
     if (!await confirmInline(`استبعاد ${rs.length} روشتة من هذه المطالبة لإعادة فوترتها على جهتها الصحيحة؟ يمكن التراجع بإعادة إدراجها.`)) return
-    setBusy(true); setMsg(null)
+    setBusy(true); setMsg(null); setFailedBy({})
+    let excluded = null
+    let err = null
     try {
-      let excluded = ids.length ? (await insuranceApi.bulkExclude(claimId, ids, reason)).data : null
+      excluded = ids.length ? (await insuranceApi.bulkExclude(claimId, ids, reason)).data : null
       for (const mid of manualIds) await insuranceApi.updateManualRx(claimId, mid, { is_excluded: true })
       await insuranceApi.rosterDecision(claimId, { prescription_ids: ids, manual_rx_ids: manualIds, verdict: 'not_member', note: reason })
-      setMsg(`تم استبعاد ${(excluded?.excluded || 0) + manualIds.length} روشتة`
-        + (excluded ? ` · الصافى الآن ${fmt(excluded.claim_net_after)}` : ''))
-      setSel(new Set()); load(); onRefresh && onRefresh()
-    } catch (e) { setMsg(errText(e, 'تعذّر الاستبعاد')) } finally { setBusy(false) }
+    } catch (e) { err = errText(e, 'تعذّر الاستبعاد') }
+    let seen = null
+    try { seen = await _readExcluded(claimId) } catch { seen = null }
+    const isOut = (r) => (r.kind === 'manual' ? seen.manual.has(r.manual_rx_id) : seen.rx.has(r.prescription_id))
+    const done = []
+    const failed = []
+    for (const r of rs) {
+      const key = _rosterKey(r)
+      if (!seen) failed.push({ id: key, detail: _READ_FAILED })
+      else if (isOut(r)) done.push(key)
+      else failed.push({ id: key, detail: err || _NOT_EXCLUDED_WHY })
+    }
+    setFailedBy(settleBulk({ done, failed }, { selection: sel }))
+    setMsg(err || (`تم استبعاد ${(excluded?.excluded || 0) + manualIds.length} روشتة`
+      + (excluded ? ` · الصافى الآن ${fmt(excluded.claim_net_after)}` : '')
+      + (failed.length ? ` · ${failed.length} لم تُستبعد` : '')))
+    load(true); onRefresh && onRefresh()
+    setBusy(false)
   }
 
   const rth = (align = 'right') => `text-${align} px-2 py-2 font-semibold whitespace-nowrap`
   const co = useColumnOrder('insurance.claim.roster', [
     { key: 'sel', pinned: true, th: 'px-2 py-2 w-8',
-      label: <input type="checkbox" title="تحديد الكل"
-        checked={rows.length > 0 && rows.every(r => sel.has(_rosterKey(r)))}
-        onChange={e => setSel(e.target.checked ? new Set(rows.map(_rosterKey)) : new Set())} />,
+      label: <SelectAllBox selection={sel} label="تحديد كل الصفوف الظاهرة" />,
       cell: r => <td className="px-2 py-1.5 text-center">
-        <input type="checkbox" checked={sel.has(_rosterKey(r))} onChange={() => toggle(_rosterKey(r))} />
+        <input type="checkbox" {...sel.boxProps(r)} aria-label={`تحديد ${r.patient_name || ''}`} />
       </td> },
     { key: 'sequence', label: 'م', th: rth('center'),
       cell: r => <td className="px-2 py-1.5 text-center font-mono text-gray-500">{r.sequence || '—'}</td> },
@@ -2870,6 +2957,7 @@ function RosterCheckView({ claimId, onRefresh }) {
         {r.patient_name}
         {r.kind === 'manual' && <span className="mr-1 text-[10px] rounded px-1 bg-gray-100 text-gray-600">يدوية</span>}
         {r.deducted && <span className="mr-1 text-[10px] rounded px-1 bg-red-100 text-red-700" title="سُجّل خصم «المريض لا يتبع الجهة» على هذه الروشتة">خصمتها الشركة</span>}
+        {_failNote(_failOf(failedBy, _rosterKey(r), sel.isSelected(_rosterKey(r))))}
       </td>) },
     { key: 'category', label: 'الحالة', th: rth('center'), cell: r => {
       const cat = _ROSTER_CAT[r.category]
@@ -2946,19 +3034,11 @@ function RosterCheckView({ claimId, onRefresh }) {
       {msg && <div className="mb-3 rounded border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800">{msg}</div>}
 
       <div className="mb-3 flex gap-2 flex-wrap">
-        <button onClick={doExclude} disabled={busy || sel.size === 0} data-tour="insurance-claim-roster-exclude"
-          className="px-3 py-2 bg-red-600 text-white text-sm rounded hover:bg-red-700 disabled:opacity-50">
-          {busy ? 'جارٍ…' : `استبعاد المحدد (${sel.size})`}
-        </button>
-        <button onClick={() => setSel(new Set(rows.filter(x => x.category === 'wrong' && x.confidence === 'full').map(_rosterKey)))}
+        <button onClick={() => sel.setOnly(rows.filter(x => x.category === 'wrong' && x.confidence === 'full').map(_rosterKey))}
           disabled={busy || !rows.some(x => x.category === 'wrong' && x.confidence === 'full')}
           data-tour="insurance-claim-roster-select-full"
           className="px-3 py-2 bg-white border border-gray-300 text-gray-700 text-sm rounded hover:bg-gray-50 disabled:opacity-40">
           تحديد المطابقات الكاملة ({rows.filter(x => x.category === 'wrong' && x.confidence === 'full').length})
-        </button>
-        <button onClick={() => decide(picked(), 'member')} disabled={busy || sel.size === 0} data-tour="insurance-claim-roster-member"
-          className="px-3 py-2 bg-white border border-green-600 text-green-700 text-sm rounded hover:bg-green-50 disabled:opacity-50">
-          يتبع هذه الجهة ({sel.size})
         </button>
       </div>
 
@@ -2981,6 +3061,16 @@ function RosterCheckView({ claimId, onRefresh }) {
           </tbody>
         </table>
       </div>
+      <SelectionBar selection={sel}>
+        <button onClick={doExclude} disabled={busy || sel.count === 0} data-tour="insurance-claim-roster-exclude"
+          className="px-3 py-1 bg-red-600 text-white text-sm rounded hover:bg-red-700 disabled:opacity-50">
+          {busy ? 'جارٍ…' : `استبعاد المحدد (${sel.count})`}
+        </button>
+        <button onClick={() => decide(picked(), 'member', null, { bulk: true })} disabled={busy || sel.count === 0} data-tour="insurance-claim-roster-member"
+          className="px-3 py-1 bg-white border border-green-600 text-green-700 text-sm rounded hover:bg-green-50 disabled:opacity-50">
+          يتبع هذه الجهة ({sel.count})
+        </button>
+      </SelectionBar>
     </div>
   )
 }
@@ -2988,12 +3078,14 @@ function RosterCheckView({ claimId, onRefresh }) {
 // ── Manual separation lists (قوائم الفصل) ─────────────────────────────────────
 const _sepMatchValue = (m, k) => (k === 'match_type' ? (m.match_type === 'full' ? 0 : 1)   // full first
   : k === 'reviewed' ? (m.reviewed ? 1 : 0) : m[k])
+const _sepKey = (m) => m.prescription_id
 function SeparationListsView({ claimId, onRefresh }) {
   const { confirm: confirmInline, ui: confirmUi } = useConfirm()
   const [data, setData]   = useState(null)
   const [listId, setListId] = useState('')
   const [loading, setLoad]  = useState(true)
-  const [sel, setSel]       = useState(new Set())
+  const [loadVer, setLoadVer] = useState(0)     // bumps on every fresh load of the matches → clears the ticks
+  const [failedBy, setFailedBy] = useState({})  // prescription id → why the last bulk exclude left it ticked
   const [busy, setBusy]     = useState(false)
   const [msg, setMsg]       = useState(null)
   const navigate = useNavigate()
@@ -3001,18 +3093,22 @@ function SeparationListsView({ claimId, onRefresh }) {
     defaultSort: { key: 'match_type', dir: 'asc', type: 'number' }, getValue: _sepMatchValue,
   })
 
-  const load = (lid) => {
+  // never pre-ticked — see «تحديد المطابقات الكاملة». After our own exclude the matches are read again WITHOUT
+  // clearing (keepTicks): a row the exclude did not finish must stay ticked.
+  const load = (lid, keepTicks = false) => {
     setLoad(true)
     insuranceApi.separationMatches(claimId, lid || '')
       .then(r => {
         setData(r.data)
-        setSel(new Set())   // never pre-ticked — see «تحديد المطابقات الكاملة»
+        if (!keepTicks) setLoadVer(v => v + 1)
       })
       .finally(() => setLoad(false))
   }
   useEffect(() => { load(listId) }, [claimId, listId])   // eslint-disable-line
 
-  const toggle = (id) => setSel(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n })
+  // table UX 2b: a match already excluded cannot be ticked; a list change or a fresh load clears the ticks
+  const sel = useRowSelection({ rows: sortedMatches, getKey: _sepKey, isSelectable: _NOT_EXCLUDED,
+    resetKey: `${claimId}|${listId}|${loadVer}` })
 
   const errText = (e, fallback) => {
     if (!e.response) return 'تعذّر الاتصال بالسيرفر — تأكد أن السيرفر يعمل ثم أعد المحاولة'
@@ -3033,25 +3129,36 @@ function SeparationListsView({ claimId, onRefresh }) {
     } catch (e) { setMsg(errText(e, 'تعذّر تعليم المراجعة')) }
   }
 
+  // bulk-exclude answers with counts only ({excluded, claim_net_after}), so the claim is read again afterwards: a ticked
+  // match is done only if the fresh claim lists it as excluded; the rest stay ticked with the reason (the error, if the
+  // call failed). If the claim cannot be read nothing is marked done.
   const doExclude = async () => {
-    const ids = [...sel]
+    const ids = [...sel.selected]
     if (!ids.length) return
     if (!await confirmInline(`استبعاد ${ids.length} روشتة من هذه المطالبة (لفصلها إلى مطالبة أخرى)؟ يمكن التراجع بإعادة إدراجها.`)) return
-    setBusy(true); setMsg(null)
-    try {
-      const { data: res } = await insuranceApi.bulkExclude(claimId, ids, 'فصل — قائمة الأسماء')
-      setMsg(`تم استبعاد ${res.excluded} روشتة · الصافى الآن ${fmt(res.claim_net_after)}`)
-      setSel(new Set()); load(listId); onRefresh && onRefresh()
-    } catch (e) { setMsg(errText(e, 'تعذّر الاستبعاد')) } finally { setBusy(false) }
+    setBusy(true); setMsg(null); setFailedBy({})
+    let res = null
+    let err = null
+    try { res = (await insuranceApi.bulkExclude(claimId, ids, 'فصل — قائمة الأسماء')).data } catch (e) { err = errText(e, 'تعذّر الاستبعاد') }
+    let seen = null
+    try { seen = await _readExcluded(claimId) } catch { seen = null }
+    const failed = ids.filter(i => !seen || !seen.rx.has(i))
+      .map(i => ({ id: i, detail: !seen ? _READ_FAILED : (err || _NOT_EXCLUDED_WHY) }))
+    const bad = new Set(failed.map(f => f.id))
+    setFailedBy(settleBulk({ done: ids.filter(i => !bad.has(i)), failed }, { selection: sel }))
+    setMsg(err || `تم استبعاد ${res?.excluded ?? 0} روشتة · الصافى الآن ${fmt(res?.claim_net_after)}`
+      + (failed.length ? ` · ${failed.length} لم تُستبعد` : ''))
+    load(listId, true); onRefresh && onRefresh()
+    setBusy(false)
   }
 
   const sth = (align = 'right') => `text-${align} px-2 py-2 font-semibold whitespace-nowrap`
   const co = useColumnOrder('insurance.claim.separation', [
-    { key: 'sel', pinned: true, label: '', th: 'px-2 py-2 w-8', cell: m => (
+    { key: 'sel', pinned: true, th: 'px-2 py-2 w-8',
+      label: <SelectAllBox selection={sel} label="تحديد كل المطابقات الظاهرة" />,
+      cell: m => (
       <td className="px-2 py-1.5 text-center">
-        <input type="checkbox" checked={sel.has(m.prescription_id)}
-          disabled={m.is_excluded}
-          onChange={() => toggle(m.prescription_id)} />
+        <input type="checkbox" {...sel.boxProps(m)} aria-label={`تحديد ${m.patient_name || ''}`} />
       </td>) },
     { key: 'sequence', label: 'م', type: 'number', th: sth('center'),
       cell: m => <td className="px-2 py-1.5 text-center font-mono text-gray-500">{m.sequence || '—'}</td> },
@@ -3059,6 +3166,7 @@ function SeparationListsView({ claimId, onRefresh }) {
       <td className="px-2 py-1.5 font-medium text-gray-800">
         {m.patient_name}
         {m.dept_name && <span className="block text-[10px] text-gray-400">{m.dept_name}</span>}
+        {_failNote(_failOf(failedBy, m.prescription_id, sel.isSelected(m.prescription_id)))}
       </td>) },
     { key: 'matched_name', label: 'الاسم في القائمة', th: sth(), cell: m => <td className="px-2 py-1.5 text-gray-600">{m.matched_name}</td> },
     { key: 'match_type', label: 'المطابقة', type: 'number', th: sth('center'), cell: m => (
@@ -3119,19 +3227,11 @@ function SeparationListsView({ claimId, onRefresh }) {
       {msg && <div className="mb-3 rounded border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800">{msg}</div>}
 
       <div className="mb-3 flex gap-2">
-        <button onClick={doExclude} disabled={busy || sel.size === 0} data-tour="insurance-claim-separation-exclude"
-          className="px-3 py-2 bg-red-600 text-white text-sm rounded hover:bg-red-700 disabled:opacity-50">
-          {busy ? 'جارٍ…' : `استبعاد المحدد (${sel.size})`}
-        </button>
-        <button onClick={() => setSel(new Set(data.matches.filter(m => m.match_type === 'full' && !m.is_excluded).map(m => m.prescription_id)))}
+        <button onClick={() => sel.setOnly(data.matches.filter(m => m.match_type === 'full' && !m.is_excluded).map(m => m.prescription_id))}
           disabled={!data.matches.some(m => m.match_type === 'full' && !m.is_excluded)}
           data-tour="insurance-claim-separation-select-full"
           className="px-3 py-2 bg-white border border-gray-300 text-gray-700 text-sm rounded hover:bg-gray-50 disabled:opacity-40">
           تحديد المطابقات الكاملة ({data.matches.filter(m => m.match_type === 'full' && !m.is_excluded).length})
-        </button>
-        <button data-tour="insurance-claim-separation-mark-reviewed" onClick={() => setReviewed([...sel], true)} disabled={sel.size === 0}
-          className="px-3 py-2 bg-green-600 text-white text-sm rounded hover:bg-green-700 disabled:opacity-50">
-          تعليم المحدد كمُراجَع ({sel.size})
         </button>
         <button data-tour="insurance-claim-separation-mark-all" onClick={() => setReviewed(data.matches.map(m => m.prescription_id), true)}
           className="px-3 py-2 bg-white border border-gray-300 text-gray-700 text-sm rounded hover:bg-gray-50">
@@ -3154,6 +3254,16 @@ function SeparationListsView({ claimId, onRefresh }) {
           </tbody>
         </table>
       </div>
+      <SelectionBar selection={sel}>
+        <button onClick={doExclude} disabled={busy || sel.count === 0} data-tour="insurance-claim-separation-exclude"
+          className="px-3 py-1 bg-red-600 text-white text-sm rounded hover:bg-red-700 disabled:opacity-50">
+          {busy ? 'جارٍ…' : `استبعاد المحدد (${sel.count})`}
+        </button>
+        <button data-tour="insurance-claim-separation-mark-reviewed" onClick={() => setReviewed([...sel.selected], true)} disabled={sel.count === 0}
+          className="px-3 py-1 bg-green-600 text-white text-sm rounded hover:bg-green-700 disabled:opacity-50">
+          تعليم المحدد كمُراجَع ({sel.count})
+        </button>
+      </SelectionBar>
     </div>
   )
 }
@@ -3185,6 +3295,7 @@ function NameReviewTab({ claimId, onRefresh }) {
   const { confirm: confirmInline, ui: confirmUi } = useConfirm()
   const [rows, setRows]     = useState(null)
   const [loading, setLoading] = useState(true)
+  // table UX 2b: not row selection — each ticked row carries the name the user chose for it ({rx_id: name}), which the shared hook (keys only) cannot hold
   const [sel, setSel]       = useState({})     // rx_id → chosen name
   const [busy, setBusy]     = useState(false)
   const [msg, setMsg]       = useState(null)
@@ -4368,6 +4479,7 @@ function SoftechRepriceTab({ claimId, claim }) {
   // ② item-code → multi-receipt batch
   const [bCode, setBCode]   = useState('')
   const [bList, setBList]   = useState(null)        // {receipts:[...]}
+  // table UX 2b: not row selection — it only feeds a read-only preview; the SOFTECH write is the server-pinned plan with a typed count
   const [bSel, setBSel]     = useState(new Set())
   const [bPrice, setBPrice] = useState('')
   // the previewed plan under review (one at a time) and which section built it
@@ -5182,6 +5294,8 @@ function DualOriginTable({ items, reviewSel, setReviewSel, reviewBusy, applyRevi
   )
 }
 
+const _lineKey = (l) => l.line_id
+const _hasLine = (l) => !!l.line_id
 function DiscrepancyTab({ claimId, claim, onRefresh }) {
   const toast = useToast()
   const { confirm: confirmInline, ui: confirmUi } = useConfirm()
@@ -5197,7 +5311,10 @@ function DiscrepancyTab({ claimId, claim, onRefresh }) {
   const [applyMsg, setApplyMsg]   = useState(null)
   const [applyPrice, setApplyPrice]       = useState(true)
   const [applyCategory, setApplyCategory] = useState(true)
-  const [selLines, setSelLines] = useState(() => new Set())   // chosen line_ids (empty = all)
+  // table UX 2b: ticked drifted lines. Empty NEVER means all: «تطبيق على المحدد» needs ticks, and the whole claim goes
+  // only through the explicit «تطبيق على كل البنود المتغيّرة» (all: true).
+  const sel = useRowSelection({ rows: data?.lines, getKey: _lineKey, isSelectable: _hasLine, resetKey: String(claimId) })
+  const [lineFailed, setLineFailed] = useState({})   // line id → why the last apply left it ticked
 
   const [history, setHistory] = useState([])
   const loadHistory = () => insuranceApi.applyHistory(claimId).then(r => setHistory(r.data)).catch(() => {})
@@ -5293,13 +5410,18 @@ function DiscrepancyTab({ claimId, claim, onRefresh }) {
     } finally { setExporting(false) }
   }
 
-  const applyMaster = async () => {
+  // `all` = the explicit whole-claim button (sends all: true); otherwise only the ticked lines (line_ids).
+  // The answer has counts and skipped[{line_id, error}] but not which lines changed, so the drift list is read again:
+  // a ticked line is done only if it was not skipped AND is gone from the fresh list; a skipped one carries its error,
+  // one that is neither skipped nor fixed stays ticked as «لم يُحدَّث», and if the list cannot be read nothing is done.
+  const applyMaster = async (all) => {
     if (!applyPrice && !applyCategory) return
-    const ids = selLines.size ? [...selLines] : null
+    const ids = all ? null : [...sel.selected]
+    if (!all && !ids.length) return
     const scope = ids ? `${ids.length} بند محدد` : 'كل البنود المتغيّرة'
     const what = [applyCategory && 'التصنيف', applyPrice && 'الأسعار'].filter(Boolean).join(' و')
     if (!await confirmInline(`سيتم تحديث ${scope} لتطابق ${what} الحالية في الكتالوج. هذا الإجراء يعدّل قيم المطالبة المجمّدة (قابل للتراجع). متابعة؟`)) return
-    setApplying(true); setApplyMsg(null)
+    setApplying(true); setApplyMsg(null); setLineFailed({})
     try {
       const { data: res } = await insuranceApi.applyCurrentMaster(claimId, {
         apply_price: applyPrice, apply_category: applyCategory,
@@ -5314,11 +5436,29 @@ function DiscrepancyTab({ claimId, claim, onRefresh }) {
           + (res.skipped_count > 8 ? ' …' : '')
       }
       setApplyMsg(msg)
-      setSelLines(new Set())
-      await reload(); await loadHistory()
+      const skipped = new Map((res.skipped || []).filter(x => x.line_id != null).map(x => [x.line_id, x.error || 'تعذّر']))
+      let fresh = null
+      try { fresh = (await insuranceApi.discrepancy(claimId)).data; setData(fresh) } catch { fresh = null }
+      if (ids) {
+        const left = fresh ? new Set((fresh.lines || []).map(l => l.line_id)) : null
+        const done = []
+        const failed = []
+        for (const i of ids) {
+          if (skipped.has(i)) failed.push({ id: i, detail: skipped.get(i) })
+          else if (!left) failed.push({ id: i, detail: _READ_FAILED })
+          else if (left.has(i)) failed.push({ id: i, detail: 'لم يُحدَّث' })
+          else done.push(i)
+        }
+        setLineFailed(settleBulk({ done, failed }, { selection: sel }))
+      } else {
+        setLineFailed(Object.fromEntries(skipped))   // «all» acts on no ticks: only skipped lines get a reason
+      }
+      await loadHistory()
       onRefresh && onRefresh()
     } catch (e) {
-      setApplyMsg(e.response?.data?.error || 'تعذّر تطبيق التحديث')
+      const why = e.response?.data?.error || 'تعذّر تطبيق التحديث'
+      setApplyMsg(why)
+      if (ids) setLineFailed(Object.fromEntries(ids.map(i => [i, why])))
     } finally { setApplying(false) }
   }
 
@@ -5331,24 +5471,15 @@ function DiscrepancyTab({ claimId, claim, onRefresh }) {
 
   const deltaCls = v => v > 0.005 ? 'text-green-600' : v < -0.005 ? 'text-red-600' : 'text-gray-400'
 
-  const driftLines = data.lines || []
-  const allLineIds = driftLines.map(l => l.line_id).filter(Boolean)
-  const allSelected = allLineIds.length > 0 && allLineIds.every(id => selLines.has(id))
-  const toggleLine = (id) => setSelLines(prev => {
-    const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n
-  })
-  const toggleAll = () => setSelLines(prev =>
-    allLineIds.every(id => prev.has(id)) ? new Set() : new Set(allLineIds))
-
   const columns = [
     { key: '_sel', sortable: false, pinned: true, width: 40, align: 'center',
       label: (
-        <input type="checkbox" checked={allSelected} onChange={toggleAll}
-          onClick={e => e.stopPropagation()} title="تحديد الكل" />
+        <span onClick={e => e.stopPropagation()}><SelectAllBox selection={sel} label="تحديد كل البنود الظاهرة" /></span>
       ),
+      // plain toggle, no Shift range: DataTable sorts the rows itself, so the order shown is not ours to range over
       render: (_v, r) => (
-        <input type="checkbox" checked={selLines.has(r.line_id)}
-          onChange={() => toggleLine(r.line_id)} disabled={!r.line_id} />
+        <input type="checkbox" {...sel.boxProps(r)} onClick={() => sel.toggle(r.line_id)}
+          aria-label={`تحديد ${r.item_name || r.itemcode || ''}`} />
       ) },
     { key: 'sequence', label: 'م', type: 'number', width: 45, align: 'center',
       render: (v) => <span className="font-mono text-xs text-gray-500">{v || '—'}</span> },
@@ -5358,7 +5489,8 @@ function DiscrepancyTab({ claimId, claim, onRefresh }) {
       render: (v) => <span className="font-mono text-xs text-gray-600">{v}</span> },
     { key: 'itemcode', label: 'الكود', type: 'text', width: 70,
       render: (v) => <span className="font-mono text-xs text-gray-500">{v}</span> },
-    { key: 'item_name', label: 'الصنف', type: 'text', width: 180 },
+    { key: 'item_name', label: 'الصنف', type: 'text', width: 180,
+      render: (v, r) => <>{v}{_failNote(_failOf(lineFailed, r.line_id, sel.isSelected(r.line_id)))}</> },
     { key: 'quantity', label: 'كمية', type: 'number', width: 60, align: 'center' },
     { key: 'frozen_unit_price', label: 'سعر مجمّد', type: 'number', width: 95, align: 'left',
       render: v => fmt(v) },
@@ -5462,18 +5594,18 @@ function DiscrepancyTab({ claimId, claim, onRefresh }) {
           الأسعار
         </label>
         <div className="h-6 w-px bg-gray-200" />
-        <span className={`text-xs ${selLines.size ? 'text-blue-700 font-medium' : 'text-gray-400'}`}>
-          {selLines.size ? `${selLines.size} بند محدد` : 'لم يُحدَّد بند (سيُطبَّق على الكل)'}
+        <span className={`text-xs ${sel.count ? 'text-blue-700 font-medium' : 'text-gray-400'}`}>
+          {sel.count ? `${sel.count} بند محدد` : 'لم يُحدَّد بند — لن يُطبَّق شىء إلا بزر «كل البنود المتغيّرة»'}
         </span>
-        {selLines.size > 0 && (
-          <button onClick={() => setSelLines(new Set())}
-            className="text-xs text-gray-500 underline hover:text-gray-700">مسح التحديد</button>
-        )}
-        <button onClick={applyMaster} disabled={applying || !hasDrift || (!applyPrice && !applyCategory)} data-tour="insurance-claim-discrepancy-apply-catalog"
+        <button onClick={() => applyMaster(false)} disabled={applying || !hasDrift || sel.count === 0 || (!applyPrice && !applyCategory)}
+          data-tour="insurance-claim-discrepancy-apply-catalog"
           className="px-3 py-2 bg-blue-600 text-white text-sm rounded hover:bg-blue-700 disabled:opacity-50">
-          {applying ? 'جارٍ التطبيق…'
-            : selLines.size ? `تطبيق على المحدد (${selLines.size})`
-            : 'تطبيق بيانات الكتالوج على الكل'}
+          {applying ? 'جارٍ التطبيق…' : `تطبيق على المحدد (${sel.count})`}
+        </button>
+        <button onClick={() => applyMaster(true)} disabled={applying || !hasDrift || (!applyPrice && !applyCategory)}
+          data-tour="insurance-claim-discrepancy-apply-all"
+          className="px-3 py-2 bg-white border border-blue-600 text-blue-700 text-sm rounded hover:bg-blue-50 disabled:opacity-50">
+          {applying ? 'جارٍ التطبيق…' : `تطبيق على كل البنود المتغيّرة (${s.changed_lines})`}
         </button>
         {applyMsg && <span className="text-xs text-gray-600">{applyMsg}</span>}
       </div>
@@ -5610,6 +5742,7 @@ function DiscrepancyTab({ claimId, claim, onRefresh }) {
             emptyLabel="لا توجد فروقات"
             maxHeight="calc(100vh - 460px)"
           />
+          <SelectionBar selection={sel} />
         </>
       )}
 
