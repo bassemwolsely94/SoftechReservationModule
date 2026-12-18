@@ -2569,7 +2569,7 @@ class InsuranceClaimViewSet(viewsets.ModelViewSet):
     def apply_current_master(self, request, pk=None):
         """
         Re-freeze the claim's lines + totals to current item master data.
-        Body (optional): { apply_price: bool=true, apply_category: bool=true }
+        Body: { line_ids: [...] } or { all: true }, plus optional { apply_price: bool=true, apply_category: bool=true }
         """
         claim = self.get_object()
         locked = self._locked_response(claim)
@@ -2590,6 +2590,10 @@ class InsuranceClaimViewSet(viewsets.ModelViewSet):
             if not line_ids:
                 return Response({'error': 'لم يتم تحديد أي بند'},
                                 status=status.HTTP_400_BAD_REQUEST)
+        elif request.data.get('all') is not True:
+            # an empty selection never means "all": the whole claim needs an explicit all=true
+            return Response({'error': 'حدّد البنود أو اختر الكل'},
+                            status=status.HTTP_400_BAD_REQUEST)
         try:
             result = apply_current_master(
                 claim, apply_price=bool(apply_price), apply_category=bool(apply_category),

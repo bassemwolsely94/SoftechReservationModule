@@ -245,7 +245,13 @@ class ReportAndExportTests(InsuranceR7Base):
         url = f'{C}{self.claim.pk}/apply-current-master/'
         self.assertEqual(self.api.post(url, {'line_ids': ['x']}, format='json').status_code, 400)
         self.assertEqual(self.api.post(url, {'line_ids': []}, format='json').status_code, 400)
+        # no ids and no explicit all -> refused (empty never means all)
         r = self.api.post(url, {}, format='json')
+        self.assertEqual(r.status_code, 400, r.content)
+        self.assertEqual(r.json()['error'], 'حدّد البنود أو اختر الكل')
+        r = self.api.post(url, {'all': False}, format='json')
+        self.assertEqual(r.status_code, 400, r.content)
+        r = self.api.post(url, {'all': True}, format='json')
         self.assertEqual(r.status_code, 200, r.content)
         self.assertEqual(self.api.post(f'{C}{self.claim.pk}/apply-runs/999999/revert/', {},
                                        format='json').status_code, 404)

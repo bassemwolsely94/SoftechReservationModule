@@ -717,7 +717,7 @@ function CandidatesTab({ scope }) {
       const skip = []
       let remaining = Infinity, guard = 0
       while (remaining > 0 && guard < 300) {
-        const { data: r } = await reconciliationApi.bulkWrite({ ...scope, ...(conf ? { confidence_class: conf } : {}), ...(strategy ? { strategy } : {}), skip_ids: skip })
+        const { data: r } = await reconciliationApi.bulkWrite({ all: true, ...scope, ...(conf ? { confidence_class: conf } : {}), ...(strategy ? { strategy } : {}), skip_ids: skip })
         t.written += r.written; t.already_present += r.already_present; t.skipped += r.skipped
         t.value += Number(r.written_value || 0)
         skip.push(...(r.skipped_ids || []))

@@ -5303,7 +5303,7 @@ function DiscrepancyTab({ claimId, claim, onRefresh }) {
     try {
       const { data: res } = await insuranceApi.applyCurrentMaster(claimId, {
         apply_price: applyPrice, apply_category: applyCategory,
-        ...(ids ? { line_ids: ids } : {}),
+        ...(ids ? { line_ids: ids } : { all: true }),
       })
       let msg = `تم التحديث: ${res.lines_updated} بند في ${res.prescriptions_updated} روشتة · `
         + `الصافى ${fmt(res.net_before)} ${fa()} ${fmt(res.net_after)} (${res.net_delta > 0 ? '+' : ''}${fmt(res.net_delta)})`
