@@ -53,7 +53,7 @@ const _chip = (acted) => (acted ? <span className="block text-[10px] text-green-
 const _FADE = (acted) => (acted ? 'opacity-50' : '')
 // the rows of a DataTable in the order shown (it reports it through onSorted), so Shift ranges follow the screen.
 // Same as taxinvoicing/ui.jsx useDisplayedRows: undefined until reported or if the row set changed meanwhile.
-function _useDisplayedRows(rows) {
+function useDisplayedRowsLocal(rows) {
   const [shown, setShown] = useState(null)
   const visible = useMemo(() => {
     if (!shown || shown.length !== rows.length) return undefined
@@ -5368,7 +5368,7 @@ function DiscrepancyTab({ claimId, claim, onRefresh }) {
   // only through the explicit «تطبيق على كل البنود المتغيّرة» (all: true).
   // lines the apply fixed leave the drift list on the re-read: they stay in place, faded, with a chip (not selectable)
   const acted = useActedRows({ rows: data?.lines, getKey: _lineKey, resetKey: String(claimId) })
-  const [visibleLines, onSorted] = _useDisplayedRows(acted.rows)   // Shift ranges follow the order DataTable shows
+  const [visibleLines, onSorted] = useDisplayedRowsLocal(acted.rows)   // Shift ranges follow the order DataTable shows
   const lineFree = useCallback(l => _hasLine(l) && !acted.actedOf(l.line_id), [acted.actedOf])
   const sel = useRowSelection({ rows: acted.rows, visibleRows: visibleLines, getKey: _lineKey, isSelectable: lineFree, resetKey: String(claimId) })
   const [lineFailed, setLineFailed] = useState({})   // line id → why the last apply left it ticked
