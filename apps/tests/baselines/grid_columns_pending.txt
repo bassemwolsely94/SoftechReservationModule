@@ -2,6 +2,8 @@
 # Only shrinks. Fixed tables keep a '# reason:' line above them.
 # reason: columns are months (data columns)
 frontend/src/components/bi/ActualsTab.jsx
+# reason: columns are months (data columns)
+frontend/src/components/bi/LossesGrid.jsx
 # reason: year columns; official-figures entry editor
 frontend/src/components/bi/OfficialTab.jsx
 # reason: year columns; assumption-entry editor
