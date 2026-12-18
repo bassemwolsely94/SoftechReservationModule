@@ -257,20 +257,34 @@ QUERY_CUSTOMERS = """
         ON pd.personcode = lc.phcode
 """
 
-# Customers delta (doc 40 §4.2), SHADOW only for now: the same columns, limited to rows stamped since the
+# Customers delta (doc 40 §4.2), SHADOW and ON: the same columns, limited to rows stamped since the
 # watermark. table_dumped has an index (localcustomers_dump); trans_time has none, so that read still scans
-# the table on the server. Both are read until SHADOW shows which one moves when a field changes (gate G2).
+# the table on the server. Both are needed: SHADOW (2026-12-16..18) found edits that only trans_time shows (G2).
 QUERY_CUSTOMERS_DELTA_DUMPED = QUERY_CUSTOMERS.rstrip() + """
     WHERE lc.table_dumped >= convert(datetime, ?)
 """
 QUERY_CUSTOMERS_DELTA_TRANS = QUERY_CUSTOMERS.rstrip() + """
     WHERE lc.trans_time >= convert(datetime, ?)
 """
-# PICs whose phone rows changed (a new phone, an edit, or a block — phoneblock is an update, so it is stamped).
+# PICs whose phone rows changed (a new phone, an edit, or a block — phoneblock is an update, so it is stamped),
+# with the newest stamp per PIC ([1], the ON watermark).
 QUERY_PHONE_PICS_DELTA = """
-    SELECT DISTINCT pp.personcode
+    SELECT pp.personcode, MAX(pp.modif_lastupdate)
     FROM SOFTECHDB9.dbo.personphones pp
     WHERE pp.modif_lastupdate >= convert(datetime, ?)
+    GROUP BY pp.personcode
+"""
+# ON: newest phone stamp over ALL rows, blocked ones included; the parameter caps it at "now", so one row with a
+# future date cannot push the watermark ahead of real edits.
+QUERY_PHONES_MAX_STAMP = """
+    SELECT MAX(pp.modif_lastupdate)
+    FROM SOFTECHDB9.dbo.personphones pp
+    WHERE pp.modif_lastupdate <= convert(datetime, ?)
+"""
+# ON: the personsdata fields shown on a customer. personsdata is ~1.8 k rows, so it is read in full every run.
+QUERY_PERSONSDATA_FIELDS = """
+    SELECT pd.personcode, pd.ptcode, pd.ptclassifcode, pd.personglobalcode
+    FROM SOFTECHDB9.dbo.personsdata pd
 """
 # Server-wide physical reads, read before and after each SHADOW delta read to show its HQ disk cost.
 QUERY_TOTAL_READS = 'SELECT @@total_read'
@@ -288,6 +302,18 @@ QUERY_CUSTOMER_PHONES = """
       AND pp.phoneno IS NOT NULL
     ORDER BY pp.personcode, pp.stckorderallow DESC, pp.phoneno
 """
+
+
+def customers_by_pic_sql(n):
+    """QUERY_CUSTOMERS limited to n PICs (bound values)."""
+    return QUERY_CUSTOMERS.rstrip() + '\n    WHERE lc.phcode IN (' + ', '.join(['?'] * n) + ')\n'
+
+
+def phones_by_pic_sql(n):
+    """QUERY_CUSTOMER_PHONES limited to n PICs (bound values): same filters and order, so the same two phones."""
+    return QUERY_CUSTOMER_PHONES.replace(
+        '    ORDER BY', '      AND pp.personcode IN (' + ', '.join(['?'] * n) + ')\n    ORDER BY')
+
 
 # ── SALES LINES — incremental (last 10 min) ───────────────────────────────────
 # Row layout (index-mapped in sync_sales):

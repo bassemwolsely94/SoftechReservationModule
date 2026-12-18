@@ -1318,9 +1318,10 @@ SLOW_REQUEST_MS = config('SLOW_REQUEST_MS', default=1000, cast=int)
 # of SHADOW with 0 misses and the owner's sign-off, S2). off = today's full read only. shadow = the full read
 # still writes; a small "changed since the watermark" read runs too and is only compared (apps/sync/delta.py).
 SYNC_DELTA_STOCK = config('SYNC_DELTA_STOCK', default='off')
-# Customers (doc 40 §4.2): off | shadow. shadow = the hourly full customer read still writes; three small reads
-# (localcustomers by table_dumped, by trans_time; personphones by modif_lastupdate) run too and are only compared,
-# to prove which stamp moves on an edit (gate G2) and what each read costs on the HQ disk. `on` is not built yet.
+# Customers (doc 40 §4.2): off | shadow | on. shadow = the hourly full customer read still writes; three small reads
+# (localcustomers by table_dumped, by trans_time; personphones by modif_lastupdate) run too and are only compared.
+# on = the small reads write, with one full read a day (first slow run after 04:00). `on` needs the owner's
+# sign-off (S2).
 SYNC_DELTA_CUSTOMERS = config('SYNC_DELTA_CUSTOMERS', default='off')
 # Performance Stage 2 (design §10): statement timeout for WEB requests only (request threads of
 # the Daphne processes, both the default and audit_log connections). The scheduler, management

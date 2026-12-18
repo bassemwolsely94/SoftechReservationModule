@@ -162,7 +162,7 @@ def run_full_sync(full_history=False, manual=False):
         total += lc.run(sync_items, sync_run)
         total += lc.run(sync_item_barcodes, sync_run)
         total += lc.run(sync_stock, sync_run, full=True)   # the full lane always reads in full (doc 40 §3.2)
-        total += lc.run(sync_customers, sync_run)
+        total += lc.run(sync_customers, sync_run, full=True)
         total += lc.run(sync_sales, sync_run, full_history=full_history)
         total += lc.run(sync_users, sync_run)
         total += lc.run(_maybe_sync_permissions, sync_run)
@@ -1241,34 +1241,11 @@ def sync_stock(conn, sync_run, full=False):
 
 # ── sync_customers ────────────────────────────────────────────────────────────
 
-def sync_customers(conn, sync_run):
-    """
-    Sync SOFTECHDB9.dbo.localcustomers → Customer.
-
-    Row layout (QUERY_CUSTOMERS with LEFT JOIN personsdata):
-      [0]  lc.branchcode
-      [1]  lc.branchcustcode          (softech_id / per-branch sequential number)
-      [2]  lc.branchcustname
-      [3]  lc.branchcustaddress1
-      [4]  lc.branchcustaddress2
-      [5]  lc.custdofbirth
-      [6]  lc.mobileno
-      [7]  lc.branchcustphone
-      [8]  lc.branchcustclassif       (branch-level fallback channel code)
-      [9]  lc.ischronic
-      [10] lc.phcode                  (PIC — global unique customer code)
-      [11] lc.orderbranchcode         (default delivery/order branch)
-      [12] pd.ptcode                  (person type — from personsdata; NULL if no PIC)
-      [13] pd.ptclassifcode           (channel code — AUTHORITATIVE; falls back to row[8])
-      [14] pd.personglobalcode        (global person code from personsdata)
-      [15..18] lc.phcodestatus, piclock, picdied, picpoints → account state (customers/account_state.py)
-      [19] lc.custdate   [20] lc.trans_time   [21] lc.table_dumped  (the last two: delta SHADOW stamps, doc 40 §4.2)
-
-    Person-type lookups:
-      persontypes       ptcode → ptdescr (Arabic label, e.g. '01' → 'عميل')
-      persontypesclassif (ptcode, ptclassifcode) → ptclassifdescr (channel label)
-    """
+def _customer_labels(conn):
+    """Person-type and channel labels from the two small SOFTECH lookup tables (also cached in our database).
+    Returns (pt_map, pc_map, pc_by_classif, ok); ok is False when the lookups could not be read."""
     # ── Pre-load person-type label lookups ────────────────────────────────────
+    ok = True
     pt_map: dict = {}   # ptcode → ptdescr
     pc_map: dict = {}   # (ptcode, ptclassifcode) → ptclassifdescr
     pc_by_classif: dict = {}  # ptclassifcode → ptclassifdescr (fallback, ignores ptcode)
@@ -1344,39 +1321,15 @@ def sync_customers(conn, sync_run):
 
     except Exception as lookup_err:
         logger.warning(f"Person-type lookup pre-load failed: {lookup_err}")
+        ok = False
 
-    # ── Pre-load all phones from personphones keyed by PIC (phcode) ───────────
-    pic_phone_map: dict = {}  # phcode → [primary_phone, alt_phone, ...]
-    from apps.sync import delta as _delta
-    _cust_mode = _delta.customers_mode()
-    _full_t0 = time.monotonic()
-    _phones_max = None        # largest personphones.modif_lastupdate (delta SHADOW watermark)
-    try:
-        ph_cur = conn.cursor()
-        ph_cur.execute(QUERY_CUSTOMER_PHONES)
-        for ph_row in ph_cur.fetchall():
-            pic   = str(ph_row[0] or '').strip()
-            phone = str(ph_row[1] or '').strip()
-            if pic and phone:
-                pic_phone_map.setdefault(pic, []).append(phone)
-            if _cust_mode != 'off' and len(ph_row) > 3:
-                st = _delta._stamp(ph_row[3])
-                if st is not None and (_phones_max is None or st > _phones_max):
-                    _phones_max = st
-        logger.info(f"Loaded phones for {len(pic_phone_map)} PICs from personphones")
-    except Exception as ph_err:
-        logger.warning(f"personphones pre-load failed (falling back to mobileno): {ph_err}")
+    return pt_map, pc_map, pc_by_classif, ok
 
-    cursor = conn.cursor()
-    cursor.execute(QUERY_CUSTOMERS)
-    rows = cursor.fetchall()
-    _full_ms = (time.monotonic() - _full_t0) * 1000
 
-    branch_map = {
-        b.softech_branch_id: b.id
-        for b in Branch.objects.only('id', 'softech_branch_id')
-    }
-
+def _build_customers(rows, pic_phone_map, labels, branch_map):
+    """QUERY_CUSTOMERS rows → unsaved Customer objects, shared by the full read and the delta read so both
+    produce the same customer. Returns (with_pic, without_pic, phones seen)."""
+    pt_map, pc_map, pc_by_classif = labels[:3]
     objs = []
     synced_phones = set()   # used for batch guest-merge
 
@@ -1471,8 +1424,11 @@ def sync_customers(conn, sync_run):
 
     with_pic    = list(seen_pic.values())
     without_pic = list(seen_id.values())
-    count       = len(with_pic) + len(without_pic)
+    return with_pic, without_pic, synced_phones
 
+
+def _customer_update_fields():
+    """The Customer fields SOFTECH owns: what every customers sync writes."""
     update_fields = [
         'softech_id', 'name', 'address', 'date_of_birth', 'preferred_branch_id',
         'phone', 'phone_alt',
@@ -1485,15 +1441,10 @@ def sync_customers(conn, sync_run):
     ]
     if hasattr(Customer, 'is_chronic_softech'):
         update_fields.append('is_chronic_softech')
+    return update_fields
 
-    # Delta SHADOW (doc 40 §4.2): note what really changed against our copy BEFORE this read overwrites it.
-    _shadow_in = None
-    if _cust_mode == 'shadow':
-        try:
-            _shadow_in = _delta.customer_changes(with_pic, without_pic, update_fields)
-        except Exception as e:
-            logger.warning(f"customer delta shadow: change check failed: {e}")
 
+def _write_customers(with_pic, without_pic, update_fields):
     if with_pic:
         Customer.objects.bulk_create(
             with_pic,
@@ -1511,15 +1462,21 @@ def sync_customers(conn, sync_run):
             batch_size=2000,
         )
 
+
+def _merge_guests(synced_phones):
+    """Re-link guests to the real customer with the same phone. synced_phones: the phones just read, or None
+    for "any guest" (a delta run reads few customers, but a guest may match one that did not change)."""
     # ── Batch guest-merge pass ────────────────────────────────────────────────
     # Instead of one per-row check, find all guest customers whose phones were
     # just synced in one query, then re-link their reservations in bulk.
-    if synced_phones:
+    if synced_phones is None or synced_phones:
         try:
             from apps.reservations.models import Reservation as _R
+            guest_qs = Customer.objects.filter(is_guest=True).exclude(phone='')
+            if synced_phones is not None:
+                guest_qs = guest_qs.filter(phone__in=synced_phones)
             guests = list(
-                Customer.objects.filter(is_guest=True, phone__in=synced_phones)
-                .values('id', 'phone')
+                guest_qs.values('id', 'phone')
             )
             if guests:
                 real_by_phone = {
@@ -1543,6 +1500,102 @@ def sync_customers(conn, sync_run):
         except Exception as merge_err:
             logger.warning(f"Batch guest-merge error: {merge_err}")
 
+
+def sync_customers(conn, sync_run, full=False):
+    """
+    Sync SOFTECHDB9.dbo.localcustomers → Customer.
+
+    Row layout (QUERY_CUSTOMERS with LEFT JOIN personsdata):
+      [0]  lc.branchcode
+      [1]  lc.branchcustcode          (softech_id / per-branch sequential number)
+      [2]  lc.branchcustname
+      [3]  lc.branchcustaddress1
+      [4]  lc.branchcustaddress2
+      [5]  lc.custdofbirth
+      [6]  lc.mobileno
+      [7]  lc.branchcustphone
+      [8]  lc.branchcustclassif       (branch-level fallback channel code)
+      [9]  lc.ischronic
+      [10] lc.phcode                  (PIC — global unique customer code)
+      [11] lc.orderbranchcode         (default delivery/order branch)
+      [12] pd.ptcode                  (person type — from personsdata; NULL if no PIC)
+      [13] pd.ptclassifcode           (channel code — AUTHORITATIVE; falls back to row[8])
+      [14] pd.personglobalcode        (global person code from personsdata)
+      [15..18] lc.phcodestatus, piclock, picdied, picpoints → account state (customers/account_state.py)
+      [19] lc.custdate   [20] lc.trans_time   [21] lc.table_dumped  (the last two: delta stamps, doc 40 §4.2)
+
+    Person-type lookups:
+      persontypes       ptcode → ptdescr (Arabic label, e.g. '01' → 'عميل')
+      persontypesclassif (ptcode, ptclassifcode) → ptclassifdescr (channel label)
+
+    Delta sync (doc 40 §4.2): with SYNC_DELTA_CUSTOMERS=on a run reads only the customers stamped since the
+    watermarks (apps/sync/delta.py) unless a full read is due (first run, the first run after 04:00 each day,
+    `full=True` from the full lane, or a delta read that could not be used).
+    """
+    from apps.sync import delta as _delta
+    _cust_mode = _delta.customers_mode()
+    _reason = 'full_lane' if full else ''
+    if _cust_mode == 'on' and not full:
+        _reason = _delta.customers_full_due() or ''
+        if not _reason:
+            read = _delta.delta_write_customers(conn, sync_run)
+            if read is not None:
+                return read
+            _reason = 'fallback'
+
+    labels = _customer_labels(conn)
+    if _cust_mode == 'on' and not labels[3]:
+        raise RuntimeError('person-type lookups could not be read')   # ON: the next full read is a day away
+
+    # ── Pre-load all phones from personphones keyed by PIC (phcode) ───────────
+    pic_phone_map: dict = {}  # phcode → [primary_phone, alt_phone, ...]
+    _full_t0 = time.monotonic()
+    _phones_max = None        # largest personphones.modif_lastupdate (delta SHADOW watermark)
+    if _cust_mode == 'on':    # a delta run also sees blocked phone rows, so ON needs the maximum of all rows
+        _on_phones_max = _delta.phones_max(conn)      # read BEFORE the rows: a later change is read again
+    try:
+        ph_cur = conn.cursor()
+        ph_cur.execute(QUERY_CUSTOMER_PHONES)
+        for ph_row in ph_cur.fetchall():
+            pic   = str(ph_row[0] or '').strip()
+            phone = str(ph_row[1] or '').strip()
+            if pic and phone:
+                pic_phone_map.setdefault(pic, []).append(phone)
+            if _cust_mode != 'off' and len(ph_row) > 3:
+                st = _delta._stamp(ph_row[3])
+                if st is not None and (_phones_max is None or st > _phones_max):
+                    _phones_max = st
+        logger.info(f"Loaded phones for {len(pic_phone_map)} PICs from personphones")
+    except Exception as ph_err:
+        if _cust_mode == 'on':   # fallback numbers would stay for a day, not an hour: fail, the next run retries
+            raise
+        logger.warning(f"personphones pre-load failed (falling back to mobileno): {ph_err}")
+
+    cursor = conn.cursor()
+    cursor.execute(QUERY_CUSTOMERS)
+    rows = cursor.fetchall()
+    _full_ms = (time.monotonic() - _full_t0) * 1000
+
+    branch_map = {
+        b.softech_branch_id: b.id
+        for b in Branch.objects.only('id', 'softech_branch_id')
+    }
+
+    with_pic, without_pic, synced_phones = _build_customers(rows, pic_phone_map, labels, branch_map)
+    count = len(with_pic) + len(without_pic)
+    update_fields = _customer_update_fields()
+
+    # Delta SHADOW / ON (doc 40 §4.2): note what really changed against our copy BEFORE this read overwrites it.
+    _shadow_in = None
+    if _cust_mode != 'off':
+        try:
+            _shadow_in = _delta.customer_changes(with_pic, without_pic, update_fields)
+        except Exception as e:
+            logger.warning(f"customer delta: change check failed: {e}")
+
+    _write_customers(with_pic, without_pic, update_fields)
+    _merge_guests(synced_phones)
+
     SyncLog.objects.create(
         sync_run=sync_run, table_name='localcustomers', records_processed=count
     )
@@ -1551,9 +1604,9 @@ def sync_customers(conn, sync_run):
         _changed, _new, _pd_only = _shadow_in
         _delta.shadow_customers(
             conn, changed_keys=_changed, new_keys=_new, personsdata_only=_pd_only,
-            full_max={'trans': _delta.max_stamp(rows, 20), 'dumped': _delta.max_stamp(rows, 21),
-                      'phones': _phones_max},
-            rows_full=len(rows), full_ms=_full_ms)
+            full_max={'trans': _delta.sane_max(rows, 20), 'dumped': _delta.sane_max(rows, 21),
+                      'phones': _on_phones_max if _cust_mode == 'on' else _phones_max},
+            rows_full=len(rows), full_ms=_full_ms, mode=_cust_mode, reason=_reason)
     return count
 
 
