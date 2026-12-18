@@ -77,24 +77,25 @@ describe('AvailabilityInboxTab selection', () => {
     expect(bar().textContent).toContain('2 محدد من 3')
   })
 
-  it('confirm-picked sends the same ids; a full count unticks everything and shows the count', async () => {
+  it('confirm-picked sends the same ids; a full count keeps the ticks and shows the count', async () => {
     await openBatch()
     fireEvent.click(box(1)); fireEvent.click(box(2))
     fireEvent.click(screen.getByText(/تأكيد المحدد/))
     await waitFor(() => expect(fx.availConfirm).toHaveBeenCalledWith(7, [1, 2]))
-    await waitFor(() => expect(box(1).checked).toBe(false))
-    expect(screen.getByText(/أُكّد 2 سطر محدد/)).toBeTruthy()
-    expect(screen.queryByTestId('avail-selection-bar')).toBeNull()
+    await screen.findByText(/أُكّد 2 سطر محدد/)
+    expect(box(1).checked).toBe(true)
+    expect(box(2).checked).toBe(true)
+    expect(bar().textContent).toContain('2 محدد من 3')
   })
 
-  it('a short count is partial: everything unticks and the line says how many of how many', async () => {
+  it('a short count keeps the ticks too, and the line says how many of how many', async () => {
     fx.availConfirm = vi.fn().mockResolvedValue({ data: { confirmed: 1 } })
     await openBatch()
     fireEvent.click(box(1)); fireEvent.click(box(2))
     fireEvent.click(screen.getByText(/تأكيد المحدد/))
-    await waitFor(() => expect(box(1).checked).toBe(false))
-    expect(box(2).checked).toBe(false)
-    expect(screen.getByText(/أُكّد 1 من 2/)).toBeTruthy()
+    await screen.findByText(/أُكّد 1 من 2/)
+    expect(box(1).checked).toBe(true)
+    expect(box(2).checked).toBe(true)
   })
 
   it('the order panel gets the ticked lines', async () => {

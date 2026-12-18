@@ -27,7 +27,6 @@ import useColumnOrder from '../../hooks/useColumnOrder'
 import useRowSelection from '../../hooks/useRowSelection'
 import SelectAllBox from '../../components/SelectAllBox'
 import SelectionBar from '../../components/SelectionBar'
-import { countsToResult, settleBulk } from '../../utils/bulkSettle'
 
 // stable (they feed useRowSelection's memos): a line is tickable once it is matched to an item
 const lineKey = r => r.line_id
@@ -303,10 +302,8 @@ function BatchReview({ batchId }) {
   // confirm exactly the ticked rows (each teaches the memory for this supplier)
   const confirmPickedM = useMutation({
     mutationFn: (ids) => supplyApi.availConfirm(batchId, ids),
-    onSuccess: (res, ids) => {
-      // the answer is a count: all sent = done; fewer = partial (we cannot tell which). Either way the ticks go.
-      const n = res.data?.confirmed ?? 0
-      settleBulk(countsToResult(ids, { ok: n, skipped: Math.max(ids.length - n, 0) }), { selection: sel })
+    // owner: the ticks stay after a confirm (full or partial) so the same lines can go into the order; nothing is marked acted
+    onSuccess: () => {
       refresh()
     } })
   const reanalyse = useCallback(() => {
@@ -482,7 +479,7 @@ function BatchReview({ batchId }) {
           const sent = confirmPickedM.variables?.length ?? n
           return n === sent
             ? <span className="text-emerald-700">أُكّد {n} سطر محدد</span>
-            : <span className="text-amber-700">أُكّد {n} من {sent} سطر محدد — التحديد أُلغي</span>
+            : <span className="text-amber-700">أُكّد {n} من {sent} سطر محدد — التحديد باقٍ</span>
         })()}
         {locked && <span className="text-content/60">🔒 القائمة نهائية — العرض والطلب متاحان، التعديل بعد الفتح.</span>}
         {(confirmAllM.isError || confirmPickedM.isError || lineM.isError || itemsM.isError) && (
