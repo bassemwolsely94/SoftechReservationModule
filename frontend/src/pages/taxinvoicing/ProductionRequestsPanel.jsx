@@ -12,8 +12,8 @@ import useActedRows from '../../hooks/useActedRows'
 import SelectionBar from '../../components/SelectionBar'
 import SelectAllBox from '../../components/SelectAllBox'
 import { settleBulk } from '../../utils/bulkSettle'
-import { MAX_SEND, OVER_CAP, settleSend } from './codeSelection'
-import { ActionMsg, Badge, Btn, DOC_STATUS_TONE, Failed, fmtInt, fmtTime, Grid, INPUT, Loading, Notice, Section, useAction } from './ui'
+import { MAX_SEND, OVER_CAP, readBack } from './codeSelection'
+import { ActionMsg, Badge, Btn, DOC_STATUS_TONE, Failed, fmtInt, fmtTime, Grid, INPUT, Loading, Notice, Section, useAction, useDisplayedRows } from './ui'
 
 export const SWITCH_OFF = 'إرسال الأكواد للمنظومة الفعلية مغلق (TAX_ETA_CODING_PRODUCTION_ENABLED)'
 export const FIRST_ONLY = 'أرسل طلباً واحداً أولاً حتى تعتمده المصلحة'
@@ -67,7 +67,8 @@ export default function ProductionRequestsPanel({ me }) {
   const rows = useMemo(() => acted.rows.map(r => (actedOf(r.id) ? { ...r, _done: true } : r)), [acted.rows, actedOf])
   const canSend = !!me.can_finalize
   const isSelectable = useCallback(r => canSend && SENDABLE.includes(r.status) && !r._done, [canSend])
-  const sel = useRowSelection({ rows, getKey: getId, isSelectable, resetKey })
+  const [visibleRows, onSorted] = useDisplayedRows(rows)
+  const sel = useRowSelection({ rows, visibleRows, getKey: getId, isSelectable, resetKey })
   const typed = typedRaw.key === resetKey ? typedRaw.v : ''
   const setTyped = v => setTypedRaw({ key: resetKey, v })
   const failures = failedBy.key === resetKey ? failedBy.map : {}
@@ -100,14 +101,8 @@ export default function ProductionRequestsPanel({ me }) {
   }
   // the answer is counts only (plus refused[]): read the list again and let each row's own status say what happened
   const afterSend = async (ids, d) => {
-    let result
-    let fresh = []
-    try {
-      fresh = (await qc.fetchQuery({ queryKey: PROD_KEY, queryFn: fetchProduction, staleTime: 0 })).rows || []
-      result = settleSend({ sent: ids, rowsAfter: fresh, resp: d })
-    } catch {
-      result = { done: [], failed: ids.map(id => ({ id, detail: 'تعذر قراءة الحالة بعد الإرسال — حدّث الصفحة' })) }
-    }
+    const { result, fresh } = await readBack({ sent: ids, resp: d, fetchRows: async () =>
+      (await qc.fetchQuery({ queryKey: PROD_KEY, queryFn: fetchProduction, staleTime: 0 })).rows })
     const map = settleBulk(result, { selection: sel, acted, rowOf: id => fresh.find(r => r.id === id), doneResult: 'sent' })
     setFailedBy({ key: resetKey, map })
   }
@@ -173,7 +168,7 @@ export default function ProductionRequestsPanel({ me }) {
       )}
       {list.isLoading ? <Loading /> : list.error ? <Failed error={list.error} /> : (
         <Grid rows={rows} columns={columns} defaultSort={{ key: 'prepared_at', dir: 'desc', type: 'date' }}
-          {...sel.kbProps} rowClass={r => `${actedOf(r.id) ? 'opacity-50' : ''} ${sel.isSelected(r.id) ? 'bg-primary/5' : ''}`}
+          {...sel.kbProps} onSorted={onSorted} rowClass={r => `${actedOf(r.id) ? 'opacity-50' : ''} ${sel.isSelected(r.id) ? 'bg-primary/5' : ''}`}
           empty="لا طلبات للمنظومة الفعلية بعد" data-testid="production-requests-grid" />
       )}
       {canSend && sendable.length > 0 && (

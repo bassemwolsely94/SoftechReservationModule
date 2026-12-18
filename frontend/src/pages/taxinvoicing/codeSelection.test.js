@@ -1,7 +1,7 @@
 // Table UX wave 2b — pure settle helpers for the ETA code screens. A codes send answers with counts only,
 // so what happened to each row is read from the refetched list; a row is done only if it shows `submitted`.
 import { describe, expect, it } from 'vitest'
-import { MAX_SEND, NO_ANSWER, envSplit, settleDecided, settlePrepare, settleSend } from './codeSelection'
+import { MAX_SEND, readBack, NO_ANSWER, envSplit, settleDecided, settlePrepare, settleSend } from './codeSelection'
 
 const row = (id, status, extra = {}) => ({ id, status, itemcode: `I${id}`, environment: 'preprod', ...extra })
 
@@ -69,5 +69,18 @@ describe('settleDecided', () => {
     const out = settleDecided(['900', '901', '902'], { decided: ['900'], skipped: [{ itemcode: '901', why: 'للصنف قرار سابق' }] })
     expect(out.done).toEqual(['900'])
     expect(out.failed).toEqual([{ id: '901', detail: 'للصنف قرار سابق' }, { id: '902', detail: NO_ANSWER }])
+  })
+})
+
+describe('readBack', () => {
+  it('a refetch that throws fails every sent id and marks nothing done', async () => {
+    const out = await readBack({ sent: [1, 2], resp: { submitted: 2 }, fetchRows: () => Promise.reject(new Error('net')) })
+    expect(out.result.done).toEqual([])
+    expect(out.result.failed.map(f => f.id)).toEqual([1, 2])
+    expect(out.fresh).toEqual([])
+  })
+  it('a good refetch settles from the fresh rows', async () => {
+    const out = await readBack({ sent: [1], resp: {}, fetchRows: () => Promise.resolve([row(1, 'submitted')]) })
+    expect(out.result.done).toEqual([1])
   })
 })

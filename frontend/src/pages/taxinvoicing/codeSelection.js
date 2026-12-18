@@ -80,3 +80,18 @@ export function settleDecided(sent, resp) {
   }
   return { done, failed }
 }
+
+export const READ_FAILED = 'تعذر قراءة الحالة بعد الإرسال — حدّث الصفحة'
+
+/**
+ * Read the list again after a codes send and settle each sent id from it. If the read fails nothing can be said
+ * to be sent: every id is failed (stays ticked) and none is marked done.
+ */
+export async function readBack({ sent, resp, fetchRows }) {
+  try {
+    const fresh = (await fetchRows()) || []
+    return { result: settleSend({ sent, rowsAfter: fresh, resp }), fresh }
+  } catch {
+    return { result: { done: [], failed: sent.map(id => ({ id, detail: READ_FAILED })) }, fresh: [] }
+  }
+}

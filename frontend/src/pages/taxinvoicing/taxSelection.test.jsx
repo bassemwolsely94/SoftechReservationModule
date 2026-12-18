@@ -102,6 +102,25 @@ describe('CodesTab requests selection', () => {
     expect(bar().textContent).toContain('1 محدد')
   })
 
+  it('a tick that stops being sendable after a refetch leaves the typed prompt and the send at the pruned count', async () => {
+    const before = list([req(1, 'prepared'), req(2, 'prepared'), req(3, 'prepared')])
+    const after = list([req(1, 'prepared'), req(2, 'prepared'), req(3, 'submitted')])
+    let moved = false
+    fx.fns.codes = () => Promise.resolve({ data: moved ? after : before })
+    fx.fns.codesRefresh = vi.fn(() => { moved = true; return Promise.resolve({ data: { checked: 1, approved: 0, rejected: 0 } }) })
+    fx.fns.codesSend = vi.fn(() => Promise.resolve({ data: { submitted: 2, failed: 0, uncertain: 0, stopped: '', refused: [] } }))
+    show(<CodesTab me={ME} />)
+    await screen.findByText('EG-1')
+    fireEvent.click(header())
+    expect(bar().textContent).toContain('3 محدد')
+    fireEvent.click(screen.getByRole('button', { name: 'تحديث الحالة من المصلحة' }))
+    await waitFor(() => expect(screen.getByLabelText('اكتب عدد المختار (2) للتأكيد')).toBeTruthy())
+    fireEvent.change(confirmBox(), { target: { value: '2' } })
+    fireEvent.click(sendBtn())
+    await waitFor(() => expect(fx.fns.codesSend).toHaveBeenCalledTimes(1))
+    expect([...fx.fns.codesSend.mock.calls[0][0].ids].sort()).toEqual([1, 2])
+  })
+
   it('a status filter change clears the ticks and the typed count', async () => {
     fx.codes = list([req(1, 'prepared')])
     show(<CodesTab me={ME} />)
@@ -132,6 +151,44 @@ describe('Candidates (prepare list) selection', () => {
     expect(boxIn('Cand A2').checked).toBe(true)
     expect(rowOf('Cand A1').className).toContain('opacity-50')
     expect(boxIn('Cand A1').checked).toBe(false)
+  })
+
+  it('above 200 ticked the prepare button is disabled with the cap reason', async () => {
+    fx.codes = { summary: {}, rows: [] }
+    fx.codeCandidates = Array.from({ length: 201 }, (_, i) => cand(i + 1, `A${i + 1}`))
+    show(<Candidates me={ME} />)
+    await screen.findByText('Cand A1')
+    fireEvent.click(screen.getByLabelText('تحديد كل الأصناف'))
+    expect(within(screen.getByTestId('candidates-bulk-bar')).getByRole('button', { name: /تجهيز طلبات/ }).disabled).toBe(true)
+    expect(screen.getByTestId('candidates-bulk-bar').textContent).toContain('الحد ٢٠٠ في المرة')
+  })
+
+  describe('after a header sort, ranges follow the displayed order', () => {
+    // server order 3,1,4,2; sorted by الكود ascending the screen shows 1,2,3,4
+    const setup = async () => {
+      fx.codes = { summary: {}, rows: [] }
+      fx.codeCandidates = [cand(3, 'C3'), cand(1, 'C1'), cand(4, 'C4'), cand(2, 'C2')]
+      show(<Candidates me={ME} />)
+      await screen.findByText('Cand C1')
+      fireEvent.click(screen.getByText('الكود').closest('button'))
+      await waitFor(() => expect(screen.getAllByRole('row').slice(1).map(r => r.textContent.match(/Cand (C\d)/)[1])).toEqual(['C1', 'C2', 'C3', 'C4']))
+    }
+    const ticked = () => ['C1', 'C2', 'C3', 'C4'].filter(c => boxIn(`Cand ${c}`).checked)
+
+    it('Shift+click ticks only the rows between the two on screen', async () => {
+      await setup()
+      fireEvent.click(boxIn('Cand C1'))
+      fireEvent.click(boxIn('Cand C2'), { shiftKey: true })
+      expect(ticked()).toEqual(['C1', 'C2'])
+    })
+
+    it('Shift+↓ extends by one displayed row', async () => {
+      await setup()
+      fireEvent.mouseDown(screen.getByText('Cand C1'))
+      fireEvent.click(boxIn('Cand C1'))
+      fireEvent.keyDown(screen.getAllByRole('row')[1].closest('div'), { code: 'ArrowDown', key: 'ArrowDown', shiftKey: true })
+      expect(ticked()).toEqual(['C1', 'C2'])
+    })
   })
 
   it('a search change clears the ticks', async () => {
@@ -242,6 +299,22 @@ describe('QueueTab selection', () => {
     expect(boxIn('Item 901').checked).toBe(true)
     expect(boxIn('Item 902').checked).toBe(true)
     expect(rowOf('Item 902').textContent).toContain('لم يصل رد من السيرفر')
+  })
+
+  it('a focused-row action that is skipped does not leave a sticky tick: the next K acts on the row moved to', async () => {
+    let n = 0
+    fx.fns.codingDecide = vi.fn(() => Promise.resolve({ data: n++ === 0
+      ? { decided: [], skipped: [{ itemcode: '900', why: 'للصنف قرار سابق' }] } : { decided: ['901'], skipped: [] } }))
+    show(<QueueTab me={ME} />)
+    fireEvent.mouseDown(await screen.findByText('Item 900'))
+    const grid = screen.getByTestId('coding-queue-grid')
+    fireEvent.keyDown(grid, { code: 'KeyC', key: 'c' })
+    await screen.findByText('للصنف قرار سابق', { selector: 'div' })
+    expect(boxIn('Item 900').checked).toBe(false)
+    fireEvent.mouseDown(screen.getByText('Item 901'))
+    fireEvent.keyDown(grid, { code: 'KeyK', key: 'k' })
+    await waitFor(() => expect(fx.fns.codingDecide).toHaveBeenCalledTimes(2))
+    expect(fx.fns.codingDecide.mock.calls[1][0]).toEqual({ itemcodes: ['901'], decision: 'keep_out' })
   })
 
   it('a filter change clears the ticks', async () => {

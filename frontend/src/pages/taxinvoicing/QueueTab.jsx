@@ -301,10 +301,11 @@ export default function QueueTab({ me }) {
   const settle = (list, d, decisionOf) => {
     const sent = list.map(r => r.itemcode)
     const sentSet = new Set(sent)
+    const ticked = new Set([...sel.selected].filter(k => sentSet.has(k)))      // what was ticked when the action started
     const keep = [...sel.selected].filter(k => !sentSet.has(k))
     const result = settleDecided(sent, d)
     const map = settleBulk(result, {
-      selection: { clear: () => sel.setOnly(keep), setOnly: ids => sel.setOnly([...keep, ...ids]) }, acted,
+      selection: { clear: () => sel.setOnly(keep), setOnly: ids => sel.setOnly([...keep, ...ids.filter(k => ticked.has(k))]) }, acted,
       rowOf: key => { const r = rows.find(x => x.itemcode === key); return { ...r, decision: decisionOf(r) } },
       doneResult: 'decided',
     })

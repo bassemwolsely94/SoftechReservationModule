@@ -10,8 +10,8 @@ import useActedRows from '../../hooks/useActedRows'
 import SelectionBar from '../../components/SelectionBar'
 import SelectAllBox from '../../components/SelectAllBox'
 import { settleBulk } from '../../utils/bulkSettle'
-import { MAX_SEND, MIXED_ENV, OVER_CAP, envSplit, settlePrepare, settleSend } from './codeSelection'
-import { ActionMsg, Badge, Btn, Failed, Field, fmtInt, fmtTime, Grid, INPUT, Loading, Notice, Section, useAction } from './ui'
+import { MAX_SEND, MIXED_ENV, OVER_CAP, envSplit, readBack, settlePrepare } from './codeSelection'
+import { ActionMsg, Badge, Btn, Failed, Field, fmtInt, fmtTime, Grid, INPUT, Loading, Notice, Section, useAction, useDisplayedRows } from './ui'
 
 const TONE = {
   prepared: 'bg-gray-100 text-gray-700 border-gray-200',
@@ -36,7 +36,9 @@ function usePrepareSelection(serverRows, resetKey, enabled) {
   const { actedOf } = acted
   const rows = useMemo(() => acted.rows.map(r => (actedOf(r.id) ? { ...r, _done: true } : r)), [acted.rows, actedOf])
   const isSelectable = useCallback(r => enabled && !r._done, [enabled])
-  const sel = useRowSelection({ rows, getKey: getId, isSelectable, resetKey })
+  // ranges follow the order the grid shows after a header sort
+  const [visibleRows, onSorted] = useDisplayedRows(rows)
+  const sel = useRowSelection({ rows, visibleRows, getKey: getId, isSelectable, resetKey })
   const [failedBy, setFailedBy] = useState({ key: '', map: {} })
   const failures = failedBy.key === resetKey ? failedBy.map : {}
   // the prepare answer: skipped[] names rows by itemcode; created rows are done
@@ -46,7 +48,7 @@ function usePrepareSelection(serverRows, resetKey, enabled) {
     const map = settleBulk(result, { selection: sel, acted, rowOf: id => ({ ...rows.find(r => r.id === id), _done: true }), doneResult: 'prepared' })
     setFailedBy({ key: resetKey, map })
   }
-  return { sel, rows, actedOf, failures, settle }
+  return { sel, rows, actedOf, failures, settle, onSorted }
 }
 
 /** The tick column's cells: the box, then the faded «✓» and a failed row's reason go under the item code. */
@@ -163,14 +165,15 @@ export function Candidates({ me }) {
       )}>
       <div className="mb-2"><input className={`${INPUT} w-64`} placeholder="بحث بالكود أو الاسم" value={q} onChange={e => setQ(e.target.value)} /></div>
       {list.isLoading ? <Loading /> : list.error ? <Failed error={list.error} /> : (
-        <Grid columns={columns} rows={pick.rows} onOpen={r => sel.toggle(r.id)} {...sel.kbProps} rowClass={rowClass(sel, pick.actedOf)}
+        <Grid columns={columns} rows={pick.rows} onOpen={r => sel.toggle(r.id)} {...sel.kbProps} onSorted={pick.onSorted} rowClass={rowClass(sel, pick.actedOf)}
           empty="✅ لا توجد أصناف تحتاج كوداً" />
       )}
       {me.can_edit && (
         <SelectionBar selection={sel} testId="candidates-bulk-bar">
-          <Btn variant="primary" disabled={!sel.count || act.pending} data-tour="tax-invoicing-main-codes-prepare" onClick={prepare}>
+          <Btn variant="primary" disabled={!sel.count || sel.count > MAX_SEND || act.pending} data-tour="tax-invoicing-main-codes-prepare" onClick={prepare}>
             تجهيز طلبات ({fmtInt(sel.count)})
           </Btn>
+          {sel.count > MAX_SEND && <span role="note" className="text-xs text-amber-700">{OVER_CAP}</span>}
         </SelectionBar>
       )}
       <div className="mt-2"><ActionMsg msg={act.msg} /></div>
@@ -195,7 +198,7 @@ export function Gs1Candidates({ me }) {
     <Section title="أصناف لها باركود GS1" data-tour="tax-invoicing-main-codes-gs1"
       hint="باركود المصنع موجود غالباً لدى المصلحة من GS1 مصر؛ نطلب استخدامه بدل كود EGS جديد. إن لم تجده المصلحة يُرفض الطلب ويبقى كود EGS.">
       {list.isLoading ? <Loading /> : list.error ? <Failed error={list.error} /> : (
-        <Grid rows={pick.rows} onOpen={r => sel.toggle(r.id)} {...sel.kbProps} rowClass={rowClass(sel, pick.actedOf)}
+        <Grid rows={pick.rows} onOpen={r => sel.toggle(r.id)} {...sel.kbProps} onSorted={pick.onSorted} rowClass={rowClass(sel, pick.actedOf)}
           empty="لا توجد أصناف غير مرمزة بباركود GS1 صحيح" columns={[
           { key: 'pick', label: me.can_edit ? <SelectAllBox selection={sel} label="تحديد كل أصناف GS1" /> : '', sortable: false, render: r => (me.can_edit
             ? <input type="checkbox" {...sel.boxProps(r)} aria-label={`اختيار ${r.itemcode}`} /> : null) },
@@ -206,9 +209,10 @@ export function Gs1Candidates({ me }) {
       )}
       {me.can_edit && (
         <SelectionBar selection={sel} testId="gs1-bulk-bar">
-          <Btn variant="primary" disabled={!sel.count || act.pending} onClick={prepare}>
+          <Btn variant="primary" disabled={!sel.count || sel.count > MAX_SEND || act.pending} onClick={prepare}>
             تجهيز طلبات GS1 ({fmtInt(sel.count)})
           </Btn>
+          {sel.count > MAX_SEND && <span role="note" className="text-xs text-amber-700">{OVER_CAP}</span>}
         </SelectionBar>
       )}
       <div className="mt-2"><ActionMsg msg={act.msg} /></div>
@@ -257,7 +261,7 @@ export function CodeCheck({ me, summary }) {
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-bold text-gray-700">أكوادنا الحالية غير الموجودة في المنظومة التجريبية</span>
           </div>
-          <Grid rows={pick.rows} onOpen={r => sel.toggle(r.id)} {...sel.kbProps} rowClass={rowClass(sel, pick.actedOf)} columns={[
+          <Grid rows={pick.rows} onOpen={r => sel.toggle(r.id)} {...sel.kbProps} onSorted={pick.onSorted} rowClass={rowClass(sel, pick.actedOf)} columns={[
             { key: 'pick', label: me.can_edit ? <SelectAllBox selection={sel} label="تحديد كل الأكواد" /> : '', sortable: false, render: r => (me.can_edit
               ? <input type="checkbox" {...sel.boxProps(r)} aria-label={`اختيار ${r.itemcode}`} /> : null) },
             { key: 'itemcode', label: 'الكود', className: 'whitespace-nowrap', render: r => <>{r.itemcode}{rowNote(r, pick, '✓ جُهّز')}</> },
@@ -267,9 +271,10 @@ export function CodeCheck({ me, summary }) {
           ]} />
           {me.can_edit && (
             <SelectionBar selection={sel} testId="mirror-bulk-bar">
-              <Btn variant="primary" disabled={!sel.count || act.pending} data-tour="tax-invoicing-main-codes-mirror" onClick={prepareMirror}>
+              <Btn variant="primary" disabled={!sel.count || sel.count > MAX_SEND || act.pending} data-tour="tax-invoicing-main-codes-mirror" onClick={prepareMirror}>
                 تجهيز تسجيلها ({fmtInt(sel.count)})
               </Btn>
+              {sel.count > MAX_SEND && <span role="note" className="text-xs text-amber-700">{OVER_CAP}</span>}
             </SelectionBar>
           )}
         </div>
@@ -325,7 +330,8 @@ function Requests({ me }) {
   const rows = useMemo(() => acted.rows.map(r => (actedOf(r.id) ? { ...r, _done: true } : r)), [acted.rows, actedOf])
   const canSend = !!me.can_finalize
   const isSelectable = useCallback(r => canSend && selectableRequest(r), [canSend])
-  const sel = useRowSelection({ rows, getKey: getId, isSelectable, resetKey })
+  const [visibleRows, onSorted] = useDisplayedRows(rows)
+  const sel = useRowSelection({ rows, visibleRows, getKey: getId, isSelectable, resetKey })
   const typed = typedRaw.key === resetKey ? typedRaw.v : ''
   const setTyped = v => setTypedRaw({ key: resetKey, v })
   const failures = failedBy.key === resetKey ? failedBy.map : {}
@@ -349,14 +355,8 @@ function Requests({ me }) {
   }
   // the answer is counts only: read the list again and let each row's own status say what happened
   const afterSend = async (ids, d) => {
-    let result
-    let fresh = []
-    try {
-      fresh = (await qc.fetchQuery({ queryKey: requestsKey(status), queryFn: () => fetchRequests(status), staleTime: 0 })).rows || []
-      result = settleSend({ sent: ids, rowsAfter: fresh, resp: d })
-    } catch {
-      result = { done: [], failed: ids.map(id => ({ id, detail: 'تعذر قراءة الحالة بعد الإرسال — حدّث الصفحة' })) }
-    }
+    const { result, fresh } = await readBack({ sent: ids, resp: d, fetchRows: async () =>
+      (await qc.fetchQuery({ queryKey: requestsKey(status), queryFn: () => fetchRequests(status), staleTime: 0 })).rows })
     const map = settleBulk(result, { selection: sel, acted, rowOf: id => fresh.find(r => r.id === id), doneResult: 'sent' })
     setFailedBy({ key: resetKey, map })
   }
@@ -402,7 +402,7 @@ function Requests({ me }) {
       )}
       <Grid columns={columns} rows={rows} openKey={open}
         onOpen={r => setOpen(o => (o === r.id || r.status !== 'prepared' || !me.can_edit ? null : r.id))}
-        {...sel.kbProps} rowClass={r => `${actedOf(r.id) ? 'opacity-50' : ''} ${sel.isSelected(r.id) ? 'bg-primary/5' : ''}`}
+        {...sel.kbProps} onSorted={onSorted} rowClass={r => `${actedOf(r.id) ? 'opacity-50' : ''} ${sel.isSelected(r.id) ? 'bg-primary/5' : ''}`}
         renderOpen={r => <EditRequest row={r} />} empty="لا توجد طلبات" />
       {canSend && (
         <SelectionBar selection={sel} testId="codes-bulk-bar">

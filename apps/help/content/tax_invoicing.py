@@ -505,7 +505,7 @@ SCREENS = [
             {'target': 'tax-invoicing-main-codes-mirror', 'label': T('تجهيز تسجيلها', 'Prepare to register them'),
              'text': T('في المنظومة التجريبية فقط: يطلب تسجيل كودنا الحالي كما هو، لتحمله المستندات التجريبية. لا يغير الترميز الفعلي.',
                        'Test system only: asks to register our existing code as it is, so test documents can carry it. The real coding is unchanged.'),
-             'open_hint': T('بعد الفحص، عند وجود أكواد غير موجودة.', 'After a check, when codes are missing.')},
+             'open_hint': T('بعد الفحص، عند وجود أكواد غير موجودة، وبعد تحديد كود واحد على الأقل.', 'After a check, when codes are missing, and after ticking at least one.')},
             {'target': 'tax-invoicing-main-codes-refresh', 'label': T('تحديث الحالة من المصلحة', 'Refresh status from the Authority'),
              'text': T('يسأل المصلحة عن الطلبات المرسلة. قرارها وحده يغير ترميز الصنف.', 'Asks ETA about sent requests. Only its decision changes the item coding.')},
             {'target': 'tax-invoicing-queue-grid', 'label': T('طابور الترميز', 'Coding queue'),
