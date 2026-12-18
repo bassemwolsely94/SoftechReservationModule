@@ -550,7 +550,7 @@ SCREENS = [
             {'target': 'purchasing-cash-dead-actions', 'label': T('استبعاد · احتفاظ استراتيجي', 'Exclude · Strategic hold'),
              'text': T('للصفوف المحددة: استبعاد بسبب (يختفي لحد التاريخ)، أو احتفاظ استراتيجي للصنف (ميتحسبش راكد).',
                        'For ticked rows: exclude with a reason (hidden until its date), or a strategic hold on the item (never counted as dead).'),
-             'open_hint': T('في تبويب «🧊 مخزون راكد».', 'In the «🧊 Dead stock» tab.')},
+             'open_hint': T('في تبويب «🧊 مخزون راكد»: الشريط يظهر أسفل الجدول لما تعلّم سطر أو أكتر.', 'In the «🧊 Dead stock» tab: the bar appears at the bottom of the table once you tick one or more lines.')},
             {'target': 'purchasing-cash-dead-export', 'label': T('⬇️ تصدير Excel', '⬇️ Export Excel'),
              'text': T('ورقة لكل مسار وملخص، بنفس الفلاتر.', 'One sheet per lane plus a summary, with the same filters.'),
              'open_hint': T('في تبويب «🧊 مخزون راكد».', 'In the «🧊 Dead stock» tab.')},
@@ -614,6 +614,7 @@ SCREENS = [
              'open_hint': T('على صف ذروة مؤكدة.', 'On a confirmed spike row.')},
         ],
         'tips': [
+            T('في «🧊 مخزون راكد»: علّم السطور بالمربع أو مسافة، وShift+نقر (أو Shift+↑/↓) يعلّم مدى كامل، والمربع في العنوان يعلّم الظاهر. سبب الاستبعاد وزرّا «استبعاد» و«احتفاظ استراتيجي» في الشريط تحت الجدول. رفض سطر ما بيوقّف الباقي: اللي تعذّر بيفضل معلّم ومعاه السبب، واللي تمّ بيفضل باهت مكانه.', 'In "🧊 Dead stock": tick lines with the box or Space; Shift+click (or Shift+↑/↓) ticks a range and the header box ticks what is shown. The exclude reason and the "Exclude" and "Strategic hold" buttons are in the bar under the table. One refused line no longer stops the rest: a failed line stays ticked with its reason, and a done one stays in place, faded.'),
             _COLUMN_DRAG_TIP,
             T('تأكيد الذروة أو إلغاء تأكيدها بيتحقق من صلاحيتك على السيرفر: يحتاج «تعديل» أو «اعتماد» في موديول المشتريات؛ العرض متاح لكل من يفتح الشاشة.',
               'Confirming or un-confirming a spike is checked on the server: it needs "edit" or "approve" on the purchasing module; viewing is open to everyone who can open the screen.'),
@@ -630,7 +631,7 @@ SCREENS = [
                        'Save the current filters under a name, and pick a view to apply it in one click. ★ = the screen opens with it. "Share" shows it to colleagues with your role.'),
              'when': T('العرض يحفظ الفلاتر فقط — صلاحياتك وفروعك كما هي.', 'A view keeps filters only — your rights and branches stay the same.')},
         ],
-        'updated': '2026-12-17',
+        'updated': '2026-12-18',
         'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
@@ -704,7 +705,9 @@ SCREENS = [
                  T('فواتير الشراء تُحدَّث تلقائياً: يُفحص كل نصف ساعة، وإذا مر أكثر من 20 ساعة على آخر تحديث تُسحب كل الأيام منذه — حتى لو كان الجهاز مطفأً وقت الموعد. وزر «⟳ المشتريات» يحدّثها فوراً.',
                    'Purchase invoices refresh on their own: checked every 30 minutes, and if the last refresh is over 20 hours old every day since is pulled — even when the machine was off at the usual time. «⟳ المشتريات» refreshes them now.'),
                  T('كل جدول في هذه الشاشة يُرتَّب بالضغط على عنوان العمود: تصاعدي ← تنازلي ← الترتيب الأصلي؛ الخانات الفارغة دائماً في الآخر.', 'Every table on this screen sorts by clicking a column header: ascending → descending → original order; blanks always last.'),
-                 T('«▶ تحديث معدلات البيع» يسحب المبيعات الجديدة من SOFTECH أولاً؛ إذا لم يرد SOFTECH تظهر علامة حمراء «آخر تشغيل لم يسحب مبيعات جديدة» — أعد التشغيل.', '"▶ Refresh sales rates" pulls new sales from SOFTECH first; if SOFTECH does not answer, a red "the last run pulled no new sales" mark appears — run it again.')],
+                 T('«▶ تحديث معدلات البيع» يسحب المبيعات الجديدة من SOFTECH أولاً؛ إذا لم يرد SOFTECH تظهر علامة حمراء «آخر تشغيل لم يسحب مبيعات جديدة» — أعد التشغيل.', '"▶ Refresh sales rates" pulls new sales from SOFTECH first; if SOFTECH does not answer, a red "the last run pulled no new sales" mark appears — run it again.'),
+                 T('في «صندوق الإتاحة»: علّم الأسطر المطابقة بالمربع أو مسافة، وShift+نقر (أو Shift+↑/↓) يعلّم مدى كامل، ومربع العنوان يعلّم كل الظاهر. شريط التحديد يظهر أسفل الشاشة بعد التعليم. التحديد بيفضل لما تغيّر الفلتر أو البحث، فتقدر تجمع أسطر من أكتر من عرض في طلب واحد؛ ومربع العنوان بيعلّم الظاهر بس. بعد «✓ تأكيد المحدد» التحديد بيفضل زي ما هو، فتقدر تكمّل على «بناء طلب الشراء» بنفس الأسطر.',
+                   'In the "Availability inbox": tick matched lines with the box or Space, Shift+click (or Shift+↑/↓) ticks a whole range, and the header box ticks everything shown. The selection bar appears at the bottom once lines are ticked. Ticks stay when you change the filter or search, so you can gather lines from several views into one order; the header box ticks only what is shown. After "✓ Confirm picked" the ticks stay, so you can go straight on to "Build purchase order" with the same lines.')],
         'related': ['purchasing.engine', 'shortage.list', 'transfers.list'],
         'tour': [
             {'target': 'purchasing-supply-receipts-grid', 'label': T('شراء رغم تغطية عالية', 'Bought despite high cover'),
@@ -1143,7 +1146,7 @@ SCREENS = [
              'text': T('يجهّز رسالة بالتفاصيل ويفتح واتساب — على رقم العميل لو معروف، وإلا تختار المحادثة.', "Builds a message with the details and opens WhatsApp — to the customer's number when known, else you pick the chat."),
              'when': T('الرسالة مش بتتبعت لوحدها: راجعها واضغط إرسال في واتساب.', 'Nothing is sent by itself: review it and press send in WhatsApp.')},
         ],
-        'updated': '2026-12-17',
+        'updated': '2026-12-18',
         'change_note': T('أعمدة الجداول تتسحب لمكان تاني وترتيبها بيتحفظ لكل مستخدم؛ «الكود» قبل اسم الصنف', 'Table columns can be dragged to a new place and the order is saved per user; «الكود» comes before the item name'),
     },
     {

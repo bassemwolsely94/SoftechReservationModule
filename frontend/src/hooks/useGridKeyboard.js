@@ -32,6 +32,7 @@ const ACTIVE_BLOCK = 'ring-2 ring-inset ring-primary/60'      // rows built from
 export default function useGridKeyboard({
   rows, getKey, onToggle, onConfirm, onOpen, onClose, onSelectAll, keyActions, enabled = true,
   advanceOnConfirm = false,      // Enter confirms and moves to the next row (review flow)
+  onExtend,                      // Shift+↑/↓ moved the row: onExtend(fromKey, toKey) → a range
 }) {
   const [active, setActive] = useState(null)
   const containerRef = useRef(null)
@@ -72,8 +73,17 @@ export default function useGridKeyboard({
     const row = idx >= 0 ? rows[idx] : null
     const code = e.code
     const handled = () => { e.preventDefault(); e.stopPropagation() }
-    if (code === 'ArrowDown' || (code === 'KeyJ' && !e.ctrlKey && !e.metaKey)) { handled(); move(idx < 0 ? 0 : idx + 1) }
-    else if (code === 'ArrowUp' || (code === 'KeyK' && !e.ctrlKey && !e.metaKey)) { handled(); move(idx < 0 ? 0 : idx - 1) }
+    // Shift+↑/↓ also extends the selection: only when the row really moved, never from "no
+    // active row" (that press just activates row 0)
+    const step = (delta, extend) => {
+      handled(); move(idx < 0 ? 0 : idx + delta)
+      if (extend && e.shiftKey && onExtend && row) {
+        const to = Math.max(0, Math.min(rows.length - 1, idx + delta))
+        if (to !== idx) onExtend(getKey(row), getKey(rows[to]))
+      }
+    }
+    if (code === 'ArrowDown' || (code === 'KeyJ' && !e.ctrlKey && !e.metaKey)) step(1, code === 'ArrowDown')
+    else if (code === 'ArrowUp' || (code === 'KeyK' && !e.ctrlKey && !e.metaKey)) step(-1, code === 'ArrowUp')
     else if (code === 'Home') { handled(); move(0) }
     else if (code === 'End') { handled(); move(rows.length - 1) }
     else if (code === 'KeyA' && (e.ctrlKey || e.metaKey) && onSelectAll) { handled(); onSelectAll() }
@@ -91,7 +101,7 @@ export default function useGridKeyboard({
              && Object.prototype.hasOwnProperty.call(keyActions, code)) {
       handled(); keyActions[code](row)
     }
-  }, [enabled, idx, rows, move, onToggle, onConfirm, onOpen, onClose, onSelectAll, keyActions, advanceOnConfirm])
+  }, [enabled, idx, rows, getKey, move, onToggle, onConfirm, onOpen, onClose, onSelectAll, keyActions, advanceOnConfirm, onExtend])
 
   const rowProps = useCallback((r, { block = false } = {}) => {
     const key = getKey(r)

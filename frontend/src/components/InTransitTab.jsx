@@ -31,6 +31,11 @@ import MultiSelectFilter from './MultiSelectFilter'
 import BranchMultiSelect from './BranchMultiSelect'
 import SavedViewsMenu from './SavedViewsMenu'
 import useSavedViews from '../hooks/useSavedViews'
+import useRowSelection from '../hooks/useRowSelection'
+import SelectAllBox from './SelectAllBox'
+import SelectionBar from './SelectionBar'
+
+const transitKey = tr => tr.id
 
 const TR_SV_KEYS = ['priority', 'transit_status', 'awaiting_erp', 'supplying_branch', 'receiving_branch', 'min_days']
 import { notify } from './ui'
@@ -942,7 +947,7 @@ const TRANSIT_TD = {
   doc_value: 'px-4 py-3 text-xs text-gray-700 tabular-nums',
 }
 
-function TransitGrid({ items, onRowClick, checkedIds, onToggleCheck, onToggleAll,
+function TransitGrid({ items, onRowClick, sel,
                        sort, onSort }) {
   const co = useColumnOrder('transfers.transits', [{ key: 'check', pinned: true }, ...SORT_COLUMNS])
   if (!items.length) {
@@ -967,14 +972,9 @@ function TransitGrid({ items, onRowClick, checkedIds, onToggleCheck, onToggleAll
               {co.ordered.map(col => (col.key === 'check'
                 ? (
               <th key="check" {...co.colProps('check')} className="px-3 py-3 w-8">
-                <input
-                  type="checkbox"
-                  data-tour="transfers-transits-select"
-                  className="accent-brand-600 cursor-pointer"
-                  title="تحديد الكل (لتصدير ورقة تجميع موحدة)"
-                  checked={items.length > 0 && items.every(i => checkedIds.has(i.id))}
-                  onChange={onToggleAll}
-                />
+                <span data-tour="transfers-transits-select" title="تحديد الكل (لتصدير ورقة تجميع موحدة)">
+                  <SelectAllBox selection={sel} className="accent-brand-600 cursor-pointer" />
+                </span>
               </th>
                 )
                 : <SortHeader key={col.key} col={col} sort={sort} onSort={onSort} colProps={co.colProps(col.key)} dropTarget={co.dropTarget} />))}
@@ -997,8 +997,8 @@ function TransitGrid({ items, onRowClick, checkedIds, onToggleCheck, onToggleAll
                     <input
                       type="checkbox"
                       className="accent-brand-600 cursor-pointer"
-                      checked={checkedIds.has(tr.id)}
-                      onChange={() => onToggleCheck(tr.id)}
+                      aria-label="تحديد"
+                      {...sel.boxProps(tr)}
                     />
                   </td>
                     )
@@ -1108,7 +1108,6 @@ export default function InTransitTab({ openId = null, onOpenConsumed }) {
   const [selected, setSelected] = useState(openId ? { id: openId } : null)
   const [toast, setToast]       = useState('')
   const [showScorecard, setShowScorecard] = useState(false)
-  const [checkedIds, setCheckedIds] = useState(new Set())
   const [exporting, setExporting]   = useState('') // '' | 'picking' | 'stocking'
   // column sort — { field: <ordering key>, dir: 'asc' | 'desc' }
   const [sort, setSort] = useState({ field: 'days_in_transit', dir: 'desc' })
@@ -1154,6 +1153,9 @@ export default function InTransitTab({ openId = null, onOpenConsumed }) {
     refetchInterval: 60_000,
   })
 
+  // ticks for the sheet exports: every parameter that changes which transfers are listed clears them
+  const sel = useRowSelection({ rows: items, getKey: transitKey, resetKey: `${JSON.stringify(filters)}|${orderingParam}` })
+
   // Load full detail when a row is selected
   const { data: detail } = useQuery({
     queryKey: ['in-transit-detail', selected?.id],
@@ -1175,25 +1177,9 @@ export default function InTransitTab({ openId = null, onOpenConsumed }) {
     setTimeout(() => setToast(''), 4000)
   }
 
-  function toggleCheck(id) {
-    setCheckedIds(prev => {
-      const next = new Set(prev)
-      next.has(id) ? next.delete(id) : next.add(id)
-      return next
-    })
-  }
-
-  function toggleAll() {
-    setCheckedIds(prev =>
-      items.every(i => prev.has(i.id))
-        ? new Set()
-        : new Set(items.map(i => i.id))
-    )
-  }
-
   // mode: 'picking' (مسار مخزن المصدر) | 'stocking' (أرفف الفرع المستلم)
   async function exportSheetBulk(mode) {
-    const ids = [...checkedIds]
+    const ids = [...sel.selected]
     if (!ids.length) return
     const label = mode === 'stocking' ? 'ورقة الترصيص' : 'ورقة التجميع'
     setExporting(mode)
@@ -1203,7 +1189,7 @@ export default function InTransitTab({ openId = null, onOpenConsumed }) {
         : await transitsApi.exportPickingBulk(ids)
       saveExportResponse(res, `${mode}_${ids.length}_orders.xlsx`)
       showToast(`📋 تم تصدير ${label} (${ids.length} إذن)`)
-      setCheckedIds(new Set())
+      // an export changes nothing: the ticks stay so the other sheet can be exported for the same transfers
     } catch {
       showToast(`❌ خطأ في تصدير ${label}`)
     } finally {
@@ -1239,33 +1225,6 @@ export default function InTransitTab({ openId = null, onOpenConsumed }) {
           {isFetching && <span className="text-gray-400 text-xs mr-2">(يتم التحديث...)</span>}
         </div>
         <div className="flex-1" />
-        {checkedIds.size > 0 && (
-          <>
-            <button
-              data-tour="transfers-transits-bulk-sheets"
-              onClick={() => exportSheetBulk('picking')}
-              disabled={!!exporting}
-              title="بمسار مخزن المصدر"
-              className="text-xs px-3 py-1.5 flex items-center gap-1.5 rounded-lg font-bold text-white bg-brand-600 hover:bg-brand-700 transition-colors disabled:opacity-50"
-            >
-              <span>🚚</span>
-              {exporting === 'picking'
-                ? 'جارٍ التصدير...'
-                : `ورقة التجميع (${toLatinDigits(String(checkedIds.size))})`}
-            </button>
-            <button data-tour="transfers-transits-bulk-stocking"
-              onClick={() => exportSheetBulk('stocking')}
-              disabled={!!exporting}
-              title="بترتيب أرفف الفرع المستلم"
-              className="text-xs px-3 py-1.5 flex items-center gap-1.5 rounded-lg font-bold text-white bg-teal-600 hover:bg-teal-700 transition-colors disabled:opacity-50"
-            >
-              <span>🗄️</span>
-              {exporting === 'stocking'
-                ? 'جارٍ التصدير...'
-                : `ورقة الترصيص (${toLatinDigits(String(checkedIds.size))})`}
-            </button>
-          </>
-        )}
         <Link
           data-tour="transfers-transits-pick-zones"
           to="/pick-zones"
@@ -1313,13 +1272,38 @@ export default function InTransitTab({ openId = null, onOpenConsumed }) {
         <TransitGrid
           items={items}
           onRowClick={row => setSelected(row)}
-          checkedIds={checkedIds}
-          onToggleCheck={toggleCheck}
-          onToggleAll={toggleAll}
+          sel={sel}
           sort={sort}
           onSort={handleSort}
         />
       )}
+
+      {/* Selection bar (wave 2a): the two sheet exports, only once rows are ticked */}
+      <SelectionBar selection={sel} testId="transits-bulk-bar">
+        <button
+          data-tour="transfers-transits-bulk-sheets"
+          onClick={() => exportSheetBulk('picking')}
+          disabled={!!exporting}
+          title="بمسار مخزن المصدر"
+          className="text-xs px-3 py-1.5 flex items-center gap-1.5 rounded-lg font-bold text-white bg-brand-600 hover:bg-brand-700 transition-colors disabled:opacity-50"
+        >
+          <span>🚚</span>
+          {exporting === 'picking'
+            ? 'جارٍ التصدير...'
+            : `ورقة التجميع (${toLatinDigits(String(sel.count))})`}
+        </button>
+        <button data-tour="transfers-transits-bulk-stocking"
+          onClick={() => exportSheetBulk('stocking')}
+          disabled={!!exporting}
+          title="بترتيب أرفف الفرع المستلم"
+          className="text-xs px-3 py-1.5 flex items-center gap-1.5 rounded-lg font-bold text-white bg-teal-600 hover:bg-teal-700 transition-colors disabled:opacity-50"
+        >
+          <span>🗄️</span>
+          {exporting === 'stocking'
+            ? 'جارٍ التصدير...'
+            : `ورقة الترصيص (${toLatinDigits(String(sel.count))})`}
+        </button>
+      </SelectionBar>
 
       {/* Detail panel */}
       {selected && (

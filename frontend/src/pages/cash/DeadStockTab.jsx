@@ -6,7 +6,7 @@
  * return to the supplier (advisory), stop (موقوف). Buyers tick lines and exclude them (with a reason) or set a
  * strategic hold; both are audited server-side. Nothing here creates a transfer or writes to SOFTECH.
  */
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { purchasingApi } from '../../api/client'
 import DataFreshnessBar from '../../components/DataFreshnessBar'
@@ -20,7 +20,15 @@ import MultiSelectFilter from '../../components/MultiSelectFilter'
 import BranchMultiSelect from '../../components/BranchMultiSelect'
 import SavedViewsMenu from '../../components/SavedViewsMenu'
 import useSavedViews from '../../hooks/useSavedViews'
+import useRowSelection from '../../hooks/useRowSelection'
+import useActedRows from '../../hooks/useActedRows'
+import SelectAllBox from '../../components/SelectAllBox'
+import SelectionBar from '../../components/SelectionBar'
+import { runEach } from '../../utils/bulkRun'
+import { settleBulk } from '../../utils/bulkSettle'
 
+const rowKey = r => r.id
+const ACTED_LABELS = { decided: '✓ استُبعد', held: '✓ احتفاظ' }
 const SV_KEYS = ['lane', 'location', 'branch', 'q', 'show_decided']
 
 const egp = (n) => (n ?? 0).toLocaleString('en-US', { maximumFractionDigits: 0 })
@@ -38,7 +46,7 @@ export default function DeadStockTab() {
   const [branch, setBranch] = useState([])       // SOFTECH codes, multi-select ([] = all)
   const [q, setQ] = useState('')
   const [showDecided, setShowDecided] = useState(false)
-  const [ticked, setTicked] = useState(new Set())
+  const [failedBy, setFailedBy] = useState({})
   const [open, setOpen] = useState(null)
   const [reason, setReason] = useState('')
   const [msg, setMsg] = useState('')
@@ -48,7 +56,8 @@ export default function DeadStockTab() {
   const filters = { lane: lane || undefined, location: location.join(',') || undefined, branch: branch.join(',') || undefined,
                     q: q || undefined, show_decided: showDecided ? 1 : undefined }
   const params = { ...filters, ...(ordering ? { ordering } : {}), page }
-  useEffect(() => { setPage(1); setTicked(new Set()) }, [lane, location, branch, q, showDecided])
+  useEffect(() => { setPage(1) }, [lane, location, branch, q, showDecided])
+  const resetKey = `${lane}|${location.join(',')}|${branch.join(',')}|${q}|${showDecided}|${ordering}|${page}`
   // C23 saved views: lane / location / branch / search / show-excluded
   const sv = useSavedViews('cash.dead_stock', {
     keys: SV_KEYS,
@@ -71,20 +80,27 @@ export default function DeadStockTab() {
   }, [status.data]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const { headerProps } = useServerSort(ordering, o => { setOrdering(o); setPage(1) }, { allowed: SORT_KEYS })
-  const rows = lines.data?.lines || []
-  const toggle = (id) => setTicked(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n })
+  // a line we just excluded / held stays listed, faded, until the filters change
+  const acted = useActedRows({ rows: lines.data?.lines, getKey: rowKey, resetKey })
+  const rows = acted.rows
+  const { actedOf } = acted
+  const isSelectable = useCallback(r => !actedOf(r.id), [actedOf])
+  const sel = useRowSelection({ rows, getKey: rowKey, isSelectable, resetKey })
+  const tickedRows = rows.filter(r => sel.selected.has(r.id))
   const kb = useGridKeyboard({
-    rows, getKey: r => r.id, onToggle: r => toggle(r.id), onOpen: r => setOpen(o => (o === r.id ? null : r.id)),
-    onConfirm: r => setOpen(o => (o === r.id ? null : r.id)), onSelectAll: () => setTicked(new Set(rows.map(r => r.id))),
+    rows, getKey: rowKey, ...sel.kbProps, onOpen: r => setOpen(o => (o === r.id ? null : r.id)),
+    onConfirm: r => setOpen(o => (o === r.id ? null : r.id)),
   })
 
   const TH = 'text-right px-2 py-2'
   // default order as before (the item cell carries «كود · اسم»); each user may drag their own (grid wave 2)
   const columns = [
-    { key: 'sel', pinned: true, th: 'px-2 py-2', label: null,
-      cell: r => <td className="px-2 py-1.5"><input type="checkbox" checked={ticked.has(r.id)} onChange={() => toggle(r.id)} /></td> },
+    { key: 'sel', pinned: true, th: 'px-2 py-2', label: <SelectAllBox selection={sel} />,
+      cell: r => <td className="px-2 py-1.5"><input type="checkbox" aria-label="تحديد" {...sel.boxProps(r)} /></td> },
     { key: 'name', sort: 'name', th: TH, label: 'الصنف',
-      cell: r => <td className="px-2 py-1.5">{r.itemcode} · {r.name}{r.strategic_hold && <span className="text-[10px] text-indigo-600"> احتفاظ</span>}</td> },
+      cell: r => <td className="px-2 py-1.5">{r.itemcode} · {r.name}{r.strategic_hold && <span className="text-[10px] text-indigo-600"> احتفاظ</span>}
+        {acted.actedOf(r.id) && <span className="ms-2 text-[10px] font-semibold text-gray-700">{ACTED_LABELS[acted.actedOf(r.id).result]}</span>}
+        {failedBy[r.id] && <div className="text-[11px] text-amber-700">{failedBy[r.id]}</div>}</td> },
     { key: 'branch_name', sort: 'branch_name', th: TH, label: 'الفرع', cell: r => <td className="px-2 py-1.5">{r.branch_name}</td> },
     { key: 'qty', sort: 'qty', type: 'number', th: TH, label: 'الكمية', cell: r => <td className="px-2 py-1.5">{r.qty}</td> },
     { key: 'value', sort: 'value', type: 'number', th: TH, label: 'القيمة', cell: r => <td className="px-2 py-1.5">{egp(r.value)}</td> },
@@ -111,22 +127,37 @@ export default function DeadStockTab() {
   ]
   const co = useColumnOrder('cash.dead_stock', columns)
 
+  // one call per line / per item through runEach: a refusal does not stop the rest, and every refusal keeps
+  // its reason; refused lines stay ticked, done lines untick and stay listed, faded
+  const rowOf = k => rows.find(r => r.id === k)
   const decide = useMutation({
-    mutationFn: async () => {
-      for (const r of rows.filter(x => ticked.has(x.id))) {
-        await purchasingApi.deadStockDecide({ item_id: r.item_id, branch_code: r.branch_code, decision: 'exclude', reason })
-      }
+    mutationFn: () => runEach(tickedRows,
+      r => purchasingApi.deadStockDecide({ item_id: r.item_id, branch_code: r.branch_code, decision: 'exclude', reason }), r => r.id),
+    onSuccess: (res) => {
+      setMsg(res.failed.length ? `استُبعد ${res.done.length} سطر · تعذّر ${res.failed.length} (ما زالت محددة).` : `استُبعد ${res.done.length} سطر.`)
+      setFailedBy(settleBulk(res, { selection: sel, acted, rowOf, doneResult: 'decided' }))
+      reload()
     },
-    onSuccess: () => { setMsg(`استُبعد ${ticked.size} سطر.`); setTicked(new Set()); reload() },
     onError: (e) => setMsg(errOf(e, 'تعذّر الحفظ')),
   })
   const hold = useMutation({
     mutationFn: async () => {
-      const ids = [...new Set(rows.filter(x => ticked.has(x.id)).map(x => x.item_id))]
-      for (const id of ids) await purchasingApi.deadStockHold({ item_id: id, hold: true })
-      return ids.length
+      // the hold is per item: a line is done when its item is
+      const byItem = new Map()
+      tickedRows.forEach(r => byItem.set(r.item_id, [...(byItem.get(r.item_id) || []), r.id]))
+      const res = await runEach([...byItem.keys()], id => purchasingApi.deadStockHold({ item_id: id, hold: true }), id => id)
+      return {
+        items: res.done.length,
+        done: res.done.flatMap(id => byItem.get(id)),
+        failed: res.failed.flatMap(f => byItem.get(f.id).map(rid => ({ id: rid, detail: f.detail }))),
+      }
     },
-    onSuccess: (n) => { setMsg(`احتفاظ استراتيجي لـ ${n} صنف — يُستبعد من الحساب القادم.`); setTicked(new Set()); reload() },
+    onSuccess: (res) => {
+      setMsg(res.failed.length ? `احتفاظ استراتيجي لـ ${res.items} صنف · تعذّر ${res.failed.length} سطر (ما زالت محددة).`
+        : `احتفاظ استراتيجي لـ ${res.items} صنف — يُستبعد من الحساب القادم.`)
+      setFailedBy(settleBulk(res, { selection: sel, acted, rowOf, doneResult: 'held', doneRow: r => ({ ...r, strategic_hold: true }) }))
+      reload()
+    },
     onError: (e) => setMsg(errOf(e, 'تعذّر الحفظ')),
   })
   const recompute = () => purchasingApi.deadStockRecompute()
@@ -177,17 +208,6 @@ export default function DeadStockTab() {
         <SavedViewsMenu sv={sv} />
         <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         <span className="flex-1" />
-        <div data-tour="purchasing-cash-dead-actions" className="flex items-center gap-2">
-          <span className="text-xs text-gray-500">{ticked.size} محدد</span>
-          <select value={reason} onChange={e => setReason(e.target.value)} className="border rounded px-2 py-1 text-xs">
-            <option value="">سبب الاستبعاد…</option>
-            {(s?.reasons || []).map(r => <option key={r} value={r}>{r}</option>)}
-          </select>
-          <button disabled={!ticked.size || !reason || decide.isPending} onClick={() => decide.mutate()}
-                  className="px-2 py-1 text-xs border rounded disabled:opacity-40">استبعاد</button>
-          <button disabled={!ticked.size || hold.isPending} onClick={() => hold.mutate()}
-                  className="px-2 py-1 text-xs border rounded disabled:opacity-40">احتفاظ استراتيجي</button>
-        </div>
       </div>
 
       <div data-tour="purchasing-cash-dead-grid" {...kb.containerProps} className="bg-white rounded-xl border border-gray-200 overflow-x-auto outline-none">
@@ -203,7 +223,7 @@ export default function DeadStockTab() {
               {rows.map(r => {
                 const rp = kb.rowProps(r)
                 return [
-                  <tr key={r.id} {...rp} className={`border-t ${rp.className || ''} ${kb.active === r.id ? ACTIVE_ROW : ''} ${r.decision ? 'text-gray-400' : ''}`}>
+                  <tr key={r.id} {...rp} className={`border-t ${sel.selected.has(r.id) ? 'bg-brand-50' : ''} ${acted.actedOf(r.id) ? 'opacity-50' : ''} ${rp.className || ''} ${kb.active === r.id ? ACTIVE_ROW : ''} ${r.decision ? 'text-gray-400' : ''}`}>
                     {co.ordered.map(c => <Fragment key={c.key}>{c.cell(r)}</Fragment>)}
                   </tr>,
                   open === r.id && (
@@ -220,6 +240,18 @@ export default function DeadStockTab() {
         )}
         {!lines.isLoading && !rows.length && <div className="text-center py-10 text-gray-400 text-sm">لا سطور.</div>}
       </div>
+      <SelectionBar selection={sel} testId="dead-stock-bar">
+        <div data-tour="purchasing-cash-dead-actions" className="flex flex-1 flex-wrap items-center gap-2">
+          <select value={reason} onChange={e => setReason(e.target.value)} className="border rounded px-2 py-1 text-xs">
+            <option value="">سبب الاستبعاد…</option>
+            {(s?.reasons || []).map(r => <option key={r} value={r}>{r}</option>)}
+          </select>
+          <button disabled={!tickedRows.length || !reason || decide.isPending} onClick={() => decide.mutate()}
+                  className="px-2 py-1 text-xs border rounded disabled:opacity-40">استبعاد</button>
+          <button disabled={!tickedRows.length || hold.isPending} onClick={() => hold.mutate()}
+                  className="px-2 py-1 text-xs border rounded disabled:opacity-40">احتفاظ استراتيجي</button>
+        </div>
+      </SelectionBar>
       {(lines.data?.pages || 1) > 1 && (
         <div className="flex items-center justify-center gap-2 text-sm">
           <button disabled={page <= 1} onClick={() => setPage(p => p - 1)} className="px-3 py-1 border rounded disabled:opacity-40">السابق</button>
