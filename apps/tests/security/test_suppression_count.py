@@ -17,6 +17,10 @@ module constants are interpolated.
 Raised to 17 on 2026-11-08, reviewed: Finance GL Plan 3 added five B608 SELECT-only readers in the same
 file (storebal_rows, storebal_snapshots, store_names, sales_net_by_day, expense_rows) — only the module
 constant DB and date.isoformat() values are interpolated; storebal dates are bound params.
+Raised to 21 on 2026-12-17, for review with PR 333: SOFTECH parallel-operation Stage 0 added four B608
+SELECT-only lines - capture.py interpolates only table names that matched the _IDENT identifier regex
+(the capture tool runs against the test server only), parity.py only the module constant _WHERE; every
+value is a bound parameter.
 """
 import re
 from pathlib import Path
@@ -24,7 +28,7 @@ from pathlib import Path
 from django.conf import settings
 from django.test import SimpleTestCase
 
-MAX_NOSEC = 17
+MAX_NOSEC = 21
 MAX_NOQA = 126
 ROOTS = ('apps', 'core', 'config')
 NOSEC = re.compile(r'#\s*nosec\b(.*)$')

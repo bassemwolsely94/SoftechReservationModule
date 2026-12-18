@@ -47,6 +47,8 @@ BUDGETS: dict[str, Budget] = {
     'insurance/claims/reallocation-report': Budget('report', 30, 'finance re-allocation workbook, 2026-12-02: '
                                                                    'measured 28 flat (12→36 rows) — one bulk query per lookup, '
                                                                    'never per row'),
+    'softech_parallel_gates': Budget('list', 6, 'Task 7, 2026-12-16: measured 4 (gates + live branches + auth) flat; ceiling = measured + 2'),
+    'softech_parallel_parity': Budget('list', 5, 'Task 7, 2026-12-16: measured 3 flat; ceiling = measured + 2'),
     'purchasing/metrics': Budget('list', 7, 'measured 5 on 2026-11-19'),
     'forecasting/kpi-board': Budget('report', 18, 'KPI board snapshot, 2026-12-14: fixed reads (sync time, '
                                                   'rollups, branches, targets, order, call-center crew) '

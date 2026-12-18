@@ -74,6 +74,7 @@ class Notification(models.Model):
         ('branch_connectivity',       '🔌 اتصال فرع'),
         ('branch_pending',            '🏷️ فرع جديد بانتظار التصنيف'),
         ('sync_failure',              '🔴 فشل مزامنة متكرر'),
+        ('softech_parity_difference', '⚖️ اختلاف تكافؤ سوفتيك'),
         ('attendance_alert',          '🕒 تنبيه الحضور والبصمة'),
         ('hq_exception_digest',       '💰 استثناءات الأسبوع بالجنيه'),
         ('qa_fridge_alert',           '🌡️ تنبيه ثلاجة الفرع'),
@@ -188,6 +189,7 @@ class Notification(models.Model):
         'branch_connectivity':  CATEGORY_SETTINGS,
         'branch_pending':       CATEGORY_SETTINGS,
         'sync_failure':         CATEGORY_SETTINGS,
+        'softech_parity_difference': CATEGORY_SETTINGS,
         # HR attendance health: for the HR head only, so it rides the bell silently (global).
         'attendance_alert':     CATEGORY_GLOBAL,
         # C31: fridge reading out of range / missed → the branch's bell (actionable, cold chain)

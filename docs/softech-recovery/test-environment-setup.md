@@ -1,3 +1,5 @@
+> **Superseded** by `test-server-runbook.md` in this folder; use the runbook, keep this file for history only.
+
 # Test environment setup (restore SOFTECHDB9 onto a test server on this PC)
 
 Date: 2026-12-13. Goal: a **safe copy** of the database to prove whether users/branches can be

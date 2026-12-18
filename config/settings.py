@@ -233,6 +233,7 @@ INSTALLED_APPS = [
     'apps.vision',     # In-house OCR engine (Phase 1 — OcrSample corpus; sales + purchasing)
     'apps.supply',     # Demand/Allocation/Procurement orchestration spine (doc 24) — reuses engines
     'apps.lineage',    # Shared transaction-lineage graph (DocumentRef/DocumentEdge) — doc 25
+    'apps.softech_parallel',  # SOFTECH parallel operation — per-branch writer gates, capture, parity
     'apps.replacement',  # بدل الروشتة / buy-back case orchestration (doc 25) — Phase 0 read-only
     'apps.referral',
     'apps.pbx',
@@ -561,6 +562,11 @@ SOFTECH_READ_ONLY = config('SOFTECH_READ_ONLY', default=not WRITER_INSTANCE, cas
 # Staging: send every branch-server connection to this host ('host' or 'host:port')
 # instead of the production addresses stored in Branch.db_host.
 SOFTECH_BRANCH_HOST_OVERRIDE = config('SOFTECH_BRANCH_HOST_OVERRIDE', default='')
+# Exact @@servername of the SOFTECH TEST server. Capture/golden tooling refuses to run unless the
+# connected server matches this name (config/sybase.py test_server_error). Empty = refuse everything.
+SOFTECH_TEST_SERVER_NAME = config('SOFTECH_TEST_SERVER_NAME', default='')
+# Where capture files are written (outside the repo). Empty = capture refuses to run.
+SOFTECH_CAPTURE_DIR = config('SOFTECH_CAPTURE_DIR', default='')
 # SOFTECH's HQ branch code. Used ONCE: on a fresh database the branch sync creates this branch as
 # kind 'hq' (when no hq row exists yet) instead of 'pending'. After that Branch.kind is the authority.
 SOFTECH_HQ_BRANCH_CODE = config('SOFTECH_HQ_BRANCH_CODE', default='100')
@@ -784,6 +790,9 @@ DEMAND_ENGINE_SCHEDULE_ENABLED = config('DEMAND_ENGINE_SCHEDULE_ENABLED', defaul
 # OFF by default until the COA, opening balances and posting rules are in; «تحديث الآن» (draft-now)
 # works either way.
 GL_DRAFTING_SCHEDULE_ENABLED = config('GL_DRAFTING_SCHEDULE_ENABLED', default=False, cast=bool)
+
+# SOFTECH parallel operation: daily 07:30 recheck of per-document parity cases (read-only on SOFTECH).
+SOFTECH_PARITY_RECHECK_ENABLED = config('SOFTECH_PARITY_RECHECK_ENABLED', default=False, cast=bool)
 
 # Project 2 (docs/superpowers/specs/2026-11-03-phone-scan-and-daily-counts-design.md) — ship dark.
 # CAMERA_SCAN_ENABLED: 📷 button on every item search (phone camera reads the barcode; no backend).

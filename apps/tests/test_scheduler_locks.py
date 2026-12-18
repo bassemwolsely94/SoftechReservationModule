@@ -30,6 +30,8 @@ from django.test import SimpleTestCase, TestCase
 from apps.sync import tasks
 
 SCHEDULER_JOB_GUARDS = {
+    'softech_parity_recheck': ('row_lock', 'apps.softech_parallel.parity.check_document', 'ParityCase.objects.select_for_update().get_or_create(',
+        'off by default (SOFTECH_PARITY_RECHECK_ENABLED); SELECT-only on SOFTECH; each case is re-read under a row lock and the admin notice is deduped per case and check count'),
     'payment_exception_checks': ('once_per_period_check', 'apps.payments.audit_service.PaymentAuditService', 'PaymentException.objects.get_or_create(',
         'nightly, switch off by default; get_or_create with no unique constraint (racy) - a duplicate run could add a second exception row; in-app only, no sends, no SOFTECH'),
     # ── SOFTECH sync lanes ────────────────────────────────────────────────────
