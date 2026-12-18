@@ -450,7 +450,7 @@ SCREENS = [
             {'target': 'finance-pnl-losses',
              'label': T('خسائر المخزون تحت إجمالي الربح', 'Stock losses under gross profit'),
              'text': T('حركات مخزون مش داخلة في إجمالي الربح: صرف المصروفات وكوبونات النقاط، فرق الجرد، الهالك، ومرتجع الموردين — وبعدها «إجمالي الربح بعد الخسائر».',
-                       'Stock movements gross profit does not contain: expense and points-coupon issues, count differences, write-offs and supplier returns — then "gross profit after losses".'),
+                       'Stock losses gross profit leaves out: expense and coupon issues, count differences, write-offs and supplier returns, then "gross profit after losses".'),
              'when': T('اللي بين قوسين خسارة. الأرقام للعلم ومش بتغيّر الربح التشغيلي ولا صافي الربح.',
                        'A figure in brackets is a loss. They are for information and change neither operating nor net profit.'),
              'more': T('• كله بتكلفة سوفتيك، ومحسوب لحد التاريخ المكتوب تحت القائمة.\n'
