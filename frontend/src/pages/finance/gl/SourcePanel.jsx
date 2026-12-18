@@ -5,12 +5,14 @@
  * the amounts the rule used, version) plus the rule code/version that built the entry.
  * Collapsed by default so the entry editor stays calm.
  */
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { glApi } from '../../../api/client'
 import useSortableRows from '../../../hooks/useSortableRows'
 import SortTh from '../../../components/SortTh'
+import ColumnOrderReset from '../../../components/ColumnOrderReset'
+import useColumnOrder from '../../../hooks/useColumnOrder'
 import { money, errOf, useGlBranches, ErrorBox } from './glUi'
 import { SOURCE_TYPES } from './RuleEditor'
 
@@ -29,6 +31,30 @@ export function amountsText(amounts) {
   return e.length ? e.map(([k, v]) => `${k} ${money(v)}`).join(' · ') : '—'
 }
 
+const TH = 'text-right px-2 py-1.5'
+const COLUMNS = [
+  { key: 'source_key', label: 'مفتاح SOFTECH', sort: ['source_key', 'text'],
+    cell: d => <td className="px-2 py-1 font-mono break-all" dir="ltr">{d.source_key}</td> },
+  { key: 'doc_date', label: 'التاريخ', sort: ['doc_date', 'date'], cell: d => <td className="px-2 py-1 whitespace-nowrap">{d.doc_date}</td> },
+  { key: '_branch', label: 'الفرع', sort: ['_branch'], cell: d => <td className="px-2 py-1">{d._branch}</td> },
+  { key: '_amounts', label: 'المبالغ', sort: ['_amounts'], cell: d => <td className="px-2 py-1 font-mono tabular-nums" dir="ltr">{d._amounts}</td> },
+  { key: 'attrs', label: 'الخصائص',
+    cell: d => (
+      <td className="px-2 py-1 text-gray-600 max-w-xs break-words">
+        {Object.keys(ATTR_FLAGS).filter(k => d.attrs?.[k]).map(k => (
+          <span key={k} className="inline-block me-1 mb-0.5 rounded bg-amber-100 text-amber-800 px-1.5">{ATTR_FLAGS[k]}</span>
+        ))}
+        <span dir="ltr">{attrsText(d.attrs)}</span>
+      </td>) },
+  { key: 'version', label: 'النسخة', sort: ['version', 'number'],
+    cell: d => (
+      <td className="px-2 py-1 whitespace-nowrap" title={`بصمة ${d.content_hash || ''}`}>
+        {d.version}
+        <div className="text-[10px] text-gray-400">أول ظهور {fmtTs(d.first_seen)}<br />آخر ظهور {fmtTs(d.last_seen)}</div>
+      </td>) },
+  { key: 'status', label: 'الحالة', sort: ['status'], cell: d => <td className="px-2 py-1">{DOC_STATUS[d.status] || d.status}</td> },
+]
+
 export default function SourcePanel({ entryId }) {
   const [open, setOpen] = useState(false)
   const { branches, labelOf } = useGlBranches()
@@ -46,6 +72,7 @@ export default function SourcePanel({ entryId }) {
     persistKey: 'gl-entry-source', defaultSort: { key: 'doc_date', dir: 'asc', type: 'date' },
   })
   const rule = rows.find(r => r.rule_code)
+  const co = useColumnOrder('gl.entry_source', COLUMNS)
 
   return (
     <div className="border border-gray-200 rounded-lg" data-tour="finance-gl-entry-source">
@@ -58,6 +85,7 @@ export default function SourcePanel({ entryId }) {
       {open && (
         <div className="border-t border-gray-100 p-3 space-y-2">
           <ErrorBox>{q.isError ? errOf(q.error, 'تعذّر تحميل المصدر') : ''}</ErrorBox>
+          <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
           {q.isLoading && <div className="text-xs text-gray-500">جاري التحميل…</div>}
           {q.data && !rows.length && <div className="text-xs text-gray-500">لا مستندات مرتبطة بهذا القيد</div>}
           {rule && (
@@ -72,33 +100,16 @@ export default function SourcePanel({ entryId }) {
               <table className="w-full text-xs">
                 <thead className="bg-gray-50 text-gray-600">
                   <tr>
-                    <SortTh {...headerProps('source_key', 'text')} className="text-right px-2 py-1.5">مفتاح SOFTECH</SortTh>
-                    <SortTh {...headerProps('doc_date', 'date')} className="text-right px-2 py-1.5">التاريخ</SortTh>
-                    <SortTh {...headerProps('_branch')} className="text-right px-2 py-1.5">الفرع</SortTh>
-                    <SortTh {...headerProps('_amounts')} className="text-right px-2 py-1.5">المبالغ</SortTh>
-                    <th className="text-right px-2 py-1.5">الخصائص</th>
-                    <SortTh {...headerProps('version', 'number')} className="text-right px-2 py-1.5">النسخة</SortTh>
-                    <SortTh {...headerProps('status')} className="text-right px-2 py-1.5">الحالة</SortTh>
+                    {co.ordered.map(c => (
+                      <SortTh key={c.key} {...(c.sort ? headerProps(...c.sort) : {})} className={TH}
+                              colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
                   {sorted.map(d => (
                     <tr key={d.id} className="border-t border-gray-100 align-top">
-                      <td className="px-2 py-1 font-mono break-all" dir="ltr">{d.source_key}</td>
-                      <td className="px-2 py-1 whitespace-nowrap">{d.doc_date}</td>
-                      <td className="px-2 py-1">{d._branch}</td>
-                      <td className="px-2 py-1 font-mono tabular-nums" dir="ltr">{d._amounts}</td>
-                      <td className="px-2 py-1 text-gray-600 max-w-xs break-words">
-                        {Object.keys(ATTR_FLAGS).filter(k => d.attrs?.[k]).map(k => (
-                          <span key={k} className="inline-block me-1 mb-0.5 rounded bg-amber-100 text-amber-800 px-1.5">{ATTR_FLAGS[k]}</span>
-                        ))}
-                        <span dir="ltr">{attrsText(d.attrs)}</span>
-                      </td>
-                      <td className="px-2 py-1 whitespace-nowrap" title={`بصمة ${d.content_hash || ''}`}>
-                        {d.version}
-                        <div className="text-[10px] text-gray-400">أول ظهور {fmtTs(d.first_seen)}<br />آخر ظهور {fmtTs(d.last_seen)}</div>
-                      </td>
-                      <td className="px-2 py-1">{DOC_STATUS[d.status] || d.status}</td>
+                      {co.ordered.map(c => <Fragment key={c.key}>{c.cell(d)}</Fragment>)}
                     </tr>
                   ))}
                 </tbody>

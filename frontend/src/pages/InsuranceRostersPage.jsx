@@ -3,15 +3,31 @@
  * (optionally one فئة), derived by the backend from earlier claims, separation lists
  * and reviewer decisions. Read-only: decisions are taken in each claim's «فصل الأسماء».
  */
-import { useState, useEffect, useMemo } from 'react'
+import { Fragment, useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { insuranceApi } from '../api/client'
 import useServerSort from '../hooks/useServerSort'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 
 const inp = 'border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500'
 const SRC = { history: 'مطالبات سابقة', list: 'قائمة', decision: 'قرار مراجع' }
 const SORT_KEYS = ['name', 'subclient', 'group_label', 'count', 'last', 'elsewhere']   // the server sorts ALL members before its 3000 cut
+
+// Movable columns (grid wave 3): drag a header / Alt+←→; saved per user, «استعادة الترتيب» resets
+const COLUMNS = [
+  { key: 'name', label: 'الاسم', cell: m => <td className="px-2 py-1.5 font-medium text-gray-800">{m.name}</td> },
+  { key: 'subclient', label: 'الفئة', cell: m => <td className="px-2 py-1.5 text-gray-600">{m.subclient || '—'}</td> },
+  { key: 'group_label', label: 'فئة الفوترة', cell: m => <td className="px-2 py-1.5 text-gray-500 text-xs">{m.group_label || '—'}</td> },
+  { key: 'count', label: 'مرات الفوترة', type: 'number', align: 'center',
+    cell: m => <td className="px-2 py-1.5 text-center font-mono">{m.count || '—'}</td> },
+  { key: 'last', label: 'آخر فوترة', type: 'date', cell: m => <td className="px-2 py-1.5 font-mono text-xs text-gray-600">{m.last || '—'}</td> },
+  { key: 'sources', label: 'المصدر', unsortable: true,
+    cell: m => <td className="px-2 py-1.5 text-xs text-gray-500">{m.sources.map(s => SRC[s] || s).join('، ')}</td> },
+  { key: 'elsewhere', label: 'مُفوتر أيضاً على', type: 'number',
+    cell: m => <td className="px-2 py-1.5 text-xs text-red-700">{m.other_companies.join('، ') || <span className="text-gray-300">—</span>}</td> },
+]
 
 export default function InsuranceRostersPage() {
   const navigate = useNavigate()
@@ -46,9 +62,7 @@ export default function InsuranceRostersPage() {
     () => (data?.members || []).filter(m => !onlyElsewhere || m.other_companies.length),
     [data, onlyElsewhere])
   const { headerProps } = useServerSort(ordering, o => { setOrdering(o); load(q, o) }, { allowed: SORT_KEYS })
-  const Th = (k, label, type = 'text', align = 'right') => (
-    <SortTh {...headerProps(k, type)} className={`text-${align} px-2 py-2 font-semibold whitespace-nowrap`}>{label}</SortTh>
-  )
+  const co = useColumnOrder('insurance.rosters', COLUMNS)
   const clientLabel = (c) => {
     const names = subs.filter(x => x.client === c.id).map(x => x.name).join('، ')
     return names ? `${c.name} — ${names}` : c.name
@@ -102,34 +116,26 @@ export default function InsuranceRostersPage() {
               ⚑ مُفوتر أيضاً على شركة أخرى: {data.counts.also_elsewhere}</button>
             <span className="px-2 py-1 rounded bg-amber-50 text-amber-800">مستبعد: {data.counts.ruled_out}</span>
             {data.members.length >= 3000 && <span className="text-gray-400">يُعرض أول 3000 — استخدم البحث</span>}
+            <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
           </div>
 
           <div className="bg-white rounded-xl border border-gray-200 overflow-auto max-h-[calc(100vh-330px)]" data-tour="insurance-rosters-grid">
             <table className="w-full text-sm">
               <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 text-xs sticky top-0 z-10">
                 <tr>
-                  {Th('name', 'الاسم')}
-                  {Th('subclient', 'الفئة')}
-                  {Th('group_label', 'فئة الفوترة')}
-                  {Th('count', 'مرات الفوترة', 'number', 'center')}
-                  {Th('last', 'آخر فوترة', 'date')}
-                  <th className="text-right px-2 py-2 font-semibold">المصدر</th>
-                  {Th('elsewhere', 'مُفوتر أيضاً على', 'number')}
+                  {co.ordered.map(c => c.unsortable
+                    ? <SortTh key={c.key} className="text-right px-2 py-2 font-semibold" colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                    : <SortTh key={c.key} {...headerProps(c.key, c.type || 'text')} className={`text-${c.align || 'right'} px-2 py-2 font-semibold whitespace-nowrap`}
+                        colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>)}
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {members.map((m, i) => (
                   <tr key={i} className={`hover:bg-gray-50 ${m.other_companies.length ? 'bg-red-50/40' : ''}`}>
-                    <td className="px-2 py-1.5 font-medium text-gray-800">{m.name}</td>
-                    <td className="px-2 py-1.5 text-gray-600">{m.subclient || '—'}</td>
-                    <td className="px-2 py-1.5 text-gray-500 text-xs">{m.group_label || '—'}</td>
-                    <td className="px-2 py-1.5 text-center font-mono">{m.count || '—'}</td>
-                    <td className="px-2 py-1.5 font-mono text-xs text-gray-600">{m.last || '—'}</td>
-                    <td className="px-2 py-1.5 text-xs text-gray-500">{m.sources.map(s => SRC[s] || s).join('، ')}</td>
-                    <td className="px-2 py-1.5 text-xs text-red-700">{m.other_companies.join('، ') || <span className="text-gray-300">—</span>}</td>
+                    {co.ordered.map(c => <Fragment key={c.key}>{c.cell(m)}</Fragment>)}
                   </tr>
                 ))}
-                {members.length === 0 && <tr><td colSpan={7} className="px-3 py-8 text-center text-gray-400">لا أسماء.</td></tr>}
+                {members.length === 0 && <tr><td colSpan={co.ordered.length} className="px-3 py-8 text-center text-gray-400">لا أسماء.</td></tr>}
               </tbody>
             </table>
           </div>

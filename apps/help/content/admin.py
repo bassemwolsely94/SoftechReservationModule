@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 3 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 _DRAWER = T('اضغط «إضافة مستخدم» (أو ✎ تعديل على مستخدم) يفتح النموذج.', 'Press "Add user" (or ✎ Edit on a user) to open the form.')
 _NEW_DRAWER = T('اضغط «إضافة مستخدم» يفتح النموذج.', 'Press "Add user" to open the form.')
 _ROW = T('في عمود «إجراءات» لكل مستخدم (للمدير فقط).', 'In the "Actions" column of every user (admins only).')
@@ -239,7 +244,7 @@ SCREENS = [
             T('لمستخدم بدور «مدير»: خياران تحت صلاحيات الوصول «التصدير من خارج الشبكة» و«الكتابة في SOFTECH من خارج الشبكة». مطفيان افتراضياً، ولا يعملان إلا من جهاز معتمد خارج شبكة الشركة، وأي تغيير يُسجَّل في سجل نشاط المستخدم.',
               'For a user with the admin role: two options under access, "Export from outside the network" and "SOFTECH writes from outside the network". Both are off by default, work only from an approved device outside the company network, and any change is written to the user activity log.'),
         ],
-        'tips': [T('ربط المستخدم بمستخدم SOFTECH ضروري للاعتمادات التي تُنفَّذ في SOFTECH باسمه.', 'Linking the user to a SOFTECH user is required for approvals executed in SOFTECH under their name.'),
+        'tips': [_COLUMN_DRAG_TIP, T('ربط المستخدم بمستخدم SOFTECH ضروري للاعتمادات التي تُنفَّذ في SOFTECH باسمه.', 'Linking the user to a SOFTECH user is required for approvals executed in SOFTECH under their name.'),
                  T('بعد 5 محاولات دخول خاطئة (كلمة مرور أو رمز تحقق) خلال 15 دقيقة يُوقف دخول الحساب 15 دقيقة تلقائياً ويصل المديرين إشعار؛ يظهر «🔒 دخول موقوف مؤقتاً» وزر «رفع الإيقاف».',
                    'After 5 wrong login tries (password or verification code) within 15 minutes the account is paused for 15 minutes and admins are notified; "🔒 Login paused" and a "Lift the lock" button appear.'),
                  T('إعادة تعيين كلمة المرور لا ترفع إيقاف الدخول — استخدم «رفع الإيقاف». وإن كان كل المديرين موقوفين فيُنفَّذ الأمر unlock_login من السيرفر.',
@@ -379,9 +384,8 @@ SCREENS = [
                        'The old password stops working at once. At least 10 characters and not common — hand it to the employee in person.'),
              'open_hint': T('اضغط «🔑 إعادة تعيين كلمة المرور» على صف المستخدم.', 'Press "🔑 Reset password" on the user\'s row.')},
         ],
-        'updated': '2026-11-21',
-        'change_note': T('زر «🔓 إعادة ضبط المصادقة الثنائية» للمدير، لموظف ضاع منه الهاتف وأكواد الاحتياط (السبب مطلوب)',
-                         '"🔓 Reset two-factor sign-in" button for admins, for an employee who lost the phone and backup codes (reason required)'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'admin.permissions',
@@ -475,6 +479,7 @@ SCREENS = [
     },
     {
         'key': 'admin.erp_permissions',
+        'tips': [_COLUMN_DRAG_TIP],
         'routes': ['/erp-permissions'],
         'title': T('صلاحيات SOFTECH الموروثة', 'Inherited SOFTECH permissions'),
         'summary': T('تُشتق صلاحيات الموديولات تلقائياً من مجموعة المستخدم في SOFTECH (SOFTECH هو المصدر، يُعاد البناء يومياً). هنا تراجع وتعدّل طريقة الاشتقاق.', 'Module permissions are derived automatically from the user\'s SOFTECH group (SOFTECH is the source, rebuilt daily). Here you review and adjust the derivation.'),
@@ -554,8 +559,8 @@ SCREENS = [
              'text': T('كل نظام: عدد شاشاته، مثال، ومربوط بأي وحدة أو «— غير مربوط».', 'Each system: screen count, a sample, and which module it maps to or "— unmapped".'),
              'open_hint': T('افتح تبويب «أنظمة Softech».', 'Open the "SOFTECH systems" tab.')},
         ],
-        'updated': '2026-10-30',
-        'change_note': T('شرح أوضح لكل زر في جولة «اعرض لي»', 'Clearer explanation of every button in the "Show me" tour'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'admin.settings',
@@ -728,6 +733,7 @@ SCREENS = [
             T('لو ظهر «المجدول متوقف — المهام لا تعمل» فالمهام التلقائية (المتابعات، التنبيهات، المزامنة الدورية) متوقفة — أعد تشغيل خدمة الخادم.', 'If "scheduler stopped — jobs not running" appears, automatic jobs (follow-ups, alerts, periodic sync) are stopped — restart the server service.'),
         ],
         'tips': [
+            _COLUMN_DRAG_TIP,
             T('مجدول واحد بس يشتغل: لو اتشغّل مجدول تاني (خدمة اتعاد تشغيلها والقديمة لسه شغالة، أو جهاز تاني على نفس قاعدة البيانات) بيقف من غير ما يبدأ أي مهمة، والمدير بيوصله إشعار «محاولة تشغيل مجدول ثانٍ» مرة في اليوم — علشان الرسائل والمزامنة ما تتكررش.',
               'Only one scheduler runs: if a second one starts (a restarted service while the old one is still alive, or another machine on the same database) it stops without starting any job, and admins get a "second scheduler" notice once a day — so messages and syncs are never doubled.'),
             T('«🔐 مفاتيح الكتابة في SOFTECH»: كل مفتاح كتابة وقيمته في الإعدادات وهل بيكتب فعلاً. سيرفر واحد بس (الإنتاج، WRITER_INSTANCE=True) هو اللي يكتب؛ أي سيرفر تاني مقفول حتى لو المفتاح شغال — علشان مفيش مستند يترحّل مرتين. السيرفر مش بيشتغل لو مفتاح متكرر في ملف .env.',
@@ -819,11 +825,12 @@ SCREENS = [
                  'Each run: success or failure, start and end time, record count and duration, and the error if it failed.\nBelow it the record count per table — useful to see which part (items, customers, sales) was updated.'),
          },
         ],
-        'updated': '2026-12-14',
-        'change_note': T('«🔍 قراءة التغيّرات فقط»: العملاء اتضافوا في وضع المقارنة (SYNC_DELTA_CUSTOMERS) ومعاها تكلفة كل قراءة صغيرة على هارد سيرفر الرئيسي', '"🔍 Read only what changed": customers added in shadow mode (SYNC_DELTA_CUSTOMERS), with the HQ disk cost of each small read'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'admin.audit',
+        'tips': [_COLUMN_DRAG_TIP],
         'routes': ['/audit'],
         'title': T('سجلات المراجعة والمراقبة', 'Audit & monitoring'),
         'summary': T('تتبع كل إجراء مهم وكشف الأنماط المشبوهة لحماية العمليات.', 'Track every important action and detect suspicious patterns to protect operations.'),
@@ -916,8 +923,8 @@ SCREENS = [
              'warn': T('القرار بيتسجّل باسمك — «تجاهل» بس لو اتأكدت إن الحركة سليمة.', 'The decision is logged under your name — "Ignore" only once you are sure the activity is fine.'),
              'open_hint': T('اضغط «مراجعة» على إشارة مفتوحة.', 'Press "Review" on an open flag.')},
         ],
-        'updated': '2026-11-18',
-        'change_note': T('فشل تحميل السجل بيظهر بسببه بدل «لا توجد سجلات».', 'A failed log load now shows its reason instead of «no records».'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'admin.networks',
@@ -931,7 +938,7 @@ SCREENS = [
             T('عمود «مفعّل» يوقف الشبكة من غير حذفها. الحذف بضغطتين على نفس الصف: «حذف» ثم «نعم، احذف».', 'The "Active" column switches a network off without deleting it. Delete takes two clicks on the same row: "Delete", then "Yes, delete".'),
             T('كل إضافة أو تعديل أو حذف بيتسجل في سجل المراجعة بالمستخدم وقبل/بعد.', 'Every add, edit or delete is written to the audit log with the user and before/after.'),
         ],
-        'tips': [T('أول مرة: شغّل أمر seed_trusted_networks على السيرفر لإضافة شبكة كل فرع من عنوان سيرفره، ثم راجعها هنا.', 'First time: run the seed_trusted_networks command on the server to add each branch network from its server address, then review them here.'),
+        'tips': [_COLUMN_DRAG_TIP, T('أول مرة: شغّل أمر seed_trusted_networks على السيرفر لإضافة شبكة كل فرع من عنوان سيرفره، ثم راجعها هنا.', 'First time: run the seed_trusted_networks command on the server to add each branch network from its server address, then review them here.'),
                  T('الشبكة الأضيق تكسب: لو نطاقان يحتويان نفس العنوان بيظهر اسم الأضيق.', 'The narrower network wins: if two ranges hold the same address the narrower one names the site.'),
                  T('«أنت الآن» في أعلى الشاشة بيريك اللي بيشوفه النظام لجلستك: داخل الشبكة، شبكة غير مسجلة، أو خارجها.', '"You are now" at the top shows what the system sees for your session: on the network, an unlisted network, or outside.')],
         'tour': [
@@ -956,8 +963,8 @@ SCREENS = [
                        'Delete is final (though audited). If unsure, untick "Active" instead of deleting.'),
              'open_hint': T('يظهر على كل صف في الجدول.', 'Shown on every row of the table.')},
         ],
-        'updated': '2026-11-20',
-        'change_note': T('الشاشة تتبع موديول «الشبكات والأجهزة» في «الصلاحيات»', 'The screen follows the "Networks and devices" module on Permissions'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'admin.devices',
@@ -978,7 +985,9 @@ SCREENS = [
             T('«تقاعد» نهائي ويطلب ضغطة تأكيد ثانية: الجهاز لا يمكن إعادة تفعيله، وأي دخول من نفس المتصفح بعدها يُنشئ جهازاً جديداً.', '"Retire" is final and asks for a second click to confirm: the device cannot be reactivated, and the next sign-in from that browser creates a new device.'),
             T('كل اعتماد أو حظر أو تقاعد أو تعديل بيتسجل في سجل المراجعة بالمستخدم وقبل/بعد.', 'Every approve, block, retire or edit is written to the audit log with the user and before/after.'),
         ],
-        'tips': [T('كمبيوتر الفرع المشترك جهاز واحد بعدة مستخدمين — اعتمده مرة واحدة.', 'A shared branch PC is one device with several users — approve it once.'),
+        'tips': [_COLUMN_DRAG_TIP,
+                 T('في «بانتظار الاعتماد» علّم الأجهزة بالمربع أو مسافة، وShift+نقر (أو Shift+↑/↓) يعلّم مدى كامل، والمربع في العنوان يعلّم كل المعلّق. زر «اعتماد المحدد» في الشريط تحت الجدول؛ الجهاز المعتمد بيفضل باهت مكانه، ولو تم تخطّي أي جهاز بيتفك التحديد كله ويظهر العدّ.', 'Under "Pending" tick devices with the box or Space; Shift+click (or Shift+↑/↓) ticks a range and the header box ticks every pending device. "Approve selected" is in the bar under the table; an approved device stays in place, faded, and if any device was skipped every tick is cleared and the counts show.'),
+                 T('كمبيوتر الفرع المشترك جهاز واحد بعدة مستخدمين — اعتمده مرة واحدة.', 'A shared branch PC is one device with several users — approve it once.'),
                  T('في وضع «التسجيل» الجهاز المعلّق مش بيتمنع من الشغل؛ المحظور والمتقاعد بس. بعد التطبيق الفعلي، المتصفح غير المعتمد داخل الفرع يعرض بس ومايبيعش (Z2) — وده يشمل كمبيوتر جديد أو متصفح تاني أو نافذة InPrivate أو متصفح اتمسحت بياناته. وحفظ التحقق بخطوتين يبدأ من أول تحقق بعد اعتماد الجهاز.',
                    'In "log" mode a pending device is not stopped from working; only blocked and retired ones are. Once enforced, an unapproved browser at a branch can look but not sell (Z2) — that covers a new PC, a second browser, an InPrivate window or a browser whose data was cleared. Remembering two-step verification starts with the first verification after the device is approved.'),
                  T('كمبيوتر جديد بعد التطبيق الفعلي: الكاشير يسجّل دخول مرة (يشتغل عرض فقط لحد الاعتماد)، والمدير يعتمده من «بانتظار الاعتماد» في نفس اليوم من جهاز معتمد. المدير على متصفح غير معتمد داخل الشبكة (أو عبر ZeroTier) يقدر برضه يعتمد الأجهزة ويعدّل الشبكات الموثوقة — علشان حد يقدر دايماً يرجّع الشغل.',
@@ -997,14 +1006,15 @@ SCREENS = [
             {'target': 'admin-devices-approve', 'label': T('اعتماد المحدد', 'Approve selected'),
              'text': T('يعتمد كل الأجهزة المحددة دفعة واحدة.', 'Approves every selected device in one go.'),
              'warn': T('الاعتماد يسمح للجهاز بحفظ التحقق بخطوتين؛ اعتمد الأجهزة اللي تعرفها بس.', 'Approval lets the device remember two-step verification; approve only devices you recognise.'),
-             'when': T('بعد ما تراجع أجهزة الفرع.', 'After reviewing a branch\'s devices.')},
+             'when': T('بعد ما تراجع أجهزة الفرع.', 'After reviewing a branch\'s devices.'),
+             'open_hint': T('علّم جهاز معلّق واحد على الأقل في تبويب «بانتظار الاعتماد»؛ الشريط يظهر تحت الجدول.', 'Tick at least one pending device under "Pending"; the bar shows under the table.')},
             {'target': 'admin-devices-block', 'label': T('حظر', 'Block'),
              'text': T('اكتب السبب في الخانة المجاورة ثم اضغط «حظر».', 'Type the reason in the adjacent field, then press "Block".'),
              'warn': T('الحظر يقطع جلسات الجهاز فوراً.', 'Blocking ends the device\'s sessions at once.'),
              'open_hint': T('يظهر على كل صف معتمد أو معلّق.', 'Shown on every approved or pending row.')},
         ],
-        'updated': '2026-11-20',
-        'change_note': T('الشاشة تتبع موديول «الشبكات والأجهزة» في «الصلاحيات»', 'The screen follows the "Networks and devices" module on Permissions'),
+        'updated': '2026-12-18',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'admin.zone_policy',

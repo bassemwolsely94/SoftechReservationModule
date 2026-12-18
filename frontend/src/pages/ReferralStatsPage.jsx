@@ -7,6 +7,18 @@ import api from '../api/client'
 import { money } from '../hooks/usePosOrder'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
+
+const COLUMNS = [
+  { key: 'doctor_name', type: 'text', label: 'الطبيب', td: 'font-semibold text-content', cell: r => r.doctor_name },
+  { key: 'doctor_code', type: 'text', label: 'الكود', td: 'mono text-xs text-faint', cell: r => r.doctor_code || '—' },
+  { key: 'orders', type: 'number', label: 'عدد الطلبات', td: 'tabnum', cell: r => r.orders },
+  { key: 'total_net', type: 'number', label: 'إجمالي الصافي', td: 'tabnum', cell: r => money(r.total_net) },
+  { key: 'patients', type: 'number', label: 'عدد المرضى', td: 'tabnum', cell: r => r.patients },
+  { key: 'last_referral', type: 'date', label: 'آخر إحالة', td: 'text-xs text-faint',
+    cell: r => (r.last_referral ? String(r.last_referral).slice(0, 10) : '—') },
+]
 
 export default function ReferralStatsPage() {
   const [data, setData] = useState(null)
@@ -25,6 +37,7 @@ export default function ReferralStatsPage() {
   const rows = data?.results || []
   const { sorted, headerProps } = useSortableRows(rows, { persistKey: 'referral-stats' })
   const sum = data?.summary || {}
+  const co = useColumnOrder('analytics.referral_stats', COLUMNS)
 
   return (
     <div className="page-body">
@@ -48,29 +61,22 @@ export default function ReferralStatsPage() {
         <Stat label="إجمالي الصافي" value={sum.total_net != null ? money(sum.total_net) : '—'} />
       </div>
 
+      <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="mb-1" />
       <div className="card p-0 overflow-x-auto" data-tour="analytics-referral-stats-table">
         <table className="data-table">
           <thead><tr>
-            <SortTh {...headerProps('doctor_name', 'text')}>الطبيب</SortTh>
-            <SortTh {...headerProps('doctor_code', 'text')}>الكود</SortTh>
-            <SortTh {...headerProps('orders', 'number')}>عدد الطلبات</SortTh>
-            <SortTh {...headerProps('total_net', 'number')}>إجمالي الصافي</SortTh>
-            <SortTh {...headerProps('patients', 'number')}>عدد المرضى</SortTh>
-            <SortTh {...headerProps('last_referral', 'date')}>آخر إحالة</SortTh>
+            {co.ordered.map(c => (
+              <SortTh key={c.key} {...headerProps(c.key, c.type)} colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+            ))}
           </tr></thead>
           <tbody>
             {sorted.map((r, i) => (
               <tr key={i}>
-                <td className="font-semibold text-content">{r.doctor_name}</td>
-                <td className="mono text-xs text-faint">{r.doctor_code || '—'}</td>
-                <td className="tabnum">{r.orders}</td>
-                <td className="tabnum">{money(r.total_net)}</td>
-                <td className="tabnum">{r.patients}</td>
-                <td className="text-xs text-faint">{r.last_referral ? String(r.last_referral).slice(0, 10) : '—'}</td>
+                {co.ordered.map(c => <td key={c.key} className={c.td}>{c.cell(r)}</td>)}
               </tr>
             ))}
             {!rows.length && !loading && (
-              <tr><td colSpan={6} className="text-center text-faint py-10">لا إحالات في هذه الفترة.</td></tr>)}
+              <tr><td colSpan={co.ordered.length} className="text-center text-faint py-10">لا إحالات في هذه الفترة.</td></tr>)}
           </tbody>
         </table>
       </div>

@@ -10,10 +10,24 @@ import { usersApi } from '../api/client'
 import useHelpTab from '../help/useHelpTab'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 
 const PLATFORM_MODULES = [
   'catalog', 'customers', 'vouchers', 'purchasing', 'invoices', 'transfers',
   'sync', 'callcenter', 'delivery', 'insurance', 'finance', 'stockcount', 'shortage',
+]
+
+// «أنظمة Softech» columns (movable per user); `mods` = the modules this system is mapped to
+const SYSTEM_COLUMNS = [
+  { key: 'system', label: 'النظام', cell: s => <td key="system" className="px-3 py-2 font-mono font-semibold">{s.system}</td> },
+  { key: 'screens', label: 'عدد الشاشات', type: 'number', cell: s => <td key="screens" className="px-3 py-2">{s.screens}</td> },
+  { key: 'sample', label: 'مثال', cell: s => <td key="sample" className="px-3 py-2 text-gray-500">{s.sample}</td> },
+  { key: 'mapped', label: 'مربوط بـ', type: 'number', cell: (s, mods) => (
+    <td key="mapped" className="px-3 py-2">
+      {mods.length ? mods.map(m => <span key={m} className="inline-block bg-blue-50 text-blue-700 rounded px-1.5 py-0.5 text-xs ml-1">{m}</span>)
+        : <span className="text-gray-300">— غير مربوط</span>}
+    </td>) },
 ]
 
 function Check({ on }) {
@@ -46,6 +60,8 @@ export default function ErpPermissionsPage() {
   const { sorted: sortedSystems, headerProps: sysHeader } = useSortableRows(systems || [], {
     getValue: (s, k) => (k === 'mapped' ? (map || []).filter(m => m.system === s.system).length : s[k]),
   })
+
+  const sco = useColumnOrder('admin.erp_permissions.systems', SYSTEM_COLUMNS)
 
   // module → systems (for the map view)
   const byModule = {}
@@ -160,32 +176,28 @@ export default function ErpPermissionsPage() {
 
         {/* ── SOFTECH systems reference ───────────────────────────────────── */}
         {tab === 'systems' && (
+          <>
+          <div className="flex justify-end"><ColumnOrderReset isCustom={sco.isCustom} reset={sco.reset} /></div>
           <div data-tour="admin-erp-permissions-systems" className="bg-white rounded-xl border border-gray-200 overflow-hidden">
             <table className="w-full text-sm">
               <thead><tr className="bg-gray-50 border-b text-right">
-                <SortTh {...sysHeader('system')} className="px-3 py-2">النظام</SortTh>
-                <SortTh {...sysHeader('screens', 'number')} className="px-3 py-2">عدد الشاشات</SortTh>
-                <SortTh {...sysHeader('sample')} className="px-3 py-2">مثال</SortTh>
-                <SortTh {...sysHeader('mapped', 'number')} className="px-3 py-2">مربوط بـ</SortTh>
+                {sco.ordered.map(c => (
+                  <SortTh key={c.key} {...sysHeader(c.key, c.type)} className="px-3 py-2"
+                          colProps={sco.colProps(c.key)} dropTarget={sco.dropTarget}>{c.label}</SortTh>))}
               </tr></thead>
               <tbody>
                 {sortedSystems.map(s => {
                   const mods = (map || []).filter(m => m.system === s.system).map(m => m.module)
                   return (
                     <tr key={s.system} className="border-b border-gray-100">
-                      <td className="px-3 py-2 font-mono font-semibold">{s.system}</td>
-                      <td className="px-3 py-2">{s.screens}</td>
-                      <td className="px-3 py-2 text-gray-500">{s.sample}</td>
-                      <td className="px-3 py-2">
-                        {mods.length ? mods.map(m => <span key={m} className="inline-block bg-blue-50 text-blue-700 rounded px-1.5 py-0.5 text-xs ml-1">{m}</span>)
-                          : <span className="text-gray-300">— غير مربوط</span>}
-                      </td>
+                      {sco.ordered.map(c => c.cell(s, mods))}
                     </tr>
                   )
                 })}
               </tbody>
             </table>
           </div>
+          </>
         )}
       </div>
     </div>

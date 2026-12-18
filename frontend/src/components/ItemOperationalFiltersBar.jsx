@@ -11,9 +11,10 @@
  *              { insurance_types, item_level_options, trans_options,
  *                nosale_classif_options, store_classif_options }
  */
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef } from 'react'
 import { wildcardMatch } from '../utils/wildcard'
 import MultiSelectFilter from './MultiSelectFilter'
+import Popover from './Popover'
 
 const CHK_LBL = 'flex items-center gap-1.5 text-xs text-gray-600 cursor-pointer select-none'
 
@@ -96,13 +97,7 @@ function PillMultiSelect({ options = [], selected = [], onChange }) {
 function SearchSelect({ options = [], selected = [], onChange, placeholder = 'الكل' }) {
   const [open, setOpen] = useState(false)
   const [q,    setQ]    = useState('')
-  const ref = useRef(null)
-
-  useEffect(() => {
-    const h = e => { if (ref.current && !ref.current.contains(e.target)) setOpen(false) }
-    document.addEventListener('mousedown', h)
-    return () => document.removeEventListener('mousedown', h)
-  }, [])
+  const ref = useRef(null)   // the button: anchor of the floating list (Popover closes it on outside click / Escape)
 
   const filtered = q.trim()
     ? options.filter(o => wildcardMatch([o.name, o.code], q))
@@ -111,8 +106,8 @@ function SearchSelect({ options = [], selected = [], onChange, placeholder = 'ا
   const count = selected.length
 
   return (
-    <div className="relative" ref={ref}>
-      <button type="button" onClick={() => setOpen(o => !o)}
+    <div>
+      <button ref={ref} type="button" onClick={() => setOpen(o => !o)}
         className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-lg border transition-colors
           ${count > 0
             ? 'border-brand-400 bg-brand-50 text-brand-700'
@@ -126,10 +121,7 @@ function SearchSelect({ options = [], selected = [], onChange, placeholder = 'ا
         <span className="text-gray-400 text-[10px]">{open ? '▲' : '▼'}</span>
       </button>
 
-      {open && (
-        <>
-          <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
-          <div className="absolute top-full mt-1 right-0 z-20 bg-white border border-gray-200 rounded-xl shadow-lg w-56">
+      <Popover open={open} anchorRef={ref} onClose={() => setOpen(false)} ariaLabel={placeholder} className="w-56">
             <div className="p-2 border-b border-gray-100">
               <input autoFocus type="text" value={q} placeholder="بحث…"
                 className="w-full border border-gray-300 rounded-lg px-2 py-1 text-xs focus:ring-2 focus:ring-brand-400 focus:outline-none"
@@ -171,9 +163,7 @@ function SearchSelect({ options = [], selected = [], onChange, placeholder = 'ا
                 </button>
               </div>
             )}
-          </div>
-        </>
-      )}
+      </Popover>
     </div>
   )
 }

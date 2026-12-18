@@ -7,7 +7,7 @@
  * reservation is saved); «رفض» needs a reason. Branch staff see their branch; call center and
  * management see all. Server decides everything — this page only shows and sends.
  */
-import { useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 import { format, parseISO } from 'date-fns'
@@ -15,11 +15,18 @@ import { missedSalesApi } from '../api/client'
 import DataFreshnessBar from '../components/DataFreshnessBar'
 import StockLookupDrawer from '../components/StockLookupDrawer'
 import SortTh from '../components/SortTh'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 import useServerSort from '../hooks/useServerSort'
 import useHelpTab from '../help/useHelpTab'
 import useGridKeyboard, { GRID_KEYS_HINT } from '../hooks/useGridKeyboard'
 import BulkResultNote from '../components/BulkResultNote'
-import { keepFailedTicked, runEach } from '../utils/bulkRun'
+import { runEach } from '../utils/bulkRun'
+import useRowSelection from '../hooks/useRowSelection'
+import useActedRows from '../hooks/useActedRows'
+import SelectAllBox from '../components/SelectAllBox'
+import SelectionBar from '../components/SelectionBar'
+import { settleBulk } from '../utils/bulkSettle'
 
 const STATUS_TABS = [
   { key: 'new',       label: 'جديدة' },
@@ -39,6 +46,7 @@ const SOURCES = [
   { key: 'pos',         label: '🧾 الكاشير' },
   { key: 'call_center', label: '📞 الكول سنتر' },
 ]
+const getKey = r => r.id
 const SORTABLE = ['seen_at', 'value', 'qty', 'item_name', 'customer__name', 'branch__name', 'decided_at']
 
 const money = v => Number(v || 0).toLocaleString('ar-EG', { maximumFractionDigits: 2 })
@@ -82,7 +90,7 @@ function RejectRow({ row, onDone }) {
 export const canBulkReject = (count, reason, note) =>
   count > 0 && !!reason && (reason !== 'other' || !!(note || '').trim())
 
-function BulkRejectBar({ rows, onDone }) {
+function BulkRejectActions({ rows, onDone }) {
   const [reason, setReason] = useState('')
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
@@ -96,9 +104,7 @@ function BulkRejectBar({ rows, onDone }) {
     } finally { setBusy(false) }
   }
   return (
-    <div data-tour="missed-sales-bulk" data-testid="missed-sales-bulk-bar"
-         className="flex flex-wrap items-center gap-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-3 py-2 text-sm">
-      <span className="text-gray-600 dark:text-gray-300">المحدد: <b>{rows.length}</b></span>
+    <div data-tour="missed-sales-bulk" className="flex flex-1 flex-wrap items-center gap-2">
       <select value={reason} onChange={e => setReason(e.target.value)} disabled={busy} aria-label="سبب الرفض"
               className="input-field text-sm py-1 w-auto">
         <option value="">— سبب الرفض —</option>
@@ -133,23 +139,27 @@ export default function MissedSalesPage() {
     queryFn: () => missedSalesApi.list({ status, ordering, page, ...(source ? { source } : {}) }).then(r => r.data),
     placeholderData: keepPreviousData,
   })
-  const rows = data?.results || []
   const disabled = error?.response?.status === 503
   const isNew = status === 'new'
-  const [ticked, setTicked] = useState({})
   const [bulkResult, setBulkResult] = useState(null)
-  useEffect(() => { setTicked({}); setBulkResult(null) }, [status, page, ordering])
-  const toggle = r => r.status === 'new' && setTicked(t => ({ ...t, [r.id]: !t[r.id] }))
-  const newRows = rows.filter(r => r.status === 'new')
-  const tickedRows = newRows.filter(r => ticked[r.id])
-  const allTicked = !!newRows.length && tickedRows.length === newRows.length
-  const tickAll = () => setTicked(allTicked ? {} : Object.fromEntries(newRows.map(r => [r.id, true])))
-  const kb = useGridKeyboard({ rows: isNew ? rows : [], getKey: r => r.id, onToggle: toggle, onSelectAll: tickAll,
-                               enabled: isNew && rejecting == null })
+  const [failedBy, setFailedBy] = useState({})
+  const resetKey = `${status}|${page}|${ordering}|${source}`
+  useEffect(() => { setBulkResult(null); setFailedBy({}) }, [resetKey])
+  // a row we just rejected stays listed, faded, until the filter changes
+  const acted = useActedRows({ rows: data?.results, getKey, resetKey })
+  const rows = acted.rows
+  const { actedOf } = acted
+  const isSelectable = useCallback(r => r.status === 'new' && !actedOf(r.id), [actedOf])
+  const sel = useRowSelection({ rows, getKey, isSelectable, resetKey })
+  const tickedRows = rows.filter(r => sel.selected.has(r.id))
+  const kb = useGridKeyboard({ rows: isNew ? rows : [], getKey, ...sel.kbProps, enabled: isNew && rejecting == null })
   const labelOf = id => rows.find(r => r.id === id)?.item_name || `#${id}`
   function afterBulk(res) {
     setBulkResult(res)
-    setTicked(keepFailedTicked(res))
+    setFailedBy(settleBulk(res, {
+      selection: sel, acted, rowOf: id => rows.find(r => r.id === id),
+      doneResult: 'rejected', doneRow: r => ({ ...r, status: 'rejected', status_label: 'مرفوضة' }),
+    }))
     qc.invalidateQueries({ queryKey: ['missed-sales'] })
   }
 
@@ -157,6 +167,72 @@ export default function MissedSalesPage() {
     setRejecting(null)
     qc.invalidateQueries({ queryKey: ['missed-sales'] })
   }
+
+  // movable columns (grid wave 2): the tick box and the decision column stay put
+  const columns = [
+    ...(isNew ? [{ key: 'tick', pinned: true, th: 'px-2 py-2 w-8',
+      label: <SelectAllBox selection={sel} />,
+      cell: r => (
+        <td className="px-2 py-2">
+          <input type="checkbox" aria-label="تحديد" {...sel.boxProps(r)} />
+        </td>) }] : []),
+    { key: 'seen_at', label: 'الوقت', sort: 'date', cell: r => (
+      <td className="px-3 py-2 whitespace-nowrap">{when(r.seen_at)}
+        {r.source === 'call_center' && (
+          <div className="text-xs text-indigo-700 dark:text-indigo-300">📞 مكالمة #{r.call_log}</div>
+        )}
+        {r.selected_by_name && <div className="text-xs text-gray-400">{r.selected_by_name}</div>}</td>) },
+    { key: 'customer__name', label: 'العميل', sort: 'text', cell: r => (
+      <td className="px-3 py-2">
+        <div className="font-medium text-gray-900 dark:text-gray-100">{r.customer_name}</div>
+        <div className="text-xs text-gray-400 ltr text-right">{r.customer_phone} · {r.customer_pic}</div>
+      </td>) },
+    { key: 'item_name', label: 'الصنف', sort: 'text', cell: r => (
+      <td className="px-3 py-2">{r.item_name}
+        <div className="text-xs text-gray-400 flex items-center gap-2">{r.item_code}
+          {r.status === 'new' && r.item && (
+            <button data-tour="missed-sales-stock" type="button" title="رصيد الصنف في كل الفروع"
+                    onClick={() => setStockFor(r)} className="text-brand-700 hover:underline">📍 الفروع</button>
+          )}
+        </div></td>) },
+    { key: 'qty', label: 'الكمية', sort: 'number', cell: r => <td className="px-3 py-2">{Number(r.qty)}</td> },
+    { key: 'value', label: 'القيمة', sort: 'number', cell: r => <td className="px-3 py-2 whitespace-nowrap">{money(r.value)}</td> },
+    { key: 'branch__name', label: 'الفرع', sort: 'text', cell: r => <td className="px-3 py-2">{r.branch_name}</td> },
+    { key: 'cart', label: 'اشترى في نفس السلة', cell: r => (
+      <td className="px-3 py-2 text-xs text-gray-500 max-w-[14rem]">
+        {r.source === 'call_center' ? 'طلب في مكالمة' : (r.bought_in_cart?.length ? r.bought_in_cart.join('، ') : '—')}
+      </td>) },
+    { key: 'action', pinned: true, label: status === 'new' ? 'الإجراء' : 'القرار', cell: r => (
+      <td className="px-3 py-2 min-w-[12rem]">
+        {acted.actedOf(r.id) ? (
+          <span className="text-xs font-semibold text-gray-700 dark:text-gray-200">✕ تم الرفض</span>
+        ) : r.status === 'new' ? (
+          <>
+            <div className="flex gap-2">
+              <button data-tour="missed-sales-confirm" type="button"
+                      onClick={() => navigate(`/reservations/new?missed_sale=${r.id}`)}
+                      className="btn-primary text-sm py-1">تأكيد كحجز</button>
+              <button data-tour="missed-sales-reject" type="button"
+                      onClick={() => setRejecting(rejecting === r.id ? null : r.id)}
+                      className="btn-secondary text-sm py-1">رفض</button>
+            </div>
+            {rejecting === r.id && <RejectRow row={r} onDone={afterReject} />}
+            {failedBy[r.id] && <div className="pt-1 text-[11px] text-amber-700">{failedBy[r.id]}</div>}
+          </>
+        ) : (
+          <div className="text-xs text-gray-500 space-y-0.5">
+            <div>{r.status_label}{r.reject_reason_label ? ` — ${r.reject_reason_label}` : ''}</div>
+            {r.reject_note && <div>{r.reject_note}</div>}
+            {r.decided_by_name && <div>{r.decided_by_name} · {when(r.decided_at)}</div>}
+            {r.reservation && (
+              <button type="button" onClick={() => navigate(`/reservations/${r.reservation}`)}
+                      className="underline text-brand-700">الحجز #{r.reservation}</button>
+            )}
+          </div>
+        )}
+      </td>) },
+  ]
+  const co = useColumnOrder('sales.missed', columns)
 
   return (
     <div className="p-4 max-w-6xl mx-auto space-y-4" dir="rtl">
@@ -189,6 +265,7 @@ export default function MissedSalesPage() {
                 className="input-field text-sm py-1.5 w-auto mr-auto">
           {SOURCES.map(s => <option key={s.key} value={s.key}>{s.label}</option>)}
         </select>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="self-center" />
       </div>
 
       {disabled && (
@@ -203,9 +280,8 @@ export default function MissedSalesPage() {
       )}
       {isLoading && <div className="text-center py-8 text-gray-400">جاري التحميل…</div>}
 
-      <BulkResultNote result={bulkResult} verb="تم رفض" labelOf={labelOf} onClose={() => setBulkResult(null)}
+      <BulkResultNote result={bulkResult} verb="تم رفض" labelOf={labelOf} listFailures={false} onClose={() => setBulkResult(null)}
                       testId="missed-sales-bulk-result" />
-      {isNew && tickedRows.length > 0 && <BulkRejectBar rows={tickedRows} onDone={afterBulk} />}
 
       {!isLoading && !isError && (
         <div data-tour="missed-sales-table" {...(isNew ? kb.containerProps : {})}
@@ -213,79 +289,20 @@ export default function MissedSalesPage() {
           <table className="w-full text-sm">
             <thead className="bg-gray-50 dark:bg-gray-800 text-gray-600 dark:text-gray-300 text-right">
               <tr>
-                {isNew && <th className="px-2 py-2 w-8"><input type="checkbox" checked={allTicked} onChange={tickAll}
-                                                              disabled={!newRows.length} title="تحديد الكل" aria-label="تحديد الكل" /></th>}
-                <SortTh className="px-3 py-2" {...headerProps('seen_at', 'date')}>الوقت</SortTh>
-                <SortTh className="px-3 py-2" {...headerProps('customer__name')}>العميل</SortTh>
-                <SortTh className="px-3 py-2" {...headerProps('item_name')}>الصنف</SortTh>
-                <SortTh className="px-3 py-2" {...headerProps('qty', 'number')}>الكمية</SortTh>
-                <SortTh className="px-3 py-2" {...headerProps('value', 'number')}>القيمة</SortTh>
-                <SortTh className="px-3 py-2" {...headerProps('branch__name')}>الفرع</SortTh>
-                <th className="px-3 py-2">اشترى في نفس السلة</th>
-                <th className="px-3 py-2">{status === 'new' ? 'الإجراء' : 'القرار'}</th>
+                {co.ordered.map(c => (
+                  <SortTh key={c.key} className={c.th || 'px-3 py-2'} {...(c.sort ? headerProps(c.key, c.sort) : {})}
+                          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>))}
               </tr>
             </thead>
             <tbody>
               {rows.length === 0 && (
-                <tr><td colSpan={isNew ? 9 : 8} className="px-3 py-10 text-center text-gray-400">لا توجد اقتراحات هنا</td></tr>
+                <tr><td colSpan={co.ordered.length} className="px-3 py-10 text-center text-gray-400">لا توجد اقتراحات هنا</td></tr>
               )}
               {rows.map(r => {
                 const rp = isNew ? kb.rowProps(r) : {}
                 return (
-                <tr key={r.id} {...rp} className={`border-t border-gray-100 dark:border-gray-800 align-top ${ticked[r.id] ? 'bg-amber-50/60 dark:bg-amber-900/10' : ''} ${rp.className || ''}`}>
-                  {isNew && (
-                    <td className="px-2 py-2">
-                      <input type="checkbox" checked={!!ticked[r.id]} disabled={r.status !== 'new'} onChange={() => toggle(r)}
-                             aria-label="تحديد" />
-                    </td>
-                  )}
-                  <td className="px-3 py-2 whitespace-nowrap">{when(r.seen_at)}
-                    {r.source === 'call_center' && (
-                      <div className="text-xs text-indigo-700 dark:text-indigo-300">📞 مكالمة #{r.call_log}</div>
-                    )}
-                    {r.selected_by_name && <div className="text-xs text-gray-400">{r.selected_by_name}</div>}</td>
-                  <td className="px-3 py-2">
-                    <div className="font-medium text-gray-900 dark:text-gray-100">{r.customer_name}</div>
-                    <div className="text-xs text-gray-400 ltr text-right">{r.customer_phone} · {r.customer_pic}</div>
-                  </td>
-                  <td className="px-3 py-2">{r.item_name}
-                    <div className="text-xs text-gray-400 flex items-center gap-2">{r.item_code}
-                      {r.status === 'new' && r.item && (
-                        <button data-tour="missed-sales-stock" type="button" title="رصيد الصنف في كل الفروع"
-                                onClick={() => setStockFor(r)} className="text-brand-700 hover:underline">📍 الفروع</button>
-                      )}
-                    </div></td>
-                  <td className="px-3 py-2">{Number(r.qty)}</td>
-                  <td className="px-3 py-2 whitespace-nowrap">{money(r.value)}</td>
-                  <td className="px-3 py-2">{r.branch_name}</td>
-                  <td className="px-3 py-2 text-xs text-gray-500 max-w-[14rem]">
-                    {r.source === 'call_center' ? 'طلب في مكالمة' : (r.bought_in_cart?.length ? r.bought_in_cart.join('، ') : '—')}
-                  </td>
-                  <td className="px-3 py-2 min-w-[12rem]">
-                    {r.status === 'new' ? (
-                      <>
-                        <div className="flex gap-2">
-                          <button data-tour="missed-sales-confirm" type="button"
-                                  onClick={() => navigate(`/reservations/new?missed_sale=${r.id}`)}
-                                  className="btn-primary text-sm py-1">تأكيد كحجز</button>
-                          <button data-tour="missed-sales-reject" type="button"
-                                  onClick={() => setRejecting(rejecting === r.id ? null : r.id)}
-                                  className="btn-secondary text-sm py-1">رفض</button>
-                        </div>
-                        {rejecting === r.id && <RejectRow row={r} onDone={afterReject} />}
-                      </>
-                    ) : (
-                      <div className="text-xs text-gray-500 space-y-0.5">
-                        <div>{r.status_label}{r.reject_reason_label ? ` — ${r.reject_reason_label}` : ''}</div>
-                        {r.reject_note && <div>{r.reject_note}</div>}
-                        {r.decided_by_name && <div>{r.decided_by_name} · {when(r.decided_at)}</div>}
-                        {r.reservation && (
-                          <button type="button" onClick={() => navigate(`/reservations/${r.reservation}`)}
-                                  className="underline text-brand-700">الحجز #{r.reservation}</button>
-                        )}
-                      </div>
-                    )}
-                  </td>
+                <tr key={r.id} {...rp} className={`border-t border-gray-100 dark:border-gray-800 align-top ${sel.selected.has(r.id) ? 'bg-amber-50/60 dark:bg-amber-900/10' : ''} ${acted.actedOf(r.id) ? 'opacity-50' : ''} ${rp.className || ''}`}>
+                  {co.ordered.map(c => <Fragment key={c.key}>{c.cell(r)}</Fragment>)}
                 </tr>
                 )
               })}
@@ -293,6 +310,10 @@ export default function MissedSalesPage() {
           </table>
         </div>
       )}
+
+      <SelectionBar selection={sel} testId="missed-sales-bulk-bar">
+        {isNew && tickedRows.length > 0 && <BulkRejectActions rows={tickedRows} onDone={afterBulk} />}
+      </SelectionBar>
 
       {isNew && rows.length > 0 && <p className="text-xs text-gray-400">{GRID_KEYS_HINT.replace(' · Enter تأكيد', '').replace(' · M مطابقة', '')}</p>}
 

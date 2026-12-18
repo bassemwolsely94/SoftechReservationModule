@@ -10,7 +10,7 @@
  * The backend owns every number (need, internal cover, residual gap, effective cost,
  * scarcity). This screen displays them and sends the operator's decisions back.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { supplyApi } from '../../api/client'
 import ItemSearchWidget from '../../components/ItemSearchWidget'
@@ -18,10 +18,19 @@ import OrderPanel from './OrderPanel'
 import { FreshnessBar, LockBar, ScopeBar } from './AvailabilityControls'
 import ColumnMapper from './ColumnMapper'
 import SupplierCodeReport from './SupplierCodeReport'
-import { Chip, btnGhost, btnPrimary, downloadBlob, errText, fmtDate, inputCls, money, pct, q } from './supplyUi'
+import { Chip, btnGhost, btnPrimary, downloadBlob, errText, fmtDate, inputCls, money, orderedCells, pct, q } from './supplyUi'
 import { wildcardMatch } from '../../utils/wildcard'
 import SharedSortTh from '../../components/SortTh'
 import useGridKeyboard, { GRID_KEYS_HINT } from '../../hooks/useGridKeyboard'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
+import useRowSelection from '../../hooks/useRowSelection'
+import SelectAllBox from '../../components/SelectAllBox'
+import SelectionBar from '../../components/SelectionBar'
+
+// stable (they feed useRowSelection's memos): a line is tickable once it is matched to an item
+const lineKey = r => r.line_id
+const hasItem = r => !!r.item_id
 
 const SOURCES = [['whatsapp', 'واتساب'], ['text', 'نص'], ['email', 'بريد'], ['manual', 'يدوي']]
 const PLACEHOLDER = 'الصق رسالة/رسائل الواتساب هنا كما هي — سطر لكل صنف\nمثال:\nRecormon 4000 available 10\nكريون ٢٥٠٠٠ متاح ٢٠\nZinnat 250 10+2 @ 90'
@@ -255,11 +264,12 @@ const SORT_COLS = {
 
 // The review grid keeps its own sort state (the shown order is FROZEN while you match, see `frozen` below);
 // only the header is the shared one (keyboard button, aria-sort, shared icon).
-function SortTh({ k, sort, onSort, className = '', title, children }) {
+function SortTh({ k, sort, onSort, className = '', title, children, colProps, dropTarget }) {
   const on = sort?.key === k
   return (
     <SharedSortTh active={on} dir={on ? (sort.dir === 1 ? 'asc' : 'desc') : undefined} onSort={() => onSort(k)}
-                  className={`py-2 px-2 whitespace-nowrap ${className}`} title={title}>{children}</SharedSortTh>
+                  className={`py-2 px-2 whitespace-nowrap ${className}`} title={title}
+                  colProps={colProps} dropTarget={dropTarget}>{children}</SharedSortTh>
   )
 }
 
@@ -267,7 +277,6 @@ function BatchReview({ batchId }) {
   const qc = useQueryClient()
   const [filter, setFilter] = useState('all')
   const [search, setSearch] = useState('')
-  const [picked, setPicked] = useState({})          // line_id → true
   const [open, setOpen] = useState(null)            // expanded line_id
   const [ordering, setOrdering] = useState(false)
 
@@ -292,7 +301,11 @@ function BatchReview({ batchId }) {
   const confirmAllM = useMutation({ mutationFn: () => supplyApi.availConfirm(batchId), onSuccess: refresh })
   // confirm exactly the ticked rows (each teaches the memory for this supplier)
   const confirmPickedM = useMutation({
-    mutationFn: (ids) => supplyApi.availConfirm(batchId, ids), onSuccess: refresh })
+    mutationFn: (ids) => supplyApi.availConfirm(batchId, ids),
+    // owner: the ticks stay after a confirm (full or partial) so the same lines can go into the order; nothing is marked acted
+    onSuccess: () => {
+      refresh()
+    } })
   const reanalyse = useCallback(() => {
     setOrderStamp(n => n + 1)
     qc.invalidateQueries({ queryKey: ['supply-avail-analysis', batchId] })
@@ -380,31 +393,34 @@ function BatchReview({ batchId }) {
     return now.length !== frozen.current.ids.length || now.some((id, i) => id !== frozen.current.ids[i])
   }, [liveOrder, stamp]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const pickedRows = all.filter(r => picked[r.line_id] && r.item_id)
-  // select-all works on what is VISIBLE (current filter + search), matched rows only
-  const selectable = visible.filter(r => r.item_id)
-  const allOn = selectable.length > 0 && selectable.every(r => picked[r.line_id])
-  const someOn = selectable.some(r => picked[r.line_id])
-  const headRef = useRef(null)
-  useEffect(() => { if (headRef.current) headRef.current.indeterminate = someOn && !allOn }, [someOn, allOn])
-  const toggleAll = () => setPicked(p => {
-    const n = { ...p }
-    for (const r of selectable) { if (allOn) delete n[r.line_id]; else n[r.line_id] = true }
-    return n
-  })
+  // ticks live on the batch's lines, so they survive the filter chips and search; the header box, ranges and
+  // «تحديد الكل» act on the lines in view. Only another batch resets them.
+  const sel = useRowSelection({ rows: all, visibleRows: visible, getKey: lineKey, isSelectable: hasItem, resetKey: batchId })
+  const pickedRows = all.filter(r => sel.selected.has(r.line_id))
   const pickedUnconfirmed = pickedRows.filter(r => !r.is_confirmed).map(r => r.line_id)
   const lockedNow = !!anQ.data?.locked
   // keyboard: ↑↓ move · Space tick · Enter confirm the match · M open the match picker
   const kb = useGridKeyboard({
     rows: visible, getKey: r => r.line_id, advanceOnConfirm: true,
-    onToggle: r => r.item_id && setPicked(p => { const n = { ...p }; if (n[r.line_id]) delete n[r.line_id]; else n[r.line_id] = true; return n }),
+    ...sel.kbProps,
     onConfirm: r => { if (!lockedNow && r.item_id && !r.is_confirmed) lineM.mutate({ lid: r.line_id, data: { item: r.item_id, is_confirmed: true } }) },
     onOpen: r => setOpen(o => (o === r.line_id ? null : r.line_id)),
     onClose: () => setOpen(null),
-    onSelectAll: toggleAll,
   })
-  const pickNeeded = () => setPicked(Object.fromEntries(
-    all.filter(r => r.state === 'buy' && r.suggested_buy > 0).map(r => [r.line_id, true])))
+  // review-grid columns: the tick box stays pinned first; every other header can be dragged (saved per user)
+  const columns = [
+    { key: 'sel', pinned: true, label: <SelectAllBox selection={sel} />, th: 'w-8 py-2', cell: (r, x) => (
+      <td className="text-center py-1.5">
+        <input type="checkbox" aria-label="تحديد" {...x.boxProps} />
+      </td>) },
+    ...REVIEW_COLS,
+    { key: 'required', label: <>الاحتياج{anQ.data?.scope?.all ? '' : ' *'}</>,
+      title: anQ.data?.scope?.all ? 'احتياج الشركة الصافي (كل الفروع)' : 'احتياج الفروع المحددة فقط',
+      cell: r => <td className="py-1.5 px-2 text-center">{q(r.required)}</td> },
+    ...REVIEW_COLS_TAIL,
+  ]
+  const co = useColumnOrder('supply.inbox.review', columns)
+  const pickNeeded = () => sel.setOnly(all.filter(r => r.state === 'buy' && r.suggested_buy > 0).map(r => r.line_id))
 
   if (anQ.isLoading) return <div className="text-sm text-content/50 p-4">جارٍ تحليل القائمة…</div>
   if (anQ.isError) return <div className="text-sm text-rose-600 p-4">{errText(anQ.error)}</div>
@@ -457,10 +473,15 @@ function BatchReview({ batchId }) {
         <button data-tour="purchasing-supply-inbox-export" type="button" className={btnGhost} onClick={() => xlsM.mutate()} disabled={xlsM.isPending}
           title="كل أسطر القائمة مع التحليل و«بيانات الصنف» (التصنيف، المورد الرئيسي، الشركة المنتجة، الأسعار)">
           {xlsM.isPending ? '…' : '⬇ Excel'}</button>
-        {Object.keys(picked).length > 0 && (
-          <button type="button" className="text-content/50 hover:text-primary" onClick={() => setPicked({})}>إلغاء التحديد</button>)}
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         {confirmAllM.data && <span className="text-emerald-700">أُكّد {confirmAllM.data.data.confirmed} سطر</span>}
-        {confirmPickedM.data && <span className="text-emerald-700">أُكّد {confirmPickedM.data.data.confirmed} سطر محدد</span>}
+        {confirmPickedM.data && (() => {
+          const n = confirmPickedM.data.data.confirmed
+          const sent = confirmPickedM.variables?.length ?? n
+          return n === sent
+            ? <span className="text-emerald-700">أُكّد {n} سطر محدد</span>
+            : <span className="text-amber-700">أُكّد {n} من {sent} سطر محدد — التحديد باقٍ</span>
+        })()}
         {locked && <span className="text-content/60">🔒 القائمة نهائية — العرض والطلب متاحان، التعديل بعد الفتح.</span>}
         {(confirmAllM.isError || confirmPickedM.isError || lineM.isError || itemsM.isError) && (
           <span className="text-rose-600">{errText(confirmAllM.error || confirmPickedM.error || lineM.error || itemsM.error)}</span>)}
@@ -472,26 +493,10 @@ function BatchReview({ batchId }) {
         <table className="w-full text-sm min-w-[72rem]">
           <thead className="sticky top-0 z-10 text-[11px] text-content/70 border-b border-line bg-surface shadow-sm">
             <tr>
-              <th className="w-8 py-2">
-                <input ref={headRef} type="checkbox" checked={allOn} onChange={toggleAll}
-                  disabled={!selectable.length} title="تحديد / إلغاء تحديد كل الأسطر الظاهرة" />
-              </th>
-              <SortTh k="raw_text" sort={sort} onSort={onSort} className="text-right min-w-[13rem]">كما ورد</SortTh>
-              <SortTh k="item_name" sort={sort} onSort={onSort} className="text-right min-w-[22rem]">الصنف المطابق</SortTh>
-              <SortTh k="trust" sort={sort} onSort={onSort}
-                title="درجة الثقة في الصنف المطابق (0–100): مؤكد = 100، باركود 97، كود المورد 95، وإلا درجة المطابقة − إشارات الخطر + الاعتمادات السابقة">الثقة</SortTh>
-              <SortTh k="approvals" sort={sort} onSort={onSort}
-                title="كم مرة اعتمد المستخدمون هذا الاسم لهذا الصنف من قبل">اعتمادات</SortTh>
-              <SortTh k="supplier_qty" sort={sort} onSort={onSort} title="الكمية المتاحة لدى المورد">متاح</SortTh>
-              <SortTh k="price" sort={sort} onSort={onSort}>السعر / بونص</SortTh>
-              <SortTh k="offer_effective_cost" sort={sort} onSort={onSort} title="السعر × الكمية ÷ (الكمية + البونص)">تكلفة فعلية</SortTh>
-              <SortTh k="required" sort={sort} onSort={onSort}
-                title={anQ.data?.scope?.all ? 'احتياج الشركة الصافي (كل الفروع)' : 'احتياج الفروع المحددة فقط'}>
-                الاحتياج{anQ.data?.scope?.all ? '' : ' *'}</SortTh>
-              <SortTh k="current_stock" sort={sort} onSort={onSort}>الرصيد</SortTh>
-              <SortTh k="internal_cover" sort={sort} onSort={onSort} title="مخزون فوق الهدف بفروع أخرى يغطي الاحتياج قبل الشراء">داخلي</SortTh>
-              <SortTh k="suggested_buy" sort={sort} onSort={onSort} className="font-bold" title="الكمية المقترح شراؤها من هذا العرض">للشراء</SortTh>
-              <SortTh k="flags" sort={sort} onSort={onSort} className="text-right min-w-[12rem]">إشارات</SortTh>
+              {co.ordered.map(c => (c.key === 'sel'
+                ? <SharedSortTh key={c.key} className={c.th} colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SharedSortTh>
+                : <SortTh key={c.key} k={c.key} sort={sort} onSort={onSort} className={c.th} title={c.title}
+                          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>))}
             </tr>
           </thead>
           <tbody>
@@ -499,9 +504,8 @@ function BatchReview({ batchId }) {
               // every row of the same supplier line (split into one row per item)
               const group = all.filter(x => x.group_id === r.group_id)
               return (
-                <Row key={r.line_id} r={r} picked={!!picked[r.line_id]} batchId={batchId}
+                <Row key={r.line_id} r={r} co={co} boxProps={sel.boxProps(r)} batchId={batchId}
                   group={group} saving={itemsM.isPending} locked={locked} kb={kb.rowProps(r)}
-                  onPick={v => setPicked(p => { const n = { ...p }; if (v) n[r.line_id] = true; else delete n[r.line_id]; return n })}
                   expanded={open === r.line_id} onToggle={() => setOpen(o => (o === r.line_id ? null : r.line_id))}
                   onConfirm={() => lineM.mutate({ lid: r.line_id, data: { item: r.item_id, is_confirmed: true } })}
                   onSetItems={(ids) => itemsM.mutate({ lid: r.group_id, ids })} />
@@ -515,10 +519,9 @@ function BatchReview({ batchId }) {
 
       <div className="text-[11px] text-content/45">{GRID_KEYS_HINT}</div>
 
-      {/* Sticky action bar */}
-      {pickedRows.length > 0 && !ordering && (
-        <div className="sticky bottom-2 z-10 rounded-lg border border-primary/40 bg-surface shadow-lg p-2 flex items-center gap-3">
-          <span className="text-sm text-content">{pickedRows.length} صنف محدد</span>
+      {/* Selection bar (wave 2a): only once rows are ticked, and not while the order panel is open */}
+      {!ordering && (
+        <SelectionBar selection={sel} testId="avail-selection-bar">
           <span className="text-xs text-content/60">
             إجمالي مقترح {q(pickedRows.reduce((s, r) => s + (r.suggested_buy || 0), 0))} وحدة
           </span>
@@ -527,17 +530,16 @@ function BatchReview({ batchId }) {
               onClick={() => confirmPickedM.mutate(pickedUnconfirmed)}
               title="تأكيد مطابقة الأسطر المحددة غير المؤكدة — يتعلّمها النظام لهذا المورد">
               ✓ تأكيد المحدد ({pickedUnconfirmed.length})</button>)}
-          <button type="button" className="text-content/50 hover:text-primary text-xs" onClick={() => setPicked({})}>إلغاء التحديد</button>
-          <button data-tour="purchasing-supply-build-order" type="button" className={`${btnPrimary} mr-auto`} onClick={() => setOrdering(true)}>
+          <button data-tour="purchasing-supply-build-order" type="button" className={btnPrimary} onClick={() => setOrdering(true)}>
             بناء طلب الشراء ←
           </button>
-        </div>
+        </SelectionBar>
       )}
 
       {ordering && (
         <OrderPanel lines={orderLines} supplierId={batch?.supplier} supplierName={batch?.supplier_display}
           onClose={() => setOrdering(false)}
-          onCommitted={() => { refresh(); setPicked({}) }} />
+          onCommitted={() => { refresh(); sel.clear() }} />
       )}
     </div>
   )
@@ -626,115 +628,136 @@ const SIGNAL_LABEL = {
 
 const TRUST_TONE = (t) => (t >= 90 ? 'bg-emerald-500' : t >= 70 ? 'bg-amber-400' : 'bg-rose-500')
 
-function Row({ r, picked, onPick, expanded, onToggle, onConfirm, onSetItems, batchId, group, saving, locked, kb }) {
+// Review-grid cells (header + cell per key); «الاحتياج» and the tick box are built in BatchReview.
+//   x = { picked, onPick, onToggle, onConfirm, group, locked, needsMatch } from Row
+const REVIEW_COLS = [
+  { key: 'raw_text', label: 'كما ورد', th: 'text-right min-w-[13rem]', cell: (r, x) => (
+    <td className="py-1.5 px-2 align-top">
+      <button data-tour="purchasing-supply-line-open" type="button" onClick={x.onToggle} dir="auto"
+        className="text-right text-content/80 hover:text-primary whitespace-normal break-words block w-full">{r.raw_text}</button>
+    </td>) },
+  { key: 'item_name', label: 'الصنف المطابق', th: 'text-right min-w-[22rem]', cell: (r, x) => (
+    <td className="py-1.5 px-2 align-top">
+      {r.item_id ? (
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+          <span className="text-content whitespace-normal break-words">{r.item_name}</span>
+          <span className="font-mono text-[11px] text-content/45">{r.item_softech_id}</span>
+          {r.is_confirmed
+            ? <Chip tone="emerald" title="مطابقة مؤكدة">مؤكد</Chip>
+            : <>
+                <span className="text-[11px] text-content/50">{pct(r.match_score)}</span>
+                {!x.locked && (
+                  <button data-tour="purchasing-supply-line-confirm" type="button" onClick={x.onConfirm} title="تأكيد المطابقة (يتعلّمها النظام لهذا المورد)"
+                    className="text-[11px] px-1.5 rounded border border-line hover:border-primary whitespace-nowrap">تأكيد</button>)}
+              </>}
+        </div>
+      ) : (
+        <button data-tour="purchasing-supply-line-choose" type="button" onClick={x.onToggle} className="text-xs text-amber-700 underline">اختر الصنف…</button>
+      )}
+    </td>) },
+  { key: 'trust', label: 'الثقة',
+    title: 'درجة الثقة في الصنف المطابق (0–100): مؤكد = 100، باركود 97، كود المورد 95، وإلا درجة المطابقة − إشارات الخطر + الاعتمادات السابقة',
+    cell: r => (
+      <td className="py-1.5 px-2 text-center">
+        {r.item_id ? (
+          <div className="flex items-center gap-1 justify-center" title={`الثقة ${r.trust}/100`}>
+            <span className="tabular-nums text-xs w-7">{r.trust}</span>
+            <span className="h-1.5 w-10 rounded-full bg-line overflow-hidden">
+              <span className={`block h-full ${TRUST_TONE(r.trust)}`} style={{ width: `${r.trust}%` }} />
+            </span>
+          </div>
+        ) : '—'}
+      </td>) },
+  { key: 'approvals', label: 'اعتمادات', title: 'كم مرة اعتمد المستخدمون هذا الاسم لهذا الصنف من قبل',
+    cell: r => <td className="py-1.5 px-2 text-center text-xs tabular-nums">{r.item_id && r.approvals ? r.approvals : '—'}</td> },
+  { key: 'supplier_qty', label: 'متاح', title: 'الكمية المتاحة لدى المورد', cell: r => <td className="py-1.5 px-2 text-center">{q(r.supplier_qty)}</td> },
+  { key: 'price', label: 'السعر / بونص', cell: r => (
+    <td className="py-1.5 px-2 text-center text-xs">
+      {r.price != null || !r.foc_qty ? money(r.price) : ''}
+      {r.discount_pct ? <span className="text-content/60"> خصم {q(r.discount_pct)}%</span> : ''}
+      {r.bonus_tiers?.length ? (
+        <span className="text-emerald-700" title="بونص: اشترِ + مجاناً"> {r.bonus_tiers.map(([b, f]) => `${q(b)}+${q(f)}`).join(' · ')}</span>
+      ) : r.foc_qty ? <span className="text-emerald-700"> +{q(r.foc_qty)}</span> : ''}
+      {(r.quota != null || r.promo || r.signals?.length > 0) && (
+        <div className="flex flex-wrap gap-0.5 justify-center mt-0.5">
+          {r.quota != null && <Chip tone="amber" title="الكوتة: أقصى كمية لكل صيدلية">كوتة {q(r.quota)}</Chip>}
+          {r.promo && <Chip tone="teal" title="عرض داخل العبوة">{r.promo}</Chip>}
+          {(r.signals || []).map(s => <Chip key={s}>{SIGNAL_LABEL[s] || s}</Chip>)}
+        </div>)}
+    </td>) },
+  { key: 'offer_effective_cost', label: 'تكلفة فعلية', title: 'السعر × الكمية ÷ (الكمية + البونص)',
+    cell: r => <td className="py-1.5 px-2 text-center text-xs">{money(r.offer_effective_cost)}</td> },
+]
+// The «إشارات» cell: why this row needs a look (server flags only)
+function FlagsCell({ r, group }) {
+  return (
+    <td className="py-1.5 px-2">
+      <div className="flex flex-wrap gap-1">
+        {group.length > 1 && (
+          <Chip tone="teal" title={`سطر المورد «${r.raw_text}» مطابق لـ ${group.length} أصناف — صف لكل صنف`}>
+            سطر مقسوم {group.findIndex(x => x.line_id === r.line_id) + 1}/{group.length}
+          </Chip>)}
+        {r.learned && !r.is_confirmed && (
+          <Chip tone="teal" title="طابق من ذاكرة النظام — أكّده شخص لهذا الاسم من قبل">
+            {r.learned_group ? 'من الذاكرة · عدة أصناف' : 'من الذاكرة'}
+          </Chip>)}
+        {r.via === 'barcode' && <Chip tone="emerald" title="طابق بباركود الصنف الموجود في سطر المورد">باركود</Chip>}
+        {r.via === 'vendor_code' && (
+          <Chip tone="emerald" title={`كود المورد ${r.supplier_item_code} اعتُمد لهذا الصنف من قبل`}>كود المورد</Chip>)}
+        {r.flags.includes('vendor_code_conflict') && (
+          <Chip tone="rose" title={`كود المورد ${r.vendor_code_conflict?.code || r.supplier_item_code} معتمد لصنف آخر: ${r.vendor_code_conflict?.item_name || ''}`}>
+            كود المورد لصنف آخر</Chip>)}
+        {r.main_supplier && <Chip tone="indigo" title="هذا المورد هو المورد الأساسي للصنف في SOFTECH">المورد الأساسي</Chip>}
+        {r.flags.includes('urgent') && <Chip tone="rose">عاجل</Chip>}
+        {r.flags.includes('unmatched') && <Chip tone="rose">غير مطابق</Chip>}
+        {r.flags.includes('low_confidence') && <Chip tone="amber">ثقة منخفضة</Chip>}
+        {r.flags.includes('strength_mismatch') && (
+          <Chip tone="rose" title="رقم التركيز في رسالة المورد غير موجود في اسم الصنف المطابق">تركيز مختلف</Chip>)}
+        {r.flags.includes('form_mismatch') && (
+          <Chip tone="rose" title="الشكل الصيدلي في الرسالة يختلف عن الصنف المطابق">شكل صيدلي مختلف</Chip>)}
+        {r.flags.includes('head_mismatch') && (
+          <Chip tone="rose" title="اسم الدواء في الرسالة لا يطابق بداية اسم الصنف">قد يكون صنفاً آخر</Chip>)}
+        {r.flags.includes('ambiguous') && (
+          <Chip tone="amber" title="صنف من علامة تجارية أخرى حصل على درجة مقاربة — اختر يدوياً">أكثر من صنف محتمل</Chip>)}
+        {/* strict flags from the shared matching core (owner 2026-10-25) */}
+        {STRICT_FLAGS.filter(([f]) => r.flags.includes(f)).map(([f, label, tone, title]) => (
+          <Chip key={f} tone={tone} title={title}>{label}</Chip>))}
+        {r.merged?.length > 0 && (
+          <Chip tone="teal" title={`عند الإقفال دُمجت أسطر لنفس الصنف في هذا السطر حتى لا يُطلب مرتين:\n${r.merged.map(m => m.raw_text).join('\n')}`}>
+            دُمج {r.merged.length} مكرر</Chip>)}
+        {r.flags.includes('family') && (
+          <Chip tone="amber" title="المورد كتب «بتركيزاته / بأنواعه» — اقترحنا كل أصناف العائلة؛ أبقِ ما يعرضه فعلاً">كل الأنواع — راجع</Chip>)}
+        {r.flags.includes('price_above_history') && (
+          <Chip tone="amber" title={`أفضل صفقة سابقة ${money(r.better_historical_deal?.effective_cost)} (${r.better_historical_deal?.date || ''})`}>
+            أغلى من السابق {r.better_historical_deal?.gap_pct}%
+          </Chip>)}
+        {r.waiting_customers_qty > 0 && <Chip tone="violet">عملاء منتظرون {q(r.waiting_customers_qty)}</Chip>}
+        {r.state === 'not_needed' && <Chip>غير مطلوب</Chip>}
+      </div>
+    </td>
+  )
+}
+
+const REVIEW_COLS_TAIL = [
+  { key: 'current_stock', label: 'الرصيد', cell: r => <td className="py-1.5 px-2 text-center">{q(r.current_stock)}</td> },
+  { key: 'internal_cover', label: 'داخلي', title: 'مخزون فوق الهدف بفروع أخرى يغطي الاحتياج قبل الشراء',
+    cell: r => <td className="py-1.5 px-2 text-center">{r.internal_cover ? q(r.internal_cover) : '—'}</td> },
+  // A buy figure is only meaningful once the match is trusted.
+  { key: 'suggested_buy', label: 'للشراء', th: 'font-bold', title: 'الكمية المقترح شراؤها من هذا العرض', cell: (r, x) => (
+    <td className="py-1.5 px-2 text-center font-bold text-primary">
+      {r.item_id && !x.needsMatch ? q(r.suggested_buy) : '—'}
+    </td>) },
+  { key: 'flags', label: 'إشارات', th: 'text-right min-w-[12rem]', cell: (r, x) => <FlagsCell r={r} group={x.group} /> },
+]
+
+function Row({ r, co, boxProps, expanded, onToggle, onConfirm, onSetItems, batchId, group, saving, locked, kb }) {
   const muted = r.state === 'not_needed'
   const needsMatch = r.state === 'needs_match'
   return (
     <>
       <tr ref={kb?.ref} onMouseDown={kb?.onMouseDown} data-kb-active={kb?.['data-kb-active']}
         className={`border-b border-line/60 ${needsMatch ? 'bg-amber-50/60' : ''} ${muted ? 'opacity-60' : ''} ${kb?.className || ''}`}>
-        <td className="text-center py-1.5">
-          <input type="checkbox" checked={picked} disabled={!r.item_id} onChange={e => onPick(e.target.checked)} />
-        </td>
-        <td className="py-1.5 px-2 align-top">
-          <button data-tour="purchasing-supply-line-open" type="button" onClick={onToggle} dir="auto"
-            className="text-right text-content/80 hover:text-primary whitespace-normal break-words block w-full">{r.raw_text}</button>
-        </td>
-        <td className="py-1.5 px-2 align-top">
-          {r.item_id ? (
-            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-              <span className="text-content whitespace-normal break-words">{r.item_name}</span>
-              <span className="font-mono text-[11px] text-content/45">{r.item_softech_id}</span>
-              {r.is_confirmed
-                ? <Chip tone="emerald" title="مطابقة مؤكدة">مؤكد</Chip>
-                : <>
-                    <span className="text-[11px] text-content/50">{pct(r.match_score)}</span>
-                    {!locked && (
-                      <button data-tour="purchasing-supply-line-confirm" type="button" onClick={onConfirm} title="تأكيد المطابقة (يتعلّمها النظام لهذا المورد)"
-                        className="text-[11px] px-1.5 rounded border border-line hover:border-primary whitespace-nowrap">تأكيد</button>)}
-                  </>}
-            </div>
-          ) : (
-            <button data-tour="purchasing-supply-line-choose" type="button" onClick={onToggle} className="text-xs text-amber-700 underline">اختر الصنف…</button>
-          )}
-        </td>
-        <td className="py-1.5 px-2 text-center">
-          {r.item_id ? (
-            <div className="flex items-center gap-1 justify-center" title={`الثقة ${r.trust}/100`}>
-              <span className="tabular-nums text-xs w-7">{r.trust}</span>
-              <span className="h-1.5 w-10 rounded-full bg-line overflow-hidden">
-                <span className={`block h-full ${TRUST_TONE(r.trust)}`} style={{ width: `${r.trust}%` }} />
-              </span>
-            </div>
-          ) : '—'}
-        </td>
-        <td className="py-1.5 px-2 text-center text-xs tabular-nums">{r.item_id && r.approvals ? r.approvals : '—'}</td>
-        <td className="py-1.5 px-2 text-center">{q(r.supplier_qty)}</td>
-        <td className="py-1.5 px-2 text-center text-xs">
-          {r.price != null || !r.foc_qty ? money(r.price) : ''}
-          {r.discount_pct ? <span className="text-content/60"> خصم {q(r.discount_pct)}%</span> : ''}
-          {r.bonus_tiers?.length ? (
-            <span className="text-emerald-700" title="بونص: اشترِ + مجاناً"> {r.bonus_tiers.map(([b, f]) => `${q(b)}+${q(f)}`).join(' · ')}</span>
-          ) : r.foc_qty ? <span className="text-emerald-700"> +{q(r.foc_qty)}</span> : ''}
-          {(r.quota != null || r.promo || r.signals?.length > 0) && (
-            <div className="flex flex-wrap gap-0.5 justify-center mt-0.5">
-              {r.quota != null && <Chip tone="amber" title="الكوتة: أقصى كمية لكل صيدلية">كوتة {q(r.quota)}</Chip>}
-              {r.promo && <Chip tone="teal" title="عرض داخل العبوة">{r.promo}</Chip>}
-              {(r.signals || []).map(s => <Chip key={s}>{SIGNAL_LABEL[s] || s}</Chip>)}
-            </div>)}
-        </td>
-        <td className="py-1.5 px-2 text-center text-xs">{money(r.offer_effective_cost)}</td>
-        <td className="py-1.5 px-2 text-center">{q(r.required)}</td>
-        <td className="py-1.5 px-2 text-center">{q(r.current_stock)}</td>
-        <td className="py-1.5 px-2 text-center">{r.internal_cover ? q(r.internal_cover) : '—'}</td>
-        {/* A buy figure is only meaningful once the match is trusted. */}
-        <td className="py-1.5 px-2 text-center font-bold text-primary">
-          {r.item_id && !needsMatch ? q(r.suggested_buy) : '—'}
-        </td>
-        <td className="py-1.5 px-2">
-          <div className="flex flex-wrap gap-1">
-            {group.length > 1 && (
-              <Chip tone="teal" title={`سطر المورد «${r.raw_text}» مطابق لـ ${group.length} أصناف — صف لكل صنف`}>
-                سطر مقسوم {group.findIndex(x => x.line_id === r.line_id) + 1}/{group.length}
-              </Chip>)}
-            {r.learned && !r.is_confirmed && (
-              <Chip tone="teal" title="طابق من ذاكرة النظام — أكّده شخص لهذا الاسم من قبل">
-                {r.learned_group ? 'من الذاكرة · عدة أصناف' : 'من الذاكرة'}
-              </Chip>)}
-            {r.via === 'barcode' && <Chip tone="emerald" title="طابق بباركود الصنف الموجود في سطر المورد">باركود</Chip>}
-            {r.via === 'vendor_code' && (
-              <Chip tone="emerald" title={`كود المورد ${r.supplier_item_code} اعتُمد لهذا الصنف من قبل`}>كود المورد</Chip>)}
-            {r.flags.includes('vendor_code_conflict') && (
-              <Chip tone="rose" title={`كود المورد ${r.vendor_code_conflict?.code || r.supplier_item_code} معتمد لصنف آخر: ${r.vendor_code_conflict?.item_name || ''}`}>
-                كود المورد لصنف آخر</Chip>)}
-            {r.main_supplier && <Chip tone="indigo" title="هذا المورد هو المورد الأساسي للصنف في SOFTECH">المورد الأساسي</Chip>}
-            {r.flags.includes('urgent') && <Chip tone="rose">عاجل</Chip>}
-            {r.flags.includes('unmatched') && <Chip tone="rose">غير مطابق</Chip>}
-            {r.flags.includes('low_confidence') && <Chip tone="amber">ثقة منخفضة</Chip>}
-            {r.flags.includes('strength_mismatch') && (
-              <Chip tone="rose" title="رقم التركيز في رسالة المورد غير موجود في اسم الصنف المطابق">تركيز مختلف</Chip>)}
-            {r.flags.includes('form_mismatch') && (
-              <Chip tone="rose" title="الشكل الصيدلي في الرسالة يختلف عن الصنف المطابق">شكل صيدلي مختلف</Chip>)}
-            {r.flags.includes('head_mismatch') && (
-              <Chip tone="rose" title="اسم الدواء في الرسالة لا يطابق بداية اسم الصنف">قد يكون صنفاً آخر</Chip>)}
-            {r.flags.includes('ambiguous') && (
-              <Chip tone="amber" title="صنف من علامة تجارية أخرى حصل على درجة مقاربة — اختر يدوياً">أكثر من صنف محتمل</Chip>)}
-            {/* strict flags from the shared matching core (owner 2026-10-25) */}
-            {STRICT_FLAGS.filter(([f]) => r.flags.includes(f)).map(([f, label, tone, title]) => (
-              <Chip key={f} tone={tone} title={title}>{label}</Chip>))}
-            {r.merged?.length > 0 && (
-              <Chip tone="teal" title={`عند الإقفال دُمجت أسطر لنفس الصنف في هذا السطر حتى لا يُطلب مرتين:\n${r.merged.map(m => m.raw_text).join('\n')}`}>
-                دُمج {r.merged.length} مكرر</Chip>)}
-            {r.flags.includes('family') && (
-              <Chip tone="amber" title="المورد كتب «بتركيزاته / بأنواعه» — اقترحنا كل أصناف العائلة؛ أبقِ ما يعرضه فعلاً">كل الأنواع — راجع</Chip>)}
-            {r.flags.includes('price_above_history') && (
-              <Chip tone="amber" title={`أفضل صفقة سابقة ${money(r.better_historical_deal?.effective_cost)} (${r.better_historical_deal?.date || ''})`}>
-                أغلى من السابق {r.better_historical_deal?.gap_pct}%
-              </Chip>)}
-            {r.waiting_customers_qty > 0 && <Chip tone="violet">عملاء منتظرون {q(r.waiting_customers_qty)}</Chip>}
-            {r.state === 'not_needed' && <Chip>غير مطلوب</Chip>}
-          </div>
-        </td>
+        {orderedCells(co, r, { boxProps, onToggle, onConfirm, group, locked, needsMatch })}
       </tr>
       {expanded && (
         <tr className="border-b border-line bg-primary/5">

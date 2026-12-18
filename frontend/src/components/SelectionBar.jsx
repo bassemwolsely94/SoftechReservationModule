@@ -1,0 +1,26 @@
+// Wave 2a — slim sticky strip under a selectable table: «n محدد من total», the screen's bulk actions,
+// «إلغاء التحديد». Not a modal. With no ticks it only carries the filter-cleared note (or nothing).
+export default function SelectionBar({ selection, testId = 'selection-bar', children }) {
+  const { count, total, clear, selectVisible, clearedNote } = selection
+  if (count === 0) {
+    if (!clearedNote) return null
+    return (
+      <div role="status" data-testid={testId} className="sticky bottom-0 z-10 border-t border-gray-200 bg-white/90 px-3 py-1.5 text-xs text-gray-500 backdrop-blur">
+        {clearedNote}
+      </div>
+    )
+  }
+  return (
+    <div role="region" aria-label="التحديد" data-testid={testId}
+      className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 border-t border-gray-200 bg-white/90 px-3 py-1.5 text-sm backdrop-blur">
+      <span className="font-medium text-gray-700">{count} محدد من {total}</span>
+      {count < total && (
+        <button type="button" onClick={selectVisible} className="text-xs text-brand-600 underline hover:text-brand-800">
+          تحديد الظاهر ({total})
+        </button>
+      )}
+      {children}
+      <button type="button" onClick={clear} className="ms-auto text-xs text-gray-500 hover:text-gray-700">إلغاء التحديد</button>
+    </div>
+  )
+}

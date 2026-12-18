@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 4 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 MODULE = {
     'key': 'general', 'group': 'home', 'icon': '◈',
     'brief': T('صفحتك الرئيسية وإشعاراتك وإعلانات الإدارة وأمان حسابك — ومنها بتبدأ يومك.',
@@ -543,6 +548,7 @@ SCREENS = [
               'In the documents widget you can mark a document as "reviewed" or write a note that is saved in SOFTECH (HQ and branch).'),
         ],
         'tips': [
+            _COLUMN_DRAG_TIP,
             T('كل البيانات هنا محصورة على هويتك المعتمدة فقط — لا يمكن رؤية بيانات شخص آخر.',
               'All data here is limited to your own approved identity — nobody can see another person\'s data.'),
             T('لو ظهر «أحد السيرفرات غير متصل» فالحفظ في SOFTECH لم يكتمل في الفرع؛ أعد المحاولة لاحقاً.',
@@ -708,9 +714,8 @@ SCREENS = [
              'when': T('لو الموبايل ده مش بتاعك أو مشترك في الفرع.', 'When this phone is not yours or is shared at the branch.'),
              'open_hint': T('في الشريط الأزرق فوق على الموبايل.', 'In the blue bar at the top on the phone.')},
         ],
-        'updated': '2026-11-20',
-        'change_note': T('«📈 مبيعاتي»: نسبة فواتيرك على كود عميل أمس وفي الفترة، ونسبة الفرع في رسالة الصباح.',
-                         '"📈 My sales": the share of your invoices on a customer code yesterday and over the period; the branch rate is in the morning message.'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'general.security',
@@ -840,6 +845,7 @@ SCREENS = [
               'On the phone: turn on "Browser notifications" to get alerts even when the app is closed.'),
         ],
         'tips': [
+            T('علّم الإشعارات بالمربع، وShift+نقر يعلّم مدى كامل، والمربع في العنوان يعلّم الكل. شريط «تعليم كمقروء / تأجيل / حذف» تحت القائمة ويظهر أول ما تعلّم. الإشعار اللي اتنفّذ عليه الإجراء بيفضل باهت مكانه لحد ما تغيّر الفلتر، ولو العدّ ما طابقش بيتفك التحديد ويظهر العدّ.', 'Tick notifications with the box; Shift+click ticks a range and the header box ticks all. The "Mark read / Snooze / Delete" bar sits under the list and appears once you tick. A notification you acted on stays in place, faded, until you change the filter; if the count does not match, every tick is cleared and the counts show.'),
             T('الإشعارات المقروءة بتتمسح بعد ٣٠ يوم وغير المقروءة بعد ٩٠ يوم (الإعلانات الداخلية مش بتتمسح). المدير يقدر يقفل نوع إشعار أو يحدد أدواره من إعداد notification_routing.', 'Read notifications are deleted after 30 days and unread ones after 90 (internal announcements are kept). An admin can switch a notification type off or limit it to roles with the notification_routing setting.'),
             T('«التأجيل» يخفي الإشعار ساعة ثم يعيده — مفيد لما تحتاج تتصرف لاحقاً ولا تريد أن تنساه.',
               '"Snooze" hides the notification for an hour then brings it back — handy when you will act later and don\'t want to forget.'),
@@ -878,8 +884,8 @@ SCREENS = [
              'more': T('زر تشغيل/إيقاف: لما يبقى شغّال بيخفي المقروء ويسيب اللي لسه محتاج منك تتصرف. ابدأ يومك منه.',
                        'An on/off toggle: when on, it hides what you have read and leaves what still needs you. Start your day with it.'),
          },
-            {'target': 'general-notifications-bulk', 'text': T('بعد ما تحدد إشعارات بالمربعات يظهر الشريط ده: «تعليم كمقروء» أو «تأجيل ساعة» أو «حذف».',
-                                              'After you tick notifications this bar appears: "Mark as read", "Snooze one hour" or "Delete".'),
+            {'target': 'general-notifications-bulk', 'text': T('بعد ما تحدد إشعارات بالمربعات يظهر الشريط ده تحت القائمة: «تعليم كمقروء» أو «تأجيل ساعة» أو «حذف».',
+                                              'After you tick notifications this bar appears under the list: "Mark as read", "Snooze one hour" or "Delete".'),
              'more': T('• «تعليم كمقروء» يمسح العلامة من كله مرة واحدة.\n• «تأجيل ساعة» يخفيهم ساعة ويرجّعهم — مفيد لو هتتصرف بعدين ومش عايز تنسى.\n• «حذف» بيشيلهم من صندوقك.',
                        '• "Mark as read" clears them all at once.\n• "Snooze one hour" hides them for an hour then brings them back — handy if you will act later and do not want to forget.\n• "Delete" removes them from your inbox.'),
              'label': T('N محدد · تعليم كمقروء · تأجيل · حذف', 'N selected · Mark read · Snooze · Delete'),
@@ -898,8 +904,8 @@ SCREENS = [
              'when': T('اتصرّف من صفحة السجل نفسه — الإشعار مجرد تنبيه.', 'Act on it from the record\'s own page — the notification is only an alert.'),
              'open_hint': T('لازم يكون فيه إشعارات في الفلتر الحالي.', 'There must be notifications in the current filter.')},
             {'target': 'general-notifications-select-all', 'label': T('تحديد الكل', 'Select all'),
-             'text': T('يحدد كل الإشعارات الظاهرة، أو علّم المربع جنب كل إشعار لوحده. شريط الإجراءات يظهر فوق.',
-                       'Selects every notification shown, or tick the box next to each one. The action bar appears above.')},
+             'text': T('يحدد كل الإشعارات الظاهرة، أو علّم المربع جنب كل إشعار لوحده. شريط الإجراءات يظهر تحت القائمة.',
+                       'Selects every notification shown, or tick the box next to each one. The action bar appears under the list.')},
             {'target': 'general-notifications-mark-read', 'label': T('تعليم كمقروء', 'Mark as read'),
              'text': T('يعلّم المحدد كمقروء من غير ما يفتحه.', 'Marks the selected ones read without opening them.'),
              'open_hint': T('حدد إشعار واحد على الأقل.', 'Select at least one notification.')},
@@ -924,7 +930,7 @@ SCREENS = [
              'text': T('على الموبايل: يعلّم كل الإشعارات مقروءة مرة واحدة.', 'On the phone: marks every notification read at once.'),
              'open_hint': T('على الموبايل، ويظهر لما يكون فيه غير مقروء.', 'On the phone, when something is unread.')},
         ],
-        'updated': '2026-11-20',
+        'updated': '2026-12-18',
 
         'change_note': T('الجرس بيفتح على «يحتاج إجراء» و«الكل» بضغطة، واختيارك بيتحفظ', 'The bell opens on "Needs action", "All" is one click away, and your choice is saved'),
     },
@@ -1447,6 +1453,7 @@ SCREENS = [
             T('راجع «السجل» لتعرف من استلم ومن لم يستلم.', 'Check the "Log" to see who received and who did not.'),
         ],
         'tips': [
+            _COLUMN_DRAG_TIP,
             T('حد الإرسال: رقم واحد يستقبل رسالة تلقائية واحدة على الأكثر من كل نوع (تنبيه حدث، معاودة اتصال، الملخص الصباحي، تقارير المؤشرات) كل 10 دقائق. الرسائل تذهب فقط لموبايل الموظف المفعّل له التنبيه، أو موبايل الفرع، أو مستلمي الملخص.',
               'Send limit: one number gets at most one automatic message of each type (an event alert, a call-back, the morning brief, the insight reports) every 10 minutes. Messages go only to the mobile of a staff member with alerts on, the branch mobile, or the brief recipients.'),
             T('«وضع تجريبي — لا يتم الإرسال» معناه أن مفتاح الإرسال مغلق أو لم يُختَر حساب واتساب: كل شيء يعمل ويُسجَّل لكن لا تخرج رسائل.',
@@ -1496,8 +1503,7 @@ SCREENS = [
                        'The "All statuses" and "All events" filters take several choices — e.g. "Failed" and "Expired" together; nothing ticked = all.'),
              'open_hint': T('في تبويب «السجل».', 'On the "Log" tab.')},
         ],
-        'updated': '2026-11-17',
-        'change_note': T('الشاشة بصلاحية «التنبيهات والإعلانات»: المدير والمشرف افتراضياً',
-                         'The screen needs the "Alerts & announcements" permission: admin and supervisor by default'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
 ]

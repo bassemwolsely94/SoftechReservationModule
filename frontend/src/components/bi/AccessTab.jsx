@@ -1,10 +1,34 @@
 /** «الصلاحيات» — who may open /bi (named grants on top of the role lock). Only for those who manage grants. */
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { biApi, usersApi } from '../../api/client'
+import SortTh from '../SortTh'
+import ColumnOrderReset from '../ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
+import useSortableRows from '../../hooks/useSortableRows'
 import { Badge, ErrorLine, asRows, errText } from './shared'
 
 const fmtDate = (d) => (d ? String(d).slice(0, 10) : '—')
+
+const TH = 'px-3 py-2 text-start'
+// each user may drag their own order (grid bi.access); the action column stays last
+const COLUMNS = [
+  { key: 'staff_name', label: 'الموظف', sort: 'text', cell: g => <td className="px-3 py-1.5">{g.staff_name}</td> },
+  { key: 'note', label: 'السبب', sort: 'text', cell: g => <td className="px-3 py-1.5">{g.note || '—'}</td> },
+  { key: 'granted_by', label: 'منحه', sort: 'text', cell: g => <td className="px-3 py-1.5">{g.granted_by || '—'}</td> },
+  { key: 'granted_at', label: 'التاريخ', sort: 'date', cell: g => <td className="px-3 py-1.5 tabular-nums">{fmtDate(g.granted_at)}</td> },
+  { key: 'status', label: 'الحالة', sort: 'text', cell: g => (
+    <td className="px-3 py-1.5">
+      {g.revoked_at
+        ? <Badge tone="gray">سُحب {fmtDate(g.revoked_at)}</Badge>
+        : <Badge tone="green">فعّال</Badge>}
+    </td>) },
+  { key: 'actions', label: '', th: 'px-3 py-2', pinned: true, cell: (g, revoke) => (
+    <td className="px-3 py-1.5">
+      {!g.revoked_at && <button onClick={() => revoke(g)} className="text-red-600 text-xs hover:underline">سحب</button>}
+    </td>) },
+]
+const sortValue = (g, k) => (k === 'status' ? (g.revoked_at ? 'سُحب' : 'فعّال') : g[k])
 
 export default function AccessTab() {
   const qc = useQueryClient()
@@ -20,6 +44,8 @@ export default function AccessTab() {
   const active = new Set((grants.data || []).filter(g => !g.revoked_at).map(g => g.staff_id))
   const candidates = (users.data || []).filter(u => !active.has(u.id))
   const refresh = () => qc.invalidateQueries({ queryKey: ['bi', 'grants'] })
+  const co = useColumnOrder('bi.access', COLUMNS)
+  const grid = useSortableRows(grants.data || [], { getValue: sortValue })
 
   const grant = async () => {
     setErr('')
@@ -55,37 +81,25 @@ export default function AccessTab() {
       <ErrorLine>{err}</ErrorLine>
       {grants.isError && <ErrorLine>{errText(grants.error, 'تعذّر التحميل')}</ErrorLine>}
 
+      <div className="flex justify-end"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>
       <div className="overflow-x-auto bg-white rounded-xl border border-gray-200">
         <table className="min-w-full text-sm">
           <thead className="bg-gray-50 text-gray-600">
             <tr>
-              <th className="px-3 py-2 text-start">الموظف</th>
-              <th className="px-3 py-2 text-start">السبب</th>
-              <th className="px-3 py-2 text-start">منحه</th>
-              <th className="px-3 py-2 text-start">التاريخ</th>
-              <th className="px-3 py-2 text-start">الحالة</th>
-              <th className="px-3 py-2" />
+              {co.ordered.map(c => (
+                <SortTh key={c.key} {...(c.sort ? grid.headerProps(c.key, c.sort) : {})} className={c.th || TH}
+                  colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+              ))}
             </tr>
           </thead>
           <tbody>
-            {(grants.data || []).map(g => (
+            {grid.sorted.map(g => (
               <tr key={g.id} className="border-t border-gray-100">
-                <td className="px-3 py-1.5">{g.staff_name}</td>
-                <td className="px-3 py-1.5">{g.note || '—'}</td>
-                <td className="px-3 py-1.5">{g.granted_by || '—'}</td>
-                <td className="px-3 py-1.5 tabular-nums">{fmtDate(g.granted_at)}</td>
-                <td className="px-3 py-1.5">
-                  {g.revoked_at
-                    ? <Badge tone="gray">سُحب {fmtDate(g.revoked_at)}</Badge>
-                    : <Badge tone="green">فعّال</Badge>}
-                </td>
-                <td className="px-3 py-1.5">
-                  {!g.revoked_at && <button onClick={() => revoke(g)} className="text-red-600 text-xs hover:underline">سحب</button>}
-                </td>
+                {co.ordered.map(c => <Fragment key={c.key}>{c.cell(g, revoke)}</Fragment>)}
               </tr>
             ))}
             {grants.data?.length === 0 && (
-              <tr><td colSpan={6} className="px-3 py-6 text-center text-gray-400">لا توجد أذونات بعد.</td></tr>
+              <tr><td colSpan={co.ordered.length} className="px-3 py-6 text-center text-gray-400">لا توجد أذونات بعد.</td></tr>
             )}
           </tbody>
         </table>

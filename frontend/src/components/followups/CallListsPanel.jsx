@@ -1,10 +1,14 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { followupsApi } from '../../api/client'
+import useColumnOrder from '../../hooks/useColumnOrder'
 import { usePermission } from '../../hooks/usePermission'
+import useSortableRows from '../../hooks/useSortableRows'
 import useAuthStore from '../../store/authStore'
 import { serverFlag } from '../../utils/pbxAccess'
 import BranchMultiSelect from '../BranchMultiSelect'
+import ColumnOrderReset from '../ColumnOrderReset'
+import SortTh from '../SortTh'
 import { ConfirmButton } from '../InlineConfirm'
 
 const SEGMENTS = [
@@ -14,8 +18,25 @@ const SEGMENTS = [
 const REFILL_SCRIPT = 'السلام عليكم، معاك صيدلية الرزيقي. حبينا نطمّن: علاجك لسه زي ما هو؟ تحب نجهّزهولك في الفرع ولا نوصّله لحد البيت؟'
 const money = v => Number(v || 0).toLocaleString('ar-EG', { maximumFractionDigits: 0 })
 
+// C08 preview sample — movable + client-sortable columns (default = the server's order, highest value first)
+const PREVIEW_SORT = { customer: 'name', overdue: 'max_overdue' }
+const previewValue = (row, key) => row?.[PREVIEW_SORT[key] || key]
+const PREVIEW_COLUMNS = [
+  { key: 'customer', type: 'text', label: 'العميل', cell: r => <><div>{r.name}</div><div className="text-gray-400" dir="ltr">{r.phone}</div></> },
+  { key: 'items', label: 'الأصناف (كل كم يوم · آخر شراء)',
+    cell: r => <>
+      {r.items.map((it, i) => <div key={i}>{it.name} · ~{it.interval} يوم · {it.last}</div>)}
+      {r.more_items > 0 && <div className="text-gray-400">+ {r.more_items}</div>}
+    </> },
+  { key: 'overdue', type: 'number', label: 'التأخير',
+    cell: r => (r.max_overdue > 0 ? `${r.max_overdue} يوم` : r.max_overdue === 0 ? 'اليوم' : `بعد ${-r.max_overdue} يوم`) },
+  { key: 'expected_value', type: 'number', label: 'القيمة المتوقعة', cell: r => money(r.expected_value) },
+]
+
 // C08: who is due for a refill (from their own buying interval), highest expected value first
 function RefillDuePreview({ preview }) {
+  const co = useColumnOrder('followups.call_lists.refill_preview', PREVIEW_COLUMNS)
+  const { sorted, headerProps } = useSortableRows(preview?.sample || [], { getValue: previewValue })
   if (!preview?.refill_due) return null
   return (
     <div className="space-y-2">
@@ -29,27 +50,21 @@ function RefillDuePreview({ preview }) {
           القائمة تشمل فقط من سجّل موافقته على مكالمات الصرف — سجّل الموافقة من ملف العميل.
         </div>
       )}
+      <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       {preview.sample?.length > 0 && (
         <div className="overflow-auto max-h-64 border border-gray-100 dark:border-gray-700 rounded-lg">
           <table className="w-full text-xs">
             <thead className="bg-gray-50 dark:bg-gray-800 text-gray-500 sticky top-0">
               <tr>
-                <th className="p-1.5 text-start">العميل</th>
-                <th className="p-1.5 text-start">الأصناف (كل كم يوم · آخر شراء)</th>
-                <th className="p-1.5 text-start">التأخير</th>
-                <th className="p-1.5 text-start">القيمة المتوقعة</th>
+                {co.ordered.map(c => (
+                  <SortTh key={c.key} {...(c.type ? headerProps(c.key, c.type) : {})} className="p-1.5 text-start" colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                ))}
               </tr>
             </thead>
             <tbody>
-              {preview.sample.map(r => (
+              {sorted.map(r => (
                 <tr key={r.customer_id} className="border-t border-gray-100 dark:border-gray-700 align-top">
-                  <td className="p-1.5"><div>{r.name}</div><div className="text-gray-400" dir="ltr">{r.phone}</div></td>
-                  <td className="p-1.5">
-                    {r.items.map((it, i) => <div key={i}>{it.name} · ~{it.interval} يوم · {it.last}</div>)}
-                    {r.more_items > 0 && <div className="text-gray-400">+ {r.more_items}</div>}
-                  </td>
-                  <td className="p-1.5">{r.max_overdue > 0 ? `${r.max_overdue} يوم` : r.max_overdue === 0 ? 'اليوم' : `بعد ${-r.max_overdue} يوم`}</td>
-                  <td className="p-1.5">{money(r.expected_value)}</td>
+                  {co.ordered.map(c => <td key={c.key} className="p-1.5">{c.cell(r)}</td>)}
                 </tr>
               ))}
             </tbody>

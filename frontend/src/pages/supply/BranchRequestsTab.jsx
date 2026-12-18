@@ -15,13 +15,15 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { supplyApi } from '../../api/client'
-import { Chip, q, money, downloadBlob, inputCls, btnPrimary, btnGhost, fmtDate, SortTh, useSort, txt } from './supplyUi'
+import { Chip, q, money, downloadBlob, inputCls, btnPrimary, btnGhost, fmtDate, OrderedHeads, orderedCells, useSort, txt } from './supplyUi'
 import { PlanView, PlanSettings, DEFAULT_SETTINGS, settingsBody, planBody, settingsChanged } from './IsrFulfilmentTab'
 import useGridKeyboard from '../../hooks/useGridKeyboard'
 import useBranchLabels from '../../hooks/useBranchLabels'
 import ProgressBar from '../../components/ProgressBar'
 import { fa } from '../../utils/flowArrow'
 import { confirmBar } from '../../components/ui'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
 
 const FLAG = {
   choose_variant:     ['اختر النوع / الحجم', 'amber'],
@@ -63,6 +65,19 @@ export default function BranchRequestsTab() {
   )
 }
 
+const RL = 'px-2 py-1.5 font-medium text-center'
+const REQUEST_COLS = [
+  { key: 'id', label: '#', th: RL, cell: r => <td className="px-2 py-1 font-mono">WA-{r.id}</td> },
+  { key: 'branch', label: 'الفرع', th: RL, cell: r => <td className="px-2 py-1">{r.branch} <span className="text-xs text-content/50">{r.branch_name}</span></td> },
+  { key: 'group', label: 'المجموعة', th: RL, cell: r => <td className="px-2 py-1 text-xs">{r.group_name || '—'}</td> },
+  { key: 'status', label: 'الحالة', th: RL, cell: r => <td className="px-2 py-1"><Chip tone={STATUS_TONE[r.status]}>{r.status_label}</Chip></td> },
+  { key: 'items', label: 'أصناف', th: RL, cell: r => <td className="px-2 py-1">{r.items}</td> },
+  { key: 'confirmed', label: 'مؤكَّد', th: RL, cell: r => <td className="px-2 py-1">{r.confirmed}</td> },
+  { key: 'review', label: 'للمراجعة', th: RL, cell: r => <td className="px-2 py-1">{r.need_review || '—'}</td> },
+  { key: 'by', label: 'بواسطة', th: RL, cell: r => <td className="px-2 py-1 text-xs whitespace-nowrap">{r.created_by || '—'}</td> },
+  { key: 'at', label: 'التاريخ', th: RL, cell: r => <td className="px-2 py-1 text-xs">{fmtDate(r.created_at)}</td> },
+]
+
 function RequestList({ list, loading, selected, onSelect }) {
   const [open, setOpen] = useState(true)
   const grid = useSort(list, {
@@ -70,12 +85,14 @@ function RequestList({ list, loading, selected, onSelect }) {
     items: r => r.items, confirmed: r => r.confirmed, review: r => r.need_review, by: r => r.created_by,
     at: r => r.created_at,
   })
+  const co = useColumnOrder('supply.wa.requests', REQUEST_COLS)
   return (
     <div className="rounded-lg border border-line">
       <div className="flex items-center gap-2 px-3 py-2 bg-surface-2">
         <button onClick={() => setOpen(o => !o)} className="text-sm font-medium text-content">
           {open ? '▾' : '▸'} الطلبات السابقة ({list.length})
         </button>
+        {open && <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />}
         <button data-tour="purchasing-supply-wa-new" onClick={() => onSelect(null)} className={`${btnPrimary} ms-auto`}>+ طلب جديد</button>
       </div>
       {open && (
@@ -85,23 +102,13 @@ function RequestList({ list, loading, selected, onSelect }) {
           {list.length > 0 && (
             <table className="w-full text-sm">
               <thead className="text-xs text-content/60 sticky top-0 bg-surface">
-                <tr>{[['id', '#'], ['branch', 'الفرع'], ['group', 'المجموعة'], ['status', 'الحالة'], ['items', 'أصناف'],
-                  ['confirmed', 'مؤكَّد'], ['review', 'للمراجعة'], ['by', 'بواسطة'], ['at', 'التاريخ']].map(([k, h]) =>
-                  <SortTh key={k} k={k} {...grid} className="px-2 py-1.5 font-medium text-center">{h}</SortTh>)}</tr>
+                <tr><OrderedHeads co={co} grid={grid} /></tr>
               </thead>
               <tbody>
                 {grid.sorted.map(r => (
                   <tr key={r.id} onClick={() => onSelect(r.id)}
                     className={`border-t border-line text-center cursor-pointer hover:bg-surface-2 ${selected === r.id ? 'bg-primary/5' : ''}`}>
-                    <td className="px-2 py-1 font-mono">WA-{r.id}</td>
-                    <td className="px-2 py-1">{r.branch} <span className="text-xs text-content/50">{r.branch_name}</span></td>
-                    <td className="px-2 py-1 text-xs">{r.group_name || '—'}</td>
-                    <td className="px-2 py-1"><Chip tone={STATUS_TONE[r.status]}>{r.status_label}</Chip></td>
-                    <td className="px-2 py-1">{r.items}</td>
-                    <td className="px-2 py-1">{r.confirmed}</td>
-                    <td className="px-2 py-1">{r.need_review || '—'}</td>
-                    <td className="px-2 py-1 text-xs whitespace-nowrap">{r.created_by || '—'}</td>
-                    <td className="px-2 py-1 text-xs">{fmtDate(r.created_at)}</td>
+                    {orderedCells(co, r)}
                   </tr>
                 ))}
               </tbody>
@@ -474,6 +481,38 @@ function Choices({ l, reqId, update, busy }) {
     code: txt(c => c.code), name: c => c.name, stock: c => c.branch_stock, rate: c => c.network_rate,
     price: c => c.pack_price, score: c => c.score,
   })
+  const C = 'px-2 py-1 font-medium text-center'
+  // the tick box and «فقط هذا» stay pinned at the two ends; code then name by default
+  const columns = [
+    { key: 'pick', label: 'اختيار', th: C, title: 'علِّم صنفاً أو أكثر — كل صنف بكمية السطر', sort: false, pinned: true, cell: (c, picked) => (
+      <td className="px-2 py-1">
+        <input type="checkbox" checked={picked} disabled={busy} readOnly
+          className="h-4 w-4 accent-[rgb(var(--c-brand-600))] pointer-events-none"
+          aria-label={picked ? 'إزالة' : 'اختيار'} />
+      </td>) },
+    { key: 'code', label: 'الكود', th: C, cell: c => <td className="px-2 py-1 font-mono">{c.code}</td> },
+    { key: 'name', label: 'الصنف', th: C, cell: c => (
+      <td className="px-2 py-1 text-start">
+        {c.name}
+        {c.variant && !results && <span className="ms-1 text-teal-700">•</span>}
+      </td>) },
+    { key: 'stock', label: 'رصيد الفرع', th: C, cell: c => <td className="px-2 py-1">{c.branch_stock == null ? '—' : q(c.branch_stock)}</td> },
+    { key: 'rate', label: 'مبيعات الشبكة/شهر', th: C, cell: c => (
+      <td className="px-2 py-1">
+        {c.network_rate > 0 ? q(c.network_rate) : <Chip tone="gray" title="لا مبيعات في الشبكة — قد يكون كوداً قديماً مكرراً">لا مبيعات</Chip>}
+      </td>) },
+    { key: 'price', label: 'السعر', th: C, cell: c => <td className="px-2 py-1">{c.pack_price ? money(c.pack_price) : '—'}</td> },
+    { key: 'score', label: 'تطابق', th: C, cell: c => <td className="px-2 py-1">{c.score == null ? '—' : `${Math.round(c.score * 100)}%`}</td> },
+    { key: 'only', label: '', th: 'px-2 py-1', sort: false, pinned: true, cell: (c, picked) => (
+      <td className="px-2 py-1">
+        {!(picked && pickIds.length === 1) && (
+          <button data-tour="purchasing-supply-wa-only-this" disabled={busy} title="اختيار هذا الصنف وحده بدل المختار"
+            onClick={(e) => { e.stopPropagation(); setPicks([c.id]) }}
+            className="text-[11px] underline text-content/60 hover:text-primary disabled:opacity-40">فقط هذا</button>
+        )}
+      </td>) },
+  ]
+  const co = useColumnOrder('supply.wa.choices', columns)
   const variants = (l.candidates || []).filter(c => c.variant).length
   const pickIds = (l.picks || []).map(p => p.id)
   // ONE control: tick = add to this line, untick = remove. Several ticks = several items,
@@ -501,6 +540,7 @@ function Choices({ l, reqId, update, busy }) {
           className={`${inputCls} w-64`} />
         <button data-tour="purchasing-supply-wa-search" className={btnGhost} onClick={() => searchM.mutate()} disabled={!term.trim() || searchM.isPending}>بحث</button>
         {results && <button className="text-xs underline" onClick={() => setResults(null)}>الاقتراحات</button>}
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         {variants > 1 && (
           <label className="flex items-center gap-1 text-xs ms-auto">
             <input type="checkbox" checked={l.all_variants} disabled={busy}
@@ -512,11 +552,7 @@ function Choices({ l, reqId, update, busy }) {
       <table className="w-full text-xs">
         <thead className="text-content/50">
           <tr>
-            <th className="px-2 py-1 font-medium text-center" title="علِّم صنفاً أو أكثر — كل صنف بكمية السطر">اختيار</th>
-            {[['code', 'الكود'], ['name', 'الصنف'], ['stock', 'رصيد الفرع'], ['rate', 'مبيعات الشبكة/شهر'],
-              ['price', 'السعر'], ['score', 'تطابق']].map(([k, h]) =>
-              <SortTh key={k} k={k} {...cgrid} className="px-2 py-1 font-medium text-center">{h}</SortTh>)}
-            <th className="px-2 py-1" />
+            <OrderedHeads co={co} grid={cgrid} />
           </tr>
         </thead>
         <tbody>
@@ -525,29 +561,7 @@ function Choices({ l, reqId, update, busy }) {
             return (
               <tr key={c.id} onClick={() => !busy && togglePick(c.id)}
                 className={`border-t border-line text-center cursor-pointer hover:bg-surface-2 ${picked ? 'bg-primary/10' : ''}`}>
-                <td className="px-2 py-1">
-                  <input type="checkbox" checked={picked} disabled={busy} readOnly
-                    className="h-4 w-4 accent-[rgb(var(--c-brand-600))] pointer-events-none"
-                    aria-label={picked ? 'إزالة' : 'اختيار'} />
-                </td>
-                <td className="px-2 py-1 font-mono">{c.code}</td>
-                <td className="px-2 py-1 text-start">
-                  {c.name}
-                  {c.variant && !results && <span className="ms-1 text-teal-700">•</span>}
-                </td>
-                <td className="px-2 py-1">{c.branch_stock == null ? '—' : q(c.branch_stock)}</td>
-                <td className="px-2 py-1">
-                  {c.network_rate > 0 ? q(c.network_rate) : <Chip tone="gray" title="لا مبيعات في الشبكة — قد يكون كوداً قديماً مكرراً">لا مبيعات</Chip>}
-                </td>
-                <td className="px-2 py-1">{c.pack_price ? money(c.pack_price) : '—'}</td>
-                <td className="px-2 py-1">{c.score == null ? '—' : `${Math.round(c.score * 100)}%`}</td>
-                <td className="px-2 py-1">
-                  {!(picked && pickIds.length === 1) && (
-                    <button data-tour="purchasing-supply-wa-only-this" disabled={busy} title="اختيار هذا الصنف وحده بدل المختار"
-                      onClick={(e) => { e.stopPropagation(); setPicks([c.id]) }}
-                      className="text-[11px] underline text-content/60 hover:text-primary disabled:opacity-40">فقط هذا</button>
-                  )}
-                </td>
+                {orderedCells(co, c, picked)}
               </tr>
             )
           })}

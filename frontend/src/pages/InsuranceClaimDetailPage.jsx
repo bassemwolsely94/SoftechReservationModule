@@ -9,7 +9,7 @@
  *   - التحصيل     : Payments & deductions
  *   - المراجعة    : Audit — drill into items per prescription
  */
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
+import { Fragment, useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import { insuranceApi } from '../api/client'
@@ -23,6 +23,8 @@ import { fa } from '../utils/flowArrow'
 import useSortableRows from '../hooks/useSortableRows'
 import { nextSort, sortRows, ariaSortOf } from '../hooks/sortCompare'
 import SortTh from '../components/SortTh'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 import ItemSearchWidget from '../components/ItemSearchWidget'
 import { useToast } from '../components/ui'
 import { useConfirm } from '../components/InlineConfirm'
@@ -31,6 +33,18 @@ const DANGER_DELETE = { tone: 'danger', confirmLabel: 'حذف نهائياً' }
 
 const fmt = (n) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })
 const toLatinDigits = (s) => s ? String(s).replace(/[٠-٩]/g, d => String.fromCharCode(d.charCodeAt(0) - 0x660)) : s
+
+// ── Movable columns (grid wave 3) — one header / cell renderer for every grid on this page ──
+// column: { key, label, cell: (row, …) => <td>, th?: header class, title?, type?: sort type,
+//           sort?: sort field (default key; false = unsortable), pinned?: true (checkbox / actions) }
+// Only the column ORDER moves; every cell, number format and total is rendered exactly as before.
+function colHeads(co, hp) {
+  return co.ordered.map(c => (
+    <SortTh key={c.key} {...(hp && c.sort !== false && !c.pinned ? hp(c.sort || c.key, c.type || 'text') : {})}
+      className={c.th} title={c.title} colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+  ))
+}
+const colCells = (co, row, ...extra) => co.ordered.map(c => <Fragment key={c.key}>{c.cell(row, ...extra)}</Fragment>)
 
 const STATUS_LABELS = {
   draft: 'مسودة', ready: 'جاهزة للطباعة', submitted: 'مُقدَّمة',
@@ -157,7 +171,26 @@ function PatientNameAutocomplete({ claimId, value, onChange, onCommit, className
   )
 }
 
-export function RxRow({ rx, claimId, discPcts, onRefresh, sug, selected, onToggleSelect, overlayDate }) {
+// الروشتات grid columns (InsuranceClaimDetailPage). RxRow / ManualRxRow render their cells in `order`
+// (the user's saved column order); the checkbox and the two action columns stay pinned.
+const RX_COLS = [
+  { key: 'sel', pinned: true },
+  { key: 'sequence', label: 'م', type: 'number', align: 'center' },
+  { key: 'softech_docdate', label: 'التاريخ', type: 'date' },
+  { key: 'softech_docnumber', label: 'رقم الفاتورة', type: 'text' },
+  { key: 'softech_branchcode', label: 'الفرع', type: 'text', align: 'center' },
+  { key: 'patient_name', label: 'اسم المريض', type: 'text' },
+  { key: 'local_before', label: 'محلى', type: 'number', align: 'left' },
+  { key: 'imported_before', label: 'مستورد', type: 'number', align: 'left' },
+  { key: 'tarsia_before', label: 'ترسية', type: 'number', align: 'left' },
+  { key: 'gross_before', label: 'الإجمالى', type: 'number', align: 'left' },
+  { key: 'net_after', label: 'الصافى', type: 'number', align: 'left' },
+  { key: 'flags', pinned: true },
+  { key: 'actions', pinned: true },
+]
+const RX_COL_KEYS = RX_COLS.map(c => c.key)
+
+export function RxRow({ rx, claimId, discPcts, onRefresh, sug, selected, onToggleSelect, overlayDate, order }) {
   const toast = useToast()
   const { confirm: confirmInline, ask, ui: confirmUi } = useConfirm()
   const [showAdjust, setShowAdjust] = useState(false)
@@ -282,140 +315,169 @@ export function RxRow({ rx, claimId, discPcts, onRefresh, sug, selected, onToggl
   }
 
   const mismatch = rx.softech_mismatch && !isExcluded
+  const tds = {
+    sel: (
+          <td key="sel" className="px-2 py-2 text-center">
+            {onToggleSelect && <input type="checkbox" checked={!!selected} onChange={onToggleSelect} />}
+          </td>
+    ),
+    sequence: (
+          <td key="sequence" className="px-3 py-2 text-gray-400 text-xs">{rx.sequence}</td>
+    ),
+    softech_docdate: (
+          <td key="softech_docdate" className="px-3 py-2 text-xs text-gray-500">
+            {overlayDate && overlayDate !== rx.softech_docdate ? (
+              <span title={`تاريخ مؤقت (تعديل تاريخ نشط) — التاريخ المخزَّن ${rx.softech_docdate}`}>
+                <span className="text-amber-700 font-medium">{overlayDate}</span>
+                <span className="mr-1 px-1 rounded bg-amber-100 text-amber-800 text-[10px]">معدّل</span>
+              </span>
+            ) : rx.softech_docdate}
+          </td>
+    ),
+    softech_docnumber: (
+          <td key="softech_docnumber" className="px-3 py-2 text-xs font-mono text-gray-500">{rx.softech_docnumber || '—'}</td>
+    ),
+    softech_branchcode: (
+          <td key="softech_branchcode" className="px-3 py-2 text-xs text-center text-gray-500">{rx.softech_branchcode || '—'}</td>
+    ),
+    patient_name: (
+          <td key="patient_name" className="px-3 py-2 font-medium text-gray-800">
+            {mismatch && (
+              <span title={`صافينا ${fmt(net)} مقابل سوفتك ${fmt(rx.softech_net)} (فرق ${rx.softech_net_diff > 0 ? '+' : ''}${fmt(rx.softech_net_diff)})`}
+                className="text-amber-500 ml-1">⚑</span>
+            )}
+            {rx.is_manual && (
+              <span title="روشتة مضافة يدوياً (تفصيلية)"
+                className="text-[10px] bg-indigo-100 text-indigo-700 px-1.5 py-0.5 rounded ml-1">يدوي</span>
+            )}
+            {(editLines || editingName) ? (
+              <span className="inline-flex items-center gap-1">
+                <PatientNameAutocomplete
+                  claimId={claimId}
+                  value={nameDraft ?? rx.patient_name ?? ''}
+                  onChange={setNameDraft}
+                  onCommit={(v) => saveName(v)}
+                  autoFocus={editingName}
+                  className="border border-blue-300 rounded px-2 py-0.5 text-sm w-52" />
+                <button data-tour="insurance-claim-rx-name-save" onClick={() => saveName()} disabled={savingName}
+                  className="text-[11px] bg-blue-600 text-white rounded px-1.5 py-0.5 disabled:opacity-50">
+                  {savingName ? '…' : 'حفظ الاسم'}
+                </button>
+                {editingName && !editLines && (
+                  <button onClick={() => { setNameDraft(null); setEditingName(false) }} disabled={savingName}
+                    className="text-[11px] text-gray-400 hover:text-gray-600">إلغاء</button>
+                )}
+                {rx.softech_patient_name && rx.patient_name !== rx.softech_patient_name && (
+                  <button data-tour="insurance-claim-rx-name-revert" onClick={revertName} disabled={savingName}
+                    title={`استرجاع اسم سوفتك الأصلي: ${rx.softech_patient_name}`}
+                    className="text-[11px] bg-amber-50 border border-amber-200 text-amber-700 rounded px-1.5 py-0.5 disabled:opacity-50">
+                    ↩ اسم سوفتك
+                  </button>
+                )}
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 group flex-wrap">
+                <span>{rx.patient_name || '—'}</span>
+                <button data-tour="insurance-claim-rx-name-edit" onClick={() => { setNameDraft(rx.patient_name || ''); setEditingName(true) }}
+                  title="تعديل الاسم (بدون فتح قفل البنود)"
+                  className="text-[11px] text-gray-300 hover:text-blue-600">✎</button>
+                {sug && sug.type === 'complete' && (
+                  <button data-tour="insurance-claim-rx-name-complete" onClick={() => saveName(sug.suggestion)} disabled={savingName}
+                    title={`إكمال الاسم رباعياً من السجل — اضغط للتطبيق (قابل للتراجع):\n${sug.suggestion}`}
+                    className="text-[10px] bg-emerald-50 border border-emerald-200 text-emerald-700 rounded px-1.5 py-0.5 hover:bg-emerald-100 disabled:opacity-50">
+                    ⇢ إكمال: {sug.suggestion}
+                  </button>
+                )}
+                {sug && sug.type === 'spelling' && (
+                  <button data-tour="insurance-claim-rx-name-spelling" onClick={() => saveName(sug.suggestion)} disabled={savingName}
+                    title={`تصحيح إملائى مقترح — اضغط للتطبيق (قابل للتراجع):\n${sug.suggestion}`}
+                    className="text-[10px] bg-sky-50 border border-sky-200 text-sky-700 rounded px-1.5 py-0.5 hover:bg-sky-100 disabled:opacity-50">
+                    ✎ {sug.suggestion}
+                  </button>
+                )}
+                {rx.softech_patient_name && rx.patient_name !== rx.softech_patient_name && (
+                  <button onClick={revertName} disabled={savingName}
+                    title={`استرجاع اسم سوفتك الأصلي: ${rx.softech_patient_name}`}
+                    className="text-[10px] bg-amber-50 border border-amber-200 text-amber-700 rounded px-1 py-0.5 disabled:opacity-50">
+                    ↩
+                  </button>
+                )}
+              </span>
+            )}
+          </td>
+    ),
+    local_before: (
+          <td key="local_before" className="px-3 py-2 text-left font-mono text-gray-600">{fmt(local)}</td>
+    ),
+    imported_before: (
+          <td key="imported_before" className="px-3 py-2 text-left font-mono text-gray-600">{fmt(imported)}</td>
+    ),
+    tarsia_before: (
+          <td key="tarsia_before" className="px-3 py-2 text-left font-mono text-gray-600">{fmt(rx.effective_tarsia_before ?? rx.tarsia_before)}</td>
+    ),
+    gross_before: (
+          <td key="gross_before" className="px-3 py-2 text-left font-mono">{fmt(rx.gross_before)}</td>
+    ),
+    net_after: (
+          <td key="net_after" className="px-3 py-2 text-left font-mono font-semibold text-gray-900">
+            {fmt(net)}
+            {mismatch && (
+              <span className="block text-[10px] font-normal text-amber-600">
+                سوفتك {fmt(rx.softech_net)}
+              </span>
+            )}
+          </td>
+    ),
+    flags: (
+          <td key="flags" className="px-3 py-2">
+            {isAdjusted && <span className="text-xs bg-amber-100 text-amber-700 px-1.5 rounded">معدَّل</span>}
+          </td>
+    ),
+    actions: (
+          <td key="actions" className="px-3 py-2">
+            <div className="flex gap-1">
+              <Btn onClick={async () => {
+                if (!showLines && !lines) {
+                  setLinesLoading(true)
+                  try {
+                    const { data } = await insuranceApi.prescriptionLines(claimId, rx.id)
+                    setLines(data)
+                  } finally { setLinesLoading(false) }
+                }
+                setShowLines(s => !s)
+              }} variant="secondary" data-tour="insurance-claim-rx-lines">
+                {linesLoading ? '...' : showLines ? '▲' : '▼'} بنود
+              </Btn>
+              <Btn onClick={() => {
+                setAdjForm({
+                  local_before:    Number(local).toFixed(2),
+                  imported_before: Number(imported).toFixed(2),
+                  tarsia_before:   Number(rx.effective_tarsia_before ?? rx.tarsia_before).toFixed(2),
+                  net_override:    '',
+                  reason: '',
+                })
+                setShowAdjust(true)
+              }} variant="warning" data-tour="insurance-claim-rx-adjust">تعديل</Btn>
+              {isAdjusted && <Btn data-tour="insurance-claim-rx-remove-adjust" onClick={removeAdjust} variant="secondary">× إزالة التعديل</Btn>}
+              <Btn onClick={toggleExclude} variant={isExcluded ? 'secondary' : 'danger'} data-tour="insurance-claim-rx-exclude">
+                {isExcluded ? 'إعادة إدراج' : 'استثناء'}
+              </Btn>
+              {rx.is_manual && (
+                <Btn data-tour="insurance-claim-rx-delete-manual" variant="danger" onClick={async () => {
+                  if (!await confirmInline('حذف هذه الروشتة المضافة يدوياً نهائياً؟', DANGER_DELETE)) return
+                  await insuranceApi.deleteManualPrescription(claimId, rx.id)
+                  onRefresh()
+                }}>حذف يدوي</Btn>
+              )}
+            </div>
+          </td>
+    ),
+  }
   return (
     <>
       {confirmUi}
       <tr className={`border-b border-gray-100 text-sm ${isExcluded ? 'opacity-40 line-through' : ''} ${mismatch ? 'bg-amber-50' : ''} ${selected ? 'bg-blue-50/60' : ''}`}>
-        <td className="px-2 py-2 text-center">
-          {onToggleSelect && <input type="checkbox" checked={!!selected} onChange={onToggleSelect} />}
-        </td>
-        <td className="px-3 py-2 text-gray-400 text-xs">{rx.sequence}</td>
-        <td className="px-3 py-2 text-xs text-gray-500">
-          {overlayDate && overlayDate !== rx.softech_docdate ? (
-            <span title={`تاريخ مؤقت (تعديل تاريخ نشط) — التاريخ المخزَّن ${rx.softech_docdate}`}>
-              <span className="text-amber-700 font-medium">{overlayDate}</span>
-              <span className="mr-1 px-1 rounded bg-amber-100 text-amber-800 text-[10px]">معدّل</span>
-            </span>
-          ) : rx.softech_docdate}
-        </td>
-        <td className="px-3 py-2 text-xs font-mono text-gray-500">{rx.softech_docnumber || '—'}</td>
-        <td className="px-3 py-2 text-xs text-center text-gray-500">{rx.softech_branchcode || '—'}</td>
-        <td className="px-3 py-2 font-medium text-gray-800">
-          {mismatch && (
-            <span title={`صافينا ${fmt(net)} مقابل سوفتك ${fmt(rx.softech_net)} (فرق ${rx.softech_net_diff > 0 ? '+' : ''}${fmt(rx.softech_net_diff)})`}
-              className="text-amber-500 ml-1">⚑</span>
-          )}
-          {rx.is_manual && (
-            <span title="روشتة مضافة يدوياً (تفصيلية)"
-              className="text-[10px] bg-indigo-100 text-indigo-700 px-1.5 py-0.5 rounded ml-1">يدوي</span>
-          )}
-          {(editLines || editingName) ? (
-            <span className="inline-flex items-center gap-1">
-              <PatientNameAutocomplete
-                claimId={claimId}
-                value={nameDraft ?? rx.patient_name ?? ''}
-                onChange={setNameDraft}
-                onCommit={(v) => saveName(v)}
-                autoFocus={editingName}
-                className="border border-blue-300 rounded px-2 py-0.5 text-sm w-52" />
-              <button data-tour="insurance-claim-rx-name-save" onClick={() => saveName()} disabled={savingName}
-                className="text-[11px] bg-blue-600 text-white rounded px-1.5 py-0.5 disabled:opacity-50">
-                {savingName ? '…' : 'حفظ الاسم'}
-              </button>
-              {editingName && !editLines && (
-                <button onClick={() => { setNameDraft(null); setEditingName(false) }} disabled={savingName}
-                  className="text-[11px] text-gray-400 hover:text-gray-600">إلغاء</button>
-              )}
-              {rx.softech_patient_name && rx.patient_name !== rx.softech_patient_name && (
-                <button data-tour="insurance-claim-rx-name-revert" onClick={revertName} disabled={savingName}
-                  title={`استرجاع اسم سوفتك الأصلي: ${rx.softech_patient_name}`}
-                  className="text-[11px] bg-amber-50 border border-amber-200 text-amber-700 rounded px-1.5 py-0.5 disabled:opacity-50">
-                  ↩ اسم سوفتك
-                </button>
-              )}
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1 group flex-wrap">
-              <span>{rx.patient_name || '—'}</span>
-              <button data-tour="insurance-claim-rx-name-edit" onClick={() => { setNameDraft(rx.patient_name || ''); setEditingName(true) }}
-                title="تعديل الاسم (بدون فتح قفل البنود)"
-                className="text-[11px] text-gray-300 hover:text-blue-600">✎</button>
-              {sug && sug.type === 'complete' && (
-                <button data-tour="insurance-claim-rx-name-complete" onClick={() => saveName(sug.suggestion)} disabled={savingName}
-                  title={`إكمال الاسم رباعياً من السجل — اضغط للتطبيق (قابل للتراجع):\n${sug.suggestion}`}
-                  className="text-[10px] bg-emerald-50 border border-emerald-200 text-emerald-700 rounded px-1.5 py-0.5 hover:bg-emerald-100 disabled:opacity-50">
-                  ⇢ إكمال: {sug.suggestion}
-                </button>
-              )}
-              {sug && sug.type === 'spelling' && (
-                <button data-tour="insurance-claim-rx-name-spelling" onClick={() => saveName(sug.suggestion)} disabled={savingName}
-                  title={`تصحيح إملائى مقترح — اضغط للتطبيق (قابل للتراجع):\n${sug.suggestion}`}
-                  className="text-[10px] bg-sky-50 border border-sky-200 text-sky-700 rounded px-1.5 py-0.5 hover:bg-sky-100 disabled:opacity-50">
-                  ✎ {sug.suggestion}
-                </button>
-              )}
-              {rx.softech_patient_name && rx.patient_name !== rx.softech_patient_name && (
-                <button onClick={revertName} disabled={savingName}
-                  title={`استرجاع اسم سوفتك الأصلي: ${rx.softech_patient_name}`}
-                  className="text-[10px] bg-amber-50 border border-amber-200 text-amber-700 rounded px-1 py-0.5 disabled:opacity-50">
-                  ↩
-                </button>
-              )}
-            </span>
-          )}
-        </td>
-        <td className="px-3 py-2 text-left font-mono text-gray-600">{fmt(local)}</td>
-        <td className="px-3 py-2 text-left font-mono text-gray-600">{fmt(imported)}</td>
-        <td className="px-3 py-2 text-left font-mono text-gray-600">{fmt(rx.effective_tarsia_before ?? rx.tarsia_before)}</td>
-        <td className="px-3 py-2 text-left font-mono">{fmt(rx.gross_before)}</td>
-        <td className="px-3 py-2 text-left font-mono font-semibold text-gray-900">
-          {fmt(net)}
-          {mismatch && (
-            <span className="block text-[10px] font-normal text-amber-600">
-              سوفتك {fmt(rx.softech_net)}
-            </span>
-          )}
-        </td>
-        <td className="px-3 py-2">
-          {isAdjusted && <span className="text-xs bg-amber-100 text-amber-700 px-1.5 rounded">معدَّل</span>}
-        </td>
-        <td className="px-3 py-2">
-          <div className="flex gap-1">
-            <Btn onClick={async () => {
-              if (!showLines && !lines) {
-                setLinesLoading(true)
-                try {
-                  const { data } = await insuranceApi.prescriptionLines(claimId, rx.id)
-                  setLines(data)
-                } finally { setLinesLoading(false) }
-              }
-              setShowLines(s => !s)
-            }} variant="secondary" data-tour="insurance-claim-rx-lines">
-              {linesLoading ? '...' : showLines ? '▲' : '▼'} بنود
-            </Btn>
-            <Btn onClick={() => {
-              setAdjForm({
-                local_before:    Number(local).toFixed(2),
-                imported_before: Number(imported).toFixed(2),
-                tarsia_before:   Number(rx.effective_tarsia_before ?? rx.tarsia_before).toFixed(2),
-                net_override:    '',
-                reason: '',
-              })
-              setShowAdjust(true)
-            }} variant="warning" data-tour="insurance-claim-rx-adjust">تعديل</Btn>
-            {isAdjusted && <Btn data-tour="insurance-claim-rx-remove-adjust" onClick={removeAdjust} variant="secondary">× إزالة التعديل</Btn>}
-            <Btn onClick={toggleExclude} variant={isExcluded ? 'secondary' : 'danger'} data-tour="insurance-claim-rx-exclude">
-              {isExcluded ? 'إعادة إدراج' : 'استثناء'}
-            </Btn>
-            {rx.is_manual && (
-              <Btn data-tour="insurance-claim-rx-delete-manual" variant="danger" onClick={async () => {
-                if (!await confirmInline('حذف هذه الروشتة المضافة يدوياً نهائياً؟', DANGER_DELETE)) return
-                await insuranceApi.deleteManualPrescription(claimId, rx.id)
-                onRefresh()
-              }}>حذف يدوي</Btn>
-            )}
-          </div>
-        </td>
+        {(order || RX_COL_KEYS).map(k => tds[k])}
       </tr>
 
       {/* Item lines drill-down */}
@@ -656,7 +718,7 @@ export function RxRow({ rx, claimId, discPcts, onRefresh, sug, selected, onToggl
 // ── Manual Rx row (shown inside the الروشتات list, blue-flagged) ────────────────
 // Manual receipts are aggregate values (no itemised lines), so their actions are
 // confirmation-gated and clearly distinguished from real prescriptions.
-function ManualRxRow({ mrx, claimId, onRefresh, onManage }) {
+function ManualRxRow({ mrx, claimId, onRefresh, onManage, order }) {
   const { confirm: confirmInline, ui: confirmUi } = useConfirm()
   const [showLines, setShowLines] = useState(false)
   const [showEdit, setShowEdit]   = useState(false)
@@ -703,45 +765,74 @@ function ManualRxRow({ mrx, claimId, onRefresh, onManage }) {
     onRefresh()
   }
 
+  const tds = {
+    sel: (
+          <td key="sel" className="px-2 py-2"></td>
+    ),
+    sequence: (
+          <td key="sequence" className="px-3 py-2 text-blue-400 text-xs">—</td>
+    ),
+    softech_docdate: (
+          <td key="softech_docdate" className="px-3 py-2 text-xs text-gray-500">{mrx.print_date || mrx.softech_docdate || '—'}</td>
+    ),
+    softech_docnumber: (
+          <td key="softech_docnumber" className="px-3 py-2 text-xs font-mono text-gray-500">{mrx.softech_docnumber || '—'}</td>
+    ),
+    softech_branchcode: (
+          <td key="softech_branchcode" className="px-3 py-2 text-xs text-center text-gray-500">{mrx.softech_branchcode || '—'}</td>
+    ),
+    patient_name: (
+          <td key="patient_name" className="px-3 py-2 font-medium text-gray-800">
+            <span className="text-[10px] bg-blue-600 text-white rounded px-1.5 py-0.5 ml-1">يدوي</span>
+            {mrx.patient_name || '—'}
+            {mrx.is_manually_edited && <span className="text-[10px] bg-purple-100 text-purple-700 px-1.5 rounded mr-1">مُعدَّلة يدوياً</span>}
+            {mrx.softech_patient_name && mrx.patient_name !== mrx.softech_patient_name && (
+              <button onClick={revertName}
+                title={`استرجاع اسم سوفتك الأصلي: ${mrx.softech_patient_name}`}
+                className="text-[10px] bg-amber-50 border border-amber-200 text-amber-700 rounded px-1.5 py-0.5 mr-1">
+                ↩ اسم سوفتك
+              </button>
+            )}
+          </td>
+    ),
+    local_before: (
+          <td key="local_before" className="px-3 py-2 text-left font-mono text-gray-600">{fmt(mrx.local_before)}</td>
+    ),
+    imported_before: (
+          <td key="imported_before" className="px-3 py-2 text-left font-mono text-gray-600">{fmt(mrx.imported_before)}</td>
+    ),
+    tarsia_before: (
+          <td key="tarsia_before" className="px-3 py-2 text-left font-mono text-gray-600">{fmt(mrx.tarsia_before)}</td>
+    ),
+    gross_before: (
+          <td key="gross_before" className="px-3 py-2 text-left font-mono">{fmt(mrx.gross_before)}</td>
+    ),
+    net_after: (
+          <td key="net_after" className="px-3 py-2 text-left font-mono font-semibold text-gray-900">{fmt(mrx.net_after)}</td>
+    ),
+    flags: (
+          <td key="flags" className="px-3 py-2">
+            <span className="text-[10px] bg-blue-100 text-blue-700 px-1.5 rounded">إضافة يدوية</span>
+          </td>
+    ),
+    actions: (
+          <td key="actions" className="px-3 py-2">
+            <div className="flex gap-1">
+              <Btn onClick={() => setShowLines(s => !s)} variant="secondary">{showLines ? '▲' : '▼'} بنود</Btn>
+              <Btn data-tour="insurance-claim-manual-edit" onClick={openEdit} variant="warning">تعديل</Btn>
+              <Btn data-tour="insurance-claim-manual-manage" onClick={onManage} variant="secondary">إدارة</Btn>
+              <Btn data-tour="insurance-claim-manual-exclude" onClick={toggleExclude} variant={excluded ? 'secondary' : 'danger'}>
+                {excluded ? 'إعادة إدراج' : 'استثناء'}
+              </Btn>
+            </div>
+          </td>
+    ),
+  }
   return (
     <>
       {confirmUi}
       <tr className={`border-b border-blue-100 text-sm bg-blue-50/60 ${excluded ? 'opacity-40 line-through' : ''}`}>
-        <td className="px-2 py-2"></td>
-        <td className="px-3 py-2 text-blue-400 text-xs">—</td>
-        <td className="px-3 py-2 text-xs text-gray-500">{mrx.print_date || mrx.softech_docdate || '—'}</td>
-        <td className="px-3 py-2 text-xs font-mono text-gray-500">{mrx.softech_docnumber || '—'}</td>
-        <td className="px-3 py-2 text-xs text-center text-gray-500">{mrx.softech_branchcode || '—'}</td>
-        <td className="px-3 py-2 font-medium text-gray-800">
-          <span className="text-[10px] bg-blue-600 text-white rounded px-1.5 py-0.5 ml-1">يدوي</span>
-          {mrx.patient_name || '—'}
-          {mrx.is_manually_edited && <span className="text-[10px] bg-purple-100 text-purple-700 px-1.5 rounded mr-1">مُعدَّلة يدوياً</span>}
-          {mrx.softech_patient_name && mrx.patient_name !== mrx.softech_patient_name && (
-            <button onClick={revertName}
-              title={`استرجاع اسم سوفتك الأصلي: ${mrx.softech_patient_name}`}
-              className="text-[10px] bg-amber-50 border border-amber-200 text-amber-700 rounded px-1.5 py-0.5 mr-1">
-              ↩ اسم سوفتك
-            </button>
-          )}
-        </td>
-        <td className="px-3 py-2 text-left font-mono text-gray-600">{fmt(mrx.local_before)}</td>
-        <td className="px-3 py-2 text-left font-mono text-gray-600">{fmt(mrx.imported_before)}</td>
-        <td className="px-3 py-2 text-left font-mono text-gray-600">{fmt(mrx.tarsia_before)}</td>
-        <td className="px-3 py-2 text-left font-mono">{fmt(mrx.gross_before)}</td>
-        <td className="px-3 py-2 text-left font-mono font-semibold text-gray-900">{fmt(mrx.net_after)}</td>
-        <td className="px-3 py-2">
-          <span className="text-[10px] bg-blue-100 text-blue-700 px-1.5 rounded">إضافة يدوية</span>
-        </td>
-        <td className="px-3 py-2">
-          <div className="flex gap-1">
-            <Btn onClick={() => setShowLines(s => !s)} variant="secondary">{showLines ? '▲' : '▼'} بنود</Btn>
-            <Btn data-tour="insurance-claim-manual-edit" onClick={openEdit} variant="warning">تعديل</Btn>
-            <Btn data-tour="insurance-claim-manual-manage" onClick={onManage} variant="secondary">إدارة</Btn>
-            <Btn data-tour="insurance-claim-manual-exclude" onClick={toggleExclude} variant={excluded ? 'secondary' : 'danger'}>
-              {excluded ? 'إعادة إدراج' : 'استثناء'}
-            </Btn>
-          </div>
-        </td>
+        {(order || RX_COL_KEYS).map(k => tds[k])}
       </tr>
 
       {/* "بنود" — manual receipts have no itemised lines; show the aggregate split */}
@@ -1425,14 +1516,40 @@ function BillingGroupSuggestions({ claimId, onAssigned, version = 0 }) {
     defaultSort: { key: 'sequence', dir: 'asc', type: 'number' },
     getValue: (r, k) => (k === 'group' ? groupName(target(r)) : r[k]),
   })
+  const toggle = (id) => setSel(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n })
+  const TH = 'text-right px-2 py-1.5 whitespace-nowrap'
+  const co = useColumnOrder('insurance.claim.billing_suggest', [
+    { key: 'sel', pinned: true, label: '', th: 'px-2 py-1.5 w-6',
+      cell: r => <td className="px-2 py-1 text-center"><input type="checkbox" disabled={!target(r)}
+        checked={sel.has(r.prescription_id)} onChange={() => toggle(r.prescription_id)} /></td> },
+    { key: 'sequence', label: 'م', type: 'number', th: TH,
+      cell: r => <td className="px-2 py-1 text-center font-mono text-gray-500">{r.sequence || '—'}</td> },
+    { key: 'patient_name', label: 'المريض', th: TH, cell: r => <td className="px-2 py-1 text-gray-800">{r.patient_name}</td> },
+    { key: 'docnumber', label: 'الإيصال', type: 'number', th: TH,
+      cell: r => <td className="px-2 py-1 font-mono text-gray-500">#{r.docnumber}</td> },
+    { key: 'group', label: 'فئة الفوترة', th: TH, cell: r => (
+      <td className="px-2 py-1">
+        <select value={target(r) || ''} onChange={e => setPick(p => ({ ...p, [r.prescription_id]: e.target.value ? Number(e.target.value) : null }))}
+          className={`border rounded px-1 py-0.5 text-xs ${r.status === 'conflict' && !pick[r.prescription_id] ? 'border-amber-400' : 'border-gray-300'}`}>
+          <option value="">— اختر —</option>
+          {data.groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+        </select>
+        {r.status !== 'full' && <span className="mr-1 text-[10px] text-gray-400">{_BG_STATUS[r.status]}</span>}
+      </td>) },
+    { key: 'evidence', label: 'الدليل', sort: false, th: 'text-right px-2 py-1.5', cell: r => (
+      <td className="px-2 py-1 text-gray-500">
+        {r.options.map((o, i) => (
+          <div key={i}>{o.label}: {o.from_list ? 'قائمة' : `${o.count}× · ${o.last || ''}`}{o.match === 'partial' ? ' · جزئية' : ''}</div>
+        ))}
+        {!r.options.length && '—'}
+      </td>) },
+    { key: 'net_after', label: 'الصافى', type: 'number', th: TH,
+      cell: r => <td className="px-2 py-1 text-left font-mono">{fmt(r.net_after)}</td> },
+  ])
   if (!data) return busy ? <div className="text-xs text-gray-400 mb-3">جارٍ مطابقة المرضى مع سجل فئات الفوترة…</div> : null
   // nothing to suggest (every unassigned patient has no history) → stay out of the way
   if (!data.groups.length || !((data.counts?.full || 0) + (data.counts?.conflict || 0))) return null
 
-  const Th = (k, label, type = 'text') => (
-    <SortTh {...headerProps(k, type)} className="text-right px-2 py-1.5 whitespace-nowrap">{label}</SortTh>
-  )
-  const toggle = (id) => setSel(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n })
   const ready = rows.filter(r => target(r))
   const chosen = data.rows.filter(r => sel.has(r.prescription_id) && target(r))
   const c = data.counts || {}
@@ -1457,6 +1574,7 @@ function BillingGroupSuggestions({ claimId, onAssigned, version = 0 }) {
             className={`text-xs rounded px-2 py-0.5 border ${show === k ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-600 border-gray-200'}`}>{l}</button>
         ))}
         <span className="text-[11px] text-gray-400">من المطالبات السابقة لنفس الجهة وقوائم الفصل المرتبطة بفئة فوترة — لا يُحدَّد شىء تلقائياً</span>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       </div>
       {msg && <div className="mb-2 text-xs text-blue-800 bg-blue-50 rounded px-2 py-1">{msg}</div>}
       <div className="flex gap-2 mb-2">
@@ -1469,37 +1587,12 @@ function BillingGroupSuggestions({ claimId, onAssigned, version = 0 }) {
       </div>
       <div className="max-h-80 overflow-auto border border-gray-100 rounded">
         <table className="w-full text-xs">
-          <thead className="bg-gray-50 text-gray-500 sticky top-0"><tr>
-            <th className="px-2 py-1.5 w-6"></th>
-            {Th('sequence', 'م', 'number')}{Th('patient_name', 'المريض')}{Th('docnumber', 'الإيصال', 'number')}
-            {Th('group', 'فئة الفوترة')}<th className="text-right px-2 py-1.5">الدليل</th>{Th('net_after', 'الصافى', 'number')}
-          </tr></thead>
+          <thead className="bg-gray-50 text-gray-500 sticky top-0"><tr>{colHeads(co, headerProps)}</tr></thead>
           <tbody className="divide-y divide-gray-100">
             {rows.map(r => (
-              <tr key={r.prescription_id} className={sel.has(r.prescription_id) ? 'bg-blue-50/50' : ''}>
-                <td className="px-2 py-1 text-center"><input type="checkbox" disabled={!target(r)}
-                  checked={sel.has(r.prescription_id)} onChange={() => toggle(r.prescription_id)} /></td>
-                <td className="px-2 py-1 text-center font-mono text-gray-500">{r.sequence || '—'}</td>
-                <td className="px-2 py-1 text-gray-800">{r.patient_name}</td>
-                <td className="px-2 py-1 font-mono text-gray-500">#{r.docnumber}</td>
-                <td className="px-2 py-1">
-                  <select value={target(r) || ''} onChange={e => setPick(p => ({ ...p, [r.prescription_id]: e.target.value ? Number(e.target.value) : null }))}
-                    className={`border rounded px-1 py-0.5 text-xs ${r.status === 'conflict' && !pick[r.prescription_id] ? 'border-amber-400' : 'border-gray-300'}`}>
-                    <option value="">— اختر —</option>
-                    {data.groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
-                  </select>
-                  {r.status !== 'full' && <span className="mr-1 text-[10px] text-gray-400">{_BG_STATUS[r.status]}</span>}
-                </td>
-                <td className="px-2 py-1 text-gray-500">
-                  {r.options.map((o, i) => (
-                    <div key={i}>{o.label}: {o.from_list ? 'قائمة' : `${o.count}× · ${o.last || ''}`}{o.match === 'partial' ? ' · جزئية' : ''}</div>
-                  ))}
-                  {!r.options.length && '—'}
-                </td>
-                <td className="px-2 py-1 text-left font-mono">{fmt(r.net_after)}</td>
-              </tr>
+              <tr key={r.prescription_id} className={sel.has(r.prescription_id) ? 'bg-blue-50/50' : ''}>{colCells(co, r)}</tr>
             ))}
-            {!rows.length && <tr><td colSpan={7} className="px-2 py-6 text-center text-gray-400">لا روشتات فى هذا التصنيف.</td></tr>}
+            {!rows.length && <tr><td colSpan={co.ordered.length} className="px-2 py-6 text-center text-gray-400">لا روشتات فى هذا التصنيف.</td></tr>}
           </tbody>
         </table>
       </div>
@@ -1634,11 +1727,46 @@ function BillingGroupsTab({ claim, claimId, onRefresh }) {
     } catch { setMsg({ text: 'فشل التصدير', tone: 'err' }) } finally { setExporting(null) }
   }
 
+  const BTH = 'text-right px-2 py-1.5 whitespace-nowrap'
+  const co = useColumnOrder('insurance.claim.billing', [
+    { key: 'sel', pinned: true, th: 'px-2 py-1.5 w-6',
+      label: <input type="checkbox" checked={rows.length > 0 && rows.every(r => sel.has(r.key))}
+        onChange={e => setSel(e.target.checked ? new Set(rows.map(r => r.key)) : new Set())} />,
+      cell: r => <td className="px-2 py-1 text-center"><input type="checkbox" checked={sel.has(r.key)} onChange={() => toggle(r.key)} /></td> },
+    { key: 'sequence', label: 'م', type: 'number', th: BTH,
+      cell: r => <td className="px-2 py-1 text-center font-mono text-gray-500">{r.sequence || '—'}</td> },
+    { key: 'docnumber', label: 'الإيصال', type: 'number', th: BTH,
+      cell: r => <td className="px-2 py-1 font-mono text-gray-500">{r.docnumber || '—'}</td> },
+    { key: 'date', label: 'التاريخ', type: 'date', th: BTH,
+      cell: r => <td className="px-2 py-1 font-mono text-gray-500 whitespace-nowrap">{r.date || '—'}</td> },
+    { key: 'patient_name', label: 'المريض', th: BTH, cell: r => {
+      const kind = _BG_KIND[r.kind]
+      return <td className="px-2 py-1 text-gray-800">{r.patient_name || '—'}
+        {kind && <span className={`mr-1 text-[10px] rounded px-1 ${kind[1]}`}>{kind[0]}</span>}</td>
+    } },
+    { key: 'relative_degree', label: 'القرابة', th: BTH, cell: r => <td className="px-2 py-1 text-gray-500">{r.relative_degree || ''}</td> },
+    { key: 'group', label: 'الفئة', th: BTH, cell: r => {
+      const g = gName(r.group_id)
+      return (
+        <td className="px-2 py-1">
+          {locked
+            ? (g ? <span className={`border rounded px-1.5 font-mono ${color[g.id]}`}>{g.code}</span> : <span className="text-gray-400">غير مخصص</span>)
+            : <select value={r.group_id || ''} disabled={busy} onChange={e => setRowGroup(r, e.target.value ? Number(e.target.value) : null)}
+                title={g ? `فى «${g.name}» — اختيار فئة أخرى ينقلها` : 'اختر فئة لإضافتها'}
+                className={`border rounded px-1 py-0.5 text-xs ${g ? color[g.id] : 'border-gray-300 text-gray-500'}`}>
+                <option value="">— غير مخصص —</option>
+                {groups.map(x => <option key={x.id} value={x.id}>{x.code} · {x.name}</option>)}
+              </select>}
+        </td>)
+    } },
+    { key: 'net_after', label: 'الصافى', type: 'number', th: BTH,
+      cell: r => <td className="px-2 py-1 text-left font-mono">{fmt(r.net_after)}</td> },
+  ])
+
   if (!board) return <div className="p-6 text-sm text-gray-400">جارٍ تحميل فئات الفوترة…</div>
   const T = board.totals
   const inp = 'w-full border border-gray-300 rounded px-2 py-1.5 text-sm'
   const card = (active) => `text-right rounded-xl border p-3 min-w-[170px] transition ${active ? 'ring-2 ring-blue-500 border-blue-400 bg-blue-50/40' : 'border-gray-200 bg-white hover:border-gray-300'}`
-  const Th = (k, label, type = 'text') => <SortTh {...headerProps(k, type)} className="text-right px-2 py-1.5 whitespace-nowrap">{label}</SortTh>
   const inOther = selRows.filter(r => r.group_id).length
   const viewLabel = view === 'unassigned' ? 'غير مخصص' : view === 'all' ? 'كل الروشتات' : gName(view)?.name
 
@@ -1735,6 +1863,7 @@ function BillingGroupsTab({ claim, claimId, onRefresh }) {
       {/* bulk bar + grid */}
       <div className="flex items-center gap-2 flex-wrap" data-tour="insurance-claim-billing-bulk">
         <span className="text-sm font-semibold text-gray-700">{viewLabel}</span>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         <input value={q} onChange={e => setQ(e.target.value)} placeholder="بحث بالاسم أو الإيصال… (* و % بدائل)"
           className="border border-gray-300 rounded px-2 py-1 text-xs w-56" />
         <button onClick={() => setSel(new Set(rows.map(r => r.key)))} disabled={!rows.length}
@@ -1756,39 +1885,15 @@ function BillingGroupsTab({ claim, claimId, onRefresh }) {
       </div>
       <div {...kb.containerProps} className="max-h-[60vh] overflow-auto border border-gray-200 rounded-lg bg-white" data-tour="insurance-claim-billing-grid">
         <table className="w-full text-xs">
-          <thead className="bg-gray-50 text-gray-500 sticky top-0 z-10"><tr>
-            <th className="px-2 py-1.5 w-6"><input type="checkbox" checked={rows.length > 0 && rows.every(r => sel.has(r.key))}
-              onChange={e => setSel(e.target.checked ? new Set(rows.map(r => r.key)) : new Set())} /></th>
-            {Th('sequence', 'م', 'number')}{Th('docnumber', 'الإيصال', 'number')}{Th('date', 'التاريخ', 'date')}
-            {Th('patient_name', 'المريض')}{Th('relative_degree', 'القرابة')}{Th('group', 'الفئة')}{Th('net_after', 'الصافى', 'number')}
-          </tr></thead>
+          <thead className="bg-gray-50 text-gray-500 sticky top-0 z-10"><tr>{colHeads(co, headerProps)}</tr></thead>
           <tbody className="divide-y divide-gray-100">
             {rows.map(r => {
-              const g = gName(r.group_id), rp = kb.rowProps(r), kind = _BG_KIND[r.kind]
+              const rp = kb.rowProps(r)
               return (
-                <tr key={r.key} {...rp} className={`${sel.has(r.key) ? 'bg-blue-50/60' : 'hover:bg-gray-50'} ${rp.className}`}>
-                  <td className="px-2 py-1 text-center"><input type="checkbox" checked={sel.has(r.key)} onChange={() => toggle(r.key)} /></td>
-                  <td className="px-2 py-1 text-center font-mono text-gray-500">{r.sequence || '—'}</td>
-                  <td className="px-2 py-1 font-mono text-gray-500">{r.docnumber || '—'}</td>
-                  <td className="px-2 py-1 font-mono text-gray-500 whitespace-nowrap">{r.date || '—'}</td>
-                  <td className="px-2 py-1 text-gray-800">{r.patient_name || '—'}
-                    {kind && <span className={`mr-1 text-[10px] rounded px-1 ${kind[1]}`}>{kind[0]}</span>}</td>
-                  <td className="px-2 py-1 text-gray-500">{r.relative_degree || ''}</td>
-                  <td className="px-2 py-1">
-                    {locked
-                      ? (g ? <span className={`border rounded px-1.5 font-mono ${color[g.id]}`}>{g.code}</span> : <span className="text-gray-400">غير مخصص</span>)
-                      : <select value={r.group_id || ''} disabled={busy} onChange={e => setRowGroup(r, e.target.value ? Number(e.target.value) : null)}
-                          title={g ? `فى «${g.name}» — اختيار فئة أخرى ينقلها` : 'اختر فئة لإضافتها'}
-                          className={`border rounded px-1 py-0.5 text-xs ${g ? color[g.id] : 'border-gray-300 text-gray-500'}`}>
-                          <option value="">— غير مخصص —</option>
-                          {groups.map(x => <option key={x.id} value={x.id}>{x.code} · {x.name}</option>)}
-                        </select>}
-                  </td>
-                  <td className="px-2 py-1 text-left font-mono">{fmt(r.net_after)}</td>
-                </tr>
+                <tr key={r.key} {...rp} className={`${sel.has(r.key) ? 'bg-blue-50/60' : 'hover:bg-gray-50'} ${rp.className}`}>{colCells(co, r)}</tr>
               )
             })}
-            {!rows.length && <tr><td colSpan={8} className="px-2 py-8 text-center text-gray-400">
+            {!rows.length && <tr><td colSpan={co.ordered.length} className="px-2 py-8 text-center text-gray-400">
               {view === 'unassigned' ? 'كل الروشتات مخصصة ✓' : 'لا روشتات هنا.'}</td></tr>}
           </tbody>
         </table>
@@ -1872,6 +1977,9 @@ export default function InsuranceClaimDetailPage() {
     window.addEventListener(LINE_EDIT_CHANGED, refresh)
     return () => window.removeEventListener(LINE_EDIT_CHANGED, refresh)
   }, [id])
+
+  const rxCo = useColumnOrder('insurance.claim.prescriptions', RX_COLS)
+  const rxOrder = rxCo.ordered.map(c => c.key)
 
   if (loading) return <div className="p-8 text-center text-gray-400">جارٍ التحميل...</div>
   if (!claim)  return <div className="p-8 text-center text-red-500">المطالبة غير موجودة</div>
@@ -2065,6 +2173,7 @@ export default function InsuranceClaimDetailPage() {
                 منها {filteredManual.length} يدوية
               </span>
             )}
+            <ColumnOrderReset isCustom={rxCo.isCustom} reset={rxCo.reset} />
             {itemMatchIds && itemMatchInfo.length > 0 && (
               <span className="text-xs bg-emerald-100 text-emerald-700 rounded px-2 py-0.5"
                 title={itemMatchInfo.map(m => `${m.code} — ${m.name}`).join('\n')}>
@@ -2118,39 +2227,27 @@ export default function InsuranceClaimDetailPage() {
               <table className="w-full text-sm">
                 <thead className="bg-gray-50 border-b border-gray-200 sticky top-0 z-10">
                   <tr>
-                    <th className="px-2 py-2 w-8 text-center">
-                      <input type="checkbox" checked={allVisibleSelected} onChange={toggleSelectAll}
-                        title="تحديد كل الروشتات الظاهرة" />
-                    </th>
-                    {[
-                      ['م', 'sequence', 'number', 'center'],
-                      ['التاريخ', 'softech_docdate', 'date'],
-                      ['رقم الفاتورة', 'softech_docnumber', 'text'],
-                      ['الفرع', 'softech_branchcode', 'text', 'center'],
-                      ['اسم المريض', 'patient_name', 'text'],
-                      ['محلى', 'local_before', 'number', 'left'],
-                      ['مستورد', 'imported_before', 'number', 'left'],
-                      ['ترسية', 'tarsia_before', 'number', 'left'],
-                      ['الإجمالى', 'gross_before', 'number', 'left'],
-                      ['الصافى', 'net_after', 'number', 'left'],
-                    ].map(([label, key, type, align]) => (
-                      <SortTh key={key} {...rxHead(key, type)}
+                    {rxCo.ordered.map(c => c.key === 'sel' ? (
+                      <th key="sel" data-col="sel" className="px-2 py-2 w-8 text-center">
+                        <input type="checkbox" checked={allVisibleSelected} onChange={toggleSelectAll}
+                          title="تحديد كل الروشتات الظاهرة" />
+                      </th>
+                    ) : c.pinned ? <th key={c.key} data-col={c.key} className="px-3 py-2"></th> : (
+                      <SortTh key={c.key} {...rxHead(c.key, c.type)} colProps={rxCo.colProps(c.key)} dropTarget={rxCo.dropTarget}
                         className={`px-3 py-2 text-xs font-semibold whitespace-nowrap ${
-                          align === 'left' ? 'text-left' : align === 'center' ? 'text-center' : 'text-right'
-                        } text-gray-500`}>{label}</SortTh>
+                          c.align === 'left' ? 'text-left' : c.align === 'center' ? 'text-center' : 'text-right'
+                        } text-gray-500`}>{c.label}</SortTh>
                     ))}
-                    <th className="px-3 py-2"></th>
-                    <th className="px-3 py-2"></th>
                   </tr>
                 </thead>
                 <tbody>
                   {sortedRx.map(rx => (
                     <RxRow key={rx.id} rx={rx} claimId={id} discPcts={discPcts} onRefresh={load} sug={nameSug[rx.id]}
                       overlayDate={dateOverlays[`${rx.softech_docnumber}|${rx.softech_branchcode}`]}
-                      selected={selRx.has(rx.id)} onToggleSelect={() => toggleSelRx(rx.id)} />
+                      selected={selRx.has(rx.id)} onToggleSelect={() => toggleSelRx(rx.id)} order={rxOrder} />
                   ))}
                   {sortedManual.map(m => (
-                    <ManualRxRow key={`m${m.id}`} mrx={m} claimId={id} onRefresh={load} onManage={() => setTab('manual')} />
+                    <ManualRxRow key={`m${m.id}`} mrx={m} claimId={id} onRefresh={load} onManage={() => setTab('manual')} order={rxOrder} />
                   ))}
                 </tbody>
               </table>
@@ -2710,10 +2807,6 @@ function RosterCheckView({ claimId, onRefresh }) {
   const { sorted: rows, headerProps } = useSortableRows(shown, {
     defaultSort: { key: 'category', dir: 'asc', type: 'number' }, getValue: _rosterSortVal,
   })
-  const RTh = (k, label, align = 'right') => (
-    <SortTh {...headerProps(k, _ROSTER_NUMERIC.has(k) ? 'number' : k === 'docdate' ? 'date' : 'text')}
-      className={`text-${align} px-2 py-2 font-semibold whitespace-nowrap`}>{label}</SortTh>
-  )
   const toggle = (id) => setSel(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n })
   const kb = useGridKeyboard({
     rows, getKey: _rosterKey,
@@ -2761,6 +2854,71 @@ function RosterCheckView({ claimId, onRefresh }) {
     } catch (e) { setMsg(errText(e, 'تعذّر الاستبعاد')) } finally { setBusy(false) }
   }
 
+  const rth = (align = 'right') => `text-${align} px-2 py-2 font-semibold whitespace-nowrap`
+  const co = useColumnOrder('insurance.claim.roster', [
+    { key: 'sel', pinned: true, th: 'px-2 py-2 w-8',
+      label: <input type="checkbox" title="تحديد الكل"
+        checked={rows.length > 0 && rows.every(r => sel.has(_rosterKey(r)))}
+        onChange={e => setSel(e.target.checked ? new Set(rows.map(_rosterKey)) : new Set())} />,
+      cell: r => <td className="px-2 py-1.5 text-center">
+        <input type="checkbox" checked={sel.has(_rosterKey(r))} onChange={() => toggle(_rosterKey(r))} />
+      </td> },
+    { key: 'sequence', label: 'م', th: rth('center'),
+      cell: r => <td className="px-2 py-1.5 text-center font-mono text-gray-500">{r.sequence || '—'}</td> },
+    { key: 'patient_name', label: 'اسم المريض', th: rth(), cell: r => (
+      <td className="px-2 py-1.5 font-medium text-gray-800">
+        {r.patient_name}
+        {r.kind === 'manual' && <span className="mr-1 text-[10px] rounded px-1 bg-gray-100 text-gray-600">يدوية</span>}
+        {r.deducted && <span className="mr-1 text-[10px] rounded px-1 bg-red-100 text-red-700" title="سُجّل خصم «المريض لا يتبع الجهة» على هذه الروشتة">خصمتها الشركة</span>}
+      </td>) },
+    { key: 'category', label: 'الحالة', th: rth('center'), cell: r => {
+      const cat = _ROSTER_CAT[r.category]
+      return (
+        <td className="px-2 py-1.5 text-center whitespace-nowrap">
+          <span className={`text-[10px] rounded px-1.5 py-0.5 ${cat.cls}`}>{cat.label}</span>
+          {r.confidence === 'partial' && <span className="block text-[10px] text-gray-400">مطابقة جزئية</span>}
+          {r.decided && <span className="block text-[10px] text-gray-500">قرار مُسجَّل</span>}
+        </td>)
+    } },
+    { key: 'where', label: 'مُفوتر سابقاً على', th: rth(), cell: r => (
+      <td className="px-2 py-1.5 text-xs">
+        {r.where.slice(0, 3).map((w, i) => (
+          <div key={i} className="flex items-center gap-1">
+            <span className={`${_ROSTER_SCOPE[w.scope].cls} whitespace-nowrap`}>{_ROSTER_SCOPE[w.scope].label}:</span>
+            <span className="text-gray-700">{w.label}</span>
+            <span className="text-gray-400 whitespace-nowrap">
+              · {w.from_list ? 'قائمة' : `${w.count}×`}{w.last ? ` · ${w.last}` : ''}
+              {w.matched_name !== r.patient_name ? ` · «${w.matched_name}»` : ''}
+            </span>
+            {r.category === 'wrong' && w.scope !== 'sister' && (
+              <button disabled={busy} title="تسجيل أن الاسم يتبع هذه الجهة (لا يغيّر المطالبة)"
+                onClick={() => decide([r], 'not_member',
+                  { client_id: w.client_id, subclient_id: w.subclient_id, group_label: w.group_label })}
+                className="text-[10px] text-blue-600 hover:underline whitespace-nowrap">يتبعها</button>
+            )}
+          </div>
+        ))}
+        {r.where.length === 0 && <span className="text-gray-300">—</span>}
+      </td>) },
+    { key: 'where_count', label: 'مرات هناك', th: rth('center'),
+      cell: r => <td className="px-2 py-1.5 text-center text-xs">{r.where[0] ? (r.where[0].from_list ? 'قائمة' : r.where[0].count) : '—'}</td> },
+    { key: 'here_count', label: 'مرات هنا', th: rth('center'), cell: r => <td className="px-2 py-1.5 text-center text-xs">{r.here_count || '—'}</td> },
+    { key: 'docnumber', label: 'رقم الفاتورة', th: rth(), cell: r => <td className="px-2 py-1.5 font-mono text-xs">{r.docnumber || '—'}</td> },
+    { key: 'docdate', label: 'التاريخ', th: rth(), cell: r => <td className="px-2 py-1.5 text-xs text-gray-600">{r.docdate || '—'}</td> },
+    { key: 'branch', label: 'الفرع', th: rth('center'), cell: r => <td className="px-2 py-1.5 text-center text-xs">{r.branch || '—'}</td> },
+    { key: 'group_label', label: 'فئة الفوترة', th: rth(), cell: r => <td className="px-2 py-1.5 text-xs text-gray-500">{r.group_label || '—'}</td> },
+    { key: 'gross_before', label: 'الإجمالى', th: rth('left'), cell: r => <td className="px-2 py-1.5 text-left font-mono text-gray-600">{fmt(r.gross_before)}</td> },
+    { key: 'net_after', label: 'الصافى', th: rth('left'), cell: r => <td className="px-2 py-1.5 text-left font-mono">{fmt(r.net_after)}</td> },
+    { key: 'actions', pinned: true, th: 'px-2 py-2', cell: r => (
+      <td className="px-2 py-1.5 text-xs whitespace-nowrap">
+        {r.decided && (
+          <button disabled={busy} onClick={() => decide([r], 'clear')}
+            className="text-gray-400 hover:text-gray-700">↩ إلغاء القرار</button>
+        )}
+      </td>) },
+  ])
+  const rosterHead = k => headerProps(k, _ROSTER_NUMERIC.has(k) ? 'number' : k === 'docdate' ? 'date' : 'text')
+
   if (loading && !data) return <div className="px-6 py-6 text-sm text-gray-400">جارٍ مطابقة الأسماء مع سجل الجهات…</div>
   if (!data) return msg ? <div className="px-6 py-6 text-sm text-red-600">{msg}</div> : null
   const c = data.counts
@@ -2777,6 +2935,7 @@ function RosterCheckView({ claimId, onRefresh }) {
           </button>
         ))}
         <span className="text-xs text-gray-400">مطابق للسجل {c.known} · السجل {data.roster_names} اسم</span>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         <a href={`/insurance/rosters`} className="text-xs text-blue-600 hover:underline mr-auto" data-tour="insurance-claim-roster-open-rosters">سجل مرضى الجهات ←</a>
       </div>
       <p className="text-xs text-gray-500 mb-3">
@@ -2807,85 +2966,17 @@ function RosterCheckView({ claimId, onRefresh }) {
         className="bg-white rounded-xl border border-gray-200 overflow-auto max-h-[calc(100vh-320px)] outline-none">
         <table className="w-full text-sm">
           <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 text-xs sticky top-0 z-10">
-            <tr>
-              <th className="px-2 py-2 w-8">
-                <input type="checkbox" title="تحديد الكل"
-                  checked={rows.length > 0 && rows.every(r => sel.has(_rosterKey(r)))}
-                  onChange={e => setSel(e.target.checked ? new Set(rows.map(_rosterKey)) : new Set())} />
-              </th>
-              {RTh('sequence', 'م', 'center')}
-              {RTh('patient_name', 'اسم المريض')}
-              {RTh('category', 'الحالة', 'center')}
-              {RTh('where', 'مُفوتر سابقاً على')}
-              {RTh('where_count', 'مرات هناك', 'center')}
-              {RTh('here_count', 'مرات هنا', 'center')}
-              {RTh('docnumber', 'رقم الفاتورة')}
-              {RTh('docdate', 'التاريخ')}
-              {RTh('branch', 'الفرع', 'center')}
-              {RTh('group_label', 'فئة الفوترة')}
-              {RTh('gross_before', 'الإجمالى', 'left')}
-              {RTh('net_after', 'الصافى', 'left')}
-              <th className="px-2 py-2"></th>
-            </tr>
+            <tr>{colHeads(co, rosterHead)}</tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {rows.map(r => {
-              const cat = _ROSTER_CAT[r.category]
               const rp = kb.rowProps(r)
               return (
-                <tr key={_rosterKey(r)} {...rp} className={`hover:bg-gray-50 align-top ${rp.className}`}>
-                  <td className="px-2 py-1.5 text-center">
-                    <input type="checkbox" checked={sel.has(_rosterKey(r))} onChange={() => toggle(_rosterKey(r))} />
-                  </td>
-                  <td className="px-2 py-1.5 text-center font-mono text-gray-500">{r.sequence || '—'}</td>
-                  <td className="px-2 py-1.5 font-medium text-gray-800">
-                    {r.patient_name}
-                    {r.kind === 'manual' && <span className="mr-1 text-[10px] rounded px-1 bg-gray-100 text-gray-600">يدوية</span>}
-                    {r.deducted && <span className="mr-1 text-[10px] rounded px-1 bg-red-100 text-red-700" title="سُجّل خصم «المريض لا يتبع الجهة» على هذه الروشتة">خصمتها الشركة</span>}
-                  </td>
-                  <td className="px-2 py-1.5 text-center whitespace-nowrap">
-                    <span className={`text-[10px] rounded px-1.5 py-0.5 ${cat.cls}`}>{cat.label}</span>
-                    {r.confidence === 'partial' && <span className="block text-[10px] text-gray-400">مطابقة جزئية</span>}
-                    {r.decided && <span className="block text-[10px] text-gray-500">قرار مُسجَّل</span>}
-                  </td>
-                  <td className="px-2 py-1.5 text-xs">
-                    {r.where.slice(0, 3).map((w, i) => (
-                      <div key={i} className="flex items-center gap-1">
-                        <span className={`${_ROSTER_SCOPE[w.scope].cls} whitespace-nowrap`}>{_ROSTER_SCOPE[w.scope].label}:</span>
-                        <span className="text-gray-700">{w.label}</span>
-                        <span className="text-gray-400 whitespace-nowrap">
-                          · {w.from_list ? 'قائمة' : `${w.count}×`}{w.last ? ` · ${w.last}` : ''}
-                          {w.matched_name !== r.patient_name ? ` · «${w.matched_name}»` : ''}
-                        </span>
-                        {r.category === 'wrong' && w.scope !== 'sister' && (
-                          <button disabled={busy} title="تسجيل أن الاسم يتبع هذه الجهة (لا يغيّر المطالبة)"
-                            onClick={() => decide([r], 'not_member',
-                              { client_id: w.client_id, subclient_id: w.subclient_id, group_label: w.group_label })}
-                            className="text-[10px] text-blue-600 hover:underline whitespace-nowrap">يتبعها</button>
-                        )}
-                      </div>
-                    ))}
-                    {r.where.length === 0 && <span className="text-gray-300">—</span>}
-                  </td>
-                  <td className="px-2 py-1.5 text-center text-xs">{r.where[0] ? (r.where[0].from_list ? 'قائمة' : r.where[0].count) : '—'}</td>
-                  <td className="px-2 py-1.5 text-center text-xs">{r.here_count || '—'}</td>
-                  <td className="px-2 py-1.5 font-mono text-xs">{r.docnumber || '—'}</td>
-                  <td className="px-2 py-1.5 text-xs text-gray-600">{r.docdate || '—'}</td>
-                  <td className="px-2 py-1.5 text-center text-xs">{r.branch || '—'}</td>
-                  <td className="px-2 py-1.5 text-xs text-gray-500">{r.group_label || '—'}</td>
-                  <td className="px-2 py-1.5 text-left font-mono text-gray-600">{fmt(r.gross_before)}</td>
-                  <td className="px-2 py-1.5 text-left font-mono">{fmt(r.net_after)}</td>
-                  <td className="px-2 py-1.5 text-xs whitespace-nowrap">
-                    {r.decided && (
-                      <button disabled={busy} onClick={() => decide([r], 'clear')}
-                        className="text-gray-400 hover:text-gray-700">↩ إلغاء القرار</button>
-                    )}
-                  </td>
-                </tr>
+                <tr key={_rosterKey(r)} {...rp} className={`hover:bg-gray-50 align-top ${rp.className}`}>{colCells(co, r)}</tr>
               )
             })}
             {rows.length === 0 && (
-              <tr><td colSpan={14} className="px-3 py-8 text-center text-gray-400">لا أسماء في الفئات المختارة.</td></tr>
+              <tr><td colSpan={co.ordered.length} className="px-3 py-8 text-center text-gray-400">لا أسماء في الفئات المختارة.</td></tr>
             )}
           </tbody>
         </table>
@@ -2954,12 +3045,53 @@ function SeparationListsView({ claimId, onRefresh }) {
     } catch (e) { setMsg(errText(e, 'تعذّر الاستبعاد')) } finally { setBusy(false) }
   }
 
+  const sth = (align = 'right') => `text-${align} px-2 py-2 font-semibold whitespace-nowrap`
+  const co = useColumnOrder('insurance.claim.separation', [
+    { key: 'sel', pinned: true, label: '', th: 'px-2 py-2 w-8', cell: m => (
+      <td className="px-2 py-1.5 text-center">
+        <input type="checkbox" checked={sel.has(m.prescription_id)}
+          disabled={m.is_excluded}
+          onChange={() => toggle(m.prescription_id)} />
+      </td>) },
+    { key: 'sequence', label: 'م', type: 'number', th: sth('center'),
+      cell: m => <td className="px-2 py-1.5 text-center font-mono text-gray-500">{m.sequence || '—'}</td> },
+    { key: 'patient_name', label: 'اسم المريض (بالروشتة)', th: sth(), cell: m => (
+      <td className="px-2 py-1.5 font-medium text-gray-800">
+        {m.patient_name}
+        {m.dept_name && <span className="block text-[10px] text-gray-400">{m.dept_name}</span>}
+      </td>) },
+    { key: 'matched_name', label: 'الاسم في القائمة', th: sth(), cell: m => <td className="px-2 py-1.5 text-gray-600">{m.matched_name}</td> },
+    { key: 'match_type', label: 'المطابقة', type: 'number', th: sth('center'), cell: m => (
+      <td className="px-2 py-1.5 text-center">
+        <span className={`text-[10px] rounded px-1.5 py-0.5 ${m.match_type === 'full'
+          ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'}`}>
+          {m.match_type === 'full' ? 'كاملة' : 'جزئية'}
+        </span>
+      </td>) },
+    { key: 'reviewed', label: 'روجعت', type: 'number', th: sth('center'), cell: m => (
+      <td className="px-2 py-1.5 text-center">
+        <input type="checkbox" checked={!!m.reviewed}
+          onChange={e => setReviewed([m.prescription_id], e.target.checked)}
+          className="accent-green-600" title="تم مراجعة هذه الروشتة" />
+      </td>) },
+    { key: 'docnumber', label: 'رقم الفاتورة', th: sth(), cell: m => <td className="px-2 py-1.5 font-mono text-xs">{m.docnumber || '—'}</td> },
+    { key: 'docdate', label: 'التاريخ', type: 'date', th: sth(), cell: m => <td className="px-2 py-1.5 text-xs text-gray-600">{m.docdate || '—'}</td> },
+    { key: 'branch', label: 'الفرع', th: sth('center'), cell: m => <td className="px-2 py-1.5 text-center text-xs">{m.branch || '—'}</td> },
+    { key: 'national_id', label: 'الرقم القومي/المالي', th: sth(),
+      cell: m => <td className="px-2 py-1.5 font-mono text-xs">{m.national_id || <span className="text-gray-300">—</span>}</td> },
+    { key: 'list_label', label: 'القائمة', th: sth(), cell: m => <td className="px-2 py-1.5 text-xs text-gray-500">{m.list_label}</td> },
+    { key: 'gross_before', label: 'الإجمالى', type: 'number', th: sth('left'),
+      cell: m => <td className="px-2 py-1.5 text-left font-mono text-gray-600">{fmt(m.gross_before)}</td> },
+    { key: 'net_after', label: 'الصافى', type: 'number', th: sth('left'),
+      cell: m => <td className="px-2 py-1.5 text-left font-mono">{fmt(m.net_after)}</td> },
+    { key: 'state', label: 'الحالة', sort: false, th: 'text-center px-2 py-2 font-semibold', cell: m => (
+      <td className="px-2 py-1.5 text-center text-xs">
+        {m.is_excluded ? <span className="text-red-600">مُستبعدة</span> : <span className="text-gray-400">—</span>}
+      </td>) },
+  ])
+
   if (loading) return <div className="px-6 py-6 text-sm text-gray-400">جارٍ فحص الأسماء…</div>
   if (!data)   return null
-
-  const STh = (k, label, type = 'text', align = 'right') => (
-    <SortTh {...headerProps(k, type)} className={`text-${align} px-2 py-2 font-semibold whitespace-nowrap`}>{label}</SortTh>
-  )
 
   return (
     <div className="px-6 py-4">
@@ -2978,6 +3110,7 @@ function SeparationListsView({ claimId, onRefresh }) {
         </span>
         <button onClick={() => navigate('/insurance/separation-lists')}
           className="text-xs text-blue-600 hover:underline mr-auto">⚙ إدارة قوائم الأسماء</button>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       </div>
       <p className="text-xs text-gray-500 mb-3">
         الروشتات التي يطابق اسم مريضها اسماً في قائمة الفصل. راجع واختر ثم استبعدها من هذه المطالبة لإضافتها لاحقاً إلى مطالبتها الصحيحة.
@@ -3009,62 +3142,14 @@ function SeparationListsView({ claimId, onRefresh }) {
       <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-gray-50 border-b border-gray-200 text-gray-500">
-            <tr>
-              <th className="px-2 py-2 w-8"></th>
-              {STh('sequence', 'م', 'number', 'center')}
-              {STh('patient_name', 'اسم المريض (بالروشتة)')}
-              {STh('matched_name', 'الاسم في القائمة')}
-              {STh('match_type', 'المطابقة', 'number', 'center')}
-              {STh('reviewed', 'روجعت', 'number', 'center')}
-              {STh('docnumber', 'رقم الفاتورة')}
-              {STh('docdate', 'التاريخ', 'date')}
-              {STh('branch', 'الفرع', 'text', 'center')}
-              {STh('national_id', 'الرقم القومي/المالي')}
-              {STh('list_label', 'القائمة')}
-              {STh('gross_before', 'الإجمالى', 'number', 'left')}
-              {STh('net_after', 'الصافى', 'number', 'left')}
-              <th className="text-center px-2 py-2 font-semibold">الحالة</th>
-            </tr>
+            <tr>{colHeads(co, headerProps)}</tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {sortedMatches.map(m => (
-              <tr key={m.prescription_id} className={`hover:bg-gray-50 ${m.is_excluded ? 'opacity-50' : ''}`}>
-                <td className="px-2 py-1.5 text-center">
-                  <input type="checkbox" checked={sel.has(m.prescription_id)}
-                    disabled={m.is_excluded}
-                    onChange={() => toggle(m.prescription_id)} />
-                </td>
-                <td className="px-2 py-1.5 text-center font-mono text-gray-500">{m.sequence || '—'}</td>
-                <td className="px-2 py-1.5 font-medium text-gray-800">
-                  {m.patient_name}
-                  {m.dept_name && <span className="block text-[10px] text-gray-400">{m.dept_name}</span>}
-                </td>
-                <td className="px-2 py-1.5 text-gray-600">{m.matched_name}</td>
-                <td className="px-2 py-1.5 text-center">
-                  <span className={`text-[10px] rounded px-1.5 py-0.5 ${m.match_type === 'full'
-                    ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'}`}>
-                    {m.match_type === 'full' ? 'كاملة' : 'جزئية'}
-                  </span>
-                </td>
-                <td className="px-2 py-1.5 text-center">
-                  <input type="checkbox" checked={!!m.reviewed}
-                    onChange={e => setReviewed([m.prescription_id], e.target.checked)}
-                    className="accent-green-600" title="تم مراجعة هذه الروشتة" />
-                </td>
-                <td className="px-2 py-1.5 font-mono text-xs">{m.docnumber || '—'}</td>
-                <td className="px-2 py-1.5 text-xs text-gray-600">{m.docdate || '—'}</td>
-                <td className="px-2 py-1.5 text-center text-xs">{m.branch || '—'}</td>
-                <td className="px-2 py-1.5 font-mono text-xs">{m.national_id || <span className="text-gray-300">—</span>}</td>
-                <td className="px-2 py-1.5 text-xs text-gray-500">{m.list_label}</td>
-                <td className="px-2 py-1.5 text-left font-mono text-gray-600">{fmt(m.gross_before)}</td>
-                <td className="px-2 py-1.5 text-left font-mono">{fmt(m.net_after)}</td>
-                <td className="px-2 py-1.5 text-center text-xs">
-                  {m.is_excluded ? <span className="text-red-600">مُستبعدة</span> : <span className="text-gray-400">—</span>}
-                </td>
-              </tr>
+              <tr key={m.prescription_id} className={`hover:bg-gray-50 ${m.is_excluded ? 'opacity-50' : ''}`}>{colCells(co, m)}</tr>
             ))}
             {data.matches.length === 0 && (
-              <tr><td colSpan={14} className="px-3 py-8 text-center text-gray-400">لا مطابقات في هذه المطالبة.</td></tr>
+              <tr><td colSpan={co.ordered.length} className="px-3 py-8 text-center text-gray-400">لا مطابقات في هذه المطالبة.</td></tr>
             )}
           </tbody>
         </table>
@@ -3127,10 +3212,8 @@ function NameReviewTab({ claimId, onRefresh }) {
   const { sorted, headerProps } = useSortableRows(rows, {
     defaultSort: { key: 'date', dir: 'asc', type: 'date' }, getValue: (r, k) => _nameSortVal(r, k, sel),
   })
-  const RTh = (k, label, align = 'right') => (
-    <SortTh {...headerProps(k, k === 'count' || k === 'sequence' || k === 'type' ? 'number' : k === 'date' ? 'date' : 'text')}
-      className={`text-${align} px-2 py-2 font-semibold whitespace-nowrap`}>{label}</SortTh>
-  )
+  const nameHead = k => headerProps(k, k === 'count' || k === 'sequence' || k === 'type' ? 'number' : k === 'date' ? 'date' : 'text')
+  const nth = (align = 'right') => `text-${align} px-2 py-2 font-semibold whitespace-nowrap`
   // «تحديد الكل» never guesses for a multi-option name: those need a manual pick first.
   const pickable = (row) => sel[row.rx_id] != null || (row.suggestion && row.type !== 'ambiguous')
   const selectAll = () => setSel(s => {
@@ -3173,6 +3256,47 @@ function NameReviewTab({ claimId, onRefresh }) {
     ? <span className="text-[10px] bg-sky-100 text-sky-700 rounded px-1.5 py-0.5">تصحيح إملائي</span>
     : <span className="text-[10px] bg-amber-100 text-amber-700 rounded px-1.5 py-0.5">متعدد — اختر يدوياً</span>
 
+  const co = useColumnOrder('insurance.claim.name_review', [
+    { key: 'sel', pinned: true, th: 'px-2 py-2 w-8',
+      label: <input type="checkbox" title="تحديد الكل / إلغاء تحديد الكل"
+        checked={allSelected}
+        onChange={e => e.target.checked ? selectAll() : setSel({})} />,
+      cell: row => <td className="px-2 py-1.5 text-center">
+        <input type="checkbox" checked={sel[row.rx_id] != null} onChange={() => toggle(row)} />
+      </td> },
+    { key: 'sequence', label: 'م', th: nth('center'), cell: row => <td className="px-2 text-center font-mono text-xs text-gray-500">{row.sequence || '—'}</td> },
+    { key: 'date', label: 'التاريخ', th: nth(), cell: row => <td className="px-2 text-xs text-gray-500 whitespace-nowrap">{row.date}</td> },
+    { key: 'docnumber', label: 'الإيصال', th: nth(), cell: row => <td className="px-2 text-xs font-mono text-gray-500">#{row.docnumber}</td> },
+    { key: 'current_name', label: 'الاسم الحالى', th: nth(), cell: row => <td className="px-2 text-gray-800">{row.current_name}</td> },
+    { key: 'type', label: 'النوع', th: nth('center'), cell: row => <td className="px-2 text-center">{typeBadge(row.type)}</td> },
+    { key: 'suggestion', label: 'الاقتراح', th: nth(), cell: row => (
+      <td className="px-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          {row.type === 'ambiguous' ? (
+            <select value={sel[row.rx_id] ?? ''} onChange={e => setChoice(row.rx_id, e.target.value)}
+              className="border border-gray-300 rounded px-2 py-1 text-xs">
+              <option value="">— اختر —</option>
+              {(row.options || []).map(o => <option key={o} value={o}>{o}</option>)}
+            </select>
+          ) : (
+            <span className="font-medium text-gray-900">{row.suggestion}</span>
+          )}
+        </div>
+      </td>) },
+    { key: 'count', label: 'مرات فى السجل', th: nth('center'),
+      cell: row => <td className="px-2 text-center text-xs text-gray-500" dir="ltr">{row.count ? `${row.count}×` : '—'}</td> },
+    { key: 'actions', pinned: true, th: 'px-2 py-2', cell: row => (
+      <td className="px-2 text-left">
+        {row.softech_name && row.current_name !== row.softech_name && (
+          <button data-tour="insurance-claim-name-review-revert" onClick={() => revertOne(row.rx_id)} disabled={busy}
+            title={`استرجاع اسم سوفتك: ${row.softech_name}`}
+            className="text-[11px] bg-amber-50 border border-amber-200 text-amber-700 rounded px-1.5 py-0.5">
+            ↩ سوفتك
+          </button>
+        )}
+      </td>) },
+  ])
+
   if (loading) return <div className="px-6 py-6 text-sm text-gray-400">جارٍ فحص الأسماء…</div>
 
   const selCount = Object.values(sel).filter(v => v && v.trim()).length
@@ -3212,66 +3336,19 @@ function NameReviewTab({ claimId, onRefresh }) {
           <span className="text-[11px] text-gray-400">
             {rows.length} اسم · الأسماء متعددة الاحتمالات لا تُحدَّد إلا بعد اختيار الاسم يدوياً
           </span>
+          <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         </div>
         <div {...kb.containerProps} data-tour="insurance-claim-name-review-grid"
           className="bg-white rounded-xl border border-gray-200 overflow-auto max-h-[calc(100vh-320px)] outline-none">
         <table className="w-full text-sm">
           <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 text-xs sticky top-0 z-10">
-            <tr>
-              <th className="px-2 py-2 w-8">
-                <input type="checkbox" title="تحديد الكل / إلغاء تحديد الكل"
-                  checked={allSelected}
-                  onChange={e => e.target.checked ? selectAll() : setSel({})} />
-              </th>
-              {RTh('sequence', 'م', 'center')}
-              {RTh('date', 'التاريخ')}
-              {RTh('docnumber', 'الإيصال')}
-              {RTh('current_name', 'الاسم الحالى')}
-              {RTh('type', 'النوع', 'center')}
-              {RTh('suggestion', 'الاقتراح')}
-              {RTh('count', 'مرات فى السجل', 'center')}
-              <th className="px-2 py-2"></th>
-            </tr>
+            <tr>{colHeads(co, nameHead)}</tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {sorted.map(row => {
-              const chosen = sel[row.rx_id]
-              const checked = chosen != null
               const rp = kb.rowProps(row)
               return (
-                <tr key={row.rx_id} {...rp} className={`hover:bg-gray-50 ${rp.className}`}>
-                  <td className="px-2 py-1.5 text-center">
-                    <input type="checkbox" checked={checked} onChange={() => toggle(row)} />
-                  </td>
-                  <td className="px-2 text-center font-mono text-xs text-gray-500">{row.sequence || '—'}</td>
-                  <td className="px-2 text-xs text-gray-500 whitespace-nowrap">{row.date}</td>
-                  <td className="px-2 text-xs font-mono text-gray-500">#{row.docnumber}</td>
-                  <td className="px-2 text-gray-800">{row.current_name}</td>
-                  <td className="px-2 text-center">{typeBadge(row.type)}</td>
-                  <td className="px-2">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      {row.type === 'ambiguous' ? (
-                        <select value={chosen ?? ''} onChange={e => setChoice(row.rx_id, e.target.value)}
-                          className="border border-gray-300 rounded px-2 py-1 text-xs">
-                          <option value="">— اختر —</option>
-                          {(row.options || []).map(o => <option key={o} value={o}>{o}</option>)}
-                        </select>
-                      ) : (
-                        <span className="font-medium text-gray-900">{row.suggestion}</span>
-                      )}
-                    </div>
-                  </td>
-                  <td className="px-2 text-center text-xs text-gray-500" dir="ltr">{row.count ? `${row.count}×` : '—'}</td>
-                  <td className="px-2 text-left">
-                    {row.softech_name && row.current_name !== row.softech_name && (
-                      <button data-tour="insurance-claim-name-review-revert" onClick={() => revertOne(row.rx_id)} disabled={busy}
-                        title={`استرجاع اسم سوفتك: ${row.softech_name}`}
-                        className="text-[11px] bg-amber-50 border border-amber-200 text-amber-700 rounded px-1.5 py-0.5">
-                        ↩ سوفتك
-                      </button>
-                    )}
-                  </td>
-                </tr>
+                <tr key={row.rx_id} {...rp} className={`hover:bg-gray-50 ${rp.className}`}>{colCells(co, row)}</tr>
               )
             })}
           </tbody>
@@ -3414,10 +3491,54 @@ function RevisionTab({ claimId }) {
     onConfirm: r => { if (!r.review_approved && saving == null) review(r, true) },
     onToggle: r => { if (saving == null) review(r, !r.review_approved) },
   })
-  const th = (key, label, extra = '') => (
-    <SortTh {...headerProps(key, ['quantity', 'line_total', 'net_amount', 'sequence', 'docnumber'].includes(key) ? 'number' : key === 'docdate' ? 'date' : 'text')}
-      className={`pb-1 ${extra}`}>{label}</SortTh>
-  )
+  const revHead = key => headerProps(key, ['quantity', 'line_total', 'net_amount', 'sequence', 'docnumber'].includes(key) ? 'number' : key === 'docdate' ? 'date' : 'text')
+  const co = useColumnOrder('insurance.claim.revision', [
+    { key: 'flags', label: 'العلامات', sort: false, th: 'text-right pb-1 pt-2 px-2', cell: r => (
+      <td className="px-2 py-1.5 whitespace-nowrap">
+        {r.flags.map(f => (
+          <span key={f} title={_FLAG_META[f]?.tip}
+            className={`inline-block text-[10px] rounded px-1 ml-0.5 ${_FLAG_META[f]?.cls}`}>
+            {_FLAG_META[f]?.icon}
+          </span>
+        ))}
+      </td>) },
+    { key: 'itemcode', label: 'الكود', th: 'pb-1 text-right px-2', cell: r => <td className="px-2 py-1.5 font-mono text-gray-500">{r.itemcode}</td> },
+    { key: 'item_name', label: 'الصنف', th: 'pb-1 text-right px-2', cell: r => <td className="px-2 py-1.5 text-gray-800">{r.item_name}</td> },
+    { key: 'patient_name', label: 'المريض', th: 'pb-1 text-right px-2', cell: r => <td className="px-2 py-1.5 text-gray-600">{r.patient_name || '—'}</td> },
+    { key: 'sequence', label: 'م', th: 'pb-1 text-center px-2', cell: r => <td className="px-2 py-1.5 text-center font-mono text-gray-500">{r.sequence || '—'}</td> },
+    { key: 'docnumber', label: 'الروشتة', th: 'pb-1 text-right px-2', cell: r => <td className="px-2 py-1.5 font-mono text-gray-500">{r.docnumber}</td> },
+    { key: 'branchcode', label: 'الفرع', th: 'pb-1 text-center px-2', cell: r => <td className="px-2 py-1.5 text-center font-mono text-gray-600">{r.branchcode}</td> },
+    { key: 'docdate', label: 'التاريخ', th: 'pb-1 text-right px-2', cell: r => <td className="px-2 py-1.5 font-mono text-gray-500 whitespace-nowrap">{r.docdate || '—'}</td> },
+    { key: 'quantity', label: 'الكمية', th: 'pb-1 text-left px-2', cell: r => <td className="px-2 py-1.5 text-left font-mono">{r.quantity}</td> },
+    { key: 'line_total', label: 'الإجمالى', th: 'pb-1 text-left px-2', cell: r => <td className="px-2 py-1.5 text-left font-mono">{fmt(r.line_total)}</td> },
+    { key: 'net_amount', label: 'الصافى', th: 'pb-1 text-left px-2', cell: r => <td className="px-2 py-1.5 text-left font-mono font-semibold">{fmt(r.net_amount)}</td> },
+    { key: 'approval', label: 'الاعتماد', pinned: true, th: 'text-center pb-1 pt-2 px-2', cell: r => (
+      <td className="px-2 py-1.5 text-center whitespace-nowrap">
+        {r.review_approved ? (
+          <div className="flex flex-col items-center gap-0.5">
+            <button data-tour="insurance-claim-revision-unapprove" onClick={() => review(r, false)} disabled={saving === r.line_id}
+              className="text-[11px] text-green-700 bg-green-100 rounded px-2 py-0.5 hover:bg-green-200 disabled:opacity-50">
+              ✓ معتمَد
+            </button>
+            {r.reviewed_by && <span className="text-[9px] text-gray-400">{r.reviewed_by}</span>}
+          </div>
+        ) : (
+          <button onClick={() => review(r, true)} disabled={saving === r.line_id} data-tour="insurance-claim-revision-approve"
+            className="text-[11px] bg-blue-600 text-white rounded px-2 py-0.5 hover:bg-blue-700 disabled:opacity-50">
+            {saving === r.line_id ? '…' : 'اعتماد'}
+          </button>
+        )}
+      </td>) },
+    { key: 'note', label: 'ملاحظة المراجعة', pinned: true, th: 'text-right pb-1 pt-2 px-2', cell: r => (
+      <td className="px-2 py-1.5">
+        <input
+          value={noteDraft[r.line_id] ?? r.review_note ?? ''}
+          onChange={e => setNoteDraft(s => ({ ...s, [r.line_id]: e.target.value }))}
+          onBlur={e => { if ((e.target.value || '') !== (r.review_note || '')) review(r, r.review_approved) }}
+          placeholder="سبب الاعتماد / ملاحظة…"
+          className="border border-gray-200 rounded px-2 py-0.5 text-[11px] w-full min-w-[140px]" />
+      </td>) },
+  ])
 
   if (loading && !data) return <div className="px-6 py-6 text-sm text-gray-400">جارٍ تحميل البنود المُعلَّمة…</div>
 
@@ -3434,7 +3555,10 @@ function RevisionTab({ claimId }) {
           مراجعة الفروق {data ? <span className="text-gray-400 font-normal">
             ({data.count} بند مُعلَّم · {data.pending_count} بانتظار الاعتماد · 💰 {data.value_count} فرق قيمة)</span> : ''}
         </h3>
-        <button onClick={load} className="text-xs px-2 py-1 rounded border bg-white text-gray-500 border-gray-300 hover:bg-gray-50">↻ تحديث</button>
+        <span className="flex items-center gap-2">
+          <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
+          <button onClick={load} className="text-xs px-2 py-1 rounded border bg-white text-gray-500 border-gray-300 hover:bg-gray-50">↻ تحديث</button>
+        </span>
       </div>
       <p className="text-[11px] text-gray-400 mb-3 leading-relaxed">
         كل بند به علامة فرق (💰 قيمة قد تخالف سوفتك · ⚠️ فرق عن الكتالوج · ⚑ تصنيف يخالف سوفتك). المراجعة والاعتماد
@@ -3462,69 +3586,12 @@ function RevisionTab({ claimId }) {
         <div {...kb.containerProps} className={`overflow-x-auto border border-gray-200 rounded-lg ${kb.containerProps.className}`}>
           <table className="w-full text-xs">
             <thead className="bg-gray-50 text-gray-500 border-b">
-              <tr>
-                <th className="text-right pb-1 pt-2 px-2">العلامات</th>
-                {th('itemcode', 'الكود', 'text-right px-2')}
-                {th('item_name', 'الصنف', 'text-right px-2')}
-                {th('patient_name', 'المريض', 'text-right px-2')}
-                {th('sequence', 'م', 'text-center px-2')}
-                {th('docnumber', 'الروشتة', 'text-right px-2')}
-                {th('branchcode', 'الفرع', 'text-center px-2')}
-                {th('docdate', 'التاريخ', 'text-right px-2')}
-                {th('quantity', 'الكمية', 'text-left px-2')}
-                {th('line_total', 'الإجمالى', 'text-left px-2')}
-                {th('net_amount', 'الصافى', 'text-left px-2')}
-                <th className="text-center pb-1 pt-2 px-2">الاعتماد</th>
-                <th className="text-right pb-1 pt-2 px-2">ملاحظة المراجعة</th>
-              </tr>
+              <tr>{colHeads(co, revHead)}</tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {sorted.map(r => (
                 <tr key={r.line_id} {...kb.rowProps(r)}
-                  className={`${r.review_approved ? 'bg-green-50/40' : ''} ${kb.rowProps(r).className}`}>
-                  <td className="px-2 py-1.5 whitespace-nowrap">
-                    {r.flags.map(f => (
-                      <span key={f} title={_FLAG_META[f]?.tip}
-                        className={`inline-block text-[10px] rounded px-1 ml-0.5 ${_FLAG_META[f]?.cls}`}>
-                        {_FLAG_META[f]?.icon}
-                      </span>
-                    ))}
-                  </td>
-                  <td className="px-2 py-1.5 font-mono text-gray-500">{r.itemcode}</td>
-                  <td className="px-2 py-1.5 text-gray-800">{r.item_name}</td>
-                  <td className="px-2 py-1.5 text-gray-600">{r.patient_name || '—'}</td>
-                  <td className="px-2 py-1.5 text-center font-mono text-gray-500">{r.sequence || '—'}</td>
-                  <td className="px-2 py-1.5 font-mono text-gray-500">{r.docnumber}</td>
-                  <td className="px-2 py-1.5 text-center font-mono text-gray-600">{r.branchcode}</td>
-                  <td className="px-2 py-1.5 font-mono text-gray-500 whitespace-nowrap">{r.docdate || '—'}</td>
-                  <td className="px-2 py-1.5 text-left font-mono">{r.quantity}</td>
-                  <td className="px-2 py-1.5 text-left font-mono">{fmt(r.line_total)}</td>
-                  <td className="px-2 py-1.5 text-left font-mono font-semibold">{fmt(r.net_amount)}</td>
-                  <td className="px-2 py-1.5 text-center whitespace-nowrap">
-                    {r.review_approved ? (
-                      <div className="flex flex-col items-center gap-0.5">
-                        <button data-tour="insurance-claim-revision-unapprove" onClick={() => review(r, false)} disabled={saving === r.line_id}
-                          className="text-[11px] text-green-700 bg-green-100 rounded px-2 py-0.5 hover:bg-green-200 disabled:opacity-50">
-                          ✓ معتمَد
-                        </button>
-                        {r.reviewed_by && <span className="text-[9px] text-gray-400">{r.reviewed_by}</span>}
-                      </div>
-                    ) : (
-                      <button onClick={() => review(r, true)} disabled={saving === r.line_id} data-tour="insurance-claim-revision-approve"
-                        className="text-[11px] bg-blue-600 text-white rounded px-2 py-0.5 hover:bg-blue-700 disabled:opacity-50">
-                        {saving === r.line_id ? '…' : 'اعتماد'}
-                      </button>
-                    )}
-                  </td>
-                  <td className="px-2 py-1.5">
-                    <input
-                      value={noteDraft[r.line_id] ?? r.review_note ?? ''}
-                      onChange={e => setNoteDraft(s => ({ ...s, [r.line_id]: e.target.value }))}
-                      onBlur={e => { if ((e.target.value || '') !== (r.review_note || '')) review(r, r.review_approved) }}
-                      placeholder="سبب الاعتماد / ملاحظة…"
-                      className="border border-gray-200 rounded px-2 py-0.5 text-[11px] w-full min-w-[140px]" />
-                  </td>
-                </tr>
+                  className={`${r.review_approved ? 'bg-green-50/40' : ''} ${kb.rowProps(r).className}`}>{colCells(co, r)}</tr>
               ))}
             </tbody>
           </table>
@@ -4413,6 +4480,55 @@ function SoftechRepriceTab({ claimId, claim }) {
     finally { setBusy(false) }
   }
 
+  // ② batch receipt list (pick the receipts) + runs history: movable columns
+  const bKey = r => `${r.docno}__${r.branch}`
+  const { sorted: bRows, headerProps: bHead } = useSortableRows(bList?.receipts)
+  const bAll = bList ? bSel.size === bList.receipts.length : false
+  const bco = useColumnOrder('insurance.claim.reprice_batch', [
+    { key: 'sel', pinned: true, th: 'px-2 py-1',
+      label: <input type="checkbox" checked={bAll} title="تحديد الكل / إلغاء تحديد الكل"
+        onChange={() => setBSel(s => s.size === bList.receipts.length ? new Set() : new Set(bList.receipts.map(bKey)))} />,
+      cell: r => <td className="px-2 py-1 text-center"><input type="checkbox" checked={bSel.has(bKey(r))}
+        onChange={() => setBSel(s => { const n = new Set(s); n.has(bKey(r)) ? n.delete(bKey(r)) : n.add(bKey(r)); return n })} /></td> },
+    { key: 'sequence', label: 'م', type: 'number', th: 'text-center px-2 py-1',
+      cell: r => <td className="px-2 py-1 text-center font-mono text-gray-500">{r.sequence || '—'}</td> },
+    { key: 'docno', label: 'الإيصال', type: 'number', th: 'text-right px-2 py-1', cell: r => <td className="px-2 py-1 font-mono text-gray-600">#{r.docno}</td> },
+    { key: 'branch', label: 'الفرع', th: 'text-center px-2 py-1', cell: r => <td className="px-2 py-1 text-center font-mono">{r.branch}</td> },
+    { key: 'docdate', label: 'التاريخ', type: 'date', th: 'text-right px-2 py-1',
+      cell: r => <td className="px-2 py-1 font-mono text-gray-500 whitespace-nowrap">{r.docdate || '—'}</td> },
+    { key: 'patient', label: 'المريض', th: 'text-right px-2 py-1', cell: r => <td className="px-2 py-1 text-gray-700">{r.patient || '—'}</td> },
+    { key: 'unit_price', label: 'سعر المطالبة', type: 'number', th: 'text-left px-2 py-1',
+      cell: r => <td className="px-2 py-1 text-left font-mono">{fmt(r.unit_price)}</td> },
+    { key: 'quantity', label: 'كمية', type: 'number', th: 'text-left px-2 py-1', cell: r => <td className="px-2 py-1 text-left font-mono">{r.quantity}</td> },
+  ])
+  const rco = useColumnOrder('insurance.claim.reprice_runs', [
+    { key: 'applied_at', label: 'التاريخ', type: 'date', th: 'text-right py-1', cell: r => (
+      <td className="py-1 text-center whitespace-nowrap" dir="ltr">
+        {r.applied_at ? toLatinDigits(new Date(r.applied_at).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })) : '—'}
+      </td>) },
+    { key: 'docnumber', label: 'الإيصال', type: 'number', cell: r => <td className="font-mono">#{r.docnumber}</td> },
+    { key: 'branch', label: 'الفرع', cell: r => <td className="text-center">{r.branch}</td> },
+    { key: 'status', label: 'الحالة', cell: r => {
+      const statusLabel = { preview: 'معاينة', applied: 'مُطبَّق', reverted: 'مُتراجَع', failed: 'فشل' }[r.status] || r.status
+      const statusCls = r.status === 'failed' ? 'text-red-600 font-semibold'
+        : r.status === 'applied' ? 'text-green-600' : 'text-gray-500'
+      return <td className={`text-center ${statusCls}`} title={r.status === 'failed' ? (r.error || '') : ''}>{statusLabel}</td>
+    } },
+    { key: 'net_delta', label: 'صافى Δ', type: 'number', cell: r => <td className="text-center font-mono">{r.net_delta}</td> },
+    { key: 'cust_branch_code', label: 'عميل التعاقد', cell: r => <td className="text-center">{r.cust_branch_code}</td> },
+    { key: 'plan_id', label: 'الخطة', type: 'number',
+      cell: r => <td className="text-center text-gray-500" title={r.reason || ''}>{r.plan_id ? `#${r.plan_id}${r.reason ? ' ✎' : ''}` : '—'}</td> },
+    { key: 'actions', pinned: true, cell: r => (
+      <td className="text-left space-x-1 space-x-reverse">
+        {r.status === 'applied' && <>
+          <button data-tour="insurance-claim-reprice-rebalance" onClick={() => doRebalance(r)} disabled={busy || r.rebalanced} className="text-sky-600 disabled:text-gray-300"
+            title="اختيارى وتقريبى — يصحّح رصيد الائتمان الداخلى فقط (لا يظهر على الإيصال المطبوع)">
+            {r.rebalanced ? '✓ أُعيد الضبط' : 'إعادة ضبط الرصيد (اختيارى)'}</button>
+          <button data-tour="insurance-claim-reprice-revert" onClick={() => doRevert(r)} disabled={busy} className="text-red-500">تراجع</button>
+        </>}
+      </td>) },
+  ])
+
   const inp = 'border border-gray-300 rounded px-2 py-1.5 text-sm disabled:bg-gray-50'
   const reviewing = !!plan
   const pill = (done, current) => done ? 'done' : current ? 'current' : 'todo'
@@ -4499,32 +4615,14 @@ function SoftechRepriceTab({ claimId, claim }) {
         {bList && (bList.receipts.length === 0
           ? <div className="text-xs text-gray-400">لا توجد إيصالات بهذا الصنف فى هذه المطالبة.</div>
           : <>
+          <ColumnOrderReset isCustom={bco.isCustom} reset={bco.reset} className="mb-1" />
           <div className="border border-gray-100 rounded-lg overflow-auto max-h-72 mb-2">
             <table className="w-full text-xs">
-              <thead className="bg-gray-50 text-gray-500 sticky top-0"><tr>
-                <th className="px-2 py-1"><input type="checkbox" checked={bSel.size === bList.receipts.length} title="تحديد الكل / إلغاء تحديد الكل"
-                  onChange={() => setBSel(s => s.size === bList.receipts.length ? new Set() : new Set(bList.receipts.map(r => `${r.docno}__${r.branch}`)))} /></th>
-                <th className="text-center px-2 py-1">م</th>
-                <th className="text-right px-2 py-1">الإيصال</th><th className="text-center px-2 py-1">الفرع</th>
-                <th className="text-right px-2 py-1">التاريخ</th><th className="text-right px-2 py-1">المريض</th>
-                <th className="text-left px-2 py-1">سعر المطالبة</th><th className="text-left px-2 py-1">كمية</th></tr></thead>
+              <thead className="bg-gray-50 text-gray-500 sticky top-0"><tr>{colHeads(bco, bHead)}</tr></thead>
               <tbody>
-                {bList.receipts.map((r, i) => {
-                  const key = `${r.docno}__${r.branch}`
-                  return (
-                    <tr key={i} className="border-t border-gray-100">
-                      <td className="px-2 py-1 text-center"><input type="checkbox" checked={bSel.has(key)}
-                        onChange={() => setBSel(s => { const n = new Set(s); n.has(key) ? n.delete(key) : n.add(key); return n })} /></td>
-                      <td className="px-2 py-1 text-center font-mono text-gray-500">{r.sequence || '—'}</td>
-                      <td className="px-2 py-1 font-mono text-gray-600">#{r.docno}</td>
-                      <td className="px-2 py-1 text-center font-mono">{r.branch}</td>
-                      <td className="px-2 py-1 font-mono text-gray-500 whitespace-nowrap">{r.docdate || '—'}</td>
-                      <td className="px-2 py-1 text-gray-700">{r.patient || '—'}</td>
-                      <td className="px-2 py-1 text-left font-mono">{fmt(r.unit_price)}</td>
-                      <td className="px-2 py-1 text-left font-mono">{r.quantity}</td>
-                    </tr>
-                  )
-                })}
+                {bRows.map((r, i) => (
+                  <tr key={i} className="border-t border-gray-100">{colCells(bco, r)}</tr>
+                ))}
               </tbody>
             </table>
           </div>
@@ -4558,6 +4656,7 @@ function SoftechRepriceTab({ claimId, claim }) {
           </div>
           {runs.length > 0 && (
             <div className="flex gap-2">
+              <ColumnOrderReset isCustom={rco.isCustom} reset={rco.reset} />
               <button data-tour="insurance-claim-reprice-export-log" onClick={() => exportRuns()} className="text-xs px-2 py-1 rounded border border-gray-300 text-gray-600 hover:bg-gray-50">
                 📥 تصدير السجل
               </button>
@@ -4576,37 +4675,11 @@ function SoftechRepriceTab({ claimId, claim }) {
         </div>
         {runs.length === 0 ? <div className="text-xs text-gray-400">لا توجد عمليات.</div> : (
           <table className="w-full text-xs">
-            <thead className="text-gray-500"><tr>
-              <SortTh {...runHead('applied_at', 'date')} className="text-right py-1">التاريخ</SortTh>
-              <SortTh {...runHead('docnumber', 'number')}>الإيصال</SortTh><SortTh {...runHead('branch')}>الفرع</SortTh>
-              <SortTh {...runHead('status')}>الحالة</SortTh><SortTh {...runHead('net_delta', 'number')}>صافى Δ</SortTh>
-              <SortTh {...runHead('cust_branch_code')}>عميل التعاقد</SortTh><SortTh {...runHead('plan_id', 'number')}>الخطة</SortTh><th></th></tr></thead>
+            <thead className="text-gray-500"><tr>{colHeads(rco, runHead)}</tr></thead>
             <tbody>
-              {sortedRuns.map(r => {
-                const statusLabel = { preview: 'معاينة', applied: 'مُطبَّق', reverted: 'مُتراجَع', failed: 'فشل' }[r.status] || r.status
-                const statusCls = r.status === 'failed' ? 'text-red-600 font-semibold'
-                  : r.status === 'applied' ? 'text-green-600' : 'text-gray-500'
-                return (
-                <tr key={r.id} className={`border-t border-gray-100 ${r.status === 'failed' ? 'bg-red-50/60' : ''}`}>
-                  <td className="py-1 text-center whitespace-nowrap" dir="ltr">
-                    {r.applied_at ? toLatinDigits(new Date(r.applied_at).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })) : '—'}
-                  </td>
-                  <td className="font-mono">#{r.docnumber}</td>
-                  <td className="text-center">{r.branch}</td>
-                  <td className={`text-center ${statusCls}`} title={r.status === 'failed' ? (r.error || '') : ''}>{statusLabel}</td>
-                  <td className="text-center font-mono">{r.net_delta}</td>
-                  <td className="text-center">{r.cust_branch_code}</td>
-                  <td className="text-center text-gray-500" title={r.reason || ''}>{r.plan_id ? `#${r.plan_id}${r.reason ? ' ✎' : ''}` : '—'}</td>
-                  <td className="text-left space-x-1 space-x-reverse">
-                    {r.status === 'applied' && <>
-                      <button data-tour="insurance-claim-reprice-rebalance" onClick={() => doRebalance(r)} disabled={busy || r.rebalanced} className="text-sky-600 disabled:text-gray-300"
-                        title="اختيارى وتقريبى — يصحّح رصيد الائتمان الداخلى فقط (لا يظهر على الإيصال المطبوع)">
-                        {r.rebalanced ? '✓ أُعيد الضبط' : 'إعادة ضبط الرصيد (اختيارى)'}</button>
-                      <button data-tour="insurance-claim-reprice-revert" onClick={() => doRevert(r)} disabled={busy} className="text-red-500">تراجع</button>
-                    </>}
-                  </td>
-                </tr>
-              )})}
+              {sortedRuns.map(r => (
+                <tr key={r.id} className={`border-t border-gray-100 ${r.status === 'failed' ? 'bg-red-50/60' : ''}`}>{colCells(rco, r)}</tr>
+              ))}
             </tbody>
           </table>
         )}
@@ -4857,6 +4930,69 @@ function ClaimItemsTab({ claimId, claim, onRefresh }) {
     } catch { setMsg('تعذّر تصدير الأصناف') } finally { setBusy(null) }
   }
 
+  const ith = (align = 'right') => `text-${align} px-2 py-2 font-semibold whitespace-nowrap text-gray-500`
+  const co = useColumnOrder('insurance.claim.items', [
+    { key: 'row', label: 'م', pinned: true, th: 'text-right px-2 py-2 text-gray-500 font-semibold',
+      cell: (it, i) => <td className="px-2 py-1.5 text-gray-400">{i + 1}</td> },
+    { key: 'item_code', label: 'الكود', th: ith(), cell: it => (
+      <td className="px-2 py-1.5 font-mono text-xs">
+        {it.item_code}
+        {it.on_force  && <span title="على قائمة الفرض" className="ml-1">🔒</span>}
+        {it.on_review && <span title="على قائمة المراجعة (منشأ مزدوج)" className="ml-1">🔀</span>}
+      </td>) },
+    { key: 'item_name', label: 'الصنف', th: ith(), cell: it => <td className="px-2 py-1.5">{it.item_name}</td> },
+    { key: 'origin', label: 'المنشأ', th: ith(),
+      cell: it => <td className="px-2 py-1.5 text-xs text-gray-600">{it.origin || <span className="text-gray-300">—</span>}</td> },
+    { key: 'contract_classif', label: 'تصنيف التعاقدات', th: ith(), cell: it => (
+      <td className="px-2 py-1.5 text-xs text-gray-600">
+        {it.contract_classif
+          ? <span title={`كود: ${it.contract_classif_code}`}>{it.contract_classif}</span>
+          : <span className="text-gray-300">—</span>}
+      </td>) },
+    { key: 'basic_discount', label: 'خصم أساسى', type: 'number', th: ith('left'),
+      cell: it => <td className="px-2 py-1.5 text-left text-gray-600">{it.basic_discount != null ? `${it.basic_discount}%` : '—'}</td> },
+    { key: 'line_count', label: 'عدد بنود الصرف', type: 'number', th: ith('center'),
+      cell: it => <td className="px-2 py-1.5 text-center text-gray-500">{it.line_count}</td> },
+    { key: 'gross', label: 'الإجمالى', type: 'number', th: ith('left'), cell: it => <td className="px-2 py-1.5 text-left">{fmt(it.gross)}</td> },
+    { key: 'discount_pct', label: 'نسبة الخصم', type: 'number', th: ith('left'),
+      cell: it => <td className="px-2 py-1.5 text-left text-gray-500">{it.discount_pct}%</td> },
+    { key: 'discount', label: 'قيمة الخصم', type: 'number', th: ith('left'), cell: it => <td className="px-2 py-1.5 text-left">{fmt(it.discount)}</td> },
+    { key: 'net', label: 'الصافى', type: 'number', th: ith('left'), cell: it => <td className="px-2 py-1.5 text-left font-medium">{fmt(it.net)}</td> },
+    { key: 'category', label: 'التصنيف', th: ith(), cell: it => {
+      const catalogMismatch = it.catalog_category && !it.is_mixed && it.catalog_category !== it.category
+      return (
+        <td className="px-2 py-1.5">
+          {it.is_mixed
+            ? <span className="text-xs">
+                {it.categories.map(c => <span key={c.category} className="ml-1"><ItemCat category={c.category} label={`${c.label} ×${c.count}`} /></span>)}
+              </span>
+            : <ItemCat category={it.category} label={it.category_label} />}
+          {catalogMismatch && (
+            <span title={`تصنيف الكتالوج الحالى: ${it.catalog_label}`}
+              className="ml-1 text-[10px] text-amber-600">⚠ كتالوج: {it.catalog_label}</span>
+          )}
+        </td>)
+    } },
+    { key: 'assign', label: 'تعديل التصنيف لهذه المطالبة', pinned: true, th: 'text-right px-2 py-2 text-gray-500 font-semibold', cell: it => {
+      const sv = sel[it.item_code] || it.category || 'local'
+      return (
+        <td className="px-2 py-1.5">
+          <div className="flex items-center gap-1">
+            <select value={sv} onChange={e => setSel(s => ({ ...s, [it.item_code]: e.target.value }))}
+              className="border border-gray-300 rounded px-2 py-1 text-xs">
+              <option value="local">محلى</option>
+              <option value="imported">مستورد</option>
+              <option value="tarsia">ترسية</option>
+            </select>
+            <button onClick={() => apply(it.item_code)} disabled={busy === it.item_code} data-tour="insurance-claim-items-assign-class"
+              className="px-2.5 py-1 bg-blue-600 text-white text-xs rounded hover:bg-blue-700 disabled:opacity-50">
+              {busy === it.item_code ? '…' : 'تطبيق'}
+            </button>
+          </div>
+        </td>)
+    } },
+  ])
+
   if (loading) return <div className="px-6 py-6 text-sm text-gray-400">جارٍ تحميل الأصناف…</div>
   if (!data)   return null
 
@@ -4867,13 +5003,10 @@ function ClaimItemsTab({ claimId, claim, onRefresh }) {
   const ITEM_DEFAULT_SORT = { key: 'gross', dir: 'desc', type: 'number' }
   const itemEff = itemSort || ITEM_DEFAULT_SORT
   items = sortRows(items, itemEff, (it, k) => it[k])
-  const SortTh2 = (k, label, type = 'text', align = 'right') => {
+  const itemHead = (k, type) => {
     const active = itemEff.key === k
-    return (
-      <SortTh active={active} dir={active ? itemEff.dir : undefined} ariaSort={ariaSortOf(active, itemEff.dir)}
-        onSort={() => setItemSort(nextSort(itemSort, k, type, ITEM_DEFAULT_SORT))}
-        className={`text-${align} px-2 py-2 font-semibold whitespace-nowrap text-gray-500`}>{label}</SortTh>
-    )
+    return { active, dir: active ? itemEff.dir : undefined, ariaSort: ariaSortOf(active, itemEff.dir),
+             onSort: () => setItemSort(nextSort(itemSort, k, type, ITEM_DEFAULT_SORT)) }
   }
 
   return (
@@ -4908,6 +5041,7 @@ function ClaimItemsTab({ claimId, claim, onRefresh }) {
           <option value="mixed">مختلط (منشأ مزدوج)</option>
         </select>
         <span className="text-sm text-gray-500">{items.length} صنف من {data.item_count}</span>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         <span className="text-xs text-gray-400 mr-auto">
           نسب الخصم — محلى {data.rates.local}% · مستورد {data.rates.imported}% · ترسية {data.rates.tarsia}%
         </span>
@@ -4921,77 +5055,14 @@ function ClaimItemsTab({ claimId, claim, onRefresh }) {
       <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-gray-50 border-b border-gray-200">
-            <tr>
-              <th className="text-right px-2 py-2 text-gray-500 font-semibold">م</th>
-              {SortTh2('item_code', 'الكود')}
-              {SortTh2('item_name', 'الصنف')}
-              {SortTh2('origin', 'المنشأ')}
-              {SortTh2('contract_classif', 'تصنيف التعاقدات')}
-              {SortTh2('basic_discount', 'خصم أساسى', 'number', 'left')}
-              {SortTh2('line_count', 'عدد بنود الصرف', 'number', 'center')}
-              {SortTh2('gross', 'الإجمالى', 'number', 'left')}
-              {SortTh2('discount_pct', 'نسبة الخصم', 'number', 'left')}
-              {SortTh2('discount', 'قيمة الخصم', 'number', 'left')}
-              {SortTh2('net', 'الصافى', 'number', 'left')}
-              {SortTh2('category', 'التصنيف')}
-              <th className="text-right px-2 py-2 text-gray-500 font-semibold">تعديل التصنيف لهذه المطالبة</th>
-            </tr>
+            <tr>{colHeads(co, itemHead)}</tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
-            {items.map((it, i) => {
-              const sv = sel[it.item_code] || it.category || 'local'
-              const catalogMismatch = it.catalog_category && !it.is_mixed && it.catalog_category !== it.category
-              return (
-                <tr key={it.item_code} className="hover:bg-gray-50">
-                  <td className="px-2 py-1.5 text-gray-400">{i + 1}</td>
-                  <td className="px-2 py-1.5 font-mono text-xs">
-                    {it.item_code}
-                    {it.on_force  && <span title="على قائمة الفرض" className="ml-1">🔒</span>}
-                    {it.on_review && <span title="على قائمة المراجعة (منشأ مزدوج)" className="ml-1">🔀</span>}
-                  </td>
-                  <td className="px-2 py-1.5">{it.item_name}</td>
-                  <td className="px-2 py-1.5 text-xs text-gray-600">{it.origin || <span className="text-gray-300">—</span>}</td>
-                  <td className="px-2 py-1.5 text-xs text-gray-600">
-                    {it.contract_classif
-                      ? <span title={`كود: ${it.contract_classif_code}`}>{it.contract_classif}</span>
-                      : <span className="text-gray-300">—</span>}
-                  </td>
-                  <td className="px-2 py-1.5 text-left text-gray-600">{it.basic_discount != null ? `${it.basic_discount}%` : '—'}</td>
-                  <td className="px-2 py-1.5 text-center text-gray-500">{it.line_count}</td>
-                  <td className="px-2 py-1.5 text-left">{fmt(it.gross)}</td>
-                  <td className="px-2 py-1.5 text-left text-gray-500">{it.discount_pct}%</td>
-                  <td className="px-2 py-1.5 text-left">{fmt(it.discount)}</td>
-                  <td className="px-2 py-1.5 text-left font-medium">{fmt(it.net)}</td>
-                  <td className="px-2 py-1.5">
-                    {it.is_mixed
-                      ? <span className="text-xs">
-                          {it.categories.map(c => <span key={c.category} className="ml-1"><ItemCat category={c.category} label={`${c.label} ×${c.count}`} /></span>)}
-                        </span>
-                      : <ItemCat category={it.category} label={it.category_label} />}
-                    {catalogMismatch && (
-                      <span title={`تصنيف الكتالوج الحالى: ${it.catalog_label}`}
-                        className="ml-1 text-[10px] text-amber-600">⚠ كتالوج: {it.catalog_label}</span>
-                    )}
-                  </td>
-                  <td className="px-2 py-1.5">
-                    <div className="flex items-center gap-1">
-                      <select value={sv} onChange={e => setSel(s => ({ ...s, [it.item_code]: e.target.value }))}
-                        className="border border-gray-300 rounded px-2 py-1 text-xs">
-                        <option value="local">محلى</option>
-                        <option value="imported">مستورد</option>
-                        <option value="tarsia">ترسية</option>
-                      </select>
-                      <button onClick={() => apply(it.item_code)} disabled={busy === it.item_code} data-tour="insurance-claim-items-assign-class"
-                        className="px-2.5 py-1 bg-blue-600 text-white text-xs rounded hover:bg-blue-700 disabled:opacity-50">
-                        {busy === it.item_code ? '…' : 'تطبيق'}
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              )
-            })}
+            {items.map((it, i) => (
+              <tr key={it.item_code} className="hover:bg-gray-50">{colCells(co, it, i)}</tr>
+            ))}
             {items.length === 0 && (
-              <tr><td colSpan={13} className="px-3 py-8 text-center text-gray-400">لا أصناف مطابقة.</td></tr>
+              <tr><td colSpan={co.ordered.length} className="px-3 py-8 text-center text-gray-400">لا أصناف مطابقة.</td></tr>
             )}
           </tbody>
         </table>
@@ -5010,48 +5081,45 @@ function ClaimItemsTab({ claimId, claim, onRefresh }) {
 // per-prescription net differences vs SOFTECH (sortable)
 function SoftechMismatchTable({ rows }) {
   const { sorted, headerProps } = useSortableRows(rows)
-  const th = (k, label, type, cls) => <SortTh {...headerProps(k, type)} className={`${cls} py-2`}>{label}</SortTh>
+  const co = useColumnOrder('insurance.claim.softech_mismatch', [
+    { key: 'sequence', label: 'م', type: 'number', th: 'text-center px-2 py-2',
+      cell: r => <td className="px-2 py-2 text-center font-mono text-gray-500">{r.sequence || '—'}</td> },
+    { key: 'docnumber', label: 'الفاتورة', type: 'number', th: 'text-right px-3 py-2', cell: r => <td className="px-3 py-2 font-mono">#{r.docnumber}</td> },
+    { key: 'patient_name', label: 'المريض', th: 'text-right px-3 py-2', cell: r => <td className="px-3 py-2">{r.patient_name || '—'}</td> },
+    { key: 'docdate', label: 'التاريخ', type: 'date', th: 'text-right px-3 py-2', cell: r => <td className="px-3 py-2 text-gray-500">{r.docdate || '—'}</td> },
+    { key: 'our_gross', label: 'صافينا', type: 'number', th: 'text-left px-3 py-2', cell: r => <td className="px-3 py-2 text-left font-mono">{fmt(r.our_gross)}</td> },
+    { key: 'softech_gross', label: 'صافى سوفتك', type: 'number', th: 'text-left px-3 py-2', cell: r => (
+      <td className="px-3 py-2 text-left font-mono"
+        title={r.softech_gross !== r.softech_at_import ? `عند الاستيراد ${fmt(r.softech_at_import)}` : ''}>
+        {fmt(r.softech_gross)}</td>) },
+    { key: 'diff', label: 'الفرق', type: 'number', th: 'text-left px-3 py-2', cell: r => (
+      <td className="px-3 py-2 text-left font-mono font-bold text-amber-700">
+        {r.diff > 0 ? '+' : ''}{fmt(r.diff)}
+      </td>) },
+    { key: 'softech_status', label: 'سوفتك', th: 'text-center px-3 py-2', cell: r => (
+      <td className="px-3 py-2 text-center whitespace-nowrap">
+        {r.softech_status === 'pending'
+          ? <span className="text-blue-700" title={`أصناف: ${(r.pending_items || []).join('، ')}`}>⇢ بانتظار المزامنة</span>
+          : r.softech_status === 'edited'
+          ? <span className="text-green-700" title={`عمليات #${(r.softech_runs || []).join('، #')}`}>✓ عُدِّل</span>
+          : <span className="text-gray-400">—</span>}
+      </td>) },
+    { key: 'hint', label: 'ملاحظة', th: 'text-right px-3 py-2', cell: r => <td className="px-3 py-2 text-gray-600">{r.hint}</td> },
+  ])
   return (
+    <>
+    {co.isCustom && <div className="px-3 pt-2"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>}
     <table className="w-full text-xs">
       <thead className="bg-amber-100/60 text-amber-900">
-        <tr>
-          {th('sequence', 'م', 'number', 'text-center px-2')}
-          {th('docnumber', 'الفاتورة', 'number', 'text-right px-3')}
-          {th('patient_name', 'المريض', 'text', 'text-right px-3')}
-          {th('docdate', 'التاريخ', 'date', 'text-right px-3')}
-          {th('our_gross', 'صافينا', 'number', 'text-left px-3')}
-          {th('softech_gross', 'صافى سوفتك', 'number', 'text-left px-3')}
-          {th('diff', 'الفرق', 'number', 'text-left px-3')}
-          {th('softech_status', 'سوفتك', 'text', 'text-center px-3')}
-          {th('hint', 'ملاحظة', 'text', 'text-right px-3')}
-        </tr>
+        <tr>{colHeads(co, headerProps)}</tr>
       </thead>
       <tbody className="divide-y divide-amber-100">
         {sorted.map((r) => (
-          <tr key={r.prescription_id} className={`hover:bg-amber-50/50 ${r.softech_status === 'pending' ? 'bg-blue-50/60' : ''}`}>
-            <td className="px-2 py-2 text-center font-mono text-gray-500">{r.sequence || '—'}</td>
-            <td className="px-3 py-2 font-mono">#{r.docnumber}</td>
-            <td className="px-3 py-2">{r.patient_name || '—'}</td>
-            <td className="px-3 py-2 text-gray-500">{r.docdate || '—'}</td>
-            <td className="px-3 py-2 text-left font-mono">{fmt(r.our_gross)}</td>
-            <td className="px-3 py-2 text-left font-mono"
-              title={r.softech_gross !== r.softech_at_import ? `عند الاستيراد ${fmt(r.softech_at_import)}` : ''}>
-              {fmt(r.softech_gross)}</td>
-            <td className="px-3 py-2 text-left font-mono font-bold text-amber-700">
-              {r.diff > 0 ? '+' : ''}{fmt(r.diff)}
-            </td>
-            <td className="px-3 py-2 text-center whitespace-nowrap">
-              {r.softech_status === 'pending'
-                ? <span className="text-blue-700" title={`أصناف: ${(r.pending_items || []).join('، ')}`}>⇢ بانتظار المزامنة</span>
-                : r.softech_status === 'edited'
-                ? <span className="text-green-700" title={`عمليات #${(r.softech_runs || []).join('، #')}`}>✓ عُدِّل</span>
-                : <span className="text-gray-400">—</span>}
-            </td>
-            <td className="px-3 py-2 text-gray-600">{r.hint}</td>
-          </tr>
+          <tr key={r.prescription_id} className={`hover:bg-amber-50/50 ${r.softech_status === 'pending' ? 'bg-blue-50/60' : ''}`}>{colCells(co, r)}</tr>
         ))}
       </tbody>
     </table>
+    </>
   )
 }
 
@@ -5060,56 +5128,57 @@ function DualOriginTable({ items, reviewSel, setReviewSel, reviewBusy, applyRevi
   const { sorted, headerProps } = useSortableRows(items, {
     getValue: (it, k) => (k === 'current' ? it.current_categories.map(c => c.label).join(' ') : it[k]),
   })
-  const th = (k, label, type = 'text') => <SortTh {...headerProps(k, type)} className="text-right px-2 py-1 font-semibold">{label}</SortTh>
+  const DTH = 'text-right px-2 py-1 font-semibold'
+  const selOf = it => reviewSel[it.item_code]
+    || (it.current_categories.length === 1 ? it.current_categories[0].category : it.suggested) || 'local'
+  const co = useColumnOrder('insurance.claim.dual_origin', [
+    { key: 'item_code', label: 'كود', th: DTH, cell: it => <td className="px-2 py-1 font-mono">{it.item_code}</td> },
+    { key: 'item_name', label: 'الصنف', th: DTH, cell: it => <td className="px-2 py-1">{it.item_name}</td> },
+    { key: 'line_count', label: 'عدد البنود', type: 'number', th: DTH, cell: it => <td className="px-2 py-1 text-center">{it.line_count}</td> },
+    { key: 'total_value', label: 'الإجمالى', type: 'number', th: DTH, cell: it => <td className="px-2 py-1 text-left">{fmt(it.total_value)}</td> },
+    { key: 'current', label: 'التصنيف الحالى', th: DTH, cell: it => (
+      <td className="px-2 py-1">
+        {it.current_categories.map(c => (
+          <span key={c.category} className={`inline-block rounded px-1.5 py-0.5 ml-1 ${
+            c.category === 'imported' ? 'bg-amber-100 text-amber-700'
+            : c.category === 'tarsia' ? 'bg-purple-100 text-purple-700'
+            : 'bg-green-100 text-green-700'}`}>
+            {c.label}{it.is_mixed ? ` ×${c.count}` : ''}
+          </span>
+        ))}
+      </td>) },
+    { key: 'pick', label: 'التصنيف لهذه المطالبة', pinned: true, th: DTH, cell: it => (
+      <td className="px-2 py-1">
+        <select value={selOf(it)}
+          onChange={e => setReviewSel(s => ({ ...s, [it.item_code]: e.target.value }))}
+          className="border border-gray-300 rounded px-2 py-1 text-xs">
+          <option value="local">محلى</option>
+          <option value="imported">مستورد</option>
+          <option value="tarsia">ترسية</option>
+        </select>
+      </td>) },
+    { key: 'apply', label: '', pinned: true, th: DTH, cell: it => (
+      <td className="px-2 py-1">
+        <button data-tour="insurance-claim-discrepancy-review-apply" onClick={() => applyReview(it.item_code, selOf(it))} disabled={reviewBusy === it.item_code}
+          className="px-2.5 py-1 bg-purple-600 text-white rounded hover:bg-purple-700 disabled:opacity-50">
+          {reviewBusy === it.item_code ? '…' : 'تطبيق'}
+        </button>
+      </td>) },
+  ])
   return (
+    <>
+    {co.isCustom && <div className="mb-1"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>}
     <table className="w-full text-xs">
       <thead className="text-purple-700">
-        <tr>
-          {th('item_code', 'كود')}{th('item_name', 'الصنف')}{th('line_count', 'عدد البنود', 'number')}
-          {th('total_value', 'الإجمالى', 'number')}{th('current', 'التصنيف الحالى')}
-          <th className="text-right px-2 py-1 font-semibold">التصنيف لهذه المطالبة</th><th className="text-right px-2 py-1 font-semibold" />
-        </tr>
+        <tr>{colHeads(co, headerProps)}</tr>
       </thead>
       <tbody>
-                {sorted.map(it => {
-                  const sel = reviewSel[it.item_code]
-                    || (it.current_categories.length === 1 ? it.current_categories[0].category : it.suggested) || 'local'
-                  return (
-                    <tr key={it.item_code} className="border-t border-purple-100">
-                      <td className="px-2 py-1 font-mono">{it.item_code}</td>
-                      <td className="px-2 py-1">{it.item_name}</td>
-                      <td className="px-2 py-1 text-center">{it.line_count}</td>
-                      <td className="px-2 py-1 text-left">{fmt(it.total_value)}</td>
-                      <td className="px-2 py-1">
-                        {it.current_categories.map(c => (
-                          <span key={c.category} className={`inline-block rounded px-1.5 py-0.5 ml-1 ${
-                            c.category === 'imported' ? 'bg-amber-100 text-amber-700'
-                            : c.category === 'tarsia' ? 'bg-purple-100 text-purple-700'
-                            : 'bg-green-100 text-green-700'}`}>
-                            {c.label}{it.is_mixed ? ` ×${c.count}` : ''}
-                          </span>
-                        ))}
-                      </td>
-                      <td className="px-2 py-1">
-                        <select value={sel}
-                          onChange={e => setReviewSel(s => ({ ...s, [it.item_code]: e.target.value }))}
-                          className="border border-gray-300 rounded px-2 py-1 text-xs">
-                          <option value="local">محلى</option>
-                          <option value="imported">مستورد</option>
-                          <option value="tarsia">ترسية</option>
-                        </select>
-                      </td>
-                      <td className="px-2 py-1">
-                        <button data-tour="insurance-claim-discrepancy-review-apply" onClick={() => applyReview(it.item_code, sel)} disabled={reviewBusy === it.item_code}
-                          className="px-2.5 py-1 bg-purple-600 text-white rounded hover:bg-purple-700 disabled:opacity-50">
-                          {reviewBusy === it.item_code ? '…' : 'تطبيق'}
-                        </button>
-                      </td>
-                    </tr>
-                  )
-                })}
+        {sorted.map(it => (
+          <tr key={it.item_code} className="border-t border-purple-100">{colCells(co, it)}</tr>
+        ))}
       </tbody>
     </table>
+    </>
   )
 }
 
@@ -5272,7 +5341,7 @@ function DiscrepancyTab({ claimId, claim, onRefresh }) {
     allLineIds.every(id => prev.has(id)) ? new Set() : new Set(allLineIds))
 
   const columns = [
-    { key: '_sel', sortable: false, width: 40, align: 'center',
+    { key: '_sel', sortable: false, pinned: true, width: 40, align: 'center',
       label: (
         <input type="checkbox" checked={allSelected} onChange={toggleAll}
           onClick={e => e.stopPropagation()} title="تحديد الكل" />
@@ -5534,6 +5603,7 @@ function DiscrepancyTab({ claimId, claim, onRefresh }) {
           )}
 
           <DataTable
+            gridKey="insurance.claim.discrepancy"
             columns={columns}
             rows={data.lines}
             rowKey={(r, i) => `${r.prescription_id}-${r.itemcode}-${i}`}
@@ -5780,6 +5850,7 @@ function PivotTab({ claimId }) {
       {result && (
         <>
           <DataTable
+            gridKey="insurance.claim.pivot"
             columns={columns}
             rows={tableRows}
             rowKey={(r, i) => `${r.d0 || ''}-${i}`}

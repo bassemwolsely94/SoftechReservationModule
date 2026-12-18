@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 3 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 _FORM = T('اضغط «+ طلب إجازة جديد» يظهر النموذج.', 'Press "+ New leave request" to show the form.')
 _DECIDE = T('اضغط «اتخاذ قرار» على أي طلب في «بانتظار القرار».', 'Press "Decide" on any request under "Waiting for decision".')
 _SHEET = T('اضغط «اعتماد» أو «رفض» على أي كارت تظهر النافذة.', 'Press "Approve" or "Reject" on any card to open the sheet.')
@@ -322,7 +327,7 @@ SCREENS = [
             {'key': 'advances', 'title': T('💵 السلف', '💵 Advances'), 'body': T('طلب سلفة على الراتب: المبلغ وتاريخ السداد والسبب.', 'A salary advance: amount, repayment date and reason.')},
             {'key': 'expenses', 'title': T('🧾 المصروفات', '🧾 Expenses'), 'body': T('مطالبة مصروفات (مواصلات، وجبات، إقامة، قرطاسية، معدات، مأمورية…) ولو مأمورية: الوجهة والغرض والمغادرة والعودة والمسافة والبدل.', 'An expense claim (transport, meals, lodging, stationery, equipment, errand…) and for an errand: destination, purpose, departure, return, distance and allowance.')},
         ],
-        'tips': [T('الطلب «المسودة» لا يصل لأحد — قدّمه.', 'A "draft" request reaches nobody — submit it.'),
+        'tips': [_COLUMN_DRAG_TIP, T('الطلب «المسودة» لا يصل لأحد — قدّمه.', 'A "draft" request reaches nobody — submit it.'),
                  T('زرار الطلب الجديد بيظهر بس لو عندك صلاحية «إنشاء» في الموارد البشرية؛ اللي عنده «عرض» بس يشوف طلباته من غير ما يقدّم.',
                    'The new-request button shows only if you hold «create» on HR; with «view» only you see your requests but cannot file one.'),
                  T('لا يمكنك اختيار نفسك (ولا صاحب الطلب) ضمن الموافقين على الطلب.',
@@ -413,10 +418,9 @@ SCREENS = [
                        'Cancelling is instant with no confirmation — the request will not come back; you submit a new one.'),
              'open_hint': T('يظهر بس على الطلبات اللي لسه ما اتقررتش.', 'Shown only on requests not decided yet.')},
         ],
-        'updated': '2026-12-14',
+        'updated': '2026-12-17',
     
-        'change_note': T('«مدير الجودة» يقدر يقدّم طلباته (إجازة، إذن، إضافي، سلفة، مصروفات). تقديم أي طلب محتاج صلاحية «إنشاء» في الموارد البشرية — «المشاهد» يشوف بس.',
-                         'The quality manager can now file their own requests (leave, permit, overtime, advance, expense). Filing any request needs «create» on HR — the viewer can only look.'),
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'hr.approvals',
@@ -428,7 +432,8 @@ SCREENS = [
             {'key': 'pending', 'title': T('بانتظار القرار', 'Waiting for decision'), 'body': T('افتح الطلب ← «اتخاذ قرار» ← موافقة أو رفض مع ملاحظة. أو علّم أكثر من طلب وقرّر لهم مرة واحدة من شريط «موافقة على المحدد».', 'Open the request → "Decide" → approve or reject with a note. Or tick several requests and decide them at once from the "Approve selected" bar.')},
             {'key': 'history', 'title': T('السجل', 'History'), 'body': T('القرارات السابقة.', 'Past decisions.')},
         ],
-        'tips': [T('السيرفر يتحقق أنك المعتمد المختص بهذه الخطوة؛ ظهور الطلب لا يعني دائماً أنك صاحب القرار.', 'The server checks that you are the right approver for this step; seeing a request does not always mean the decision is yours.'),
+        'tips': [_COLUMN_DRAG_TIP, T('علّم الطلبات بالمربع أو مسافة، وShift+نقر (أو Shift+↑/↓) يعلّم مدى كامل؛ المربع في العنوان يعلّم الكل أو يلغي التحديد. الشريط تحت الجدول فيه الملاحظة وأزرار القرار، والطلب اللي اتقرر بيفضل مكانه باهت ومعاه النتيجة.', 'Tick requests with the box or Space; Shift+click (or Shift+↑/↓) ticks a whole range; the header box ticks all or clears. The bar under the table holds the note and the decision buttons, and a decided request stays in place, faded, with its result.'),
+                 T('السيرفر يتحقق أنك المعتمد المختص بهذه الخطوة؛ ظهور الطلب لا يعني دائماً أنك صاحب القرار.', 'The server checks that you are the right approver for this step; seeing a request does not always mean the decision is yours.'),
                  T('لا يمكن اعتماد طلب قدّمته بنفسك (فصل المهام)، مهما كان دورك.', 'You cannot approve a request you submitted yourself (separation of duties), whatever your role.'),
                  T('الكيبورد في الجدول: ↑↓ تنقّل، مسافة تعلّم الطلب، Ctrl+A تعلّم الكل، Enter يفتح نافذة القرار وEnter تاني يؤكد «موافقة»، وEsc يقفلها.', 'Keyboard in the table: ↑↓ move, Space ticks a request, Ctrl+A ticks all, Enter opens the decision window and Enter again confirms "Approve", Esc closes it.'),
                  T('القرار الجماعي بيبعت كل طلب لوحده، فالسيرفر بيتحقق من كل واحد. الطلب اللي اترفض قراره بيفضل معلّم ومعاه السبب.', 'A bulk decision sends each request on its own, so the server checks every one. A request whose decision was refused stays ticked with the reason.')],
@@ -466,7 +471,7 @@ SCREENS = [
                        'Tick requests (the box, Space or Ctrl+A) and decide them at once. Rejecting needs a reason in the note.'),
              'when': T('لما عندك طلبات كتير متشابهة، زي إجازات يوم واحد.', 'When you have many similar requests, like one-day leaves.'),
              'warn': T('القرار نهائي لكل طلب في خطوته — راجع المعلّم قبل الضغط.', 'Final for each request at its step — check what is ticked before pressing.'),
-             'open_hint': T('في تبويب «بانتظار القرار» فوق الجدول.', 'In the "Waiting for decision" tab, above the table.')},
+             'open_hint': T('في تبويب «بانتظار القرار»: الشريط يظهر أسفل الجدول لما تعلّم طلب أو أكتر.', 'In the "Waiting for decision" tab: the bar appears at the bottom of the table once you tick one or more requests.')},
             {'target': 'hr-approvals-decide', 'label': T('اتخاذ قرار', 'Decide'),
              'text': T('يفتح نافذة القرار للطلب.', 'Opens the decision window for the request.'),
              'when': T('اقرا العنوان والنوع ومقدم الطلب الأول.', 'Read the title, type and requester first.'),
@@ -493,8 +498,8 @@ SCREENS = [
                        'Final for the step. The server refuses if you are not the right approver or the request is yours.'),
              'open_hint': _DECIDE},
         ],
-        'updated': '2026-11-19',
-        'change_note': T('علّم أكثر من طلب ووافق أو ارفض مرة واحدة، والكيبورد في الجدول (↑↓ مسافة Ctrl+A Enter Esc).', 'Tick several requests and approve or reject them at once, plus the keyboard in the table (↑↓ Space Ctrl+A Enter Esc).'),
+        'updated': '2026-12-18',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'hr.mobile_approvals',
@@ -680,7 +685,7 @@ SCREENS = [
                 'The "Machine mapping" section (manage access) ties each Linked Gates machine to one of ours; every change is recorded. With the Linked Gates switch off the tab is empty and days come from our machines only.')},
             {'key': 'access', 'title': T('🔑 الصلاحيات (أدمن)', '🔑 Permissions (admin)'), 'body': T('الأدمن فقط: يعطي رئيس الموارد البشرية وفريقه مستوى (عرض ويشمل التصدير، أو إدارة) ويسحبه. الصلاحية لا تُمنح من أي مكان آخر.', 'Admin only: grants the HR head and team an access level (view, which includes export, or manage) and revokes it. Access cannot be granted anywhere else.')},
         ],
-        'tips': [
+        'tips': [_COLUMN_DRAG_TIP,
             T('البصمات تُجمع مرة كل ليلة (بين 2 و5 صباحاً) حتى لا تُشغل الماكينات وقت العمل؛ شريط «حداثة البيانات» أعلى الشاشة يوضح آخر تحديث، وزر «تجميع الآن» في «الماكينات» لقراءة فورية أثناء اليوم.',
               'Punches are collected once a night (between 2 and 5 am) so the machines are not busy during work hours; the freshness bar at the top shows the last update, and "Collect now" on "Machines" reads at once during the day.'),
             T('اليوم بدون بصمات ليس غياباً: قد يكون إجازة أو يوم راحة أو جهاز متوقف. راجع «مشاكل» و«الماكينات» قبل أي استنتاج.',
@@ -790,9 +795,8 @@ SCREENS = [
                        'Ties each Linked Gates machine to one of ours for the comparison. Pick one, then "Save" (or Enter); "Undo" drops it. Every change is recorded.'),
              'open_hint': T('تبويب «مقارنة لينكد جيتس» بصلاحية الإدارة.', '"Linked Gates comparison" tab with manage access.')},
         ],
-        'updated': '2026-11-21',
-        'change_note': T('جلسات العمل تظهر داخل اليوم في «الأيام»، والبصمات تُجمع ليلاً، وربط ماكينات لينكد جيتس بزر «حفظ». قبلها: تبويب جديد «مقارنة لينكد جيتس»، وعمودا ساعات (نظامنا ولينكد جيتس) في الشهر مع «المعتمد»، و«جلسات عمل» للموظف بلا بداية يوم.',
-                         'Work sessions now show inside the day on "Days", punches are collected at night, and Linked Gates machine mapping has a "Save" button. Before: new "Linked Gates comparison" tab, two hours columns (ours and Linked Gates) on the month with "Official", and "work sessions" for an employee with no day start.'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'hr.qa',

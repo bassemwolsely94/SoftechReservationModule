@@ -265,3 +265,29 @@ class SavedView(models.Model):
 
     def __str__(self):
         return f'{self.staff_id}:{self.screen}:{self.name}'
+
+
+class GridLayout(models.Model):
+    """Wave 1 grid columns — one staff member's column order on one data grid.
+
+    Layout only, never data or rights: it lists column keys in the order the person dragged them to;
+    the grid still shows only the columns its screen sends, and unknown or stale keys are ignored by
+    the frontend merge. `grid` is a stable key such as `purchasing.network`.
+    """
+    staff = models.ForeignKey(
+        'users.StaffProfile', on_delete=models.CASCADE,
+        related_name='grid_layouts', verbose_name='الموظف',
+    )
+    grid = models.CharField(max_length=60, db_index=True, verbose_name='الجدول')
+    order = models.JSONField(default=list, blank=True, verbose_name='ترتيب الأعمدة')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'ترتيب أعمدة جدول'
+        verbose_name_plural = 'ترتيب أعمدة الجداول'
+        constraints = [
+            models.UniqueConstraint(fields=['staff', 'grid'], name='personal_gridlayout_unique'),
+        ]
+
+    def __str__(self):
+        return f'{self.staff_id}:{self.grid}'

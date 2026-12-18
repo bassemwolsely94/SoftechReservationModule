@@ -17,6 +17,8 @@ import { useProcurementFilters } from '../components/ProcurementFilters'
 import useHelpTab from '../help/useHelpTab'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 
 const fmt  = (n, dp = 2) => n == null ? '—' : Number(n).toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp })
 const fmtK = (n)          => n == null ? '—' : `${(Number(n) / 1000).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}K`
@@ -105,6 +107,18 @@ export default function FocAnalysisPage() {
   const expiry = expiryQ.data
   const tax    = taxQ.data
   const { sorted: taxRows, headerProps: taxH } = useSortableRows(tax?.by_supplier ?? [], { getValue: (s, k) => k === 'supplier' ? (s.supplier_name || s.supplier_code) : s[k] })
+  const taxCo = useColumnOrder('purchasing.foc.tax_suppliers', [
+    { key: 'supplier', label: 'المورد', type: 'text', td: 'px-3 py-2', cell: s => (<>
+      <div className="font-medium text-gray-800">{s.supplier_name || s.supplier_code}</div>
+      <div className="text-xs text-gray-400">{s.supplier_code}</div>
+    </>) },
+    { key: 'total_value', label: 'إجمالي الشراء', type: 'number', td: 'px-3 py-2 text-left dir-ltr text-gray-700', cell: s => <>{fmtK(s.total_value)} ج.م</> },
+    { key: 'total_vat', label: 'إجمالي الضريبة', type: 'number', td: 'px-3 py-2 text-left dir-ltr text-amber-700 font-medium', cell: s => <>{fmtK(s.total_vat)} ج.م</> },
+    { key: 'tax_rate_pct', label: 'نسبة الضريبة', type: 'number', td: 'px-3 py-2 text-left dir-ltr', cell: s => (
+      <span className={`font-medium ${s.tax_rate_pct > 5 ? 'text-red-600' : 'text-gray-700'}`}>
+        {fmt(s.tax_rate_pct, 2)}%
+      </span>) },
+  ])
 
   const TABS = [
     { id: 'foc',    label: '🎁 تحليل FOC',      data: foc },
@@ -435,7 +449,8 @@ export default function FocAnalysisPage() {
           {/* Top suppliers by tax burden */}
           <div data-tour="purchasing-foc-tax-suppliers" className="md:col-span-2 bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
             <h3 className="font-semibold text-gray-800 mb-3">🏆 أعلى الموردين من حيث العبء الضريبي</h3>
-            <p className="text-[11px] text-gray-400 mb-2">الترتيب بالعناوين على القائمة المعروضة فقط.</p>
+            <p className="text-[11px] text-gray-400 mb-2">الترتيب بالعناوين على القائمة المعروضة فقط.
+              <ColumnOrderReset isCustom={taxCo.isCustom} reset={taxCo.reset} className="ms-2" /></p>
             {taxQ.isLoading ? (
               <div className="animate-pulse space-y-2">
                 {[...Array(5)].map((_, i) => <div key={i} className="h-8 bg-gray-100 rounded" />)}
@@ -449,25 +464,16 @@ export default function FocAnalysisPage() {
                 <table className="w-full text-sm">
                   <thead className="border-b border-gray-100">
                     <tr>
-                      {[['المورد', 'supplier', 'text'], ['إجمالي الشراء', 'total_value', 'number'], ['إجمالي الضريبة', 'total_vat', 'number'], ['نسبة الضريبة', 'tax_rate_pct', 'number']].map(([h, k, t]) => (
-                        <SortTh key={h} {...taxH(k, t)} className="px-3 py-2 text-right text-xs font-semibold text-gray-600">{h}</SortTh>
+                      {taxCo.ordered.map(c => (
+                        <SortTh key={c.key} {...taxH(c.key, c.type)} colProps={taxCo.colProps(c.key)} dropTarget={taxCo.dropTarget}
+                          className="px-3 py-2 text-right text-xs font-semibold text-gray-600">{c.label}</SortTh>
                       ))}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-50">
                     {taxRows.map((s, i) => (
                       <tr key={i} className="hover:bg-gray-50">
-                        <td className="px-3 py-2">
-                          <div className="font-medium text-gray-800">{s.supplier_name || s.supplier_code}</div>
-                          <div className="text-xs text-gray-400">{s.supplier_code}</div>
-                        </td>
-                        <td className="px-3 py-2 text-left dir-ltr text-gray-700">{fmtK(s.total_value)} ج.م</td>
-                        <td className="px-3 py-2 text-left dir-ltr text-amber-700 font-medium">{fmtK(s.total_vat)} ج.م</td>
-                        <td className="px-3 py-2 text-left dir-ltr">
-                          <span className={`font-medium ${s.tax_rate_pct > 5 ? 'text-red-600' : 'text-gray-700'}`}>
-                            {fmt(s.tax_rate_pct, 2)}%
-                          </span>
-                        </td>
+                        {taxCo.ordered.map(c => <td key={c.key} className={c.td}>{c.cell(s)}</td>)}
                       </tr>
                     ))}
                   </tbody>

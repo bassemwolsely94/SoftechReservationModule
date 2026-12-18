@@ -5,17 +5,26 @@
  * Tabs: المقترحات (candidates) · الاستثناءات (exceptions) · الحصر (parties + ledger).
  * Approve/Reject write only to our PostgreSQL mirror — never to SOFTECH.
  */
-import { useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { reconciliationApi } from '../api/client'
 import { wildcardMatch } from '../utils/wildcard'
 import useHelpTab from '../help/useHelpTab'
 import DataFreshnessBar from '../components/DataFreshnessBar'
+import Popover from '../components/Popover'
 import { fa } from '../utils/flowArrow'
 import useSortableRows from '../hooks/useSortableRows'
 import SortHeader from '../components/SortTh'   // shared client-sort header (this file's own SortTh is the server-ordering one)
 import useGridKeyboard from '../hooks/useGridKeyboard'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useRowSelection from '../hooks/useRowSelection'
+import useActedRows from '../hooks/useActedRows'
+import SelectAllBox from '../components/SelectAllBox'
+// the candidates grid (wave 2b) has its own SelectionBar in this file: ours is aliased
+import RowSelectionBar from '../components/SelectionBar'
+import { settleBulk, countsToResult } from '../utils/bulkSettle'
 
 const money = (v) => Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
@@ -899,6 +908,8 @@ const EXC_ACTIONS = [
   { action: 'open', label: '↩️ إعادة فتح', cls: 'border-blue-300 text-blue-800 hover:bg-blue-50' },
 ]
 
+const getExcKey = e => e.id
+
 function ExceptionsTab({ scope }) {
   const qc = useQueryClient()
   const [etype, setEtype] = useState('')
@@ -906,7 +917,6 @@ function ExceptionsTab({ scope }) {
   const [status, setStatus] = useState('open')
   const [page, setPage] = useState(1)
   const [ordering, setOrdering] = useState('-created_at')
-  const [sel, setSel] = useState(() => new Set())
   const [note, setNote] = useState('')
   const [result, setResult] = useState(null)
   const base = { ...scope, status, ordering, ...(etype ? { exception_type: etype } : {}), ...(sev ? { severity: sev } : {}) }
@@ -918,17 +928,24 @@ function ExceptionsTab({ scope }) {
     queryKey: ['recon', 'exceptions', params],
     queryFn: () => reconciliationApi.exceptions(params).then(r => r.data),
   })
-  const rows = data?.results || []
-  const pageIds = rows.map(e => e.id)
-  const picked = pageIds.filter(id => sel.has(id))
-  const allPicked = pageIds.length > 0 && picked.length === pageIds.length
-  const toggle = id => setSel(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
-  const toggleAll = () => setSel(allPicked ? new Set() : new Set(pageIds))
-  const kb = useGridKeyboard({ rows, getKey: e => e.id, onToggle: e => toggle(e.id), onSelectAll: toggleAll })
+  // every parameter that changes which exceptions are listed (scope, status, type, severity, ordering, page)
+  // clears the ticks and the faded rows
+  const resetKey = `${key}|${page}`
+  const acted = useActedRows({ rows: data?.results, getKey: getExcKey, resetKey })
+  const rows = acted.rows
+  const { actedOf } = acted
+  const isSelectable = useCallback(e => !actedOf(e.id), [actedOf])
+  const sel = useRowSelection({ rows, getKey: getExcKey, isSelectable, resetKey })
+  const kb = useGridKeyboard({ rows, getKey: getExcKey, ...sel.kbProps })
   const decide = useMutation({
-    mutationFn: ({ action }) => reconciliationApi.decideExceptions({ ids: picked, action, note: note.trim() }).then(r => r.data),
-    onSuccess: (res, { action }) => {
-      setResult({ ok: true, action, ...res }); setSel(new Set()); setNote('')
+    mutationFn: ({ action, ids }) => reconciliationApi.decideExceptions({ ids, action, note: note.trim() }).then(r => r.data),
+    onSuccess: (res, { action, ids }) => {
+      setResult({ ok: true, action, ...res }); setNote('')
+      // counts only: with nothing unchanged/missing every sent row is done, else we cannot tell which
+      settleBulk(countsToResult(ids, { ok: res.changed, skipped: (res.unchanged || 0) + (res.missing?.length || 0) }), {
+        selection: sel, acted, rowOf: id => rows.find(e => e.id === id),
+        doneResult: action, doneRow: e => ({ ...e, status: action }),
+      })
       qc.invalidateQueries({ queryKey: ['recon', 'exceptions'] })
       qc.invalidateQueries({ queryKey: ['recon', 'dashboard'] })
     },
@@ -939,7 +956,7 @@ function ExceptionsTab({ scope }) {
       <div className="flex items-center gap-1 mb-2 text-xs flex-wrap" data-tour="finance-reconciliation-exception-status">
         <span className="text-gray-500 ml-1">الحالة:</span>
         {EXC_STATUSES.map(([k, l]) => (
-          <button key={k} onClick={() => { setStatus(k); setSel(new Set()); setResult(null) }} className={`px-2 py-0.5 rounded-full border ${status === k ? 'bg-[#022871] text-white border-[#022871]' : 'bg-white border-gray-200 text-gray-600'}`}>{l}</button>
+          <button key={k} onClick={() => { setStatus(k); setResult(null) }} className={`px-2 py-0.5 rounded-full border ${status === k ? 'bg-[#022871] text-white border-[#022871]' : 'bg-white border-gray-200 text-gray-600'}`}>{l}</button>
         ))}
       </div>
       <div className="flex items-center gap-1 mb-2 text-xs flex-wrap">
@@ -963,27 +980,16 @@ function ExceptionsTab({ scope }) {
         </select>
         <span className="text-gray-400 mr-auto">{data?.count ?? 0}</span>
       </div>
-      <div className="flex items-center gap-2 mb-3 flex-wrap rounded-lg border border-gray-200 bg-white p-2 text-xs"
-           data-tour="finance-reconciliation-exception-decide" data-testid="recon-exception-bar">
-        <label className="flex items-center gap-1 text-gray-600">
-          <input type="checkbox" checked={allPicked} onChange={toggleAll} aria-label="تحديد كل الصفحة" /> الصفحة
+      {result && (
+        <div role="status" data-testid="recon-exception-result" className={`mb-2 text-xs ${result.ok ? 'text-green-700' : 'text-red-700'}`}>
+          {result.ok ? `تم: ${result.changed}${result.unchanged ? ` · بدون تغيير ${result.unchanged}` : ''}${result.missing?.length ? ` · غير متاح ${result.missing.length}` : ''}` : result.detail}
+        </div>
+      )}
+      {rows.length > 0 && (
+        <label className="mb-2 flex w-fit items-center gap-1 text-xs text-gray-600">
+          <SelectAllBox selection={sel} /> تحديد الكل
         </label>
-        <span className="text-gray-600 min-w-[4.5rem]">{picked.length ? `محدد: ${picked.length}` : 'لا شيء محدد'}</span>
-        <input value={note} onChange={e => setNote(e.target.value)} aria-label="ملاحظة القرار"
-               placeholder="ملاحظة (مطلوبة مع «تم الحل» و«ليس خطأ»)…"
-               className="flex-1 min-w-[14rem] border border-gray-200 rounded px-2 py-1" />
-        {EXC_ACTIONS.filter(a => a.action !== status).map(a => (
-          <button key={a.action} onClick={() => { setResult(null); decide.mutate({ action: a.action }) }}
-                  disabled={!picked.length || decide.isPending || (a.note && !note.trim())}
-                  title={a.note && !note.trim() ? 'اكتب السبب في الملاحظة' : undefined}
-                  className={`px-2 py-1 rounded border bg-white disabled:opacity-40 ${a.cls}`}>{a.label}</button>
-        ))}
-        {result && (
-          <span role="status" data-testid="recon-exception-result" className={`basis-full ${result.ok ? 'text-green-700' : 'text-red-700'}`}>
-            {result.ok ? `تم: ${result.changed}${result.unchanged ? ` · بدون تغيير ${result.unchanged}` : ''}${result.missing?.length ? ` · غير متاح ${result.missing.length}` : ''}` : result.detail}
-          </span>
-        )}
-      </div>
+      )}
       {isLoading ? <div className="text-gray-400 py-8 text-center">جارٍ التحميل…</div> : (
         <div className="space-y-2 focus:outline-none" {...kb.containerProps} data-testid="recon-exception-grid">
           {rows.length === 0 && <div className="text-gray-400 py-8 text-center">لا توجد استثناءات بهذه الحالة في هذا النطاق</div>}
@@ -991,10 +997,11 @@ function ExceptionsTab({ scope }) {
             const rp = kb.rowProps(e, { block: true })
             return (
             <div key={e.id} {...rp}
-                 className={`border rounded-lg p-3 text-sm ${EXC_SEV[e.severity] || EXC_SEV.warning} ${sel.has(e.id) ? 'outline outline-2 outline-[#022871]/40' : ''} ${rp.className}`}>
+                 className={`border rounded-lg p-3 text-sm ${EXC_SEV[e.severity] || EXC_SEV.warning} ${sel.isSelected(e.id) ? 'outline outline-2 outline-[#022871]/40' : ''} ${actedOf(e.id) ? 'opacity-50' : ''} ${rp.className}`}>
               <div className="flex items-center gap-2">
-                <input type="checkbox" checked={sel.has(e.id)} onChange={() => toggle(e.id)} aria-label={`تحديد ${e.exception_type_display} ${e.id}`} />
+                <input type="checkbox" aria-label={`تحديد ${e.exception_type_display} ${e.id}`} {...sel.boxProps(e)} />
                 <span className="font-semibold">{e.exception_type_display}</span>
+                {actedOf(e.id) && <span className="text-[11px] font-semibold text-gray-600">✓ {EXC_ACTIONS.find(a => a.action === actedOf(e.id).result)?.label}</span>}
                 <span className="text-xs opacity-70">{e.severity_display}</span>
                 <span className="text-xs mr-auto font-medium">{e.party_code} · {e.party_name}</span>
               </div>
@@ -1021,6 +1028,19 @@ function ExceptionsTab({ scope }) {
           <Pager page={page} setPage={setPage} count={data?.count} />
         </div>
       )}
+      <RowSelectionBar selection={sel} testId="recon-exception-bar">
+        <div className="flex flex-1 flex-wrap items-center gap-2 text-xs" data-tour="finance-reconciliation-exception-decide">
+          <input value={note} onChange={e => setNote(e.target.value)} aria-label="ملاحظة القرار"
+                 placeholder="ملاحظة (مطلوبة مع «تم الحل» و«ليس خطأ»)…"
+                 className="flex-1 min-w-[14rem] border border-gray-200 rounded px-2 py-1" />
+          {EXC_ACTIONS.filter(a => a.action !== status).map(a => (
+            <button key={a.action} onClick={() => { setResult(null); decide.mutate({ action: a.action, ids: [...sel.selected] }) }}
+                    disabled={!sel.count || decide.isPending || (a.note && !note.trim())}
+                    title={a.note && !note.trim() ? 'اكتب السبب في الملاحظة' : undefined}
+                    className={`px-2 py-1 rounded border bg-white disabled:opacity-40 ${a.cls}`}>{a.label}</button>
+          ))}
+        </div>
+      </RowSelectionBar>
     </div>
   )
 }
@@ -1145,6 +1165,73 @@ function PartiesTab({ scope, initialPc = null }) {
   )
 }
 
+// movable server-ordered headers: the shared header (no client sort) holds this file's ordering button
+function OrderedServerHeads({ co, ordering, setOrdering }) {
+  return co.ordered.map(c => (
+    <SortHeader key={c.key} colProps={co.colProps(c.key)} dropTarget={co.dropTarget} className="p-2 text-right font-medium">
+      <SortTh label={c.label} field={c.field} ordering={ordering} setOrdering={setOrdering} />
+    </SortHeader>
+  ))
+}
+const orderedCells = (co, r) => co.ordered.map(c => (
+  <td key={c.key} className={c.td || 'p-2'} title={c.title ? c.title(r) : undefined}>{c.cell(r)}</td>))
+
+const PARTIAL_INVOICE_COLS = [
+  { key: 'supplier', field: 'supplier', label: 'المورد', cell: r => `${r.personcode} · ${r.supplier}` },
+  { key: 'branch', label: 'الفرع', cell: r => `${r.branchcode} · ${r.branch_name}` },
+  { key: 'docnumber', label: 'الفاتورة', cell: r => r.docnumber },
+  { key: 'docdate', field: 'docdate', label: 'تاريخ الفاتورة', td: 'p-2 whitespace-nowrap', cell: r => <When date={r.docdate} at={r.entered_at} /> },
+  { key: 'user', label: 'المستخدم', cell: r => r.user_name || r.usercode || '—' },
+  { key: 'doc_value', field: 'doc_value', label: 'القيمة', cell: r => money(r.doc_value) },
+  { key: 'paid', field: 'paid', label: 'المسدد', td: 'p-2 text-green-700', cell: r => money(r.paid) },
+  { key: 'remaining', field: 'remaining', label: 'ƒ المتبقي (محسوب)', td: 'p-2 font-semibold text-red-700', cell: r => money(r.remaining) },
+  { key: 'paid_pct', label: '%', cell: r => `${r.paid_pct}%` },
+  { key: 'vouchers', label: 'السندات التي سددتها [المستخدم]', td: 'p-2 text-gray-600', cell: r => r.vouchers },
+  { key: 'comments', label: 'ملاحظات', td: 'p-2 text-amber-800 max-w-48 truncate', title: r => r.comments, cell: r => r.comments || '—' },
+  { key: 'items', label: 'الأصناف', pinned: true, cell: r => <InvoiceLines invoiceId={r.invoice_id} compact /> },
+]
+const PARTIAL_VOUCHER_COLS = [
+  { key: 'supplier', field: 'supplier', label: 'المورد', cell: r => `${r.personcode} · ${r.supplier}` },
+  { key: 'branch', label: 'الفرع', cell: r => `${r.branchcode} · ${r.branch_name}` },
+  { key: 'cheqsno', label: 'المسلسل', cell: r => r.cheqsno },
+  { key: 'cheqno', label: 'المسلسل الداخلي', cell: r => r.cheqno || '—' },
+  { key: 'ourcheqsno', label: 'رقم الإيصال', cell: r => r.ourcheqsno || '—' },
+  { key: 'voucher_date', field: 'voucher_date', label: 'تاريخ السند', td: 'p-2 whitespace-nowrap', cell: r => <When date={r.voucher_date} at={r.entered_at} /> },
+  { key: 'user', label: 'المستخدم', cell: r => r.user_name || r.usercode || '—' },
+  { key: 'amount', field: 'amount', label: 'المبلغ', cell: r => money(r.amount) },
+  { key: 'allocated', field: 'allocated', label: 'المخصص', td: 'p-2 text-green-700', cell: r => money(r.allocated) },
+  { key: 'unallocated', field: 'unallocated', label: 'المتبقي', td: 'p-2 font-semibold text-sky-800', cell: r => money(r.unallocated) },
+  { key: 'note', label: 'ملاحظات السند', td: 'p-2 text-gray-500', cell: r => r.note },
+  { key: 'invoices', label: 'الفواتير', td: 'p-2 text-gray-600', cell: r => r.invoices },
+]
+const UNPAID_SUPPLIER_COLS = [
+  { key: 'supplier', label: 'المورد', type: 'text', cell: s => `${s.personcode} · ${s.supplier}` },
+  { key: 'softech_balance', label: 'رصيد SOFTECH', type: 'number', cell: s => money(s.softech_balance) },
+  { key: 'invoices', label: 'فواتير مفتوحة', type: 'number', cell: s => s.invoices },
+  { key: 'matched', label: 'مغطى', type: 'number', td: 'p-2 text-green-700', cell: s => money(s.matched) },
+  { key: 'under_review', label: 'تحت المراجعة', type: 'number', td: 'p-2 text-amber-700', cell: s => money(s.under_review) },
+  { key: 'unpaid_uncovered', label: 'غير مسدد فعلياً', type: 'number', td: 'p-2 font-semibold text-red-700', cell: s => money(s.unpaid_uncovered) },
+  { key: 'open_returns', label: 'مرتجعات مستحقة', type: 'number', td: 'p-2 text-sky-800', cell: s => money(s.open_returns) },
+  { key: 'net_payable', label: 'صافي المستحق', type: 'number', td: 'p-2 font-bold text-[#022871]', cell: s => money(s.net_payable) },
+]
+const UNPAID_ROW_COLS = [
+  { key: 'supplier', field: 'supplier', label: 'المورد', cell: r => `${r.personcode} · ${r.supplier}` },
+  { key: 'branchcode', field: 'branchcode', label: 'الفرع', cell: r => `${r.branchcode} · ${r.branch_name}` },
+  { key: 'docnumber', field: 'docnumber', label: 'الفاتورة', cell: r => r.docnumber },
+  { key: 'supplier_docnumber', label: 'مستند المورد', cell: r => r.supplier_docnumber || '—' },
+  { key: 'docdate', field: 'docdate', label: 'تاريخ الفاتورة', td: 'p-2 whitespace-nowrap', cell: r => <When date={r.docdate} at={r.entered_at} /> },
+  { key: 'user', label: 'المستخدم', cell: r => r.user_name || r.usercode || '—' },
+  { key: 'doc_value', field: 'doc_value', label: 'القيمة', cell: r => money(r.doc_value) },
+  { key: 'paid_in_softech', field: 'paid_in_softech', label: 'المسدد', cell: r => money(r.paid_in_softech) },
+  { key: 'matched', label: 'مغطى', td: 'p-2 text-green-700', cell: r => money(Number(r.matched_approved) + Number(r.matched_high_pending)) },
+  { key: 'remaining_calc', field: 'remaining_calc', label: 'ƒ المتبقي (محسوب)', cell: r => <Remaining value={r.remaining_calc} returnCredit={r.returned_open} compact /> },
+  { key: 'under_review', field: 'under_review', label: 'تحت المراجعة', td: 'p-2 text-amber-700', cell: r => money(r.under_review) },
+  { key: 'unpaid_uncovered', field: 'unpaid_uncovered', label: 'غير مسدد', td: 'p-2 font-semibold text-red-700', cell: r => money(r.unpaid_uncovered) },
+  { key: 'status', label: 'الحالة', cell: r => r.status },
+  { key: 'comments', label: 'ملاحظات', td: 'p-2 text-amber-800 max-w-48 truncate', title: r => r.comments, cell: r => r.comments || '—' },
+  { key: 'items', label: 'الأصناف', pinned: true, cell: r => <InvoiceLines invoiceId={r.invoice_id} compact /> },
+]
+
 // ── incomplete payments: invoices paid part-way + part-used vouchers ─────────
 function PartialPanel({ scope }) {
   const [exporting, setExporting] = useState(false)
@@ -1155,9 +1242,8 @@ function PartialPanel({ scope }) {
     queryKey: ['recon', 'partial', params],
     queryFn: () => reconciliationApi.partial(params).then(r => r.data),
   })
-  const th = (cols, ord, setOrd) => cols.map(([h, f]) => (
-    <th key={h} className="p-2 text-right font-medium"><SortTh label={h} field={f} ordering={ord} setOrdering={setOrd} /></th>
-  ))
+  const invCo = useColumnOrder('finance.reconciliation.partial.invoices', PARTIAL_INVOICE_COLS)
+  const payCo = useColumnOrder('finance.reconciliation.partial.vouchers', PARTIAL_VOUCHER_COLS)
   const t = data?.totals
   const [exportError, setExportError] = useState(null)
   const exportXlsx = async () => {
@@ -1190,54 +1276,32 @@ function PartialPanel({ scope }) {
         </button>
       </div>
       {exportError && <div className="text-red-600 text-sm">{exportError}</div>}
+      <ColumnOrderReset isCustom={invCo.isCustom} reset={invCo.reset} />
       <div className="border border-gray-200 rounded-lg overflow-x-auto">
         <table className="w-full text-xs">
           <thead className="bg-gray-50 text-gray-500">
-            <tr>{th([['المورد', 'supplier'], ['الفرع'], ['الفاتورة'], ['تاريخ الفاتورة', 'docdate'], ['المستخدم'], ['القيمة', 'doc_value'],
-                     ['المسدد', 'paid'], ['ƒ المتبقي (محسوب)', 'remaining'], ['%'], ['السندات التي سددتها [المستخدم]'], ['ملاحظات'], ['الأصناف']], invOrd, setInvOrd)}</tr>
+            <tr><OrderedServerHeads co={invCo} ordering={invOrd} setOrdering={setInvOrd} /></tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {data.invoices.map(r => (
               <tr key={`${r.branchcode}-${r.docnumber}-${r.personcode}`}>
-                <td className="p-2">{r.personcode} · {r.supplier}</td>
-                <td className="p-2">{r.branchcode} · {r.branch_name}</td>
-                <td className="p-2">{r.docnumber}</td>
-                <td className="p-2 whitespace-nowrap"><When date={r.docdate} at={r.entered_at} /></td>
-                <td className="p-2">{r.user_name || r.usercode || '—'}</td>
-                <td className="p-2">{money(r.doc_value)}</td>
-                <td className="p-2 text-green-700">{money(r.paid)}</td>
-                <td className="p-2 font-semibold text-red-700">{money(r.remaining)}</td>
-                <td className="p-2">{r.paid_pct}%</td>
-                <td className="p-2 text-gray-600">{r.vouchers}</td>
-                <td className="p-2 text-amber-800 max-w-48 truncate" title={r.comments}>{r.comments || '—'}</td>
-                <td className="p-2"><InvoiceLines invoiceId={r.invoice_id} compact /></td>
+                {orderedCells(invCo, r)}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <div className="text-sm font-semibold text-gray-700">سندات لم تُستكمل — جزء من مبلغها لم يُربط بفاتورة</div>
+      <div className="text-sm font-semibold text-gray-700">سندات لم تُستكمل — جزء من مبلغها لم يُربط بفاتورة
+        <ColumnOrderReset isCustom={payCo.isCustom} reset={payCo.reset} className="ms-2 font-normal" /></div>
       <div className="border border-gray-200 rounded-lg overflow-x-auto">
         <table className="w-full text-xs">
           <thead className="bg-gray-50 text-gray-500">
-            <tr>{th([['المورد', 'supplier'], ['الفرع'], ['المسلسل'], ['المسلسل الداخلي'], ['رقم الإيصال'], ['تاريخ السند', 'voucher_date'],
-                     ['المستخدم'], ['المبلغ', 'amount'], ['المخصص', 'allocated'], ['المتبقي', 'unallocated'], ['ملاحظات السند'], ['الفواتير']], payOrd, setPayOrd)}</tr>
+            <tr><OrderedServerHeads co={payCo} ordering={payOrd} setOrdering={setPayOrd} /></tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {data.vouchers.map(r => (
               <tr key={`${r.voucher}-${r.personcode}`}>
-                <td className="p-2">{r.personcode} · {r.supplier}</td>
-                <td className="p-2">{r.branchcode} · {r.branch_name}</td>
-                <td className="p-2">{r.cheqsno}</td>
-                <td className="p-2">{r.cheqno || '—'}</td>
-                <td className="p-2">{r.ourcheqsno || '—'}</td>
-                <td className="p-2 whitespace-nowrap"><When date={r.voucher_date} at={r.entered_at} /></td>
-                <td className="p-2">{r.user_name || r.usercode || '—'}</td>
-                <td className="p-2">{money(r.amount)}</td>
-                <td className="p-2 text-green-700">{money(r.allocated)}</td>
-                <td className="p-2 font-semibold text-sky-800">{money(r.unallocated)}</td>
-                <td className="p-2 text-gray-500">{r.note}</td>
-                <td className="p-2 text-gray-600">{r.invoices}</td>
+                {orderedCells(payCo, r)}
               </tr>
             ))}
           </tbody>
@@ -1259,6 +1323,8 @@ function UnpaidTab({ scope }) {
     enabled: status !== 'partial',
   })
   const { sorted: sortedSuppliers, headerProps: supHead } = useSortableRows(data?.suppliers)   // the server returns the top 200 suppliers; sorting covers those 200, the top 40 are cut AFTER sorting
+  const supCo = useColumnOrder('finance.reconciliation.unpaid.suppliers', UNPAID_SUPPLIER_COLS)
+  const rowCo = useColumnOrder('finance.reconciliation.unpaid.invoices', UNPAID_ROW_COLS)
   const t = data?.totals
   const [exportError, setExportError] = useState(null)
   const exportXlsx = async () => {
@@ -1324,58 +1390,34 @@ function UnpaidTab({ scope }) {
       {isError && <div className="text-red-600 text-sm">تعذّر تحميل التقرير</div>}
       {data && (
         <>
-          <div className="text-[11px] text-gray-400">الترتيب هنا يشمل أكبر 200 مورد (يُعرض أول 40).</div>
+          <div className="text-[11px] text-gray-400">الترتيب هنا يشمل أكبر 200 مورد (يُعرض أول 40).
+            <ColumnOrderReset isCustom={supCo.isCustom} reset={supCo.reset} className="ms-2" /></div>
           <div className="border border-gray-200 rounded-lg overflow-x-auto">
             <table className="w-full text-xs">
               <thead className="bg-gray-50 text-gray-500">
-                <tr>{[['المورد', 'supplier'], ['رصيد SOFTECH', 'softech_balance', 'number'], ['فواتير مفتوحة', 'invoices', 'number'], ['مغطى', 'matched', 'number'],
-                      ['تحت المراجعة', 'under_review', 'number'], ['غير مسدد فعلياً', 'unpaid_uncovered', 'number'], ['مرتجعات مستحقة', 'open_returns', 'number'],
-                      ['صافي المستحق', 'net_payable', 'number']].map(([h, k, t]) => <SortHeader key={h} {...supHead(k, t)} className="p-2 text-right font-medium">{h}</SortHeader>)}</tr>
+                <tr>{supCo.ordered.map(c => (
+                  <SortHeader key={c.key} {...supHead(c.key, c.type)} colProps={supCo.colProps(c.key)} dropTarget={supCo.dropTarget}
+                    className="p-2 text-right font-medium">{c.label}</SortHeader>))}</tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {sortedSuppliers.slice(0, 40).map(s => (
                   <tr key={s.personcode}>
-                    <td className="p-2">{s.personcode} · {s.supplier}</td>
-                    <td className="p-2">{money(s.softech_balance)}</td>
-                    <td className="p-2">{s.invoices}</td>
-                    <td className="p-2 text-green-700">{money(s.matched)}</td>
-                    <td className="p-2 text-amber-700">{money(s.under_review)}</td>
-                    <td className="p-2 font-semibold text-red-700">{money(s.unpaid_uncovered)}</td>
-                    <td className="p-2 text-sky-800">{money(s.open_returns)}</td>
-                    <td className="p-2 font-bold text-[#022871]">{money(s.net_payable)}</td>
+                    {orderedCells(supCo, s)}
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+          <ColumnOrderReset isCustom={rowCo.isCustom} reset={rowCo.reset} />
           <div className="border border-gray-200 rounded-lg overflow-x-auto">
             <table className="w-full text-xs">
               <thead className="bg-gray-50 text-gray-500">
-                <tr>{[['المورد', 'supplier'], ['الفرع', 'branchcode'], ['الفاتورة', 'docnumber'], ['مستند المورد'], ['تاريخ الفاتورة', 'docdate'],
-                      ['المستخدم'], ['القيمة', 'doc_value'], ['المسدد', 'paid_in_softech'], ['مغطى'],
-                      ['ƒ المتبقي (محسوب)', 'remaining_calc'], ['تحت المراجعة', 'under_review'],
-                      ['غير مسدد', 'unpaid_uncovered'], ['الحالة'], ['ملاحظات'], ['الأصناف']].map(([h, f]) => (
-                  <th key={h} className="p-2 text-right font-medium"><SortTh label={h} field={f} ordering={ordering} setOrdering={setOrdering} /></th>
-                ))}</tr>
+                <tr><OrderedServerHeads co={rowCo} ordering={ordering} setOrdering={setOrdering} /></tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {data.rows.map(r => (
                   <tr key={r.invoice_id}>
-                    <td className="p-2">{r.personcode} · {r.supplier}</td>
-                    <td className="p-2">{r.branchcode} · {r.branch_name}</td>
-                    <td className="p-2">{r.docnumber}</td>
-                    <td className="p-2">{r.supplier_docnumber || '—'}</td>
-                    <td className="p-2 whitespace-nowrap"><When date={r.docdate} at={r.entered_at} /></td>
-                    <td className="p-2">{r.user_name || r.usercode || '—'}</td>
-                    <td className="p-2">{money(r.doc_value)}</td>
-                    <td className="p-2">{money(r.paid_in_softech)}</td>
-                    <td className="p-2 text-green-700">{money(Number(r.matched_approved) + Number(r.matched_high_pending))}</td>
-                    <td className="p-2"><Remaining value={r.remaining_calc} returnCredit={r.returned_open} compact /></td>
-                    <td className="p-2 text-amber-700">{money(r.under_review)}</td>
-                    <td className="p-2 font-semibold text-red-700">{money(r.unpaid_uncovered)}</td>
-                    <td className="p-2">{r.status}</td>
-                    <td className="p-2 text-amber-800 max-w-48 truncate" title={r.comments}>{r.comments || '—'}</td>
-                    <td className="p-2"><InvoiceLines invoiceId={r.invoice_id} compact /></td>
+                    {orderedCells(rowCo, r)}
                   </tr>
                 ))}
               </tbody>
@@ -1391,6 +1433,7 @@ function UnpaidTab({ scope }) {
 // ── shared filter bar: multi-select suppliers · date range · value range ─────
 function SupplierMultiSelect({ partyType, selected, onChange }) {
   const [open, setOpen] = useState(false)
+  const btnRef = useRef(null)   // anchor of the floating supplier list
   const [q, setQ] = useState('')
   const { data: options = [] } = useQuery({
     queryKey: ['recon', 'supplier-options', partyType],
@@ -1405,14 +1448,14 @@ function SupplierMultiSelect({ partyType, selected, onChange }) {
   const toggle = (code) => onChange(selected.includes(code) ? selected.filter(c => c !== code) : [...selected, code])
   return (
     <div className="relative">
-      <button onClick={() => setOpen(!open)}
+      <button ref={btnRef} onClick={() => setOpen(!open)}
               className="border border-gray-200 rounded-lg px-3 py-1 text-sm bg-white min-w-56 text-right flex items-center gap-2">
         <span className="text-gray-500">الموردون:</span>
         <span className="font-medium text-[#022871]">{selected.length ? `${selected.length} محدد` : 'الكل'}</span>
         <span className="text-gray-400 mr-auto">{open ? '▲' : '▼'}</span>
       </button>
-      {open && (
-        <div className="absolute z-30 mt-1 w-96 max-w-[90vw] bg-white border border-gray-200 rounded-lg shadow-lg p-2" onMouseLeave={() => setOpen(false)}>
+      <Popover open={open} anchorRef={btnRef} onClose={() => setOpen(false)} ariaLabel="الموردون"
+               className="w-96 max-w-[90vw] p-2" onMouseLeave={() => setOpen(false)}>
           <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="ابحث بالكود أو الاسم…"
                  className="w-full border border-gray-200 rounded px-2 py-1 text-sm mb-2" />
           <div className="flex gap-2 text-xs mb-1">
@@ -1430,8 +1473,7 @@ function SupplierMultiSelect({ partyType, selected, onChange }) {
             ))}
             {shown.length === 0 && <div className="text-xs text-gray-400 p-2">لا نتائج</div>}
           </div>
-        </div>
-      )}
+      </Popover>
       {selected.length > 0 && (
         <div className="flex flex-wrap gap-1 mt-1 max-w-xl">
           {selected.map(c => (

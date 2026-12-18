@@ -12,11 +12,13 @@
  *   getValue     (row, key) => value; default row[key]
  *   persistKey   remember the choice per table in sessionStorage
  *   keys         optional list of this table's sortable keys: a remembered sort on any other key is ignored
+ *   stableBy     row => id, for tables whose cells are inline editors: a saved edit keeps its row where it
+ *                is; rows sort again only when the sort changes or rows are added / removed
  *
  * getValue is part of the memo dependencies: pass a stable function (module-level or useCallback) when you
  * can. An inline arrow works too (it re-sorts each render, cheap) and never reads a stale lookup map.
  */
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { ariaSortOf, nextSort, sortRows } from './sortCompare'
 
 const defaultGet = (row, key) => row?.[key]
@@ -41,7 +43,7 @@ function save(persistKey, sort) {
   } catch { /* storage unavailable */ }
 }
 
-export default function useSortableRows(rows, { defaultSort = null, getValue = defaultGet, persistKey, keys } = {}) {
+export default function useSortableRows(rows, { defaultSort = null, getValue = defaultGet, persistKey, keys, stableBy } = {}) {
   const [sort, setSort] = useState(() => load(persistKey, keys))
   const effective = sort || (defaultSort ? { type: 'number', ...defaultSort } : null)
 
@@ -53,10 +55,19 @@ export default function useSortableRows(rows, { defaultSort = null, getValue = d
     })
   }, [defaultSort, persistKey])
 
-  const sorted = useMemo(
-    () => sortRows(rows || [], effective, getValue),
-    [rows, effective?.key, effective?.dir, effective?.type, getValue],
-  )
+  const frozen = useRef(null) // stableBy: { sig, ids } of the last real sort
+  const sorted = useMemo(() => {
+    const fresh = sortRows(rows || [], effective, getValue)
+    if (!stableBy) return fresh
+    const sig = effective ? `${effective.key}|${effective.dir}|${effective.type}` : ''
+    const byId = new Map((rows || []).map(r => [stableBy(r), r]))
+    const f = frozen.current
+    if (f && f.sig === sig && f.ids.length === byId.size && f.ids.every(id => byId.has(id))) {
+      return f.ids.map(id => byId.get(id)) // same rows, same sort: fresh values, old places
+    }
+    frozen.current = { sig, ids: fresh.map(stableBy) }
+    return fresh
+  }, [rows, effective?.key, effective?.dir, effective?.type, getValue, stableBy])
 
   const headerProps = useCallback((key, type = 'text') => {
     const active = !!effective && effective.key === key

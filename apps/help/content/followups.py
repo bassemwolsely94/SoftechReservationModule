@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 4 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 MODULE = {
     'key': 'followups', 'group': 'operations', 'icon': '💊',
     'brief': T('النظام بيحسب امتى دوا المريض المزمن هيخلص، ويديك مهمة تكلمه قبلها.',
@@ -237,13 +242,15 @@ SCREENS = [
                        'Supervisors: select tasks then "Assign to" an employee, role or branch, with a preview of who will get them.'),
              'roles': ['admin', 'supervisor']},
         ],
-        'tips': [T('لو عرض الأرقام مقفول عندك، زرار واتساب بيختفي كمان (الرابط فيه الرقم).', 'If phone numbers are turned off for you, the WhatsApp button is hidden too (its link contains the number).'),
+        'tips': [_COLUMN_DRAG_TIP, T('لو عرض الأرقام مقفول عندك، زرار واتساب بيختفي كمان (الرابط فيه الرقم).', 'If phone numbers are turned off for you, the WhatsApp button is hidden too (its link contains the number).'),
                  T('موظف الفرع بيشوف متابعات فرعه بس، والأرقام في اللوحة لفرعه. المشرف ومدير الجودة بيشوفوا كل الفروع.', "Branch staff see their branch's follow-ups only, and the dashboard figures are for their branch. Supervisors and the quality manager see every branch."),
                  
             T('الهاتف يظهر محجوباً (●●●) لو دورك لا يسمح برؤيته؛ في هذه الحالة زر واتساب لا يظهر.',
               'The phone appears masked (●●●) if your role may not see it; then the WhatsApp button is hidden.'),
             T('لا تغلق المهمة «مكتمل» إلا لو العميل اشترى أو أكد فعلاً؛ لو اشترى من فرع آخر ستُغلق تلقائياً.',
               'Only mark a task "Done" if the customer bought or really confirmed; if they bought at another branch it closes automatically.'),
+            T('في عرض «☰ قائمة»: علّم المهام بالمربع، وShift+نقر يعلّم مدى كامل، والمربع فوق القائمة يعلّم كل الظاهر. شريط الإجراءات يظهر أسفل الشاشة بعد التعليم؛ اللي تعذّر يفضل معلّماً وسببه تحت الكارت.',
+              'In "☰ List" view: tick tasks with the box, Shift+click ticks a whole range, and the box above the list ticks everything shown. The action bar appears at the bottom once rows are ticked; a task that failed stays ticked with its reason under the card.'),
         ],
         'related': ['followups.reminders', 'customers.detail', 'chronic.classifier'],
         'tour': [
@@ -470,8 +477,8 @@ SCREENS = [
              'when': T('بعد ما تراجعها — بعدها مش هتظهر كجديدة.', 'After you have gone through them — they will no longer show as new.'),
              'open_hint': T('جوه قائمة جرس الإشعارات، لما يكون فيه غير مقروء.', 'Inside the bell list, when there are unread ones.')},
         ],
-        'updated': '2026-11-20',
-        'change_note': T('قوائم الاتصال تتبع صلاحية «إنشاء» في المتابعات، والإغلاق لمنشئ القائمة أو من تغطي فروعه فروعها', 'Call lists follow the Follow-ups "create" grant; closing is for the creator of the list or whoever covers its branches'),
+        'updated': '2026-12-18',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'followups.reminders',
@@ -498,6 +505,7 @@ SCREENS = [
              'roles': ['admin', 'supervisor']},
         ],
         'tips': [
+            _COLUMN_DRAG_TIP,
             T('التذكير بيروح بس للعميل اللي وافق على «تذكيرات الصرف» (من نقطة البيع أو ملف العميل). سبب الاستبعاد «لم يوافق العميل على تذكيرات الصرف بعد» معناه اسأله المرة الجاية.',
               'A reminder only goes to a customer who agreed to "Refill reminders" (at the POS or on the customer page). The skip reason "customer has not agreed to refill reminders yet" means: ask them next time.'),
             T('بتشوف تذكيرات فروعك بس.', "You see your own branches' reminders only."),
@@ -555,7 +563,7 @@ SCREENS = [
                  'بيشغّل دفعة النهارده فوراً بدل ما تستنى الميعاد التلقائي، وبيظهر بعدها «أُرسل X · فشل Y».\n• لو الإرسال متوقف بيقولك بس كان هيبعت كام تذكير — مفيش رسالة بتطلع.\n• الزر بيظهر للمدير والمشرف بس.',
                  'It runs today\'s batch right away instead of waiting for the automatic time, then shows "sent X · failed Y".\n• If sending is off, it only tells you how many reminders it would have sent — no message goes out.\n• The button shows for admins and supervisors only.')},
         ],
-        'updated': '2026-11-22',
-        'change_note': T('كروت موافقة العملاء: وافقوا، رفضوا، لم يُسألوا بعد', 'Customer consent cards: agreed, refused, never asked'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
 ]

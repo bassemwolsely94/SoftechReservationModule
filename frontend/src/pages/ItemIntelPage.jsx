@@ -13,7 +13,7 @@
  *   6. Purchase History  — per-supplier avg/min/max prices + vendor codes (read-only)
  *   7. Recommendations   — Frequently Bought Together (read-only)
  */
-import { useState, useCallback, useRef } from 'react'
+import { Fragment, useState, useCallback, useRef } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { itemsApi, productsApi, enrichmentApi, chronicApi } from '../api/client'
@@ -21,6 +21,9 @@ import { useToast } from '../components/ui.jsx'
 import useHelpTab from '../help/useHelpTab'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import Popover from '../components/Popover'
 
 // Pull a human-readable message out of an axios error
 function errMsg(e, fallback = 'حدث خطأ أثناء الحفظ') {
@@ -392,6 +395,7 @@ function ClinicalSection({ data, softech_id }) {
   const toast = useToast()
   const [searchQ, setSearchQ]   = useState('')
   const [searchRes, setSearchRes] = useState([])
+  const searchRef = useRef(null)   // anchor of the floating ingredient list
   const [searching, setSearching] = useState(false)
 
   const ingredients = data?.ingredients || []
@@ -509,6 +513,7 @@ function ClinicalSection({ data, softech_id }) {
         {/* Add ingredient search */}
         <div className="relative">
           <input
+            ref={searchRef}
             data-tour="catalog-intel-ingredient-add"
             type="text"
             value={searchQ}
@@ -517,8 +522,9 @@ function ClinicalSection({ data, softech_id }) {
             className={inputCls}
           />
           {searching && <span className="absolute left-3 top-2 text-xs text-gray-400">...</span>}
-          {searchRes.length > 0 && (
-            <div className="absolute z-20 top-full right-0 left-0 mt-1 bg-white border border-gray-200 rounded-xl shadow-lg max-h-48 overflow-y-auto">
+          <Popover open={searchRes.length > 0} anchorRef={searchRef} onClose={() => setSearchRes([])}
+                   role="listbox" ariaLabel="المواد الفعّالة" className="w-96 max-w-[calc(100vw-16px)]">
+            <div className="max-h-48 overflow-y-auto">
               {searchRes.map(ai => (
                 <button data-tour="catalog-intel-ingredient-pick"
                   key={ai.id}
@@ -534,7 +540,7 @@ function ClinicalSection({ data, softech_id }) {
                 </button>
               ))}
             </div>
-          )}
+          </Popover>
         </div>
       </div>
     </div>
@@ -543,9 +549,32 @@ function ClinicalSection({ data, softech_id }) {
 
 // ── Section: Purchasing Intelligence ─────────────────────────────────────────
 
+// per-branch demand breakdown — movable columns (grid wave 2), saved per user
+const BRANCH_DEMAND_COLS = [
+  { key: 'branch_name', type: 'text', label: 'الفرع', cell: b => <td className="px-3 py-2 text-xs font-medium text-gray-700 whitespace-nowrap">{b.branch_name}</td> },
+  { key: 'abc_class', type: 'text', label: 'ABC', cell: b => (
+    <td className="px-3 py-2 text-center">
+      <span className={`text-xs font-bold px-1.5 py-0.5 rounded ${b.abc_class === 'A' ? 'bg-emerald-100 text-emerald-700' : b.abc_class === 'B' ? 'bg-blue-100 text-blue-700' : b.abc_class === 'X' ? 'bg-red-50 text-red-500' : 'bg-gray-100 text-gray-600'}`}>{b.abc_class}</span>
+    </td>) },
+  { key: 'current_stock', type: 'number', label: 'رصيد', cell: b => <td className="px-3 py-2 text-xs text-center">{fmt(b.current_stock, 0)}</td> },
+  { key: 'safety_stock', type: 'number', label: 'أمان', cell: b => <td className="px-3 py-2 text-xs text-center text-amber-700">{fmt(b.safety_stock, 0)}</td> },
+  { key: 'monthly_avg', type: 'number', label: 'متوسط شهري', cell: b => <td className="px-3 py-2 text-xs text-center">{fmt(b.monthly_avg, 1)}</td> },
+  { key: 'gap', type: 'number', label: 'فجوة', cell: b => <td className={`px-3 py-2 text-xs text-center font-medium ${b.gap > 0 ? 'text-red-600' : 'text-emerald-600'}`}>{fmt(b.gap, 1)}</td> },
+  { key: 'coverage_months', type: 'number', label: 'تغطية', cell: b => <td className="px-3 py-2 text-xs text-center">{b.coverage_months != null ? `${fmt(b.coverage_months, 1)} شهر` : '—'}</td> },
+  { key: 'availability_rate_30d', type: 'number', label: 'توفر', cell: b => <td className={`px-3 py-2 text-xs text-center ${b.availability_rate_30d >= 90 ? 'text-emerald-600' : b.availability_rate_30d >= 70 ? 'text-amber-600' : 'text-red-600'}`}>{Math.round(b.availability_rate_30d)}%</td> },
+  { key: 'lost_revenue_30d', type: 'number', label: 'إيراد ضائع', cell: b => <td className="px-3 py-2 text-xs text-center text-red-600">{b.lost_revenue_30d > 0 ? `${fmtK(b.lost_revenue_30d)} ج` : '—'}</td> },
+  { key: 'stock_status', type: 'text', label: 'حالة', cell: b => (
+    <td className="px-3 py-2 text-xs text-center">
+      <span className={`px-2 py-0.5 rounded-full text-xs ${b.stock_status === 'جيد' || b.stock_status === 'مقبول' ? 'bg-emerald-50 text-emerald-700' : b.stock_status === 'منخفض' ? 'bg-amber-50 text-amber-700' : 'bg-red-50 text-red-600'}`}>
+        {b.stock_status}
+      </span>
+    </td>) },
+]
+
 function PurchasingSection({ data }) {
   const net     = data?.demand_network
   const { sorted: branches, headerProps } = useSortableRows(data?.demand_branches || [])
+  const co = useColumnOrder('catalog.item_intel.branch_demand', BRANCH_DEMAND_COLS)
 
   if (!net) return (
     <div className="text-center py-8 text-gray-400">
@@ -590,38 +619,21 @@ function PurchasingSection({ data }) {
       {/* Per-branch breakdown */}
       {branches.length > 0 && (
         <div>
-          <h4 className="text-sm font-bold text-gray-700 mb-3">تفصيل الفروع</h4>
+          <h4 className="text-sm font-bold text-gray-700 mb-3">تفصيل الفروع <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="ms-2 font-normal" /></h4>
           <div className="overflow-x-auto">
             <table className="w-full text-sm border-collapse">
               <thead className="bg-gray-50">
                 <tr>
-                  {[['branch_name', 'text', 'الفرع'], ['abc_class', 'text', 'ABC'], ['current_stock', 'number', 'رصيد'],
-                    ['safety_stock', 'number', 'أمان'], ['monthly_avg', 'number', 'متوسط شهري'], ['gap', 'number', 'فجوة'],
-                    ['coverage_months', 'number', 'تغطية'], ['availability_rate_30d', 'number', 'توفر'],
-                    ['lost_revenue_30d', 'number', 'إيراد ضائع'], ['stock_status', 'text', 'حالة']].map(([k, t, h]) => (
-                    <SortTh key={k} {...headerProps(k, t)} className="text-right px-3 py-2 text-xs text-gray-500 font-medium border-b border-gray-100 whitespace-nowrap">{h}</SortTh>
+                  {co.ordered.map(c => (
+                    <SortTh key={c.key} {...headerProps(c.key, c.type)} className="text-right px-3 py-2 text-xs text-gray-500 font-medium border-b border-gray-100 whitespace-nowrap"
+                            colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
                   ))}
                 </tr>
               </thead>
               <tbody>
                 {branches.map(b => (
                   <tr key={b.branch_id} className="border-b border-gray-50 hover:bg-gray-50">
-                    <td className="px-3 py-2 text-xs font-medium text-gray-700 whitespace-nowrap">{b.branch_name}</td>
-                    <td className="px-3 py-2 text-center">
-                      <span className={`text-xs font-bold px-1.5 py-0.5 rounded ${b.abc_class === 'A' ? 'bg-emerald-100 text-emerald-700' : b.abc_class === 'B' ? 'bg-blue-100 text-blue-700' : b.abc_class === 'X' ? 'bg-red-50 text-red-500' : 'bg-gray-100 text-gray-600'}`}>{b.abc_class}</span>
-                    </td>
-                    <td className="px-3 py-2 text-xs text-center">{fmt(b.current_stock, 0)}</td>
-                    <td className="px-3 py-2 text-xs text-center text-amber-700">{fmt(b.safety_stock, 0)}</td>
-                    <td className="px-3 py-2 text-xs text-center">{fmt(b.monthly_avg, 1)}</td>
-                    <td className={`px-3 py-2 text-xs text-center font-medium ${b.gap > 0 ? 'text-red-600' : 'text-emerald-600'}`}>{fmt(b.gap, 1)}</td>
-                    <td className="px-3 py-2 text-xs text-center">{b.coverage_months != null ? `${fmt(b.coverage_months, 1)} شهر` : '—'}</td>
-                    <td className={`px-3 py-2 text-xs text-center ${b.availability_rate_30d >= 90 ? 'text-emerald-600' : b.availability_rate_30d >= 70 ? 'text-amber-600' : 'text-red-600'}`}>{Math.round(b.availability_rate_30d)}%</td>
-                    <td className="px-3 py-2 text-xs text-center text-red-600">{b.lost_revenue_30d > 0 ? `${fmtK(b.lost_revenue_30d)} ج` : '—'}</td>
-                    <td className="px-3 py-2 text-xs text-center">
-                      <span className={`px-2 py-0.5 rounded-full text-xs ${b.stock_status === 'جيد' || b.stock_status === 'مقبول' ? 'bg-emerald-50 text-emerald-700' : b.stock_status === 'منخفض' ? 'bg-amber-50 text-amber-700' : 'bg-red-50 text-red-600'}`}>
-                        {b.stock_status}
-                      </span>
-                    </td>
+                    {co.ordered.map(c => <Fragment key={c.key}>{c.cell(b)}</Fragment>)}
                   </tr>
                 ))}
               </tbody>

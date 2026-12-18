@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 3 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 _SYNC = T('لو ظهرت «لا توجد بيانات» فالمزامنة المالية لم تُشغَّل لهذه الفترة — اطلب من المدير تشغيلها.', 'If "no data" shows, the finance sync has not run for this period — ask the admin to run it.')
 
 _NOTE = T('شرح أوضح لكل زر في جولة «اعرض لي»', 'Clearer explanation of every button in the "Show me" tour')
@@ -297,7 +302,7 @@ SCREENS = [
         'summary': T('مؤشرات الفترة المختارة: صافي الإيرادات، إجمالي الربح وهامشه، صافي الربح، صافي المشتريات، المصروفات، صافي التدفق النقدي، قيمة المخزون، المرتجعات، الاتجاه الشهري، وتفصيل الفروع.',
                      'KPIs for the chosen period: net revenue, gross profit and margin, net profit, net purchases, expenses, net cash flow, stock value, returns, the monthly trend and a branch breakdown.'),
         'audience': T('الإدارة والمالية والمشتريات والجودة.', 'Management, finance, purchasing and quality.'),
-        'tips': [
+        'tips': [_COLUMN_DRAG_TIP,
             T('إجمالي الربح وهامشه من تكلفة سوفتيك للمباع (مش المشتريات). التدفق النقدي: الداخل = المبيعات النقدي والبطاقات ناقص المرتجعات (الآجل وخصم الفكة ورصيد العميل مش فلوس)، والسندات حسب نوعها: قبض = داخل، صرف = خارج، من غير قيود التسوية والتحويلات بين الخزن وتحصيلات الكاشير.',
               "Gross profit and margin use SOFTECH's cost of goods sold (not purchases). Cash flow: money in = cash and card sales minus refunds (credit, change discount and store credit are not money), and vouchers by their type: receipt = in, payment = out, without settlement entries, box-to-box transfers and cashier takings."),
             T('الشريط فوق تبويبات المالية بيقول البيانات اتحدّثت إمتى: الأرباح والخسائر مع كل مزامنة، والقيود والمصروفات كل ليلة ٢:١٥ لآخر ٣ شهور. لو أصفر يبقى قديمة — المدير يقدر يضغط «🔄 تحديث الآن» يحدّث الشهر الحالي.', 'The bar above the finance tabs says when the data was refreshed: P&L with every sync, journal and expenses every night at 02:15 for the last 3 months. Amber means old — an admin can press "🔄 Refresh now" to update the current month.'),_SYNC, T('«بيانات غير مكتملة» تعني أن بعض المصادر لم تُزامن بعد لهذه الفترة. لو مكتوب جنبها «التكلفة لم تُزامن بعد» أو «أساس قديم» يبقى إجمالي الربح وصافي الربح فاضيين (—) لحد ما الشهر يتزامن على تكلفة سوفتيك، وتحت الاتجاه الشهري بتتكتب الأشهر اللي لسه على الأساس القديم.', '"Incomplete data" means some sources are not synced yet for this period. If "Cost not synced yet" or "Old basis" shows next to it, gross and net profit are blank (—) until the month is synced on SOFTECH cost, and the months still on the old basis are listed under the monthly trend.')],
@@ -387,9 +392,8 @@ SCREENS = [
              'when': T('لما الشريط يقول إن البيانات قديمة وإنت محتاج أرقام دلوقتي.', 'When the bar says the data is old and you need current figures.'),
              'open_hint': T('للمدير ومسؤول النظام بس.', 'Admins and system staff only.')},
         ],
-        'updated': '2026-12-16',
-        'change_note': T('إجمالي الربح بتكلفة سوفتيك (فاضي لشهر تكلفته ما اتزامنتش)، والتدفق النقدي بيطرح المرتجعات ويقرا السندات قبض/صرف',
-                         "Gross profit on SOFTECH's cost (blank for a month whose cost is not synced); cash flow subtracts refunds and reads vouchers as receipt/payment"),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'finance.pnl',
@@ -479,7 +483,7 @@ SCREENS = [
         'summary': T('المصروفات حسب الفئة (رواتب، إيجارات، مرافق، صيانة، توصيل، تسويق، فاقد، منتهي الصلاحية…) والتصنيف الفرعي والفرع ومركز التكلفة، بفترة شهر/سنة أو نطاق تاريخ. اضغط فئة لتصفية التفاصيل.',
                      'Expenses by category (salaries, rent, utilities, maintenance, delivery, marketing, shrinkage, expired…), sub-category, branch and cost center, by month/year or a date range. Click a category to filter the details.'),
         'audience': T('الإدارة والمالية.', 'Management and finance.'),
-        'tips': [
+        'tips': [_COLUMN_DRAG_TIP,
             T('الشريط فوق تبويبات المالية بيقول البيانات اتحدّثت إمتى: الأرباح والخسائر مع كل مزامنة، والقيود والمصروفات كل ليلة ٢:١٥ لآخر ٣ شهور. لو أصفر يبقى قديمة — المدير يقدر يضغط «🔄 تحديث الآن» يحدّث الشهر الحالي.', 'The bar above the finance tabs says when the data was refreshed: P&L with every sync, journal and expenses every night at 02:15 for the last 3 months. Amber means old — an admin can press "🔄 Refresh now" to update the current month.'),_SYNC],
         'tour': [
             {'target': 'finance-freshness', 'label': T('عمر البيانات المالية', 'Finance data age'),
@@ -564,8 +568,8 @@ SCREENS = [
              'when': T('لما الشريط يقول إن البيانات قديمة وإنت محتاج أرقام دلوقتي.', 'When the bar says the data is old and you need current figures.'),
              'open_hint': T('للمدير ومسؤول النظام بس.', 'Admins and system staff only.')},
         ],
-        'updated': '2026-11-15',
-        'change_note': T('زر «🔄 تحديث الآن» على شريط عمر البيانات يعمل الآن للمدير', 'The "🔄 Refresh now" button on the data-age bar now works for admins'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'finance.receivables',
@@ -574,7 +578,7 @@ SCREENS = [
         'summary': T('مين مديون لنا على التعاقد ومن إمتى: فواتير البيع المفتوحة لحسابات التعاقد (من SOFTECH، قراءة فقط) مقسّمة حسب العمر، مع تاريخ الاستحقاق المتوقع = نهاية شهر الفاتورة + الأيام المتفق عليها، والمتأخر، والمقبوضات اللي على الحساب، والفرق مع رصيد SOFTECH. حسابات شركات التأمين بنسب التحمل المختلفة (D M S 10%، 20%…) مجمّعة تحت الشركة.',
                      'Who owes us on contract and since when: the open sales invoices of the contract accounts (from SOFTECH, read only) by age, with the expected date = end of the invoice month + the agreed days, what is overdue, receipts on account, and the difference with the SOFTECH balance. Insurance companies\' co-pay accounts (D M S 10%, 20%…) are grouped under the company.'),
         'audience': T('المالية والإدارة (الإدارة فقط — بيانات على مستوى الشركة).', 'Finance and management (management only — company-level data).'),
-        'tips': [
+        'tips': [_COLUMN_DRAG_TIP,
             T('«أيام متفق عليها» تُكتب لكل حساب من عقده، وتُحسب من نهاية شهر الفاتورة. لو مش مكتوبة، الاستحقاق المتوقع = تاريخ الفاتورة + الأيام المقاسة ويتعلّم «مقاس — غير متفق عليه». كل تعديل يتسجّل باسمك.',
               'Enter each account\'s «agreed days» from its contract; they count from the end of the invoice month. Without them, the expected date = invoice date + the measured days, labelled «measured — not agreed». Every change is logged under your name.'),
             T('«أيام مقاسة»: لو SOFTECH رابط 70% أو أكثر من مبيعات الحساب بمقبوضات، تُحسب من الربط نفسه؛ لو أقل، «تقدير — أقدم فاتورة أولاً»: كل مقبوض يسدد أقدم الفواتير.',
@@ -600,8 +604,8 @@ SCREENS = [
              'when': T('لما الشريط يقول إن البيانات قديمة وإنت محتاج أرقام دلوقتي.', 'When the bar says the data is old and you need current figures.'),
              'open_hint': T('للمدير ومسؤول النظام بس.', 'Admins and system staff only.')},
         ],
-        'updated': '2026-11-01',
-        'change_note': T('شاشة جديدة: مستحقات التعاقدات', 'New screen: contract receivables'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'finance.supplier_terms',
@@ -628,6 +632,7 @@ SCREENS = [
                        'Items open more than a year, real suppliers apart from internal accounts, with the proposed matches. Read only: they are closed in SOFTECH.')},
         ],
         'tips': [
+            _COLUMN_DRAG_TIP,
             T('مفيش شرط = مفيش تاريخ استحقاق. البرنامج مش بيخمّن، والمبلغ بيظهر في «بدون شروط». ابدأ بأكبر 10 موردين.',
               'No term = no due date. Nothing is guessed; the amount shows under «no terms». Start with the top 10 suppliers.'),
             T('الفاتورة اللي مالهاش سطور شراء في البرنامج بتبقى «غير مصنف» وتاخد شرط «كل الأصناف».',
@@ -655,9 +660,8 @@ SCREENS = [
              'when': T('لما الشريط يقول إن البيانات قديمة وإنت محتاج أرقام دلوقتي.', 'When the bar says the data is old and you need current figures.'),
              'open_hint': T('للمدير ومسؤول النظام بس.', 'Admins and system staff only.')},
         ],
-        'updated': '2026-12-16',
-        'change_note': T('«السداد في الموعد»: سند القبض من المورد (استرداد) مش بيتحسب كمدفوع، سواء اتسحب قبل تعديل الاتجاه أو بعده',
-                         '"Paid on time": a receipt from the supplier (refund) is not counted as paid, whether it was mirrored before or after the direction fix'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'finance.cash',
@@ -716,6 +720,7 @@ SCREENS = [
     },
     {
         'key': 'finance.gl_accounts',
+        'tips': [_COLUMN_DRAG_TIP],
         'routes': ['/finance/coa'],
         'title': T('دليل الحسابات', 'Chart of accounts'),
         'summary': T('دليل حسابات المالية نفسه (أكواد من 4 أرقام) اللي بيتسجل عليه دفتر الأستاذ: المجموعة، الطبيعة (مدين/دائن)، بند القائمة المالية، الطرف المطلوب، والرصيد حتى النهارده. ده دفتر المالية — مفيش أي كتابة في SOFTECH.',
@@ -738,11 +743,12 @@ SCREENS = [
              'warn': T('الاستيراد بيضيف ويحدّث بس، ومبيمسحش حساب. حساب في مجموعة غير معروفة مش بيتضاف.', 'Import only adds and updates; it never deletes an account. An account in an unknown group is not added.'),
              'open_hint': T('لمن له صلاحية تعديل الدليل (ledger.edit).', 'For users allowed to edit the chart (ledger.edit).')},
         ],
-        'updated': '2026-11-12',
-        'change_note': T('فلتر المجموعة يقبل الآن أكثر من مجموعة معاً', 'The group filter now takes several groups at once'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'finance.gl_journal',
+        'tips': [_COLUMN_DRAG_TIP],
         'routes': ['/finance/journal'],
         'title': T('القيود', 'Journal'),
         'summary': T('قيود اليومية: مراجعة المسودات واعتمادها، قيد يدوي جديد، وعكس قيد معتمد. القيد المعتمد مبيتعدلش — بيتصحح بقيد عكسي. الاعتماد بيدي القيد رقم JV-سنة-مسلسل، والسيرفر هو اللي بيقرر التوازن.',
@@ -840,12 +846,12 @@ SCREENS = [
                        'A line with an amount but no account: "✓ Balanced" does not show, and the server refuses the entry until you choose one.'),
              'open_hint': T('افتح قيداً أو «+ قيد يدوي».', 'Open an entry or "+ Manual entry".')},
         ],
-        'updated': '2026-11-20',
-        'change_note': T('«حسب النمط» في الاستثناءات: قرار واحد لكل نمط من قيود يومية المالية المختلطة',
-                         '"By pattern" in Exceptions: one decision per pattern of finance\'s mixed journal entries'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'finance.gl_parties',
+        'tips': [_COLUMN_DRAG_TIP],
         'routes': ['/finance/parties'],
         'title': T('الأطراف', 'Parties'),
         'summary': T('ربط موردي وعملاء المالية (كودهم في دفتر الأستاذ) بأشخاص SOFTECH. الترحيل التلقائي مبيستخدمش طرفاً غير «مؤكد» — فأي مستند لطرف غير مؤكد بيروح للاستثناءات، وباقي المستندات بتتسجل عادي. المطابقة اقتراح بالاسم والمالية هي اللي تؤكد.',
@@ -869,11 +875,12 @@ SCREENS = [
                        '• Filters: type (supplier/customer/employee/partner/other) and status — each takes several choices — and search.\n• A proposal shows the SOFTECH person and the basis — check the name before confirming.\n• After confirming, "Redraft" in the Journal exceptions tab turns "unmapped party" documents into drafts.\n• A party confirmed to one SOFTECH code cannot be confirmed to another person.\n• Every confirm / reject / rename is logged (who, when).'),
              'warn': T('التأكيد بيحدد على أي حساب طرف هيتسجل كل مستند مستقبلي — تأكد من الاسم.', 'Confirming decides which party account every future document posts to — check the name.')},
         ],
-        'updated': '2026-11-12',
-        'change_note': T('فلترا الحالة والنوع يقبلان الآن أكثر من اختيار معاً', 'Status and type filters now take several choices at once'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'finance.gl_rules',
+        'tips': [_COLUMN_DRAG_TIP],
         'routes': ['/finance/rules'],
         'title': T('قواعد الترحيل', 'Posting rules'),
         'summary': T('القواعد اللي بتحوّل مستندات SOFTECH لقيود مسودة على حسابات المالية، وجداول الربط (خزينة/بنك ← حساب وفرع، مصروف ← حساب، تسوية البطاقات). التعديل ما بيغيّرش الماضي: كل حفظ بيعمل إصدار جديد ساري من تاريخ، والإصدار القديم يفضل مقروء. مفيش حذف.',
@@ -919,9 +926,8 @@ SCREENS = [
                        '• Branch cash boxes take their own branch; bank accounts post to head office (the company).\n• A bank/card/sister-company map without a branch is refused (no empty branch on an entry line); a sister company takes head office.\n• SOFTECH values missing a map that cause exceptions are highlighted.\n• The edit is logged with before and after; then "Redraft" applies it.'),
              'open_hint': T('تبويب «جداول الربط».', 'The "Maps" tab.')},
         ],
-        'updated': '2026-12-16',
-        'change_note': T('سندات المورد والعميل فيها مبلغ «deductions» (خصم + ضريبة + دمغة + أخرى) تقدر تستخدمه في سطر قاعدة',
-                         'Supplier and customer vouchers carry a "deductions" amount (discount + tax + stamp + other) you can use in a rule line'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'finance.gl_trial_balance',
@@ -1192,6 +1198,7 @@ SCREENS = [
              'open_hint': T('اضغط «تعديل» على شيك.', 'Press "Edit" on a cheque.')},
         ],
         'tips': [
+            _COLUMN_DRAG_TIP,
             T('الشيكات اللي لسه «لم يُصدَر» في خطة نشطة بتظهر في «النقدية ١٣ أسبوع» في أسبوع استحقاقها؛ الصادر منها بيظهر من SOFTECH.',
               'Cheques still «not issued» in an active plan show in the «13-week cash view» in their due week; issued ones come from SOFTECH.'),
             T('كل إجراء بيتحقق من صلاحيتك على السيرفر (مصفوفة الصلاحيات، موديول الشيكات): التفعيل والإلغاء يحتاجوا «اعتماد»، وتسجيل شيك «تمّ الصرف» أو «ارتدّ» يحتاج «إنهاء».',
@@ -1200,8 +1207,8 @@ SCREENS = [
               'A "cleared" or "cancelled" cheque is final, and the cheques of a plan change only while it is "active".'),
         ],
 
-        'updated': '2026-11-01',
-        'change_note': T('جولة «اعرض لي» رجعت كاملة: شرح كل خطوة مع تلميح الزر', 'The full "Show me" tour is back: every step\'s explanation with its button hint'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'finance.payments',
@@ -1454,12 +1461,13 @@ SCREENS = [
              'open_hint': T('داخل نافذة «معالجة». يحتاج صلاحية «اعتماد».', 'Inside the "Handle" box. Needs "approve" permission.')},
         ],
         'tips': [
+            _COLUMN_DRAG_TIP,
             T('كل إجراء بيتحقق من صلاحيتك على السيرفر (مصفوفة الصلاحيات، موديول المالية): العرض يحتاج «عرض»، «حل الاستثناء» و«تجاهل» يحتاجوا «اعتماد»، الإسناد يحتاج «إسناد» أو «اعتماد»، ورفع كشف يحتاج «إضافة».',
               'Every action is checked on the server (Permissions Matrix, finance module): viewing needs "view", "Resolve" and "Ignore" need "approve", assigning needs "assign" or "approve", and uploading a statement needs "create".'),
         ],
 
-        'updated': '2026-11-06',
-        'change_note': T('«مدير الجودة» و«المحاسب» بقوا يشوفوا الشاشة دي في القائمة.', 'Quality managers and accountants now see this screen in the menu.'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'finance.reconciliation',
@@ -1476,6 +1484,7 @@ SCREENS = [
         ],
         'related': ['invoices.main', 'replacement.cases'],
         'tips': [
+            _COLUMN_DRAG_TIP,
             T('اتجاه السند من نوعه في سوفتيك: صرف (20) = دفعنا للمورد وبيقلل اللي علينا، قبض (10) = المورد رجّع لنا فلوس وبيزوّد اللي علينا — في معادلة الحصر وكشف الحساب، وفي السندات القديمة كمان (بيتقرا من النوع وقت العرض). والعملاء هم كود نوع الطرف 10 بس (موظفين وشركاء وغيرهم مش داخلين).',
               "A voucher's direction is its SOFTECH type: payment (20) = we paid the supplier and it lowers what we owe; receipt (10) = the supplier refunded us and it raises what we owe — in the ledger equation and the statement, old vouchers included (it is read from the type when shown). Customers are party type 10 only (employees, partners and others are left out)."),
             T('جانب العملاء (التعاقدات) بيتقرا لحسابات التعاقد المتابَعة بس، ومقترحات الربط مش بتشتغل له — المستحقات في «المالية» ← «مستحقات التعاقدات».',
@@ -1485,6 +1494,8 @@ SCREENS = [
               '"🖊 Write to SOFTECH" is a separate step after approval, admins only. While a server setting keeps it off it shows a "dry run" and writes nothing.'),
             T('وقت الكتابة النظام بيقرا الفاتورة من SOFTECH من جديد ويقفلها لحد ما يخلص. لو حد سدد جزء منها من وقت الاعتماد والمتبقي مبقاش يكفي المبلغ، أو الربط ده لقاه موجود أصلاً، مفيش حاجة بتتكتب: بيظهر «would over-pay invoice» أو «already in SOFTECH» ويتسجّل «تعارض» بالرصيد وقت الاعتماد والرصيد دلوقتي. راجع المطابقة قبل ما تحاول تاني.',
               'At write time the system re-reads the invoice from SOFTECH and locks it until it is done. If someone paid part of it since the approval and the remaining balance no longer covers the amount, or the link is already there, nothing is written: it shows «would over-pay invoice» or «already in SOFTECH» and records a «conflict» with the balance at approval and the balance now. Review the match before trying again.'),
+            T('في «الاستثناءات»: علّم الحالات بالمربع أو مسافة، وShift+نقر (أو Shift+↑/↓) يعلّم مدى كامل، والمربع «تحديد الكل» يعلّم كل الصفحة. شريط القرار يظهر أسفل الشاشة بعد التعليم؛ المقترحات (الاعتماد/الكتابة) ليها تحديدها المنفصل.',
+              'In "Exceptions": tick cases with the box or Space, Shift+click (or Shift+↑/↓) ticks a whole range, and "Select all" ticks the page. The decision bar appears at the bottom once rows are ticked; Proposals (approve/write) keep their own separate selection.'),
         ],
         'tour': [
             {'target': 'finance-reconciliation-freshness', 'label': T('آخر تشغيل للتسوية', 'Last reconciliation run'),
@@ -1631,7 +1642,7 @@ SCREENS = [
                        'Tick cases, write a note, then "🔍 Investigating", "✅ Resolved", "🚫 Not an error" or "↩️ Reopen".'),
              'warn': T('«تم الحل» و«ليس خطأ» محتاجين سبب. القرار لا يُفرج عن مطابقة موقوفة — اعتمدها يدوياً.',
                        '"Resolved" and "Not an error" need a reason. A decision does not release a held match — approve it by hand.'),
-             'open_hint': T('تبويب «الاستثناءات».', 'The "Exceptions" tab.')},
+             'open_hint': T('تبويب «الاستثناءات»، علّم حالة أو أكتر ليظهر شريط القرار أسفل الشاشة.', 'The "Exceptions" tab; tick one or more cases and the decision bar appears at the bottom.')},
             {'target': 'finance-reconciliation-unpaid-filter',
              'label': T('غير مسددة فعلياً · تحت المراجعة · …', 'Truly unpaid · Under review · …'),
              'text': T('اختر أي فواتير تُعرض: بلا سند، تحت المراجعة، كل المفتوح، أو المسددة جزئياً.', 'Choose which invoices show: no voucher, under review, all open, or partly paid.'),
@@ -1674,12 +1685,13 @@ SCREENS = [
              'when': T('قبل مطالبة المورد بمرتجع أو مراجعة سند اتصحّح.', 'Before claiming a return from a supplier or reviewing a corrected voucher.'),
              'open_hint': T('تبويب «غير المسددة (للمالية)».', 'The "Unpaid (for finance)" tab.')},
         ],
-        'updated': '2026-12-17',
-        'change_note': T('الكتابة في SOFTECH بتقرا الفاتورة وتقفلها جوه نفس العملية، ولو الرصيد اتغيّر ومبقاش يكفي بتترجع من غير ما تكتب حاجة وتتسجّل «تعارض». وقبلها: سند القبض من المورد (استرداد) بيزوّد الرصيد بدل ما يقلله، ومش بيظهر كدفعة في «المدفوعات غير المكتملة» سواء اتسحب قبل التعديل أو بعده؛ العملاء نوع 10 بس',
-                         'Writing to SOFTECH now reads and locks the invoice inside the same transaction; if the balance changed and no longer covers it, the write is undone with nothing written and recorded as a «conflict». Before that: a receipt from a supplier (refund) now raises the balance instead of lowering it, and is not listed as a payment under "incomplete payments" whether it was mirrored before or after the fix; customers are type 10 only'),
+        'updated': '2026-12-18',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل. وكمان: الكتابة في SOFTECH بتقرا الفاتورة وتقفلها جوه نفس العملية، ولو الرصيد اتغيّر ومبقاش يكفي بتترجع من غير ما تكتب حاجة وتتسجّل «تعارض». وقبلها: سند القبض من المورد (استرداد) بيزوّد الرصيد بدل ما يقلله، ومش بيظهر كدفعة في «المدفوعات غير المكتملة» سواء اتسحب قبل التعديل أو بعده؛ العملاء نوع 10 بس',
+                         'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it. Also: writing to SOFTECH now reads and locks the invoice inside the same transaction; if the balance changed and no longer covers it, the write is undone with nothing written and recorded as a «conflict». Before that: a receipt from a supplier (refund) now raises the balance instead of lowering it, and is not listed as a payment under "incomplete payments" whether it was mirrored before or after the fix; customers are type 10 only'),
     },
     {
         'key': 'finance.gl_close',
+        'tips': [_COLUMN_DRAG_TIP],
         'routes': ['/finance/close'],
         'title': T('إقفال الفترة', 'Period close'),
         'summary': T('إقفال الشهور واحد واحد: شروط الإقفال، بضاعة آخر المدة من سوفتيك وقيد الإقفال، وإعادة الفتح بسبب مكتوب. وأدوات التسليم: استيراد قيود المالية اليدوية ومطابقة دفاترها مع الدفتر العام.',
@@ -1741,11 +1753,12 @@ SCREENS = [
              'text': T('ارفع ملف المالية وهتنزّل تقرير بالفروق مع الدفتر العام، ومعاه عدد الفروق وإجماليها.', 'Upload the finance file to download a report of differences against the ledger, with the count and total.'),
              'open_hint': T('تبويب «الاستيراد والمطابقة».', 'The "Import and validation" tab.')},
         ],
-        'updated': '2026-11-07',
-        'change_note': T('إقفال الفترة: تنبيه التغييرات المتأخرة اللي لسه مش متصححة، وحالة «شهره مقفول» في الاستيراد، وإعادة محاولة الإقفال العالق بعد ٣٠ دقيقة، وأي الفحوصات بتمنع الإقفال، ومخازن الحجر، و2409 لكل فرع', 'Period close: the warning for late changes not corrected yet, the "month closed" import status, retrying a stuck close after 30 minutes, which checks block a close, quarantine stores, and 2409 per branch'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'finance.gl_subledgers',
+        'tips': [_COLUMN_DRAG_TIP],
         'routes': ['/finance/subledgers'],
         'title': T('الأستاذ المساعد', 'Sub-ledgers'),
         'summary': T('أرصدة الموردين والدائنين وأوراق الدفع والعملاء والعاملين والشركاء طرف بطرف، مربوطة بحساباتها في الدفتر العام. افتتاحي ومدين ودائن وختامي لأي فترة.',
@@ -1779,11 +1792,12 @@ SCREENS = [
              'when': T('لما رصيد طرف محتاج مراجعة بالمستندات.', 'When a party balance needs checking against its documents.'),
              'open_hint': T('تبويب «الموردون» أو «العملاء».', 'The "Suppliers" or "Customers" tab.')},
         ],
-        'updated': '2026-11-07',
-        'change_note': T('شاشة جديدة: الأستاذ المساعد', 'New screen: sub-ledgers'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'finance.gl_softech_compare',
+        'tips': [_COLUMN_DRAG_TIP],
         'routes': ['/finance/softech-compare'],
         'title': T('مقارنة سوفتيك', 'SOFTECH comparison'),
         'summary': T('الدفتر العام جنب سوفتيك لشهر واحد: مبيعات ومشتريات ومصروفات ومخزون وأرصدة الموردين، فرع بفرع. الفرق اللي فوق حد التسامح لازم يتفسّر قبل إقفال الشهر.',
@@ -1806,7 +1820,7 @@ SCREENS = [
              'warn': T('التفسير مش بيغيّر أي رقم، بس بيسجّل السبب باسمك وتاريخه.', 'An explanation changes no figure; it records the reason with your name and date.'),
              'open_hint': T('اضغط أي صف في الجدول.', 'Click any row in the grid.')},
         ],
-        'updated': '2026-11-12',
-        'change_note': T('فلتر الفحص يقبل الآن أكثر من فحص معاً', 'The check filter now takes several checks at once'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
 ]

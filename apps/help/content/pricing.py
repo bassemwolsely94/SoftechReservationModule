@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 2 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 # Longer explanations ("more") shared by the screen tours and the module tour.
 PR_MORE_NEW = T(
     'استخدمه لما سعر صنف أو خصمه في SOFTECH محتاج يتغيّر (تسعيرة جديدة، خصم مورد اتغيّر…).\n'
@@ -256,7 +261,7 @@ SCREENS = [
             {'text': T('للاعتماد يجب ربط حسابك بمستخدم SOFTECH (من إعدادات المستخدم)؛ التعديل يظهر في SOFTECH كأنك أجريته بنفسك.', 'To approve, your account must be linked to a SOFTECH user (in user settings); the change appears in SOFTECH as if you made it yourself.'),
              'roles': ['admin']},
         ],
-        'tips': [T('لا تعدّل سعر الوحدة أو السعر شامل الضريبة — يُحسبان من سعر العبوة.', 'Never edit the unit price or the price with VAT — they are derived from the pack price.'),
+        'tips': [_COLUMN_DRAG_TIP, T('لا تعدّل سعر الوحدة أو السعر شامل الضريبة — يُحسبان من سعر العبوة.', 'Never edit the unit price or the price with VAT — they are derived from the pack price.'),
                  T('إصلاح النسخ للفروع بيعمل «إعادة ختم» على الرئيسي (الطريقة الأصلية). الكتابة المباشرة على سيرفر الفرع ماعادتش بتحصل إلا لو اتطلبت صراحةً؛ «أصلح الآن» من غير الطلب ده بيعمل إعادة الختم بس.',
                    'Repairing replication to branches re-stamps the item at HQ (the native way). A direct write on a branch server only happens when asked for explicitly; "Fix now" without that request does the re-stamp only.'),
                  T('تغيير سعر صنف عليه ضريبة مش بيحدّث «ضريبة الوحدة» في SOFTECH (itemsalestax) — طريقة حسابها الأصلية لسه مش معروفة، والطلب المنفّذ بيسجّل ده.',
@@ -436,8 +441,8 @@ SCREENS = [
              'text': T('يلغي الصنف المختار ويرجّع خانة البحث عشان تختار صنف تاني.', 'Clears the chosen item and brings the search box back so you can pick another.'),
              'when': T('لو اخترت صنف غلط أو العميل غيّر رأيه.', 'When you picked the wrong item or the customer changed their mind.')},
         ],
-        'updated': '2026-12-16',
-        'change_note': T('إصلاح النسخ: الكتابة المباشرة على سيرفر الفرع بقت بطلب صريح بس، و«أصلح الآن» بيعمل إعادة ختم على الرئيسي.', 'Replication repair: a direct write on a branch server now needs an explicit request; "Fix now" re-stamps at HQ.'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'pricing.alignment',
@@ -451,7 +456,7 @@ SCREENS = [
             T('حدد الأصناف ثم «تطبيق المقترح لكل صنف» أو «تعيين موحّد» لمنشأ/تصنيف خصم جديد ← «تطبيق على SOFTECH».', 'Select items then "Apply each item\'s suggestion" or "Uniform assignment" of a new origin/discount class → "Apply to SOFTECH".'),
             T('لو لا يوجد تصنيف مطابق: «تصنيف جديد» ← معاينة الصف المقترح ← «إنشاء في SOFTECH» (يُنسخ صف قالب مع تغيير الكود والاسم فقط).', 'If no matching class exists: "New class" → preview the proposed row → "Create in SOFTECH" (a template row is copied, changing only code and name).'),
         ],
-        'tips': [T('التغييرات تصل للفروع خلال دقائق بعد الكتابة على الرئيسي.', 'Changes reach branches within minutes after writing to HQ.'),
+        'tips': [_COLUMN_DRAG_TIP, T('التغييرات تصل للفروع خلال دقائق بعد الكتابة على الرئيسي.', 'Changes reach branches within minutes after writing to HQ.'),
                  T('نقل صنف لتصنيف خصم تعاقد ملوش نسب تعاقد في SOFTECH بيترفض للصنف ده (نقطة البيع كانت هتلغي خصم التعاقدات عليه). ضيف نسب التعاقد للتصنيف في SOFTECH الأول.',
                    'Moving an item to a contract-discount class with no contract rates in SOFTECH is refused for that item (the POS would drop every contract discount on it). Add the class\'s contract rates in SOFTECH first.')],
         'workflows': [],
@@ -542,7 +547,7 @@ SCREENS = [
                  '• «✨ تطبيق المقترح لكل صنف» بيدّي كل صنف المنشأ/تصنيف الخصم المناسب لفئته ونسبته.\n• أو «تعيين موحّد»: اختار منشأ و/أو تصنيف خصم جديد ثم «✔ تطبيق على SOFTECH» لكل الأصناف المحددة.\n• الاتنين بيكتبوا فعلاً في SOFTECH على الرئيسي باسم مستخدم SOFTECH بتاعك وبعد تأكيد، والتغيير بينتشر للفروع (الرسالة بتقول حوالي 30 دقيقة). للمدير بس.',
                  '• "✨ Apply each item\'s suggestion" gives each item the origin/discount class that fits its category and rate.\n• Or a uniform assignment: pick a new origin and/or discount class, then "✔ Apply to SOFTECH" for all selected items.\n• Both really write to SOFTECH on HQ under your SOFTECH user after a confirmation, and the change spreads to branches (the message says about 30 minutes). Admins only.')},
         ],
-        'updated': '2026-12-16',
-        'change_note': T('النقل لتصنيف خصم تعاقد ملوش نسب تعاقد في SOFTECH بقى بيترفض للصنف.', 'Moving an item to a contract-discount class with no contract rates in SOFTECH is now refused for that item.'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
 ]

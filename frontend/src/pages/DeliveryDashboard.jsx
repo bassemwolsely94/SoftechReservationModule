@@ -11,6 +11,8 @@ import useHelpTab from '../help/useHelpTab'
 import { fa } from '../utils/flowArrow'
 import { cairoDaysAgo, cairoToday } from '../utils/cairoDate'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 import useSortableRows from '../hooks/useSortableRows'
 import MultiSelectFilter from '../components/MultiSelectFilter'
 import BranchMultiSelect from '../components/BranchMultiSelect'
@@ -113,7 +115,42 @@ function WhatsAppButton({ orderId, phone, size = 'sm' }) {
   )
 }
 
-function OrderItems({ orderId }) {
+// order lines: code first, then the item name; each user may drag their own order. Amounts as before.
+const ITEM_COLUMNS = [
+  { key: 'item_code', type: 'text', label: 'كود', th: 'text-right px-3 py-2 font-semibold text-gray-600',
+    cell: item => <td key="item_code" className="px-3 py-2 font-mono text-gray-500 text-[11px]">{item.item_code}</td> },
+  { key: 'item_name', type: 'text', label: 'اسم الصنف', th: 'text-right px-3 py-2 font-semibold text-gray-600', cell: item => (
+    <td key="item_name" className="px-3 py-2 text-gray-800 max-w-[280px]">
+      <div className="whitespace-normal break-words">{item.item_name}</div>
+    </td>) },
+  { key: 'quantity', type: 'number', label: 'الكمية', th: 'text-center px-3 py-2 font-semibold text-gray-600', cell: item => (
+    <td key="quantity" className="px-3 py-2 text-center font-mono">
+      {fmt(item.quantity, 0)}
+      {item.supplied_qty != null && item.supplied_qty !== item.quantity && (
+        <span className="text-amber-500 mr-1">/{fmt(item.supplied_qty)}</span>
+      )}
+    </td>) },
+  { key: 'sale_price', type: 'number', label: 'سعر الوحدة', th: 'text-center px-3 py-2 font-semibold text-gray-600', cell: item => (
+    <td key="sale_price" className="px-3 py-2 text-center font-mono text-gray-500 line-through">
+      {item.discount_pct > 0 ? fmt(item.sale_price, 2) : '—'}
+    </td>) },
+  { key: 'discount_pct', type: 'number', label: 'خصم %', th: 'text-center px-3 py-2 font-semibold text-red-500', cell: item => (
+    <td key="discount_pct" className="px-3 py-2 text-center">
+      {item.discount_pct > 0 ? (
+        <span className="px-1.5 py-0.5 bg-red-50 text-red-600 rounded font-semibold">
+          {fmt(item.discount_pct, 0)}%
+        </span>
+      ) : '—'}
+    </td>) },
+  { key: 'trans_price', type: 'number', label: 'السعر الفعلي', th: 'text-center px-3 py-2 font-semibold text-gray-600',
+    cell: item => <td key="trans_price" className="px-3 py-2 text-center font-mono">{fmt(item.trans_price, 2)}</td> },
+  { key: 'line_total', type: 'number', label: 'الإجمالي', th: 'text-left px-3 py-2 font-semibold text-gray-700', cell: item => (
+    <td key="line_total" className="px-3 py-2 text-left font-mono font-semibold text-gray-800">
+      {fmt(item.line_total, 2)} ج.م
+    </td>) },
+]
+
+export function OrderItems({ orderId }) {   // exported for its column-order test
   const { data: items = [], isLoading, isError } = useQuery({
     queryKey: ['delivery-items', orderId],
     queryFn:  () => deliveryApi.getItems(orderId).then(r => r.data),
@@ -122,71 +159,55 @@ function OrderItems({ orderId }) {
 
   // the whole order is loaded → sort in the browser (hook before the early returns); the footer stays last
   const lines = useSortableRows(items)
+  const co = useColumnOrder('delivery.order.items', ITEM_COLUMNS)
 
   if (isLoading) return <div className="text-center py-6 text-gray-400 animate-pulse text-sm">جاري تحميل الأصناف…</div>
   if (isError)   return <div className="text-center py-6 text-red-400 text-sm">تعذر تحميل الأصناف</div>
   if (!items.length) return <div className="text-center py-6 text-gray-400 text-sm">لا توجد بيانات أصناف متاحة</div>
 
   const totalSaved = items.reduce((s, i) => s + (i.amount_saved || 0), 0)
+  // the footer total stays under «الإجمالي» wherever that column is; the count fills the other side
+  const totalAt = co.ordered.findIndex(c => c.key === 'line_total')
+  const before = totalAt
+  const after = co.ordered.length - totalAt - 1
+  const countCell = span => (
+    <td colSpan={span} className="px-3 py-2 text-left text-xs text-gray-500">
+      {items.length} صنف
+      {totalSaved > 0 && (
+        <span className="mr-3 text-green-600 font-medium">
+          وفّرت: {fmt(totalSaved, 2)} ج.م 🎉
+        </span>
+      )}
+    </td>
+  )
 
   return (
     <div>
+      {co.isCustom && <div className="flex justify-end mb-1"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>}
       <div className="overflow-x-auto rounded-lg border border-gray-200">
         <table className="w-full text-xs">
           <thead className="bg-gray-50">
             <tr>
-              <SortTh {...lines.headerProps('item_code', 'text')} className="text-right px-3 py-2 font-semibold text-gray-600">كود</SortTh>
-              <SortTh {...lines.headerProps('item_name', 'text')} className="text-right px-3 py-2 font-semibold text-gray-600">اسم الصنف</SortTh>
-              <SortTh {...lines.headerProps('quantity', 'number')} className="text-center px-3 py-2 font-semibold text-gray-600">الكمية</SortTh>
-              <SortTh {...lines.headerProps('sale_price', 'number')} className="text-center px-3 py-2 font-semibold text-gray-600">سعر الوحدة</SortTh>
-              <SortTh {...lines.headerProps('discount_pct', 'number')} className="text-center px-3 py-2 font-semibold text-red-500">خصم %</SortTh>
-              <SortTh {...lines.headerProps('trans_price', 'number')} className="text-center px-3 py-2 font-semibold text-gray-600">السعر الفعلي</SortTh>
-              <SortTh {...lines.headerProps('line_total', 'number')} className="text-left px-3 py-2 font-semibold text-gray-700">الإجمالي</SortTh>
+              {co.ordered.map(c => (
+                <SortTh key={c.key} {...lines.headerProps(c.key, c.type)} className={c.th}
+                        colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+              ))}
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {lines.sorted.map((item, i) => (
               <tr key={i} className="hover:bg-gray-50/50">
-                <td className="px-3 py-2 font-mono text-gray-500 text-[11px]">{item.item_code}</td>
-                <td className="px-3 py-2 text-gray-800 max-w-[280px]">
-                  <div className="whitespace-normal break-words">{item.item_name}</div>
-                </td>
-                <td className="px-3 py-2 text-center font-mono">
-                  {fmt(item.quantity, 0)}
-                  {item.supplied_qty != null && item.supplied_qty !== item.quantity && (
-                    <span className="text-amber-500 mr-1">/{fmt(item.supplied_qty)}</span>
-                  )}
-                </td>
-                <td className="px-3 py-2 text-center font-mono text-gray-500 line-through">
-                  {item.discount_pct > 0 ? fmt(item.sale_price, 2) : '—'}
-                </td>
-                <td className="px-3 py-2 text-center">
-                  {item.discount_pct > 0 ? (
-                    <span className="px-1.5 py-0.5 bg-red-50 text-red-600 rounded font-semibold">
-                      {fmt(item.discount_pct, 0)}%
-                    </span>
-                  ) : '—'}
-                </td>
-                <td className="px-3 py-2 text-center font-mono">{fmt(item.trans_price, 2)}</td>
-                <td className="px-3 py-2 text-left font-mono font-semibold text-gray-800">
-                  {fmt(item.line_total, 2)} ج.م
-                </td>
+                {co.ordered.map(c => c.cell(item))}
               </tr>
             ))}
           </tbody>
           <tfoot className="bg-gray-50 border-t border-gray-200">
             <tr>
-              <td colSpan={6} className="px-3 py-2 text-left text-xs text-gray-500">
-                {items.length} صنف
-                {totalSaved > 0 && (
-                  <span className="mr-3 text-green-600 font-medium">
-                    وفّرت: {fmt(totalSaved, 2)} ج.م 🎉
-                  </span>
-                )}
-              </td>
+              {before > 0 && countCell(before)}
               <td className="px-3 py-2 text-left font-mono font-bold text-gray-800">
                 {fmt(items.reduce((s, i) => s + (i.line_total || 0), 0), 2)} ج.م
               </td>
+              {after > 0 && (before > 0 ? <td colSpan={after} /> : countCell(after))}
             </tr>
           </tfoot>
         </table>

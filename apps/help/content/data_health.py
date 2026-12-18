@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 4 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 _RULES_TAB = T('افتح تبويب «📜 القواعد» — للمدير فقط.', 'Open the "📜 Rules" tab — admin only.')
 _RULE_ROW = T('في «📜 القواعد» اضغط سطر أي قاعدة يفتح محررها تحته.', 'On "📜 Rules", click any rule row to open its editor under it.')
 _HELD_TAB = T('افتح تبويب «🗄️ الملفات المحجوزة» — للمدير فقط.', 'Open the "🗄️ Held files" tab — admin only.')
@@ -142,6 +147,7 @@ SCREENS = [
                        '"—" means the count was not computed in the last measurement.')},
         ],
         'tips': [
+            _COLUMN_DRAG_TIP,
             T('القياس اليومي يكفي عادةً. «تحديث الآن» يقيس الجداول والملفات فورًا وقد يأخذ دقائق؛ الضغط مرتين لا يشغّل قياسين.',
               'The daily measurement is usually enough. "Refresh now" measures tables and files at once and can take minutes; pressing it twice does not start two.'),
             T('كل الجداول في الشاشة تترتب بالضغط على عنوان العمود.', 'Every table on the screen sorts by clicking a column header.'),
@@ -193,6 +199,7 @@ SCREENS = [
                        'Counts only, with the owner, the change and a link to the screen that fixes it. This screen fixes nothing.'),
              'open_hint': T('افتح تبويب «🧩 المشكلات».', 'Open the "🧩 Problems" tab.')},
         ],
-        'updated': '2026-11-12',
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
 ]

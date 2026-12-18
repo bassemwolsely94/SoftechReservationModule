@@ -3,7 +3,7 @@
  * Covers: near-expiry KPIs by store role (P-26), live expiry balances, purchase-expiry audit,
  * supplier return-window calendar (P-29), rebalancing, disposal / return ledger
  */
-import { useState, useMemo } from 'react'
+import { Fragment, useState, useMemo } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { batchesApi, branchesApi, transfersApi } from '../api/client'
@@ -16,6 +16,8 @@ import ReturnWindowTab from '../components/ReturnWindowTab'
 import NearExpiryWorklistTab from '../components/NearExpiryWorklistTab'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 import MultiSelectFilter from '../components/MultiSelectFilter'
 import BranchMultiSelect from '../components/BranchMultiSelect'
 import { ConfirmButton } from '../components/InlineConfirm'
@@ -56,6 +58,13 @@ const RISK_BADGE = {
   low:      { label: 'منخفضة', cls: 'bg-green-100 text-green-700' },
 }
 
+// ── movable columns (grid wave 2): headers + cells follow each user's saved order ──
+// columns: [{ key, label, sort?, type?, th?, title?, pinned?, cell: row => <td …/> }]
+const heads = (co, hp) => co.ordered.map(c => (
+  <SortTh key={c.key} {...(c.sort && hp ? hp(c.sort, c.type) : {})} className={c.th} title={c.title}
+          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>))
+const cells = (co, row) => co.ordered.map(c => <Fragment key={c.key}>{c.cell(row)}</Fragment>)
+
 function KpiCard({ label, value, sub, color = 'text-gray-900' }) {
   return (
     <div className="bg-white rounded-xl border border-gray-200 p-5">
@@ -80,6 +89,29 @@ function RebalanceModal({ row, fromBranch, onClose }) {
     }).then(r => r.data),
   })
   const { sorted: planRows, headerProps: planHp } = useSortableRows(data?.plan || [])
+  const planCols = [
+    { key: 'to_branch_name', sort: 'to_branch_name', type: 'text', th: 'px-2 py-2 text-right', label: 'إلى فرع',
+      cell: p => <td className="px-2 py-2 font-medium">{p.to_branch_name}</td> },
+    { key: 'qty', sort: 'qty', type: 'number', th: 'px-2 py-2 text-right', label: 'الكمية المقترحة',
+      cell: p => <td className="px-2 py-2 font-semibold text-green-700">{p.qty}</td> },
+    { key: 'target_qty', sort: 'target_qty', type: 'number', th: 'px-2 py-2 text-right', label: 'رصيده الآن',
+      cell: p => <td className="px-2 py-2 text-gray-600">{p.target_qty}</td> },
+    { key: 'velocity_per_day', sort: 'velocity_per_day', type: 'number', th: 'px-2 py-2 text-right', label: 'معدل بيعه/يوم',
+      cell: p => <td className="px-2 py-2 text-gray-600">{p.velocity_per_day}</td> },
+    { key: 'action', pinned: true, th: 'px-2 py-2', label: null, cell: p => (
+      <td className="px-2 py-2">
+        {done[p.to_branch] ? (
+          <span className="text-green-600 text-xs">✓ تم إنشاء الطلب</span>
+        ) : (
+          <button data-tour="batches-main-rebalance-create"
+            onClick={() => createTransfer.mutate(p)}
+            disabled={createTransfer.isPending}
+            className="px-3 py-1 text-xs bg-brand-600 text-white rounded-lg hover:bg-brand-700 disabled:opacity-50">
+            إنشاء طلب تحويل
+          </button>
+        )}
+      </td>) },
+  ]
 
   const createTransfer = useMutation({
     mutationFn: (p) => transfersApi.create({
@@ -91,6 +123,7 @@ function RebalanceModal({ row, fromBranch, onClose }) {
     onSuccess: (_res, p) => setDone(d => ({ ...d, [p.to_branch]: true })),
     onError: (e) => setErr(e.response?.data?.detail || 'تعذّر إنشاء طلب التحويل'),
   })
+  const pco = useColumnOrder('batches.rebalance_plan', planCols)
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50" dir="rtl">
@@ -99,7 +132,8 @@ function RebalanceModal({ row, fromBranch, onClose }) {
           <h3 className="text-lg font-bold">إعادة توزيع بين الفروع</h3>
           <button onClick={onClose} className="text-gray-400 hover:text-gray-700 text-xl leading-none">×</button>
         </div>
-        <p className="text-sm text-gray-500 mb-4">{row.item_name} — كود {row.item_code}</p>
+        <p className="text-sm text-gray-500 mb-4">{row.item_name} — كود {row.item_code}
+          <ColumnOrderReset isCustom={pco.isCustom} reset={pco.reset} className="ms-2" /></p>
 
         {isLoading ? (
           <div className="text-center py-10 text-gray-400">جاري حساب الاقتراح…</div>
@@ -126,34 +160,11 @@ function RebalanceModal({ row, fromBranch, onClose }) {
             ) : (
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="bg-gray-50 border-b">
-                    <SortTh {...planHp('to_branch_name', 'text')} className="px-2 py-2 text-right">إلى فرع</SortTh>
-                    <SortTh {...planHp('qty', 'number')} className="px-2 py-2 text-right">الكمية المقترحة</SortTh>
-                    <SortTh {...planHp('target_qty', 'number')} className="px-2 py-2 text-right">رصيده الآن</SortTh>
-                    <SortTh {...planHp('velocity_per_day', 'number')} className="px-2 py-2 text-right">معدل بيعه/يوم</SortTh>
-                    <th className="px-2 py-2"></th>
-                  </tr>
+                  <tr className="bg-gray-50 border-b">{heads(pco, planHp)}</tr>
                 </thead>
                 <tbody>
                   {planRows.map(p => (
-                    <tr key={p.to_branch} className="border-b border-gray-100">
-                      <td className="px-2 py-2 font-medium">{p.to_branch_name}</td>
-                      <td className="px-2 py-2 font-semibold text-green-700">{p.qty}</td>
-                      <td className="px-2 py-2 text-gray-600">{p.target_qty}</td>
-                      <td className="px-2 py-2 text-gray-600">{p.velocity_per_day}</td>
-                      <td className="px-2 py-2">
-                        {done[p.to_branch] ? (
-                          <span className="text-green-600 text-xs">✓ تم إنشاء الطلب</span>
-                        ) : (
-                          <button data-tour="batches-main-rebalance-create"
-                            onClick={() => createTransfer.mutate(p)}
-                            disabled={createTransfer.isPending}
-                            className="px-3 py-1 text-xs bg-brand-600 text-white rounded-lg hover:bg-brand-700 disabled:opacity-50">
-                            إنشاء طلب تحويل
-                          </button>
-                        )}
-                      </td>
-                    </tr>
+                    <tr key={p.to_branch} className="border-b border-gray-100">{cells(pco, p)}</tr>
                   ))}
                 </tbody>
               </table>
@@ -194,6 +205,32 @@ function RebalanceWorklistTab() {
     onError: (e) => setErr(e.response?.data?.detail || 'تعذّر إنشاء طلب التحويل'),
   })
   const fmt = v => Number(v || 0).toLocaleString('en-US', { maximumFractionDigits: 0 })
+  const rescueCols = [
+    { key: 'item_name', sort: 'item_name', type: 'text', th: 'px-2 py-2', label: 'الصنف',
+      cell: r => <td className="px-2 py-1.5">{r.item_name}<div className="text-[11px] text-gray-400">{r.item_code}</div></td> },
+    { key: 'batch_no', sort: 'batch_no', type: 'text', label: 'التشغيلة', cell: r => <td className="font-mono text-xs">{r.batch_no || '—'}</td> },
+    { key: 'expiry', sort: 'expiry', type: 'date', label: 'الصلاحية',
+      cell: r => <td>{r.expiry}<div className={`text-[11px] ${r.days_to_expiry < 60 ? 'text-red-600' : 'text-gray-400'}`}>{r.days_to_expiry} يوم</div></td> },
+    { key: 'from_branch_name', sort: 'from_branch_name', type: 'text', label: 'من فرع', cell: r => <td>{r.from_branch_name}</td> },
+    { key: 'to_branch_name', sort: 'to_branch_name', type: 'text', label: 'إلى فرع', cell: r => <td>{r.to_branch_name}</td> },
+    { key: 'qty', sort: 'qty', type: 'number', label: 'الكمية', cell: r => <td className="font-semibold">{r.qty}</td> },
+    { key: 'value', sort: 'value', type: 'number', label: 'القيمة (تكلفة)', cell: r => <td>{fmt(r.value)}</td> },
+    { key: 'target_rate_month', sort: 'target_rate_month', type: 'number', label: <>البيع/شهر (من {fa()} إلى)</>,
+      cell: r => <td className="text-xs text-gray-500">{r.source_rate_month} {fa()} {r.target_rate_month}</td> },
+    { key: 'action', pinned: true, label: null, cell: r => {
+      const done = created[key(r)] || r.open_transfer
+      return (
+        <td>
+          {done ? <span className="text-xs text-emerald-700">✓ {done}</span>
+            : data.can_create && r.item_id && r.from_branch_id && r.to_branch_id
+              ? <button data-tour="batches-main-rescue-transfer" onClick={() => create.mutate(r)} disabled={create.isPending}
+                        className="px-2 py-1 text-xs bg-brand-600 text-white rounded-lg disabled:opacity-50">مسودة تحويل</button>
+              : null}
+        </td>
+      )
+    } },
+  ]
+  const rco = useColumnOrder('batches.rescue', rescueCols)
 
   if (isLoading) return <div className="text-center py-10 text-gray-400">جاري حساب الاقتراحات…</div>
   if (error) return <div className="text-red-600 text-sm">{error.response?.data?.detail || 'تعذّر التحميل'}</div>
@@ -213,44 +250,19 @@ function RebalanceWorklistTab() {
         <div className="bg-white border rounded-xl px-4 py-2"><div className="text-xs text-gray-500">لا يوجد فرع يستوعبه</div><div className="font-bold text-amber-700">{fmt(t.no_target_value)} ج.م</div></div>
         <div className="bg-white border rounded-xl px-4 py-2"><div className="text-xs text-gray-500">متأخر للنقل (خصم/مرتجع)</div><div className="font-bold text-red-700">{fmt(t.too_late_value)} ج.م</div></div>
         <BranchMultiSelect valueKey="code" selected={branch} onChange={setBranch} className="w-48 text-sm" />
+        <ColumnOrderReset isCustom={rco.isCustom} reset={rco.reset} />
       </div>
       {err && <p className="text-red-600 text-sm">{err}</p>}
       <div className="bg-white rounded-xl border overflow-x-auto">
         <table className="w-full text-sm text-right">
           <thead className="text-xs text-gray-500 bg-gray-50 border-b">
-            <tr><SortTh {...rescueHp('item_name', 'text')} className="px-2 py-2">الصنف</SortTh>
-              <SortTh {...rescueHp('batch_no', 'text')}>التشغيلة</SortTh>
-              <SortTh {...rescueHp('expiry', 'date')}>الصلاحية</SortTh>
-              <SortTh {...rescueHp('from_branch_name', 'text')}>من فرع</SortTh>
-              <SortTh {...rescueHp('to_branch_name', 'text')}>إلى فرع</SortTh>
-              <SortTh {...rescueHp('qty', 'number')}>الكمية</SortTh>
-              <SortTh {...rescueHp('value', 'number')}>القيمة (تكلفة)</SortTh>
-              <SortTh {...rescueHp('target_rate_month', 'number')}>البيع/شهر (من {fa()} إلى)</SortTh><th></th></tr>
+            <tr>{heads(rco, rescueHp)}</tr>
           </thead>
           <tbody>
-            {sortedRescue.map(r => {
-              const done = created[key(r)] || r.open_transfer
-              return (
-                <tr key={key(r)} className="border-b border-gray-50">
-                  <td className="px-2 py-1.5">{r.item_name}<div className="text-[11px] text-gray-400">{r.item_code}</div></td>
-                  <td className="font-mono text-xs">{r.batch_no || '—'}</td>
-                  <td>{r.expiry}<div className={`text-[11px] ${r.days_to_expiry < 60 ? 'text-red-600' : 'text-gray-400'}`}>{r.days_to_expiry} يوم</div></td>
-                  <td>{r.from_branch_name}</td>
-                  <td>{r.to_branch_name}</td>
-                  <td className="font-semibold">{r.qty}</td>
-                  <td>{fmt(r.value)}</td>
-                  <td className="text-xs text-gray-500">{r.source_rate_month} {fa()} {r.target_rate_month}</td>
-                  <td>
-                    {done ? <span className="text-xs text-emerald-700">✓ {done}</span>
-                      : data.can_create && r.item_id && r.from_branch_id && r.to_branch_id
-                        ? <button data-tour="batches-main-rescue-transfer" onClick={() => create.mutate(r)} disabled={create.isPending}
-                                  className="px-2 py-1 text-xs bg-brand-600 text-white rounded-lg disabled:opacity-50">مسودة تحويل</button>
-                        : null}
-                  </td>
-                </tr>
-              )
-            })}
-            {!data.rows.length && <tr><td colSpan={9} className="py-8 text-center text-gray-400">لا توجد تشغيلات تحتاج نقلاً الآن.</td></tr>}
+            {sortedRescue.map(r => (
+              <tr key={key(r)} className="border-b border-gray-50">{cells(rco, r)}</tr>
+            ))}
+            {!data.rows.length && <tr><td colSpan={rco.ordered.length} className="py-8 text-center text-gray-400">لا توجد تشغيلات تحتاج نقلاً الآن.</td></tr>}
           </tbody>
         </table>
       </div>
@@ -301,8 +313,6 @@ function PurchaseExpiryAuditTab() {
     setSortKey(key)
     setSortDir((NUMERIC.has(key) || key === 'risk_tier') ? 'desc' : 'asc')   // numbers/risk: big-first; text/dates: A→Z / soonest
   }
-  const arrow = (k) => (sortKey === k ? (sortDir === 'asc' ? ' ▲' : ' ▼') : '')
-
   // Distinct dropdown options built from the fetched rows.
   const distinct = (key) => Array.from(
     new Set((rows || []).map(r => r[key]).filter(Boolean))
@@ -433,6 +443,105 @@ function PurchaseExpiryAuditTab() {
     onError: (e) => setErr(e.response?.data?.detail || 'تعذّر تصدير الملف'),
   })
 
+  // movable columns (grid wave 2) — the header click keeps this tab's own sort (sortBy); «كود» before «الصنف»
+  const AUD_TH = 'px-3 py-3 text-right font-semibold text-gray-600'
+  const auditCol = (key, label, cell) => ({ key, label, cell, sort: key, th: AUD_TH, title: 'اضغط للترتيب' })
+  const auditCols = [
+    auditCol('item_code', 'كود', r => <td className="px-3 py-3 font-mono text-xs text-gray-500">{r.item_code}</td>),
+    auditCol('item_name', 'الصنف', r => (
+      <td className="px-3 py-3 font-medium">
+        {r.item_name || '—'}
+        {r.is_fridge &&
+          <span className="mr-2 px-2 py-0.5 rounded-full text-xs bg-sky-100 text-sky-700">❄️ ثلاجة</span>}
+        {r.is_imported &&
+          <span className="mr-2 px-2 py-0.5 rounded-full text-xs bg-indigo-100 text-indigo-700">مستورد</span>}
+        {r.has_entered_expiry_passed &&
+          <span className="mr-2 px-2 py-0.5 rounded-full text-xs bg-red-100 text-red-700">منتهية</span>}
+      </td>)),
+    auditCol('current_qty', 'الكمية', r => <td className="px-3 py-3">{r.current_qty != null ? r.current_qty.toLocaleString('en-US') : '—'}</td>),
+    auditCol('unit_cost', 'تكلفة الوحدة', r => <td className="px-3 py-3 text-gray-600">{r.unit_cost != null ? r.unit_cost.toLocaleString('en-US') : '—'}</td>),
+    auditCol('value_at_risk', 'قيمة معرّضة للخطر',
+      r => <td className="px-3 py-3 font-semibold text-red-600">{r.value_at_risk != null ? Math.round(r.value_at_risk).toLocaleString('en-US') : '—'}</td>),
+    auditCol('markdown_discount_pct', 'خصم مقترح', r => (
+      <td className="px-3 py-3 text-xs">
+        {r.markdown_discount_pct == null ? <span className="text-gray-400">—</span> : (
+          <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-700"
+                title={`السعر بعد الخصم: ${r.markdown_net_price} ج · هامش ${r.markdown_margin_pct}%`}>
+            −{r.markdown_discount_pct}%
+          </span>
+        )}
+      </td>)),
+    ...(hasRisk ? [
+      auditCol('risk_tier', 'الخطورة', r => (
+        <td className="px-3 py-3">
+          {r.risk_tier ? (
+            <span className={`px-2 py-0.5 rounded-full text-xs ${RISK_BADGE[r.risk_tier]?.cls || 'bg-gray-100 text-gray-600'}`}
+                  title={r.days_to_sellout != null ? `أيام حتى النفاد (بالمعدل): ${r.days_to_sellout}` : ''}>
+              {RISK_BADGE[r.risk_tier]?.label || r.risk_tier}
+            </span>
+          ) : <span className="text-gray-400 text-xs">—</span>}
+        </td>)),
+      auditCol('expected_loss', 'خسارة متوقعة',
+        r => <td className="px-3 py-3 font-semibold text-red-700">{r.expected_loss != null ? Math.round(r.expected_loss).toLocaleString('en-US') : '—'}</td>),
+      auditCol('days_to_expiry', 'أيام للصلاحية', r => (
+        <td className="px-3 py-3 text-xs">
+          {r.days_to_expiry == null ? '—'
+            : r.days_to_expiry <= 0 ? <span className="text-red-700 font-semibold">منتهية</span>
+            : <span className={r.days_to_expiry <= 30 ? 'text-red-600' : r.days_to_expiry <= 90 ? 'text-amber-600' : 'text-gray-600'}>{r.days_to_expiry} يوم</span>}
+        </td>)),
+    ] : []),
+    auditCol('stock_age_days', 'عمر بالفرع', r => (
+      <td className="px-3 py-3 text-xs" title={r.oldest_arrival_date ? `أقدم وصول: ${_fmtDate(r.oldest_arrival_date)}${r.oldest_arrival_branch ? ' — فرع ' + r.oldest_arrival_branch : ''}` : ''}>
+        {r.stock_age_days == null ? <span className="text-gray-400">—</span> : (
+          <span className={r.stock_age_days >= 270 ? 'text-red-600 font-semibold'
+                : r.stock_age_days >= 180 ? 'text-amber-600' : 'text-gray-600'}>
+            {r.stock_age_days >= 60
+              ? `~${Math.round(r.stock_age_days / 30)} شهر`
+              : `${r.stock_age_days} يوم`}
+          </span>
+        )}
+      </td>)),
+    auditCol('medicine_type', 'التصنيف العام', r => <td className="px-3 py-3 text-gray-500 text-xs">{r.medicine_type || '—'}</td>),
+    auditCol('origin', 'المنشأ', r => <td className="px-3 py-3 text-gray-500 text-xs">{r.origin || '—'}</td>),
+    auditCol('shape', 'الشكل', r => <td className="px-3 py-3 text-gray-500 text-xs">{r.shape || '—'}</td>),
+    auditCol('producer', 'المنتج', r => <td className="px-3 py-3 text-gray-500 text-xs">{r.producer || '—'}</td>),
+    auditCol('branches_in_stock', 'الفروع', r => <td className="px-3 py-3 text-gray-500 text-xs">{(r.branches_in_stock || []).join('، ') || '—'}</td>),
+    auditCol('earliest_entered_expiry', 'صلاحية مُدخَلة', r => (
+      <td className="px-3 py-3 text-gray-700 text-xs">
+        {_fmtDate(r.earliest_entered_expiry)} {fa()} {_fmtDate(r.latest_entered_expiry)}
+      </td>)),
+    auditCol('entry_count', 'إدخالات', r => <td className="px-3 py-3">{r.entry_count}</td>),
+    { key: 'action', pinned: true, th: AUD_TH, label: 'إجراء', cell: r => (
+      <td className="px-3 py-3">
+        <div className="flex items-center gap-1">
+          <button data-tour="batches-main-audit-rebalance" onClick={() => setRebal(r)}
+                  className="px-2 py-1 text-xs bg-white border border-gray-300 rounded hover:bg-gray-50"
+                  title="اقتراح إعادة توزيع بين الفروع">↔ تحويل</button>
+          {mdEnabled && r.markdown_discount_pct != null && (
+            mdRequested.has(r.item_code)
+              ? <span className="text-green-600 text-xs">✓ طُلب الخصم</span>
+              : <button
+                  data-tour="batches-main-request-discount"
+                  onClick={async () => {
+                    const below = r.unit_cost != null && r.markdown_net_price != null && r.markdown_net_price < r.unit_cost
+                    const ok = await confirmBar(
+                      `طلب خصم خاص ${r.markdown_discount_pct}% على «${r.item_name}» `
+                      + `(سعر بعد الخصم ${r.markdown_net_price} ج${below ? ' — أقل من التكلفة (تصريف)' : ''}).\n`
+                      + `سيُرسَل للاعتماد في «اعتماد الأسعار» ولن يُطبَّق في SOFTECH إلا بعد الموافقة.`,
+                      { title: 'طلب خصم قرب الانتهاء', confirmLabel: 'إرسال للاعتماد' })
+                    if (ok) requestMarkdown.mutate(r)
+                  }}
+                  disabled={requestMarkdown.isPending}
+                  className="px-2 py-1 text-xs bg-purple-600 text-white rounded hover:bg-purple-700 disabled:opacity-50"
+                  title="طلب خصم قرب انتهاء الصلاحية (يتطلب اعتماد)">💲 طلب خصم</button>
+          )}
+        </div>
+      </td>) },
+  ]
+  const aco = useColumnOrder('batches.expiry_audit', auditCols)
+  // header props for the tab's own sort (sortBy / sortKey / sortDir), shaped like useSortableRows' headerProps
+  const auditHp = k => ({ active: sortKey === k, dir: sortDir, onSort: () => sortBy(k) })
+
   return (
     <div>
       {/* Explanation */}
@@ -556,6 +665,7 @@ function PurchaseExpiryAuditTab() {
               </>}
             </p>
             <div className="flex items-center gap-2">
+              <ColumnOrderReset isCustom={aco.isCustom} reset={aco.reset} />
               <button data-tour="batches-main-audit-export"
                 onClick={() => exportXlsx.mutate()}
                 disabled={exportXlsx.isPending || displayRows.length === 0}
@@ -576,121 +686,12 @@ function PurchaseExpiryAuditTab() {
           <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto">
             <table className="w-full text-sm whitespace-nowrap">
               <thead>
-                <tr className="bg-gray-50 border-b border-gray-200 select-none">
-                  {[
-                    ['item_code', 'كود'],
-                    ['item_name', 'الصنف'],
-                    ['current_qty', 'الكمية'],
-                    ['unit_cost', 'تكلفة الوحدة'],
-                    ['value_at_risk', 'قيمة معرّضة للخطر'],
-                    ['markdown_discount_pct', 'خصم مقترح'],
-                    ...(hasRisk ? [
-                      ['risk_tier', 'الخطورة'],
-                      ['expected_loss', 'خسارة متوقعة'],
-                      ['days_to_expiry', 'أيام للصلاحية'],
-                    ] : []),
-                    ['stock_age_days', 'عمر بالفرع'],
-                    ['medicine_type', 'التصنيف العام'],
-                    ['origin', 'المنشأ'],
-                    ['shape', 'الشكل'],
-                    ['producer', 'المنتج'],
-                    ['branches_in_stock', 'الفروع'],
-                    ['earliest_entered_expiry', 'صلاحية مُدخَلة'],
-                    ['entry_count', 'إدخالات'],
-                  ].map(([k, label]) => (
-                    <th key={k} onClick={() => sortBy(k)}
-                        className="px-3 py-3 text-right font-semibold text-gray-600 cursor-pointer hover:text-brand-700"
-                        title="اضغط للترتيب">
-                      {label}{arrow(k)}
-                    </th>
-                  ))}
-                  <th className="px-3 py-3 text-right font-semibold text-gray-600">إجراء</th>
-                </tr>
+                <tr className="bg-gray-50 border-b border-gray-200 select-none">{heads(aco, auditHp)}</tr>
               </thead>
               <tbody>
                 {displayRows.map(r => (
                   <tr key={r.item_code} className={`border-b border-gray-100 hover:bg-gray-50 ${r.has_entered_expiry_passed ? 'bg-red-50' : ''}`}>
-                    <td className="px-3 py-3 font-mono text-xs text-gray-500">{r.item_code}</td>
-                    <td className="px-3 py-3 font-medium">
-                      {r.item_name || '—'}
-                      {r.is_fridge &&
-                        <span className="mr-2 px-2 py-0.5 rounded-full text-xs bg-sky-100 text-sky-700">❄️ ثلاجة</span>}
-                      {r.is_imported &&
-                        <span className="mr-2 px-2 py-0.5 rounded-full text-xs bg-indigo-100 text-indigo-700">مستورد</span>}
-                      {r.has_entered_expiry_passed &&
-                        <span className="mr-2 px-2 py-0.5 rounded-full text-xs bg-red-100 text-red-700">منتهية</span>}
-                    </td>
-                    <td className="px-3 py-3">{r.current_qty != null ? r.current_qty.toLocaleString('en-US') : '—'}</td>
-                    <td className="px-3 py-3 text-gray-600">{r.unit_cost != null ? r.unit_cost.toLocaleString('en-US') : '—'}</td>
-                    <td className="px-3 py-3 font-semibold text-red-600">{r.value_at_risk != null ? Math.round(r.value_at_risk).toLocaleString('en-US') : '—'}</td>
-                    <td className="px-3 py-3 text-xs">
-                      {r.markdown_discount_pct == null ? <span className="text-gray-400">—</span> : (
-                        <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-700"
-                              title={`السعر بعد الخصم: ${r.markdown_net_price} ج · هامش ${r.markdown_margin_pct}%`}>
-                          −{r.markdown_discount_pct}%
-                        </span>
-                      )}
-                    </td>
-                    {hasRisk && <>
-                      <td className="px-3 py-3">
-                        {r.risk_tier ? (
-                          <span className={`px-2 py-0.5 rounded-full text-xs ${RISK_BADGE[r.risk_tier]?.cls || 'bg-gray-100 text-gray-600'}`}
-                                title={r.days_to_sellout != null ? `أيام حتى النفاد (بالمعدل): ${r.days_to_sellout}` : ''}>
-                            {RISK_BADGE[r.risk_tier]?.label || r.risk_tier}
-                          </span>
-                        ) : <span className="text-gray-400 text-xs">—</span>}
-                      </td>
-                      <td className="px-3 py-3 font-semibold text-red-700">{r.expected_loss != null ? Math.round(r.expected_loss).toLocaleString('en-US') : '—'}</td>
-                      <td className="px-3 py-3 text-xs">
-                        {r.days_to_expiry == null ? '—'
-                          : r.days_to_expiry <= 0 ? <span className="text-red-700 font-semibold">منتهية</span>
-                          : <span className={r.days_to_expiry <= 30 ? 'text-red-600' : r.days_to_expiry <= 90 ? 'text-amber-600' : 'text-gray-600'}>{r.days_to_expiry} يوم</span>}
-                      </td>
-                    </>}
-                    <td className="px-3 py-3 text-xs" title={r.oldest_arrival_date ? `أقدم وصول: ${_fmtDate(r.oldest_arrival_date)}${r.oldest_arrival_branch ? ' — فرع ' + r.oldest_arrival_branch : ''}` : ''}>
-                      {r.stock_age_days == null ? <span className="text-gray-400">—</span> : (
-                        <span className={r.stock_age_days >= 270 ? 'text-red-600 font-semibold'
-                              : r.stock_age_days >= 180 ? 'text-amber-600' : 'text-gray-600'}>
-                          {r.stock_age_days >= 60
-                            ? `~${Math.round(r.stock_age_days / 30)} شهر`
-                            : `${r.stock_age_days} يوم`}
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-3 py-3 text-gray-500 text-xs">{r.medicine_type || '—'}</td>
-                    <td className="px-3 py-3 text-gray-500 text-xs">{r.origin || '—'}</td>
-                    <td className="px-3 py-3 text-gray-500 text-xs">{r.shape || '—'}</td>
-                    <td className="px-3 py-3 text-gray-500 text-xs">{r.producer || '—'}</td>
-                    <td className="px-3 py-3 text-gray-500 text-xs">{(r.branches_in_stock || []).join('، ') || '—'}</td>
-                    <td className="px-3 py-3 text-gray-700 text-xs">
-                      {_fmtDate(r.earliest_entered_expiry)} {fa()} {_fmtDate(r.latest_entered_expiry)}
-                    </td>
-                    <td className="px-3 py-3">{r.entry_count}</td>
-                    <td className="px-3 py-3">
-                      <div className="flex items-center gap-1">
-                        <button data-tour="batches-main-audit-rebalance" onClick={() => setRebal(r)}
-                                className="px-2 py-1 text-xs bg-white border border-gray-300 rounded hover:bg-gray-50"
-                                title="اقتراح إعادة توزيع بين الفروع">↔ تحويل</button>
-                        {mdEnabled && r.markdown_discount_pct != null && (
-                          mdRequested.has(r.item_code)
-                            ? <span className="text-green-600 text-xs">✓ طُلب الخصم</span>
-                            : <button
-                                data-tour="batches-main-request-discount"
-                                onClick={async () => {
-                                  const below = r.unit_cost != null && r.markdown_net_price != null && r.markdown_net_price < r.unit_cost
-                                  const ok = await confirmBar(
-                                    `طلب خصم خاص ${r.markdown_discount_pct}% على «${r.item_name}» `
-                                    + `(سعر بعد الخصم ${r.markdown_net_price} ج${below ? ' — أقل من التكلفة (تصريف)' : ''}).\n`
-                                    + `سيُرسَل للاعتماد في «اعتماد الأسعار» ولن يُطبَّق في SOFTECH إلا بعد الموافقة.`,
-                                    { title: 'طلب خصم قرب الانتهاء', confirmLabel: 'إرسال للاعتماد' })
-                                  if (ok) requestMarkdown.mutate(r)
-                                }}
-                                disabled={requestMarkdown.isPending}
-                                className="px-2 py-1 text-xs bg-purple-600 text-white rounded hover:bg-purple-700 disabled:opacity-50"
-                                title="طلب خصم قرب انتهاء الصلاحية (يتطلب اعتماد)">💲 طلب خصم</button>
-                        )}
-                      </div>
-                    </td>
+                    {cells(aco, r)}
                   </tr>
                 ))}
               </tbody>
@@ -712,6 +713,33 @@ function PurchaseExpiryAuditTab() {
 
 
 // ── Supplier dating scorecard tab (B2) ────────────────────────────────────────
+const SC_TH = 'px-3 py-3 text-right font-semibold text-gray-600'
+const SUP_COLS = [
+  { key: 'name', sort: 'name', type: 'text', th: SC_TH, label: 'المورد',
+    cell: s => <td className="px-3 py-3 font-medium">{s.supplier_name || s.supplier_code}</td> },
+  { key: 'category', sort: 'category', type: 'text', th: SC_TH, label: 'التصنيف',
+    cell: s => <td className="px-3 py-3 text-gray-500 text-xs">{s.category}</td> },
+  { key: 'pct_short_dated', sort: 'pct_short_dated', type: 'number', th: SC_TH, label: '% قصير الأجل', cell: s => (
+    <td className="px-3 py-3">
+      <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
+        s.pct_short_dated >= 30 ? 'bg-red-100 text-red-700'
+          : s.pct_short_dated >= 15 ? 'bg-amber-100 text-amber-800'
+          : 'bg-green-100 text-green-700'}`}>
+        {s.pct_short_dated}%
+      </span>
+    </td>) },
+  { key: 'short_dated_lines', sort: 'short_dated_lines', type: 'number', th: SC_TH, label: 'أسطر قصيرة',
+    cell: s => <td className="px-3 py-3">{(s.short_dated_lines || 0).toLocaleString('en-US')}</td> },
+  { key: 'avg_shelf_months', sort: 'avg_shelf_months', type: 'number', th: SC_TH, label: 'متوسط الصلاحية عند الاستلام',
+    cell: s => <td className="px-3 py-3">{s.avg_shelf_months != null ? `${s.avg_shelf_months} شهر` : '—'}</td> },
+  { key: 'min_shelf_months', sort: 'min_shelf_months', type: 'number', th: SC_TH, label: 'أقل صلاحية',
+    cell: s => <td className="px-3 py-3 text-gray-600">{s.min_shelf_months != null ? `${s.min_shelf_months} شهر` : '—'}</td> },
+  { key: 'lines', sort: 'lines', type: 'number', th: SC_TH, label: 'عدد الأسطر',
+    cell: s => <td className="px-3 py-3">{(s.lines || 0).toLocaleString('en-US')}</td> },
+  { key: 'items', sort: 'items', type: 'number', th: SC_TH, label: 'أصناف',
+    cell: s => <td className="px-3 py-3">{(s.items || 0).toLocaleString('en-US')}</td> },
+]
+
 function SupplierScorecardTab() {
   const [shortDated, setShortDated] = useState(6)
   const [monthsBack, setMonthsBack] = useState('')
@@ -727,6 +755,7 @@ function SupplierScorecardTab() {
   const { sorted: sortedSup, headerProps: supHp } = useSortableRows(rows, {
     getValue: (r, k) => (k === 'name' ? (r.supplier_name || r.supplier_code) : r[k]),
   })
+  const sco = useColumnOrder('batches.supplier_scorecard', SUP_COLS)
 
   return (
     <div>
@@ -754,6 +783,7 @@ function SupplierScorecardTab() {
                 className="px-4 py-2 bg-brand-600 text-white rounded-lg hover:bg-brand-700 disabled:opacity-50">
           {isFetching ? 'جاري…' : 'تحديث'}
         </button>
+        <ColumnOrderReset isCustom={sco.isCustom} reset={sco.reset} className="mb-2.5" />
       </div>
 
       {rows.length === 0 ? (
@@ -764,36 +794,11 @@ function SupplierScorecardTab() {
         <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto">
           <table className="w-full text-sm whitespace-nowrap">
             <thead>
-              <tr className="bg-gray-50 border-b border-gray-200">
-                <SortTh {...supHp('name', 'text')} className="px-3 py-3 text-right font-semibold text-gray-600">المورد</SortTh>
-                <SortTh {...supHp('category', 'text')} className="px-3 py-3 text-right font-semibold text-gray-600">التصنيف</SortTh>
-                <SortTh {...supHp('pct_short_dated', 'number')} className="px-3 py-3 text-right font-semibold text-gray-600">% قصير الأجل</SortTh>
-                <SortTh {...supHp('short_dated_lines', 'number')} className="px-3 py-3 text-right font-semibold text-gray-600">أسطر قصيرة</SortTh>
-                <SortTh {...supHp('avg_shelf_months', 'number')} className="px-3 py-3 text-right font-semibold text-gray-600">متوسط الصلاحية عند الاستلام</SortTh>
-                <SortTh {...supHp('min_shelf_months', 'number')} className="px-3 py-3 text-right font-semibold text-gray-600">أقل صلاحية</SortTh>
-                <SortTh {...supHp('lines', 'number')} className="px-3 py-3 text-right font-semibold text-gray-600">عدد الأسطر</SortTh>
-                <SortTh {...supHp('items', 'number')} className="px-3 py-3 text-right font-semibold text-gray-600">أصناف</SortTh>
-              </tr>
+              <tr className="bg-gray-50 border-b border-gray-200">{heads(sco, supHp)}</tr>
             </thead>
             <tbody>
               {sortedSup.map(s => (
-                <tr key={s.supplier_code} className="border-b border-gray-100 hover:bg-gray-50">
-                  <td className="px-3 py-3 font-medium">{s.supplier_name || s.supplier_code}</td>
-                  <td className="px-3 py-3 text-gray-500 text-xs">{s.category}</td>
-                  <td className="px-3 py-3">
-                    <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
-                      s.pct_short_dated >= 30 ? 'bg-red-100 text-red-700'
-                        : s.pct_short_dated >= 15 ? 'bg-amber-100 text-amber-800'
-                        : 'bg-green-100 text-green-700'}`}>
-                      {s.pct_short_dated}%
-                    </span>
-                  </td>
-                  <td className="px-3 py-3">{(s.short_dated_lines || 0).toLocaleString('en-US')}</td>
-                  <td className="px-3 py-3">{s.avg_shelf_months != null ? `${s.avg_shelf_months} شهر` : '—'}</td>
-                  <td className="px-3 py-3 text-gray-600">{s.min_shelf_months != null ? `${s.min_shelf_months} شهر` : '—'}</td>
-                  <td className="px-3 py-3">{(s.lines || 0).toLocaleString('en-US')}</td>
-                  <td className="px-3 py-3">{(s.items || 0).toLocaleString('en-US')}</td>
-                </tr>
+                <tr key={s.supplier_code} className="border-b border-gray-100 hover:bg-gray-50">{cells(sco, s)}</tr>
               ))}
             </tbody>
           </table>
@@ -805,6 +810,32 @@ function SupplierScorecardTab() {
 
 
 // ── Procurement review tab (C2 — expiry-prone items) ──────────────────────────
+const PRONE_COLS = [
+  { key: 'item_code', sort: 'item_code', type: 'text', th: SC_TH, label: 'كود',
+    cell: r => <td className="px-3 py-3 font-mono text-xs text-gray-500">{r.item_code}</td> },
+  { key: 'item_name', sort: 'item_name', type: 'text', th: SC_TH, label: 'الصنف',
+    cell: r => <td className="px-3 py-3 font-medium">{r.item_name || '—'}</td> },
+  { key: 'pct_short_dated', sort: 'pct_short_dated', type: 'number', th: SC_TH, label: '% قصير الأجل', cell: r => (
+    <td className="px-3 py-3">
+      <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
+        r.pct_short_dated >= 50 ? 'bg-red-100 text-red-700'
+          : r.pct_short_dated >= 30 ? 'bg-amber-100 text-amber-800'
+          : 'bg-gray-100 text-gray-600'}`}>{r.pct_short_dated}%</span>
+    </td>) },
+  { key: 'short_ratio', sort: 'short_ratio', type: 'number', th: SC_TH, label: 'أسطر قصيرة / إجمالي',
+    cell: r => <td className="px-3 py-3 text-gray-600">{r.short_dated_lines} / {r.lines}</td> },
+  { key: 'monthly_velocity', sort: 'monthly_velocity', type: 'number', th: SC_TH, label: 'معدل البيع الشهري',
+    cell: r => <td className="px-3 py-3">{r.monthly_velocity}</td> },
+  { key: 'suppliers', sort: 'suppliers', type: 'number', th: SC_TH, label: 'موردون',
+    cell: r => <td className="px-3 py-3 text-gray-500">{r.suppliers}</td> },
+  { key: 'reorder_review', sort: 'reorder_review', type: 'number', th: SC_TH, label: 'توصية', cell: r => (
+    <td className="px-3 py-3">
+      {r.reorder_review
+        ? <span className="px-2 py-0.5 rounded-full text-xs bg-amber-100 text-amber-800">قلّل إعادة الطلب</span>
+        : <span className="text-gray-400 text-xs">—</span>}
+    </td>) },
+]
+
 function ProcurementReviewTab() {
   const [monthsBack, setMonthsBack] = useState(12)
   const [shortDated, setShortDated] = useState(6)
@@ -821,6 +852,7 @@ function ProcurementReviewTab() {
   const { sorted: sortedPr, headerProps: prHp } = useSortableRows(rows, {
     getValue: (r, k) => (k === 'short_ratio' ? (r.lines ? r.short_dated_lines / r.lines : null) : r[k]),
   })
+  const pco = useColumnOrder('batches.expiry_prone', PRONE_COLS)
 
   return (
     <div>
@@ -849,6 +881,7 @@ function ProcurementReviewTab() {
                 className="px-4 py-2 bg-brand-600 text-white rounded-lg hover:bg-brand-700 disabled:opacity-50">
           {isFetching ? 'جاري…' : 'تحديث'}
         </button>
+        <ColumnOrderReset isCustom={pco.isCustom} reset={pco.reset} className="mb-2.5" />
       </div>
 
       {rows.length === 0 ? (
@@ -857,36 +890,11 @@ function ProcurementReviewTab() {
         <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto">
           <table className="w-full text-sm whitespace-nowrap">
             <thead>
-              <tr className="bg-gray-50 border-b border-gray-200">
-                <SortTh {...prHp('item_code', 'text')} className="px-3 py-3 text-right font-semibold text-gray-600">كود</SortTh>
-                <SortTh {...prHp('item_name', 'text')} className="px-3 py-3 text-right font-semibold text-gray-600">الصنف</SortTh>
-                <SortTh {...prHp('pct_short_dated', 'number')} className="px-3 py-3 text-right font-semibold text-gray-600">% قصير الأجل</SortTh>
-                <SortTh {...prHp('short_ratio', 'number')} className="px-3 py-3 text-right font-semibold text-gray-600">أسطر قصيرة / إجمالي</SortTh>
-                <SortTh {...prHp('monthly_velocity', 'number')} className="px-3 py-3 text-right font-semibold text-gray-600">معدل البيع الشهري</SortTh>
-                <SortTh {...prHp('suppliers', 'number')} className="px-3 py-3 text-right font-semibold text-gray-600">موردون</SortTh>
-                <SortTh {...prHp('reorder_review', 'number')} className="px-3 py-3 text-right font-semibold text-gray-600">توصية</SortTh>
-              </tr>
+              <tr className="bg-gray-50 border-b border-gray-200">{heads(pco, prHp)}</tr>
             </thead>
             <tbody>
               {sortedPr.map(r => (
-                <tr key={r.item_code} className={`border-b border-gray-100 hover:bg-gray-50 ${r.reorder_review ? 'bg-amber-50' : ''}`}>
-                  <td className="px-3 py-3 font-mono text-xs text-gray-500">{r.item_code}</td>
-                  <td className="px-3 py-3 font-medium">{r.item_name || '—'}</td>
-                  <td className="px-3 py-3">
-                    <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
-                      r.pct_short_dated >= 50 ? 'bg-red-100 text-red-700'
-                        : r.pct_short_dated >= 30 ? 'bg-amber-100 text-amber-800'
-                        : 'bg-gray-100 text-gray-600'}`}>{r.pct_short_dated}%</span>
-                  </td>
-                  <td className="px-3 py-3 text-gray-600">{r.short_dated_lines} / {r.lines}</td>
-                  <td className="px-3 py-3">{r.monthly_velocity}</td>
-                  <td className="px-3 py-3 text-gray-500">{r.suppliers}</td>
-                  <td className="px-3 py-3">
-                    {r.reorder_review
-                      ? <span className="px-2 py-0.5 rounded-full text-xs bg-amber-100 text-amber-800">قلّل إعادة الطلب</span>
-                      : <span className="text-gray-400 text-xs">—</span>}
-                  </td>
-                </tr>
+                <tr key={r.item_code} className={`border-b border-gray-100 hover:bg-gray-50 ${r.reorder_review ? 'bg-amber-50' : ''}`}>{cells(pco, r)}</tr>
               ))}
             </tbody>
           </table>
@@ -972,7 +980,6 @@ function LiveStockExpiryTab({ initialMode = 'near', modeSwitch = false }) {
   })
 
   const NUMERIC = new Set(['total_qty', 'unit_cost', 'value_at_risk', 'batch_count', 'days_to_expiry'])
-  const arrow = (k) => (sortKey === k ? (sortDir === 'asc' ? ' ▲' : ' ▼') : '')
   const sortBy = (k) => {
     if (k === sortKey) { setSortDir(d => (d === 'asc' ? 'desc' : 'asc')); return }
     setSortKey(k); setSortDir(NUMERIC.has(k) ? 'desc' : 'asc')
@@ -1019,6 +1026,40 @@ function LiveStockExpiryTab({ initialMode = 'near', modeSwitch = false }) {
     onSuccess: (res) => navigate(`/stock-count?session=${res.data.session_id}`),
     onError: (e) => setErr(e.response?.data?.detail || 'تعذّر إنشاء جلسة الجرد'),
   })
+
+  // movable columns (grid wave 2) — the header click keeps this tab's own sort (sortBy); «كود» before «الصنف»
+  const LV_TH = 'px-3 py-3 text-right font-semibold text-gray-600'
+  const liveCol = (key, label, cell) => ({ key, label, cell, sort: key, th: LV_TH, title: 'اضغط للترتيب' })
+  const liveCols = [
+    liveCol('item_code', 'كود', r => <td className="px-3 py-3 font-mono text-xs text-gray-500">{r.item_code}</td>),
+    liveCol('item_name', 'الصنف', r => (
+      <td className="px-3 py-3 font-medium">
+        {r.item_name || '—'}
+        {r.is_fridge && <span className="mr-2 px-2 py-0.5 rounded-full text-xs bg-sky-100 text-sky-700">❄️</span>}
+        {r.is_imported && <span className="mr-2 px-2 py-0.5 rounded-full text-xs bg-indigo-100 text-indigo-700">مستورد</span>}
+      </td>)),
+    liveCol('total_qty', 'الكمية', r => <td className="px-3 py-3">{fmtNum(r.total_qty, 2)}</td>),
+    liveCol('unit_cost', 'تكلفة الوحدة', r => <td className="px-3 py-3 text-gray-600">{r.unit_cost != null ? fmtNum(r.unit_cost, 2) : '—'}</td>),
+    liveCol('value_at_risk', 'قيمة معرّضة', r => <td className="px-3 py-3 font-semibold text-red-600">{r.value_at_risk != null ? fmtNum(r.value_at_risk) : '—'}</td>),
+    liveCol('earliest_expiry', 'أقرب صلاحية', r => <td className="px-3 py-3 text-gray-700 text-xs">{_fmtDate(r.earliest_expiry)}</td>),
+    liveCol('days_to_expiry', 'الحالة', r => (
+      <td className="px-3 py-3">
+        {r.tier && <span className={`px-2 py-0.5 rounded-full text-xs ${_TIER[r.tier]?.c || 'bg-gray-100'}`}
+                         title={r.days_to_expiry != null ? `${r.days_to_expiry} يوم` : ''}>{_TIER[r.tier]?.l || r.tier}</span>}
+      </td>)),
+    liveCol('batch_count', 'دفعات', r => <td className="px-3 py-3">{fmtInt(r.batch_count)}</td>),
+    liveCol('medicine_type', 'التصنيف العام', r => <td className="px-3 py-3 text-gray-500 text-xs">{r.medicine_type || '—'}</td>),
+    liveCol('origin', 'المنشأ', r => <td className="px-3 py-3 text-gray-500 text-xs">{r.origin || '—'}</td>),
+    { key: 'branches', th: LV_TH, label: 'الفروع', cell: r => <td className="px-3 py-3 text-gray-500 text-xs">{(r.branches || []).join('، ') || '—'}</td> },
+    { key: 'action', pinned: true, th: LV_TH, label: 'إجراء', cell: r => (
+      <td className="px-3 py-3">
+        <button data-tour="batches-main-disposal-draft" onClick={() => setDisposalRow(r)}
+                className="px-2 py-1 text-xs bg-white border border-gray-300 rounded hover:bg-gray-50"
+                title="إتلاف / مرتجع">🗑️ إتلاف/مرتجع</button>
+      </td>) },
+  ]
+  const lco = useColumnOrder('batches.live_expiry', liveCols)
+  const liveHp = k => ({ active: sortKey === k, dir: sortDir, onSort: () => sortBy(k) })
 
   return (
     <div>
@@ -1091,6 +1132,7 @@ function LiveStockExpiryTab({ initialMode = 'near', modeSwitch = false }) {
           {isFetching && <span className="mr-2 text-xs text-gray-400">جاري التحميل…</span>}
         </p>
         <div data-tour="batches-main-actions" className="flex items-center gap-2">
+          <ColumnOrderReset isCustom={lco.isCustom} reset={lco.reset} />
           <button data-tour="batches-main-export" onClick={() => exportXlsx.mutate()} disabled={exportXlsx.isPending || view.length === 0}
                   className="px-4 py-2 text-sm bg-white border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50">
             {exportXlsx.isPending ? 'جاري التصدير…' : '⬇️ تصدير Excel'}
@@ -1110,48 +1152,11 @@ function LiveStockExpiryTab({ initialMode = 'near', modeSwitch = false }) {
         <div data-tour="batches-main-table" className="bg-white rounded-xl border border-gray-200 overflow-x-auto">
           <table className="w-full text-sm whitespace-nowrap">
             <thead>
-              <tr className="bg-gray-50 border-b border-gray-200 select-none">
-                {[
-                  ['item_code', 'كود'], ['item_name', 'الصنف'], ['total_qty', 'الكمية'],
-                  ['unit_cost', 'تكلفة الوحدة'], ['value_at_risk', 'قيمة معرّضة'],
-                  ['earliest_expiry', 'أقرب صلاحية'], ['days_to_expiry', 'الحالة'],
-                  ['batch_count', 'دفعات'], ['medicine_type', 'التصنيف العام'], ['origin', 'المنشأ'],
-                ].map(([k, label]) => (
-                  <th key={k} onClick={() => sortBy(k)}
-                      className="px-3 py-3 text-right font-semibold text-gray-600 cursor-pointer hover:text-brand-700"
-                      title="اضغط للترتيب">{label}{arrow(k)}</th>
-                ))}
-                <th className="px-3 py-3 text-right font-semibold text-gray-600">الفروع</th>
-                <th className="px-3 py-3 text-right font-semibold text-gray-600">إجراء</th>
-              </tr>
+              <tr className="bg-gray-50 border-b border-gray-200 select-none">{heads(lco, liveHp)}</tr>
             </thead>
             <tbody>
               {view.map(r => (
-                <tr key={r.item_code} className={`border-b border-gray-100 hover:bg-gray-50 ${r.tier === 'expired' ? 'bg-red-50' : ''}`}>
-                  <td className="px-3 py-3 font-mono text-xs text-gray-500">{r.item_code}</td>
-                  <td className="px-3 py-3 font-medium">
-                    {r.item_name || '—'}
-                    {r.is_fridge && <span className="mr-2 px-2 py-0.5 rounded-full text-xs bg-sky-100 text-sky-700">❄️</span>}
-                    {r.is_imported && <span className="mr-2 px-2 py-0.5 rounded-full text-xs bg-indigo-100 text-indigo-700">مستورد</span>}
-                  </td>
-                  <td className="px-3 py-3">{fmtNum(r.total_qty, 2)}</td>
-                  <td className="px-3 py-3 text-gray-600">{r.unit_cost != null ? fmtNum(r.unit_cost, 2) : '—'}</td>
-                  <td className="px-3 py-3 font-semibold text-red-600">{r.value_at_risk != null ? fmtNum(r.value_at_risk) : '—'}</td>
-                  <td className="px-3 py-3 text-gray-700 text-xs">{_fmtDate(r.earliest_expiry)}</td>
-                  <td className="px-3 py-3">
-                    {r.tier && <span className={`px-2 py-0.5 rounded-full text-xs ${_TIER[r.tier]?.c || 'bg-gray-100'}`}
-                                     title={r.days_to_expiry != null ? `${r.days_to_expiry} يوم` : ''}>{_TIER[r.tier]?.l || r.tier}</span>}
-                  </td>
-                  <td className="px-3 py-3">{fmtInt(r.batch_count)}</td>
-                  <td className="px-3 py-3 text-gray-500 text-xs">{r.medicine_type || '—'}</td>
-                  <td className="px-3 py-3 text-gray-500 text-xs">{r.origin || '—'}</td>
-                  <td className="px-3 py-3 text-gray-500 text-xs">{(r.branches || []).join('، ') || '—'}</td>
-                  <td className="px-3 py-3">
-                    <button data-tour="batches-main-disposal-draft" onClick={() => setDisposalRow(r)}
-                            className="px-2 py-1 text-xs bg-white border border-gray-300 rounded hover:bg-gray-50"
-                            title="إتلاف / مرتجع">🗑️ إتلاف/مرتجع</button>
-                  </td>
-                </tr>
+                <tr key={r.item_code} className={`border-b border-gray-100 hover:bg-gray-50 ${r.tier === 'expired' ? 'bg-red-50' : ''}`}>{cells(lco, r)}</tr>
               ))}
             </tbody>
           </table>
@@ -1285,6 +1290,32 @@ function DisposalTab() {
   const STAT = { draft: 'bg-gray-100 text-gray-600', approved: 'bg-green-100 text-green-700',
                  done: 'bg-indigo-100 text-indigo-700', cancelled: 'bg-red-50 text-red-400' }
 
+  const D_TH = 'px-3 py-3 text-right font-semibold text-gray-600'
+  const dispCols = [
+    { key: 'item', sort: 'item', type: 'text', th: D_TH, label: 'الصنف', cell: r => <td className="px-3 py-3 font-medium">{r.item_name || r.item_code}</td> },
+    { key: 'branch_code', sort: 'branch_code', type: 'text', th: D_TH, label: 'الفرع', cell: r => <td className="px-3 py-3 text-gray-500">{r.branch_code}</td> },
+    { key: 'qty', sort: 'qty', type: 'number', th: D_TH, label: 'الكمية', cell: r => <td className="px-3 py-3">{fmtNum(r.qty, 2)}</td> },
+    { key: 'value', sort: 'value', type: 'number', th: D_TH, label: 'القيمة', cell: r => <td className="px-3 py-3 text-red-600">{fmtNum(r.value)}</td> },
+    { key: 'decision', sort: 'decision', type: 'text', th: D_TH, label: 'القرار',
+      cell: r => <td className="px-3 py-3"><span className={`px-2 py-0.5 rounded-full text-xs ${_DISP[r.decision]?.c || ''}`}>{_DISP[r.decision]?.l || r.decision}</span></td> },
+    { key: 'supplier_name', sort: 'supplier_name', type: 'text', th: D_TH, label: 'المورد',
+      cell: r => <td className="px-3 py-3 text-gray-500 text-xs">{r.supplier_name || '—'}</td> },
+    { key: 'status_display', sort: 'status_display', type: 'text', th: D_TH, label: 'الحالة',
+      cell: r => <td className="px-3 py-3"><span className={`px-2 py-0.5 rounded-full text-xs ${STAT[r.status] || ''}`}>{r.status_display}</span></td> },
+    { key: 'action', pinned: true, th: D_TH, label: 'إجراء', cell: r => (
+      <td className="px-3 py-3">
+        <div className="flex items-center gap-1">
+          {r.status === 'draft' && canApprove &&
+            <button data-tour="batches-main-disposal-approve" onClick={() => setStatus.mutate({ id: r.id, status: 'approved' })} className="px-2 py-1 text-xs bg-green-600 text-white rounded hover:bg-green-700">اعتماد</button>}
+          {r.status === 'approved' && canApprove &&
+            <button data-tour="batches-main-disposal-done" onClick={() => setStatus.mutate({ id: r.id, status: 'done' })} className="px-2 py-1 text-xs bg-indigo-600 text-white rounded hover:bg-indigo-700">تم التنفيذ</button>}
+          {r.status !== 'cancelled' && r.status !== 'done' &&
+            <ConfirmButton data-tour="batches-main-disposal-cancel" confirmLabel="تأكيد الإلغاء؟" title="إلغاء قرار الإتلاف/المرتجع" onConfirm={() => setStatus.mutate({ id: r.id, status: 'cancelled' })} className="px-2 py-1 text-xs bg-white border border-gray-300 rounded hover:bg-gray-50">إلغاء</ConfirmButton>}
+        </div>
+      </td>) },
+  ]
+  const dco = useColumnOrder('batches.disposal', dispCols)
+
   return (
     <div>
       <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 mb-4 text-sm text-blue-900 leading-relaxed">
@@ -1296,6 +1327,7 @@ function DisposalTab() {
           <MultiSelectFilter className="w-40" options={_DISPOSAL_STATUS} selected={statusF} onChange={setStatusF}
                              allLabel="كل الحالات" showCode={false} />
           <span className="text-gray-600">العدد: <b>{fmtInt(rows.length)}</b> · القيمة: <b className="text-red-600">{fmtNum(totalVal)} ج</b></span>
+          <ColumnOrderReset isCustom={dco.isCustom} reset={dco.reset} />
         </div>
         <button data-tour="batches-main-disposal-export" onClick={() => exp.mutate()} disabled={exp.isPending || rows.length === 0}
                 className="px-4 py-2 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50">
@@ -1309,38 +1341,11 @@ function DisposalTab() {
         <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto">
           <table className="w-full text-sm whitespace-nowrap">
             <thead>
-              <tr className="bg-gray-50 border-b border-gray-200">
-                <SortTh {...dispHp('item', 'text')} className="px-3 py-3 text-right font-semibold text-gray-600">الصنف</SortTh>
-                <SortTh {...dispHp('branch_code', 'text')} className="px-3 py-3 text-right font-semibold text-gray-600">الفرع</SortTh>
-                <SortTh {...dispHp('qty', 'number')} className="px-3 py-3 text-right font-semibold text-gray-600">الكمية</SortTh>
-                <SortTh {...dispHp('value', 'number')} className="px-3 py-3 text-right font-semibold text-gray-600">القيمة</SortTh>
-                <SortTh {...dispHp('decision', 'text')} className="px-3 py-3 text-right font-semibold text-gray-600">القرار</SortTh>
-                <SortTh {...dispHp('supplier_name', 'text')} className="px-3 py-3 text-right font-semibold text-gray-600">المورد</SortTh>
-                <SortTh {...dispHp('status_display', 'text')} className="px-3 py-3 text-right font-semibold text-gray-600">الحالة</SortTh>
-                <th className="px-3 py-3 text-right font-semibold text-gray-600">إجراء</th>
-              </tr>
+              <tr className="bg-gray-50 border-b border-gray-200">{heads(dco, dispHp)}</tr>
             </thead>
             <tbody>
               {sortedDisp.map(r => (
-                <tr key={r.id} className="border-b border-gray-100 hover:bg-gray-50">
-                  <td className="px-3 py-3 font-medium">{r.item_name || r.item_code}</td>
-                  <td className="px-3 py-3 text-gray-500">{r.branch_code}</td>
-                  <td className="px-3 py-3">{fmtNum(r.qty, 2)}</td>
-                  <td className="px-3 py-3 text-red-600">{fmtNum(r.value)}</td>
-                  <td className="px-3 py-3"><span className={`px-2 py-0.5 rounded-full text-xs ${_DISP[r.decision]?.c || ''}`}>{_DISP[r.decision]?.l || r.decision}</span></td>
-                  <td className="px-3 py-3 text-gray-500 text-xs">{r.supplier_name || '—'}</td>
-                  <td className="px-3 py-3"><span className={`px-2 py-0.5 rounded-full text-xs ${STAT[r.status] || ''}`}>{r.status_display}</span></td>
-                  <td className="px-3 py-3">
-                    <div className="flex items-center gap-1">
-                      {r.status === 'draft' && canApprove &&
-                        <button data-tour="batches-main-disposal-approve" onClick={() => setStatus.mutate({ id: r.id, status: 'approved' })} className="px-2 py-1 text-xs bg-green-600 text-white rounded hover:bg-green-700">اعتماد</button>}
-                      {r.status === 'approved' && canApprove &&
-                        <button data-tour="batches-main-disposal-done" onClick={() => setStatus.mutate({ id: r.id, status: 'done' })} className="px-2 py-1 text-xs bg-indigo-600 text-white rounded hover:bg-indigo-700">تم التنفيذ</button>}
-                      {r.status !== 'cancelled' && r.status !== 'done' &&
-                        <ConfirmButton data-tour="batches-main-disposal-cancel" confirmLabel="تأكيد الإلغاء؟" title="إلغاء قرار الإتلاف/المرتجع" onConfirm={() => setStatus.mutate({ id: r.id, status: 'cancelled' })} className="px-2 py-1 text-xs bg-white border border-gray-300 rounded hover:bg-gray-50">إلغاء</ConfirmButton>}
-                    </div>
-                  </td>
-                </tr>
+                <tr key={r.id} className="border-b border-gray-100 hover:bg-gray-50">{cells(dco, r)}</tr>
               ))}
             </tbody>
           </table>

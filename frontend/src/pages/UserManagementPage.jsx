@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { Fragment, useState, useEffect, useCallback } from 'react'
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 import { usersApi, branchesApi } from '../api/client'
 import BranchSelect from '../components/BranchSelect'
@@ -8,6 +8,8 @@ import useRoles, { roleOptions } from '../hooks/useRoles'
 import { networkBadgeParts } from '../components/NetworkBadge'
 import SortTh from '../components/SortTh'
 import useServerSort from '../hooks/useServerSort'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 import MultiSelectFilter from '../components/MultiSelectFilter'
 import { askBar, notify } from '../components/ui'
 import { canResetMfa, MFA_RESET_REASON_MAX } from '../utils/mfaReset'
@@ -690,6 +692,16 @@ export default function UserManagementPage() {
   const openEdit   = (u)  => { setEditUser(u);  setDrawerOpen(true) }
 
   const users  = data?.results || []
+  // movable columns (the admin action buttons stay put)
+  const columns = [
+    { key: 'user', label: 'المستخدم', sort: 'user__first_name', th: 'px-5 py-3' },
+    { key: 'role', label: 'الدور', sort: 'role', th: 'px-4 py-3' },
+    { key: 'branch', label: 'الفرع', sort: 'branch__name', th: 'px-4 py-3' },
+    { key: 'softech', label: 'SOFTECH', sort: 'softech_username', th: 'px-4 py-3' },
+    { key: 'status', label: 'الحالة', sort: 'is_active', th: 'px-4 py-3' },
+    ...(isAdmin ? [{ key: 'actions', pinned: true }] : []),
+  ]
+  const co = useColumnOrder('admin.users', columns)
   const total  = data?.count   || 0
   const pages  = Math.ceil(total / 30)
 
@@ -745,34 +757,33 @@ export default function UserManagementPage() {
       </div>
 
       {/* Table */}
+      <div className="flex justify-end mb-1"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>
       <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden" data-tour="admin-users-table">
         <table className="w-full text-sm">
           <thead>
             <tr className="bg-gray-50 border-b text-right text-xs text-gray-500 uppercase tracking-wide font-semibold">
-              <SortTh {...headerProps('user__first_name')} className="px-5 py-3">المستخدم</SortTh>
-              <SortTh {...headerProps('role')} className="px-4 py-3">الدور</SortTh>
-              <SortTh {...headerProps('branch__name')} className="px-4 py-3">الفرع</SortTh>
-              <SortTh {...headerProps('softech_username')} className="px-4 py-3">SOFTECH</SortTh>
-              <SortTh {...headerProps('is_active')} className="px-4 py-3">الحالة</SortTh>
-              {isAdmin && <th className="px-4 py-3 text-center" data-tour="admin-users-actions">إجراءات</th>}
+              {co.ordered.map(c => (c.sort
+                ? <SortTh key={c.key} {...headerProps(c.sort)} className={c.th}
+                          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                : <th key={c.key} className="px-4 py-3 text-center" data-tour="admin-users-actions" {...co.colProps(c.key)}>إجراءات</th>))}
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-50">
             {isLoading ? (
               <tr>
-                <td colSpan={isAdmin ? 6 : 5} className="text-center py-12 text-gray-400">
+                <td colSpan={co.ordered.length} className="text-center py-12 text-gray-400">
                   جارٍ التحميل…
                 </td>
               </tr>
             ) : !users.length ? (
               <tr>
-                <td colSpan={isAdmin ? 6 : 5} className="text-center py-12 text-gray-400">
+                <td colSpan={co.ordered.length} className="text-center py-12 text-gray-400">
                   لا يوجد مستخدمون
                 </td>
               </tr>
-            ) : users.map(u => (
-              <tr key={u.id} className="hover:bg-gray-50 transition-colors">
-                {/* User info */}
+            ) : users.map(u => {
+              const cells = {
+                user: (
                 <td className="px-5 py-3">
                   <div className="flex items-center gap-3">
                     <div className="w-9 h-9 rounded-full bg-brand-100 text-brand-700 flex items-center justify-center font-bold text-sm shrink-0">
@@ -787,22 +798,22 @@ export default function UserManagementPage() {
                     </div>
                   </div>
                 </td>
-
-                {/* Role */}
+                ),
+                role: (
                 <td className="px-4 py-3"><RoleBadge role={u.role} /></td>
-
-                {/* Branch */}
+                ),
+                branch: (
                 <td className="px-4 py-3 text-gray-600">
                   {u.branch_name || <span className="text-gray-300">—</span>}
                   {u.access_all_branches && (
                     <span className="mr-1 text-xs text-blue-600">• شامل</span>
                   )}
                 </td>
-
-                {/* SOFTECH */}
+                ),
+                softech: (
                 <td className="px-4 py-3 text-gray-500 font-mono text-xs">{u.softech_username || '—'}</td>
-
-                {/* Status */}
+                ),
+                status: (
                 <td className="px-4 py-3">
                   <StatusBadge isActive={u.is_active} />
                   {u.login_locked_until && (
@@ -822,93 +833,92 @@ export default function UserManagementPage() {
                     </div>
                   )}
                 </td>
-
-                {/* Actions */}
-                {isAdmin && (
-                  <td className="px-4 py-3">
-                    <div className="flex items-center justify-center gap-1">
-                      {/* Edit */}
-                      <button data-tour="admin-users-edit"
-                        onClick={() => openEdit(u)}
-                        title="تعديل"
-                        className="p-1.5 text-gray-400 hover:text-brand-600 hover:bg-brand-50 rounded-lg transition-colors"
-                      >
-                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
-                            d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-                        </svg>
-                      </button>
-
-                      {/* Reset password */}
-                      <button data-tour="admin-users-reset-password"
-                        onClick={() => setResetPwUser(u)}
-                        title="إعادة تعيين كلمة المرور"
-                        className="p-1.5 text-gray-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors"
-                      >
-                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
-                            d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
-                        </svg>
-                      </button>
-
-                      {/* Toggle active */}
-                      <button data-tour="admin-users-toggle-active"
-                        onClick={() => toggleActiveMutation.mutate(u.id)}
-                        title={u.is_active ? 'تعطيل الحساب' : 'تفعيل الحساب'}
-                        className={`p-1.5 rounded-lg transition-colors ${u.is_active
-                          ? 'text-gray-400 hover:text-red-600 hover:bg-red-50'
-                          : 'text-gray-400 hover:text-emerald-600 hover:bg-emerald-50'
-                        }`}
-                      >
-                        {u.is_active
-                          ? <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
-                            </svg>
-                          : <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                            </svg>
-                        }
-                      </button>
-
-                      {/* Forget saved devices (2FA "remember this device") */}
-                      <button data-tour="admin-users-forget-devices"
-                        onClick={() => forgetDevicesMutation.mutate(u.id)}
-                        disabled={forgetDevicesMutation.isPending}
-                        title="إلغاء الأجهزة المحفوظة (يطلب رمز التحقق عند الدخول التالي)"
+                ),
+                actions: (
+                <td className="px-4 py-3">
+                  <div className="flex items-center justify-center gap-1">
+                    {/* Edit */}
+                    <button data-tour="admin-users-edit"
+                      onClick={() => openEdit(u)}
+                      title="تعديل"
+                      className="p-1.5 text-gray-400 hover:text-brand-600 hover:bg-brand-50 rounded-lg transition-colors"
+                    >
+                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
+                          d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                      </svg>
+                    </button>
+                    {/* Reset password */}
+                    <button data-tour="admin-users-reset-password"
+                      onClick={() => setResetPwUser(u)}
+                      title="إعادة تعيين كلمة المرور"
+                      className="p-1.5 text-gray-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors"
+                    >
+                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
+                          d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
+                      </svg>
+                    </button>
+                    {/* Toggle active */}
+                    <button data-tour="admin-users-toggle-active"
+                      onClick={() => toggleActiveMutation.mutate(u.id)}
+                      title={u.is_active ? 'تعطيل الحساب' : 'تفعيل الحساب'}
+                      className={`p-1.5 rounded-lg transition-colors ${u.is_active
+                        ? 'text-gray-400 hover:text-red-600 hover:bg-red-50'
+                        : 'text-gray-400 hover:text-emerald-600 hover:bg-emerald-50'
+                      }`}
+                    >
+                      {u.is_active
+                        ? <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
+                          </svg>
+                        : <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                          </svg>
+                      }
+                    </button>
+                    {/* Forget saved devices (2FA "remember this device") */}
+                    <button data-tour="admin-users-forget-devices"
+                      onClick={() => forgetDevicesMutation.mutate(u.id)}
+                      disabled={forgetDevicesMutation.isPending}
+                      title="إلغاء الأجهزة المحفوظة (يطلب رمز التحقق عند الدخول التالي)"
+                      className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors disabled:opacity-50"
+                    >
+                      {forgetDevicesMutation.isSuccess && forgetDevicesMutation.variables === u.id ? '✓' : '📵'}
+                    </button>
+                    {/* Reset 2FA (lost phone AND backup codes) — reason required, audited */}
+                    {canResetMfa(currentUser, u) && (
+                      <button data-tour="admin-users-reset-2fa"
+                        onClick={() => askResetMfa(u)}
+                        disabled={resetMfaMutation.isPending}
+                        title="إعادة ضبط المصادقة الثنائية (ضاع الهاتف وأكواد الاحتياط)"
+                        aria-label="إعادة ضبط المصادقة الثنائية"
                         className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors disabled:opacity-50"
                       >
-                        {forgetDevicesMutation.isSuccess && forgetDevicesMutation.variables === u.id ? '✓' : '📵'}
+                        🔓
                       </button>
-
-                      {/* Reset 2FA (lost phone AND backup codes) — reason required, audited */}
-                      {canResetMfa(currentUser, u) && (
-                        <button data-tour="admin-users-reset-2fa"
-                          onClick={() => askResetMfa(u)}
-                          disabled={resetMfaMutation.isPending}
-                          title="إعادة ضبط المصادقة الثنائية (ضاع الهاتف وأكواد الاحتياط)"
-                          aria-label="إعادة ضبط المصادقة الثنائية"
-                          className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors disabled:opacity-50"
-                        >
-                          🔓
-                        </button>
-                      )}
-
-                      {/* Activity log */}
-                      <button data-tour="admin-users-activity-log"
-                        onClick={() => setLogUser(u)}
-                        title="سجل النشاط"
-                        className="p-1.5 text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
-                      >
-                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
-                            d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
-                        </svg>
-                      </button>
-                    </div>
-                  </td>
-                )}
+                    )}
+                    {/* Activity log */}
+                    <button data-tour="admin-users-activity-log"
+                      onClick={() => setLogUser(u)}
+                      title="سجل النشاط"
+                      className="p-1.5 text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
+                    >
+                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
+                          d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+                      </svg>
+                    </button>
+                  </div>
+                </td>
+                ),
+              }
+              return (
+              <tr key={u.id} className="hover:bg-gray-50 transition-colors">
+                {co.ordered.map(c => <Fragment key={c.key}>{cells[c.key]}</Fragment>)}
               </tr>
-            ))}
+              )
+            })}
           </tbody>
         </table>
 

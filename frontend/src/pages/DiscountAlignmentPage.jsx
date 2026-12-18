@@ -1,8 +1,10 @@
-import { useState, useMemo } from 'react'
+import { Fragment, useState, useMemo } from 'react'
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 import { pricingApprovalsApi } from '../api/client'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 import { useToast } from '../components/ui'
 import { useConfirm } from '../components/InlineConfirm'
 
@@ -177,6 +179,56 @@ export default function DiscountAlignmentPage() {
   const toggleAll = () => setSel(allVisible ? new Set() : new Set(rows.map(r => r.item_id)))
   const clearSel = () => { setSel(new Set()); setNewOrigin(''); setNewStore('') }
 
+  // movable columns (grid wave 2): drag a header / Alt+←→; the tick box stays first
+  const columns = [
+    { key: 'sel', pinned: true, th: 'px-2 py-2 w-8 text-center',
+      label: <input data-tour="pricing-alignment-select-all" type="checkbox" checked={allVisible} onChange={toggleAll} className="rounded" />,
+      cell: r => (
+        <td className="px-2 py-2 text-center">
+          <input type="checkbox" checked={sel.has(r.item_id)} onChange={() => toggle(r.item_id)} className="rounded" />
+        </td>) },
+    { key: 'name', label: 'الصنف', type: 'text', th: 'px-3 py-2 text-right', cell: r => (
+      <td className="px-3 py-2">
+        <div className="font-medium text-gray-900 whitespace-nowrap">{r.name}</div>
+        <div className="text-[11px] text-gray-400">{r.softech_id}{r.no_more_use && <span className="text-red-400"> · موقوف</span>}</div>
+      </td>) },
+    { key: 'supplier_name', label: 'المورد', type: 'text', th: 'px-3 py-2 text-right', cell: r => <td className="px-3 py-2 text-xs text-gray-600 whitespace-nowrap">{r.supplier_name || r.supplier_code}</td> },
+    { key: 'origin_name', label: 'المنشأ (الحالى)', type: 'text', th: 'px-3 py-2 text-right', cell: r => <td className="px-3 py-2 text-xs text-gray-600 whitespace-nowrap">{r.origin_name}</td> },
+    { key: 'pharmacy_discp', label: 'خصم أساسى', type: 'number', th: 'px-3 py-2 text-center', cell: r => <td className="px-3 py-2 text-center font-bold text-gray-800"><Pct v={r.pharmacy_discp} /></td> },
+    { key: 'origin_pct', label: 'منشأ %', type: 'number', th: 'px-3 py-2 text-center', cell: r => <td className="px-3 py-2 text-center text-gray-500"><Pct v={r.origin_pct} /></td> },
+    { key: 'store_pct', label: 'تعاقد %', type: 'number', th: 'px-3 py-2 text-center', cell: r => <td className="px-3 py-2 text-center text-gray-500"><Pct v={r.store_pct} /></td> },
+    { key: 'target', label: 'الهدف', type: 'number', th: 'px-3 py-2 text-center', cell: r => {
+      const tp = targetPct(r)
+      return (
+        <td className="px-3 py-2">
+          <div className="text-center font-bold text-emerald-700 tabular-nums">
+            {Number.isFinite(tp) ? `${tp}%` : '—'}
+          </div>
+          {(r.suggested_origin_name || r.suggested_store_name) ? (
+            <div className="text-[10px] text-emerald-600 leading-tight mt-0.5 whitespace-nowrap">
+              {r.suggested_origin_name && <div>منشأ ← {r.suggested_origin_name}</div>}
+              {r.suggested_store_name && <div>خصم ← {r.suggested_store_name}</div>}
+            </div>
+          ) : r.misaligned && (
+            <div className="text-[10px] text-amber-500 mt-0.5 whitespace-nowrap" title="لا يوجد تصنيف مطابق — يلزم إنشاؤه (المرحلة 3)">
+              لا تصنيف مطابق
+            </div>
+          )}
+        </td>
+      ) } },
+    { key: 'flags', label: 'التنبيهات', type: 'number', th: 'px-3 py-2 text-right', cell: r => (
+      <td className="px-3 py-2">
+        <div className="flex flex-wrap gap-1">
+          {r.flags.map(f => (
+            <span key={f} className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${FLAG_META[f]?.cls || 'bg-gray-100 text-gray-500'}`}>
+              {FLAG_META[f]?.label || f}
+            </span>
+          ))}
+        </div>
+      </td>) },
+  ]
+  const co = useColumnOrder('sales.discount_alignment', columns)
+
   // Selected rows that carry a family-aware suggestion (for per-row apply)
   const selWithSugg = useMemo(
     () => selRows.filter(r => r.suggested_origin_code || r.suggested_store_code),
@@ -268,6 +320,7 @@ export default function DiscountAlignmentPage() {
           title="إنشاء تصنيف/منشأ جديد فى SOFTECH عند عدم توفّر تصنيف مطابق">
           ➕ تصنيف جديد
         </button>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         <span className="text-xs text-gray-400 mr-auto">{rows.length} صف معروض</span>
       </div>
 
@@ -326,67 +379,21 @@ export default function DiscountAlignmentPage() {
           <table className="w-full text-sm">
             <thead className="sticky top-0 bg-gray-50 text-gray-500 text-xs font-bold z-10">
               <tr>
-                <th className="px-2 py-2 w-8 text-center">
-                  <input data-tour="pricing-alignment-select-all" type="checkbox" checked={allVisible} onChange={toggleAll} className="rounded" />
-                </th>
-                <SortTh {...headerProps('name', 'text')} className="px-3 py-2 text-right">الصنف</SortTh>
-                <SortTh {...headerProps('supplier_name', 'text')} className="px-3 py-2 text-right">المورد</SortTh>
-                <SortTh {...headerProps('origin_name', 'text')} className="px-3 py-2 text-right">المنشأ (الحالى)</SortTh>
-                <SortTh {...headerProps('pharmacy_discp', 'number')} className="px-3 py-2 text-center">خصم أساسى</SortTh>
-                <SortTh {...headerProps('origin_pct', 'number')} className="px-3 py-2 text-center">منشأ %</SortTh>
-                <SortTh {...headerProps('store_pct', 'number')} className="px-3 py-2 text-center">تعاقد %</SortTh>
-                <SortTh {...headerProps('target', 'number')} className="px-3 py-2 text-center">الهدف</SortTh>
-                <SortTh {...headerProps('flags', 'number')} className="px-3 py-2 text-right">التنبيهات</SortTh>
+                {co.ordered.map(c => (
+                  <SortTh key={c.key} {...(c.type ? headerProps(c.key, c.type) : {})} className={c.th}
+                          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>))}
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
-              {isLoading && <tr><td colSpan={9} className="text-center py-12 text-gray-400">جارٍ التحميل...</td></tr>}
+              {isLoading && <tr><td colSpan={co.ordered.length} className="text-center py-12 text-gray-400">جارٍ التحميل...</td></tr>}
               {!isLoading && rows.length === 0 && (
-                <tr><td colSpan={9} className="text-center py-12 text-green-600 font-semibold">✓ لا توجد أصناف غير متوافقة</td></tr>
+                <tr><td colSpan={co.ordered.length} className="text-center py-12 text-green-600 font-semibold">✓ لا توجد أصناف غير متوافقة</td></tr>
               )}
-              {sortedRows.map(r => {
-                const tp = targetPct(r)
-                return (
-                  <tr key={r.item_id} data-tour="pricing-alignment-row" className={`hover:bg-gray-50 ${sel.has(r.item_id) ? 'bg-emerald-50/60' : r.misaligned ? 'bg-red-50/40' : ''}`}>
-                    <td className="px-2 py-2 text-center">
-                      <input type="checkbox" checked={sel.has(r.item_id)} onChange={() => toggle(r.item_id)} className="rounded" />
-                    </td>
-                    <td className="px-3 py-2">
-                      <div className="font-medium text-gray-900 whitespace-nowrap">{r.name}</div>
-                      <div className="text-[11px] text-gray-400">{r.softech_id}{r.no_more_use && <span className="text-red-400"> · موقوف</span>}</div>
-                    </td>
-                    <td className="px-3 py-2 text-xs text-gray-600 whitespace-nowrap">{r.supplier_name || r.supplier_code}</td>
-                    <td className="px-3 py-2 text-xs text-gray-600 whitespace-nowrap">{r.origin_name}</td>
-                    <td className="px-3 py-2 text-center font-bold text-gray-800"><Pct v={r.pharmacy_discp} /></td>
-                    <td className="px-3 py-2 text-center text-gray-500"><Pct v={r.origin_pct} /></td>
-                    <td className="px-3 py-2 text-center text-gray-500"><Pct v={r.store_pct} /></td>
-                    <td className="px-3 py-2">
-                      <div className="text-center font-bold text-emerald-700 tabular-nums">
-                        {Number.isFinite(tp) ? `${tp}%` : '—'}
-                      </div>
-                      {(r.suggested_origin_name || r.suggested_store_name) ? (
-                        <div className="text-[10px] text-emerald-600 leading-tight mt-0.5 whitespace-nowrap">
-                          {r.suggested_origin_name && <div>منشأ ← {r.suggested_origin_name}</div>}
-                          {r.suggested_store_name && <div>خصم ← {r.suggested_store_name}</div>}
-                        </div>
-                      ) : r.misaligned && (
-                        <div className="text-[10px] text-amber-500 mt-0.5 whitespace-nowrap" title="لا يوجد تصنيف مطابق — يلزم إنشاؤه (المرحلة 3)">
-                          لا تصنيف مطابق
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-3 py-2">
-                      <div className="flex flex-wrap gap-1">
-                        {r.flags.map(f => (
-                          <span key={f} className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${FLAG_META[f]?.cls || 'bg-gray-100 text-gray-500'}`}>
-                            {FLAG_META[f]?.label || f}
-                          </span>
-                        ))}
-                      </div>
-                    </td>
-                  </tr>
-                )
-              })}
+              {sortedRows.map(r => (
+                <tr key={r.item_id} data-tour="pricing-alignment-row" className={`hover:bg-gray-50 ${sel.has(r.item_id) ? 'bg-emerald-50/60' : r.misaligned ? 'bg-red-50/40' : ''}`}>
+                  {co.ordered.map(c => <Fragment key={c.key}>{c.cell(r)}</Fragment>)}
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>

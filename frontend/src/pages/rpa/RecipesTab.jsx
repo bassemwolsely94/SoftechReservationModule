@@ -12,6 +12,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { rpaApi } from '../../api/client'
 import useSortableRows from '../../hooks/useSortableRows'
 import SortTh from '../../components/SortTh'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
 import { Badge, RECIPE_STATUS, SCREEN_LABEL, asList, errText, fmtTime } from './shared.jsx'
 
 const recValue = (r, k) => (k === 'status' ? (RECIPE_STATUS[r.status]?.label || r.status) : r[k])
@@ -161,6 +163,33 @@ export default function RecipesTab() {
     onError: e => setErr(errText(e)),
   })
   const approve = useMutation({ mutationFn: id => rpaApi.approveRecipe(id), onSuccess: refresh, onError: e => setErr(errText(e)) })
+  const columns = [
+    { key: 'screen_title', label: 'الشاشة', sort: ['screen_title'], th: 'p-2 text-start', td: 'p-2',
+      cell: r => r.screen_title || SCREEN_LABEL[r.screen_key || r.screen] || '—' },
+    { key: 'version', label: 'الإصدار', sort: ['version', 'number'], th: 'p-2 text-start', td: 'p-2 tabular-nums', cell: r => `v${r.version}` },
+    { key: 'status', label: 'الحالة', sort: ['status'], th: 'p-2 text-start', td: 'p-2', cell: r => <Badge map={RECIPE_STATUS} value={r.status} /> },
+    { key: 'source_filename', label: 'الملف', sort: ['source_filename'], th: 'p-2 text-start', td: 'p-2 text-muted', ltr: true,
+      cell: r => r.source_filename || '—' },
+    { key: 'created_by_name', label: 'رفعها', sort: ['created_by_name'], th: 'p-2 text-start', td: 'p-2', cell: r => r.created_by_name || '—' },
+    { key: 'edited_by_name', label: 'آخر من عدّلها', sort: ['edited_by_name'], th: 'p-2 text-start', td: 'p-2',
+      title: r => (r.edited_at ? fmtTime(r.edited_at) : undefined), cell: r => r.edited_by_name || '—' },
+    { key: 'approved_by_name', label: 'اعتمدها', sort: ['approved_by_name'], th: 'p-2 text-start', td: 'p-2', cell: r => r.approved_by_name || '—' },
+    { key: 'approved_at', label: 'وقت الاعتماد', sort: ['approved_at', 'date'], th: 'p-2 text-start', td: 'p-2 text-xs whitespace-nowrap',
+      cell: r => fmtTime(r.approved_at) },
+    { key: 'actions', label: '', pinned: true, th: 'p-2', td: 'p-2 text-end whitespace-nowrap',
+      cell: r => r.status === 'draft' && (
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn-ghost text-sm"
+                  onClick={() => setEditing(editing === r.id ? null : r.id)}>
+            {editing === r.id ? 'إغلاق' : 'إكمال المسودة'}
+          </button>
+          <button type="button" className="btn-secondary text-sm" disabled={approve.isPending} onClick={() => approve.mutate(r.id)}>
+            اعتماد الوصفة
+          </button>
+        </div>
+      ) },
+  ]
+  const co = useColumnOrder('rpa.recipes', columns)
 
   return (
     <div className="space-y-4">
@@ -185,57 +214,35 @@ export default function RecipesTab() {
         {err && <div className="text-sm text-red-600">{err}</div>}
       </div>
 
+      <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       <div data-tour="rpa-main-recipes" className="card p-0 overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="text-muted border-b border-line">
-              <SortTh {...headerProps('screen_title')} className="p-2 text-start">الشاشة</SortTh>
-              <SortTh {...headerProps('version', 'number')} className="p-2 text-start">الإصدار</SortTh>
-              <SortTh {...headerProps('status')} className="p-2 text-start">الحالة</SortTh>
-              <SortTh {...headerProps('source_filename')} className="p-2 text-start">الملف</SortTh>
-              <SortTh {...headerProps('created_by_name')} className="p-2 text-start">رفعها</SortTh>
-              <SortTh {...headerProps('edited_by_name')} className="p-2 text-start">آخر من عدّلها</SortTh>
-              <SortTh {...headerProps('approved_by_name')} className="p-2 text-start">اعتمدها</SortTh>
-              <SortTh {...headerProps('approved_at', 'date')} className="p-2 text-start">وقت الاعتماد</SortTh>
-              <th className="p-2" />
+              {co.ordered.map(c => (
+                <SortTh key={c.key} {...(c.sort ? headerProps(...c.sort) : {})} className={c.th}
+                        colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+              ))}
             </tr>
           </thead>
           <tbody>
             {sorted.map(r => (
               <Fragment key={r.id}>
                 <tr className="border-b border-line">
-                  <td className="p-2">{r.screen_title || SCREEN_LABEL[r.screen_key || r.screen] || '—'}</td>
-                  <td className="p-2 tabular-nums">v{r.version}</td>
-                  <td className="p-2"><Badge map={RECIPE_STATUS} value={r.status} /></td>
-                  <td className="p-2 text-muted" dir="ltr">{r.source_filename || '—'}</td>
-                  <td className="p-2">{r.created_by_name || '—'}</td>
-                  <td className="p-2" title={r.edited_at ? fmtTime(r.edited_at) : undefined}>{r.edited_by_name || '—'}</td>
-                  <td className="p-2">{r.approved_by_name || '—'}</td>
-                  <td className="p-2 text-xs whitespace-nowrap">{fmtTime(r.approved_at)}</td>
-                  <td className="p-2 text-end whitespace-nowrap">
-                    {r.status === 'draft' && (
-                      <div className="flex justify-end gap-2">
-                        <button type="button" className="btn-ghost text-sm"
-                                onClick={() => setEditing(editing === r.id ? null : r.id)}>
-                          {editing === r.id ? 'إغلاق' : 'إكمال المسودة'}
-                        </button>
-                        <button type="button" className="btn-secondary text-sm" disabled={approve.isPending} onClick={() => approve.mutate(r.id)}>
-                          اعتماد الوصفة
-                        </button>
-                      </div>
-                    )}
-                  </td>
+                  {co.ordered.map(c => (
+                    <td key={c.key} className={c.td} dir={c.ltr ? 'ltr' : undefined} title={c.title?.(r)}>{c.cell(r)}</td>
+                  ))}
                 </tr>
                 {editing === r.id && r.status === 'draft' && (
                   <tr className="border-b border-line">
-                    <td colSpan={9} className="p-2"><DraftEditor recipe={r} onDone={() => setEditing(null)} /></td>
+                    <td colSpan={co.ordered.length} className="p-2"><DraftEditor recipe={r} onDone={() => setEditing(null)} /></td>
                   </tr>
                 )}
               </Fragment>
             ))}
-            {q.isLoading && <tr><td colSpan={9} className="p-6 text-center text-muted">جارٍ التحميل…</td></tr>}
-            {q.isError && <tr><td colSpan={9} className="p-6 text-center text-red-600">تعذّر تحميل الوصفات.</td></tr>}
-            {!q.isLoading && !q.isError && !rows.length && <tr><td colSpan={9} className="p-6 text-center text-muted">لا توجد وصفات.</td></tr>}
+            {q.isLoading && <tr><td colSpan={co.ordered.length} className="p-6 text-center text-muted">جارٍ التحميل…</td></tr>}
+            {q.isError && <tr><td colSpan={co.ordered.length} className="p-6 text-center text-red-600">تعذّر تحميل الوصفات.</td></tr>}
+            {!q.isLoading && !q.isError && !rows.length && <tr><td colSpan={co.ordered.length} className="p-6 text-center text-muted">لا توجد وصفات.</td></tr>}
           </tbody>
         </table>
       </div>

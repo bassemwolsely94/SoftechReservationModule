@@ -183,10 +183,141 @@ describe('useGridKeyboard', () => {
     expect(hook.result.current.containerProps.tabIndex).toBe(0)
   })
 
+  describe('onExtend (Shift+↑/↓ ranges)', () => {
+    it('Shift+↓ moves the active row and reports the from/to keys', () => {
+      const onExtend = vi.fn()
+      const { press, active } = setup({ onExtend })
+      press('ArrowDown')
+      press('ArrowDown', { shiftKey: true })
+      expect(active()).toBe(2)
+      expect(onExtend).toHaveBeenCalledOnce()
+      expect(onExtend).toHaveBeenCalledWith(1, 2)
+    })
+
+    it('Shift+↑ moves up and reports the keys in that order', () => {
+      const onExtend = vi.fn()
+      const { press, active } = setup({ onExtend })
+      press('End')
+      press('ArrowUp', { shiftKey: true })
+      expect(active()).toBe(4)
+      expect(onExtend).toHaveBeenCalledWith(5, 4)
+    })
+
+    it('Shift+↑ on the first row moves nothing and does not call onExtend', () => {
+      const onExtend = vi.fn()
+      const { press, active } = setup({ onExtend })
+      press('ArrowDown')
+      press('ArrowUp', { shiftKey: true })
+      expect(active()).toBe(1)
+      expect(onExtend).not.toHaveBeenCalled()
+    })
+
+    it('Shift+↓ on the last row moves nothing and does not call onExtend', () => {
+      const onExtend = vi.fn()
+      const { press, active } = setup({ onExtend })
+      press('End')
+      press('ArrowDown', { shiftKey: true })
+      expect(active()).toBe(5)
+      expect(onExtend).not.toHaveBeenCalled()
+    })
+
+    it('with no active row, Shift+↓ activates row 0 and does not call onExtend', () => {
+      const onExtend = vi.fn()
+      const { press, active } = setup({ onExtend })
+      press('ArrowDown', { shiftKey: true })
+      expect(active()).toBe(1)
+      expect(onExtend).not.toHaveBeenCalled()
+    })
+
+    it('plain arrows and Shift+J / Shift+K never call onExtend', () => {
+      const onExtend = vi.fn()
+      const { press, active } = setup({ onExtend })
+      press('ArrowDown')
+      press('ArrowDown')
+      press('KeyJ', { shiftKey: true })
+      press('KeyK', { shiftKey: true })
+      expect(active()).toBe(2)
+      expect(onExtend).not.toHaveBeenCalled()
+    })
+
+    it('without onExtend, Shift+↓ only moves, as before', () => {
+      const { press, active } = setup()
+      press('ArrowDown')
+      press('ArrowDown', { shiftKey: true })
+      expect(active()).toBe(2)
+    })
+  })
+
   it('Escape calls onClose when given', () => {
     const onClose = vi.fn()
     const { press } = setup({ onClose })
     press('ArrowDown'); press('Escape')
     expect(onClose).toHaveBeenCalledWith(ROWS[0])
+  })
+
+  describe('keyActions + focusRow', () => {
+    it('a letter action runs for the active row; none when no row is active', () => {
+      const fn = vi.fn()
+      const { press } = setup({ keyActions: { KeyA: fn } })
+      const e0 = press('KeyA'); expect(fn).not.toHaveBeenCalled(); expect(e0.preventDefault).not.toHaveBeenCalled()
+      press('ArrowDown')
+      const e = press('KeyA')
+      expect(fn).toHaveBeenCalledWith(ROWS[0])
+      expect(e.preventDefault).toHaveBeenCalled()
+    })
+
+    it('does nothing while typing in an input', () => {
+      const fn = vi.fn()
+      const { press } = setup({ keyActions: { KeyA: fn } })
+      press('ArrowDown')
+      const e = press('KeyA', { target: Object.assign(document.createElement('input'), { type: 'text' }) })
+      expect(fn).not.toHaveBeenCalled()
+      expect(e.preventDefault).not.toHaveBeenCalled()
+    })
+
+    it('Ctrl+A still selects all and never calls the KeyA action (also Alt/Meta)', () => {
+      const fn = vi.fn()
+      const { press, handlers } = setup({ keyActions: { KeyA: fn } })
+      press('ArrowDown')
+      press('KeyA', { ctrlKey: true })
+      expect(handlers.onSelectAll).toHaveBeenCalledOnce()
+      press('KeyA', { altKey: true }); press('KeyA', { metaKey: true })
+      expect(fn).not.toHaveBeenCalled()
+    })
+
+    it('Ctrl+A without onSelectAll does not fire the action either', () => {
+      const fn = vi.fn()
+      const hook = renderHook(() => useGridKeyboard({ rows: ROWS, getKey: r => r.id, keyActions: { KeyA: fn } }))
+      act(() => hook.result.current.setActive(1))
+      act(() => hook.result.current.containerProps.onKeyDown(key('KeyA', { ctrlKey: true })))
+      expect(fn).not.toHaveBeenCalled()
+    })
+
+    it('built-in J / K / M keep their meaning even if a screen maps them', () => {
+      const a = vi.fn(), b = vi.fn(), c = vi.fn()
+      const { press, active, handlers } = setup({ keyActions: { KeyJ: a, KeyK: b, KeyM: c } })
+      press('ArrowDown'); press('KeyJ'); expect(active()).toBe(2)
+      press('KeyK'); expect(active()).toBe(1)
+      press('KeyM'); expect(handlers.onOpen).toHaveBeenCalledWith(ROWS[0])
+      expect(a).not.toHaveBeenCalled(); expect(b).not.toHaveBeenCalled(); expect(c).not.toHaveBeenCalled()
+    })
+
+    it('without onConfirm Enter does nothing', () => {
+      const { press } = setup({ onConfirm: undefined, keyActions: { KeyA: vi.fn() } })
+      press('ArrowDown')
+      expect(press('Enter').preventDefault).not.toHaveBeenCalled()
+    })
+
+    it('focusRow makes the row active and focuses the container', () => {
+      const { hook } = setup()
+      const div = document.createElement('div'); div.tabIndex = 0; document.body.appendChild(div)
+      hook.result.current.containerProps.ref.current = div
+      act(() => hook.result.current.focusRow('3'))
+      expect(hook.result.current.active).toBe(3)
+      expect(document.activeElement).toBe(div)
+      act(() => hook.result.current.focusRow(99))
+      expect(hook.result.current.active).toBe(3)
+      div.remove()
+    })
   })
 })

@@ -13,6 +13,8 @@ import { referralApi } from '../api/client'
 import useHelpTab from '../help/useHelpTab'
 import useServerSort from '../hooks/useServerSort'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 
 // the server sorts all leads (the list is paged); the lead's phone is masked → only the name sorts
 const LEAD_SORT = ['lead_name', 'referrer__name', 'status', 'fraud_score', 'created_at']
@@ -47,20 +49,36 @@ const STATUS_TABS = [
 
 
 // ── Lead Row ──────────────────────────────────────────────────────────────────
-function LeadRow({ lead, onInvite, onValidate, onShowEvents }) {
-  return (
-    <tr className="hover:bg-gray-50 text-sm" dir="rtl">
-      <td className="px-3 py-2">
+// Lead queue columns (movable, grid «loyalty.referral.leads»); `sort` = the DRF ordering field
+const LEAD_COLUMNS = [
+  { key: 'lead', sort: 'lead_name', type: 'text', label: 'الإحالة' },
+  { key: 'referrer', sort: 'referrer__name', type: 'text', label: 'المُحيل' },
+  { key: 'status', sort: 'status', type: 'text', label: 'الحالة' },
+  { key: 'fraud', sort: 'fraud_score', type: 'number', label: 'الاحتيال' },
+  { key: 'created', sort: 'created_at', type: 'date', label: 'التاريخ' },
+  { key: 'actions', label: 'إجراءات', pinned: true },
+]
+
+function LeadRow({ lead, cols, onInvite, onValidate, onShowEvents }) {
+  const cells = {
+    lead: (
+      <td key="lead" className="px-3 py-2">
         <p className="font-medium text-gray-800">{lead.lead_name}</p>
         <p className="text-xs text-gray-400">{lead.lead_phone}</p>
       </td>
-      <td className="px-3 py-2 text-gray-600 text-xs">
+    ),
+    referrer: (
+      <td key="referrer" className="px-3 py-2 text-gray-600 text-xs">
         {lead.referrer_name || '—'}
       </td>
-      <td className="px-3 py-2">
+    ),
+    status: (
+      <td key="status" className="px-3 py-2">
         <StatusBadge status={lead.status} />
       </td>
-      <td className="px-3 py-2 text-xs text-gray-500">
+    ),
+    fraud: (
+      <td key="fraud" className="px-3 py-2 text-xs text-gray-500">
         {lead.fraud_score > 0 && (
           <span className={`px-1.5 py-0.5 rounded text-xs font-medium
             ${lead.fraud_score >= 80 ? 'bg-red-100 text-red-700' :
@@ -70,8 +88,10 @@ function LeadRow({ lead, onInvite, onValidate, onShowEvents }) {
           </span>
         )}
       </td>
-      <td className="px-3 py-2 text-gray-400 text-xs">{fmtDt(lead.created_at)}</td>
-      <td className="px-3 py-2">
+    ),
+    created: <td key="created" className="px-3 py-2 text-gray-400 text-xs">{fmtDt(lead.created_at)}</td>,
+    actions: (
+      <td key="actions" className="px-3 py-2">
         <div data-tour="loyalty-referral-row-actions" className="flex items-center gap-1.5">
           {lead.status === 'pending' && (
             <button data-tour="loyalty-referral-invite"
@@ -97,6 +117,11 @@ function LeadRow({ lead, onInvite, onValidate, onShowEvents }) {
           </button>
         </div>
       </td>
+    ),
+  }
+  return (
+    <tr className="hover:bg-gray-50 text-sm" dir="rtl">
+      {cols.map(c => cells[c.key])}
     </tr>
   )
 }
@@ -186,6 +211,7 @@ function LeadQueueTab() {
   const [eventLead, setEventLead] = useState(null)
   const [ordering, setOrdering] = useState('')
   const { headerProps } = useServerSort(ordering, setOrdering, { allowed: LEAD_SORT })
+  const co = useColumnOrder('loyalty.referral.leads', LEAD_COLUMNS)
   const qc = useQueryClient()
 
   const { data, isLoading } = useQuery({
@@ -222,27 +248,27 @@ function LeadQueueTab() {
         ))}
       </div>
 
+      <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="mb-1" />
       <div className="bg-white rounded-xl border border-gray-200 overflow-hidden" data-tour="loyalty-referral-leads">
         <table className="w-full text-sm">
           <thead>
             <tr className="bg-gray-50 text-gray-500 text-xs uppercase">
-              <SortTh {...headerProps('lead_name', 'text')} className="px-3 py-2 text-right">الإحالة</SortTh>
-              <SortTh {...headerProps('referrer__name', 'text')} className="px-3 py-2 text-right">المُحيل</SortTh>
-              <SortTh {...headerProps('status', 'text')} className="px-3 py-2 text-right">الحالة</SortTh>
-              <SortTh {...headerProps('fraud_score', 'number')} className="px-3 py-2 text-right">الاحتيال</SortTh>
-              <SortTh {...headerProps('created_at', 'date')} className="px-3 py-2 text-right">التاريخ</SortTh>
-              <th className="px-3 py-2 text-right">إجراءات</th>
+              {co.ordered.map(c => (
+                <SortTh key={c.key} {...(c.sort ? headerProps(c.sort, c.type) : {})} colProps={co.colProps(c.key)}
+                        dropTarget={co.dropTarget} className="px-3 py-2 text-right">{c.label}</SortTh>
+              ))}
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {isLoading ? (
-              <tr><td colSpan={6} className="px-3 py-8 text-center text-gray-400">جاري التحميل...</td></tr>
+              <tr><td colSpan={co.ordered.length} className="px-3 py-8 text-center text-gray-400">جاري التحميل...</td></tr>
             ) : leads.length === 0 ? (
-              <tr><td colSpan={6} className="px-3 py-8 text-center text-gray-400">لا توجد إحالات</td></tr>
+              <tr><td colSpan={co.ordered.length} className="px-3 py-8 text-center text-gray-400">لا توجد إحالات</td></tr>
             ) : leads.map(l => (
               <LeadRow
                 key={l.id}
                 lead={l}
+                cols={co.ordered}
                 onInvite={setInviteLead}
                 onValidate={setValidateLead}
                 onShowEvents={setEventLead}

@@ -10,10 +10,25 @@ import { glApi } from '../../../api/client'
 import useSortableRows from '../../../hooks/useSortableRows'
 import useGridKeyboard, { GRID_KEYS_HINT } from '../../../hooks/useGridKeyboard'
 import SortTh from '../../../components/SortTh'
+import ColumnOrderReset from '../../../components/ColumnOrderReset'
+import useColumnOrder from '../../../hooks/useColumnOrder'
 import { SkeletonTable, EmptyState } from '../../../components/ui'
 import { money, errOf, inputCls, btnPrimary, btnPlain, ErrorBox } from './glUi'
 
 const BOOK = { cash: 'النقدية', credit: 'الآجل', general: 'عام' }
+
+const TH_R = 'text-right px-3 py-2'
+const NUM = 'px-3 py-1.5 text-left font-mono tabular-nums'
+const COLUMNS = [
+  { key: '_book', label: 'الدفتر', sort: ['_book'], th: TH_R, cell: r => <td className="px-3 py-1.5">{r._book}</td> },
+  { key: '_manual', label: 'حسابات يدوية', sort: ['_manual'], th: TH_R, cell: r => <td className="px-3 py-1.5 font-mono text-xs">{r._manual}</td> },
+  { key: '_softech', label: 'حسابات سوفتيك', sort: ['_softech'], th: TH_R, cell: r => <td className="px-3 py-1.5 font-mono text-xs">{r._softech}</td> },
+  { key: 'count', label: 'عدد القيود', sort: ['count', 'number'], th: 'text-left px-3 py-2', cell: r => <td className={NUM} dir="ltr">{r.count}</td> },
+  { key: '_debit', label: 'الإجمالي', sort: ['_debit', 'number'], th: 'text-left px-3 py-2', cell: r => <td className={NUM} dir="ltr">{money(r.debit)}</td> },
+  { key: 'date_from', label: 'من – إلى', sort: ['date_from', 'date'], th: TH_R,
+    cell: r => <td className="px-3 py-1.5 whitespace-nowrap text-xs">{r.date_from} – {r.date_to}</td> },
+  { key: 'samples', label: 'أمثلة', th: TH_R, cell: r => <td className="px-3 py-1.5 text-xs text-gray-600">{r.samples.join(' · ')}</td> },
+]
 
 function Decide({ p, onDone }) {
   const [mode, setMode] = useState('')
@@ -73,6 +88,7 @@ export default function MixedPatternsPanel({ canCreate }) {
   const { sorted, headerProps } = useSortableRows(rows, {
     persistKey: 'gl-mixed-patterns', defaultSort: { key: 'count', dir: 'desc', type: 'number' },
   })
+  const co = useColumnOrder('gl.exceptions.mixed_patterns', COLUMNS)
   const kb = useGridKeyboard({
     rows: sorted, getKey: r => r.pattern,
     onConfirm: (r) => setOpenRow(o => (o === r.pattern ? null : r.pattern)), onClose: () => setOpenRow(null),
@@ -87,6 +103,7 @@ export default function MixedPatternsPanel({ canCreate }) {
       {msg && <div className="text-sm text-green-700">{msg}</div>}
       {warn && <div className="text-sm text-amber-700">{warn}</div>}
       <ErrorBox>{listQ.isError ? errOf(listQ.error, 'تعذّر تحميل الأنماط') : ''}</ErrorBox>
+      <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto" {...kb.containerProps}>
         {listQ.isLoading ? <SkeletonTable rows={6} cols={7} /> : !sorted.length ? (
           <EmptyState title="مفيش قيود مختلطة مفتوحة" sub="كل قيود يومية المالية المختلطة اتقرر فيها" />
@@ -94,13 +111,10 @@ export default function MixedPatternsPanel({ canCreate }) {
           <table className="w-full text-sm">
             <thead className="bg-gray-50 text-gray-600 text-xs">
               <tr>
-                <SortTh {...headerProps('_book')} className="text-right px-3 py-2">الدفتر</SortTh>
-                <SortTh {...headerProps('_manual')} className="text-right px-3 py-2">حسابات يدوية</SortTh>
-                <SortTh {...headerProps('_softech')} className="text-right px-3 py-2">حسابات سوفتيك</SortTh>
-                <SortTh {...headerProps('count', 'number')} className="text-left px-3 py-2">عدد القيود</SortTh>
-                <SortTh {...headerProps('_debit', 'number')} className="text-left px-3 py-2">الإجمالي</SortTh>
-                <SortTh {...headerProps('date_from', 'date')} className="text-right px-3 py-2">من – إلى</SortTh>
-                <th className="text-right px-3 py-2">أمثلة</th>
+                {co.ordered.map(c => (
+                  <SortTh key={c.key} {...(c.sort ? headerProps(...c.sort) : {})} className={c.th}
+                          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                ))}
               </tr>
             </thead>
             <tbody>
@@ -111,16 +125,10 @@ export default function MixedPatternsPanel({ canCreate }) {
                   <Fragment key={r.pattern}>
                     <tr {...kbp} className={`border-t border-gray-100 cursor-pointer hover:bg-gray-50 ${isOpen ? 'bg-blue-50/60' : ''} ${kbp.className}`}
                         onClick={() => setOpenRow(isOpen ? null : r.pattern)}>
-                      <td className="px-3 py-1.5">{r._book}</td>
-                      <td className="px-3 py-1.5 font-mono text-xs">{r._manual}</td>
-                      <td className="px-3 py-1.5 font-mono text-xs">{r._softech}</td>
-                      <td className="px-3 py-1.5 text-left font-mono tabular-nums" dir="ltr">{r.count}</td>
-                      <td className="px-3 py-1.5 text-left font-mono tabular-nums" dir="ltr">{money(r.debit)}</td>
-                      <td className="px-3 py-1.5 whitespace-nowrap text-xs">{r.date_from} – {r.date_to}</td>
-                      <td className="px-3 py-1.5 text-xs text-gray-600">{r.samples.join(' · ')}</td>
+                      {co.ordered.map(c => <Fragment key={c.key}>{c.cell(r)}</Fragment>)}
                     </tr>
                     {isOpen && canCreate && (
-                      <tr className="bg-gray-50/70"><td colSpan={7} className="px-4 py-3" onClick={e => e.stopPropagation()}>
+                      <tr className="bg-gray-50/70"><td colSpan={co.ordered.length} className="px-4 py-3" onClick={e => e.stopPropagation()}>
                         <Decide p={r} onDone={done} />
                       </td></tr>
                     )}

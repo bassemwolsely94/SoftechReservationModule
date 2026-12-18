@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 3 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 CHANGE_NOTE = T('شرح أوضح لكل زر في جولة «اعرض لي»', 'Clearer explanation of every button in the "Show me" tour')
 
 MODULE = {
@@ -247,7 +252,7 @@ SCREENS = [
             T('اضغط الحالة لفتح مساحة عملها.', 'Click a case to open its workspace.'),
             {'text': T('«حالة جديدة» لفتح حالة بدل تشغيلية.', '"New case" opens a live replacement case.'), 'roles': ['admin', 'supervisor', 'pharmacist']},
         ],
-        'tips': [T('«سندات تحتاج تأكيد فواتير المنتجات» = سندات صرف يُقترح ربطها بفواتير منتجات؛ أكّدها من صفحة الحالة.', '"Vouchers needing product-invoice confirmation" = vouchers proposed to link to product invoices; confirm them on the case page.')],
+        'tips': [_COLUMN_DRAG_TIP, T('«سندات تحتاج تأكيد فواتير المنتجات» = سندات صرف يُقترح ربطها بفواتير منتجات؛ أكّدها من صفحة الحالة.', '"Vouchers needing product-invoice confirmation" = vouchers proposed to link to product invoices; confirm them on the case page.')],
         'related': ['replacement.new', 'replacement.detail', 'finance.reconciliation'],
         'tour': [
             {'target': 'replacement-cases-new', 'label': T('➕ حالة جديدة', '➕ New case'),
@@ -311,8 +316,8 @@ SCREENS = [
                  'كل صفحة فيها 50 حالة، وجنبها رقم الصفحة وإجمالي عدد الحالات.\n• أي تغيير في الفلاتر بيرجعك لأول صفحة.',
                  'Each page holds 50 cases, with the page number and the total case count.\n• Any filter change takes you back to page one.')},
         ],
-        'updated': '2026-11-12',
-        'change_note': T('فلترا المورد والحالة يقبلان أكثر من اختيار معاً', 'Supplier and status filters take several choices at once'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'replacement.new',
@@ -405,7 +410,7 @@ SCREENS = [
                                                                                                 'Detected problems (balance not used, unlinked voucher, purchase without a case, purchase older than the case, voucher without linked product invoices…) by severity — "Following up" or "Resolved" with a note. On a live case the daily check only verifies the documents linked to the case; it never adds invoices by itself.')},
             {'key': 'recon', 'title': T('المطابقة', 'Reconciliation'), 'body': T('المتوقع مقابل الفعلي لكل بند.', 'Expected vs actual for each line.')},
         ],
-        'tips': [T('منتجات البدل: Ctrl+مسافة يعلّم كذا صنف ثم Enter يضيفهم مرة واحدة، أو Ctrl+F1 وعلّم ثم «إضافة المحدد»؛ الصنف الموجود مايتكررش.', "Replacement products: Ctrl+Space ticks several items, then Enter adds them at once; or Ctrl+F1, tick, «Add selected». An item already listed isn't repeated."),
+        'tips': [_COLUMN_DRAG_TIP, T('منتجات البدل: Ctrl+مسافة يعلّم كذا صنف ثم Enter يضيفهم مرة واحدة، أو Ctrl+F1 وعلّم ثم «إضافة المحدد»؛ الصنف الموجود مايتكررش.', "Replacement products: Ctrl+Space ticks several items, then Enter adds them at once; or Ctrl+F1, tick, «Add selected». An item already listed isn't repeated."),
                  T('كل إجراء يتحقق من نسخة الحالة؛ لو ظهر تعارض فشخص آخر عدّلها — أعد تحميل الصفحة.', 'Every action checks the case version; a conflict means someone else changed it — reload the page.')],
         'related': ['replacement.cases'],
         'tour': [
@@ -567,7 +572,7 @@ SCREENS = [
                        'Records the insurer rejection on the case for reports only — no reversal and no balance change.'),
              'when': T('لما شركة التأمين ترفض الروشتة بعد ما الحالة اتنفّذت.', 'When the insurer rejects the Rx after the case was done.')},
         ],
-        'updated': '2026-11-17',
-        'change_note': T('منتجات البدل: إضافة كذا صنف مرة واحدة (Ctrl+مسافة أو Ctrl+F1)', 'Replacement products: add several items at once (Ctrl+Space or Ctrl+F1)'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
 ]

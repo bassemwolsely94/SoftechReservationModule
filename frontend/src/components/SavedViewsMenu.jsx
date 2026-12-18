@@ -4,7 +4,8 @@
  * for this screen, or shared with colleagues of your role). Delete is a second press, not a dialog.
  * State + server calls live in hooks/useSavedViews.js; the server keeps only allow-listed filter keys.
  */
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
+import Popover from './Popover'
 
 export default function SavedViewsMenu({ sv, className = '' }) {
   const [open, setOpen] = useState(false)
@@ -13,16 +14,7 @@ export default function SavedViewsMenu({ sv, className = '' }) {
   const [shared, setShared] = useState(false)
   const [armDelete, setArmDelete] = useState(null)
   const [busy, setBusy] = useState(false)
-  const ref = useRef(null)
-
-  useEffect(() => {
-    if (!open) return undefined
-    const onDoc = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false) }
-    const onKey = (e) => { if (e.key === 'Escape') setOpen(false) }
-    document.addEventListener('mousedown', onDoc)
-    document.addEventListener('keydown', onKey)
-    return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey) }
-  }, [open])
+  const ref = useRef(null)   // the button: anchor of the floating menu (Popover closes it on outside click / Escape)
 
   const active = sv.views.find(v => v.id === sv.activeId)
   const run = async (fn) => { setBusy(true); try { return await fn() } finally { setBusy(false) } }
@@ -40,14 +32,14 @@ export default function SavedViewsMenu({ sv, className = '' }) {
   }
 
   return (
-    <div ref={ref} className={`relative ${className}`} data-tour="saved-views">
-      <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open} data-testid="saved-views-button"
+    <div className={className} data-tour="saved-views">
+      <button ref={ref} type="button" onClick={() => setOpen(o => !o)} aria-expanded={open} data-testid="saved-views-button"
               className="px-3 py-1.5 border rounded-lg text-sm bg-white hover:bg-gray-50 dark:bg-gray-900 dark:border-gray-700 whitespace-nowrap">
         ⭐ {active ? active.name : 'العروض'}
       </button>
-      {open && (
-        <div role="menu" data-testid="saved-views-menu"
-             className="absolute z-30 mt-1 end-0 w-72 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 shadow-lg p-2 text-sm">
+      <Popover open={open} anchorRef={ref} onClose={() => setOpen(false)} role="menu" ariaLabel="العروض المحفوظة"
+               data-testid="saved-views-menu" placement="bottom-end"
+               className="w-72 dark:border-gray-700 dark:bg-gray-900 p-2 text-sm">
           {sv.views.length === 0
             ? <p className="px-2 py-1.5 text-xs text-gray-400">لا توجد عروض محفوظة بعد.</p>
             : (
@@ -89,8 +81,7 @@ export default function SavedViewsMenu({ sv, className = '' }) {
             </div>
             {sv.error && <p className="text-xs text-red-600">{sv.error}</p>}
           </form>
-        </div>
-      )}
+      </Popover>
     </div>
   )
 }

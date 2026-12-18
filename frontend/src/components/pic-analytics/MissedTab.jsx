@@ -10,7 +10,9 @@ import { picAnalyticsApi } from '../../api/client'
 import useGridKeyboard from '../../hooks/useGridKeyboard'
 import useServerSort from '../../hooks/useServerSort'
 import useSortableRows from '../../hooks/useSortableRows'
+import useColumnOrder from '../../hooks/useColumnOrder'
 import SortTh from '../SortTh'
+import ColumnOrderReset from '../ColumnOrderReset'
 import { errText } from '../../pages/supply/supplyUi'
 import { KpiCard, fmt, fmtDateTime } from './KpiCards'
 import Heatmap from './Heatmap'
@@ -20,6 +22,16 @@ const PAGE_SIZE = 50
 const getKey = r => r.call_id
 const getAgent = r => r.agent_ext
 const getAgentValue = (r, k) => (k === 'name' ? (r.staff_name || r.pbx_name || r.agent_ext) : r[k])
+const CELL = 'px-3 py-2 tabular-nums'
+const UNANSWERED_COLUMNS = [
+  { key: 'name', label: 'الموظف', type: 'text', th: 'px-3 py-2 text-right', td: 'px-3 py-2 font-medium text-gray-800',
+    cell: r => r.staff_name || r.pbx_name || r.agent_ext },
+  ...[['attempts', 'محاولات'], ['unanswered', 'بلا رد'], ['reached_numbers', 'أرقام تم الوصول إليها'],
+      ['not_reached', 'لم يُوصل إليها']].map(([key, label]) => ({ key, label, type: 'number', th: CELL, td: CELL,
+                                                                 cell: r => fmt(r[key]) })),
+  { key: 'avg_attempts_to_reach', label: 'متوسط المحاولات', type: 'number', th: CELL, td: CELL,
+    cell: r => fmt(r.avg_attempts_to_reach, 2) },
+]
 const MISSED_SORTS = ['call_at', 'customer_name', 'segment', 'lifetime_net', 'last_purchase', 'returned_at']      // server whitelist
 
 export function Pager({ count, page, onPage, noun }) {
@@ -38,10 +50,13 @@ export function Pager({ count, page, onPage, noun }) {
 function Unanswered({ rows: allRows }) {
   const { sorted: rows, headerProps } = useSortableRows(allRows, { getValue: getAgentValue, persistKey: 'pic-unanswered' })
   const kb = useGridKeyboard({ rows, getKey: getAgent })
-  const cell = 'px-3 py-2 tabular-nums'
+  const co = useColumnOrder('pic.unanswered', UNANSWERED_COLUMNS)
   return (
     <div className="bg-white rounded-xl border border-gray-200 overflow-hidden" data-tour="pic-analytics-unanswered">
-      <h3 className="text-sm font-bold text-gray-700 px-4 pt-3">مكالمات صادرة لم يُرد عليها</h3>
+      <div className="flex items-center justify-between gap-2 px-4 pt-3">
+        <h3 className="text-sm font-bold text-gray-700">مكالمات صادرة لم يُرد عليها</h3>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
+      </div>
       <Explain className="px-4 pb-1" hint="مكالمات اتصلنا بيها والعميل ما ردّش (لا رد، مشغول، فشل) — لكل موظف."
                lines={['محاولات = كل المكالمات الصادرة للأرقام دي، بلا رد = اللي ماتردش منها. أرقام تم الوصول إليها = أرقام رد صاحبها في نفس اليوم، ولم يُوصل إليها = أرقام ما ردّتش خلال اليوم.',
                        'متوسط المحاولات = كام اتصال لنفس الرقم في اليوم لحد أول رد.']}
@@ -50,12 +65,10 @@ function Unanswered({ rows: allRows }) {
         <table className="w-full text-xs">
           <thead className="bg-gray-50 text-gray-500">
             <tr>
-              <SortTh {...headerProps('name', 'text')} className="px-3 py-2 text-right">الموظف</SortTh>
-              <SortTh {...headerProps('attempts', 'number')} className={cell}>محاولات</SortTh>
-              <SortTh {...headerProps('unanswered', 'number')} className={cell}>بلا رد</SortTh>
-              <SortTh {...headerProps('reached_numbers', 'number')} className={cell}>أرقام تم الوصول إليها</SortTh>
-              <SortTh {...headerProps('not_reached', 'number')} className={cell}>لم يُوصل إليها</SortTh>
-              <SortTh {...headerProps('avg_attempts_to_reach', 'number')} className={cell}>متوسط المحاولات</SortTh>
+              {co.ordered.map(c => (
+                <SortTh key={c.key} {...headerProps(c.key, c.type)} className={c.th}
+                        colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+              ))}
             </tr>
           </thead>
           <tbody>
@@ -63,14 +76,11 @@ function Unanswered({ rows: allRows }) {
               const rp = kb.rowProps(r)
               return (
                 <tr key={r.agent_ext} {...rp} className={`border-t border-gray-100 hover:bg-gray-50 ${rp.className}`}>
-                  <td className="px-3 py-2 font-medium text-gray-800">{r.staff_name || r.pbx_name || r.agent_ext}</td>
-                  <td className={cell}>{fmt(r.attempts)}</td><td className={cell}>{fmt(r.unanswered)}</td>
-                  <td className={cell}>{fmt(r.reached_numbers)}</td><td className={cell}>{fmt(r.not_reached)}</td>
-                  <td className={cell}>{fmt(r.avg_attempts_to_reach, 2)}</td>
+                  {co.ordered.map(c => <td key={c.key} className={c.td}>{c.cell(r)}</td>)}
                 </tr>
               )
             })}
-            {rows.length === 0 && <tr><td colSpan={6} className="px-3 py-6 text-center text-gray-400">لا بيانات</td></tr>}
+            {rows.length === 0 && <tr><td colSpan={co.ordered.length} className="px-3 py-6 text-center text-gray-400">لا بيانات</td></tr>}
           </tbody>
         </table>
       </div>
@@ -126,7 +136,49 @@ export default function MissedTab({ params, ready }) {
   const kb = useGridKeyboard({ rows, getKey })
   const { headerProps } = useServerSort(ordering, o => { setOrdering(o); setPage(1) }, { allowed: MISSED_SORTS })
   const maxQ = Math.max(1, ...(s?.by_queue || []).map(x => x.missed))
-  const cell = 'px-3 py-2 tabular-nums'
+  const cell = CELL
+  // built here: the action cell needs this tab's call / call-back state
+  const columns = [
+    { key: 'call_at', label: 'وقت المكالمة', sort: 'date', th: 'px-3 py-2 text-right', td: 'px-3 py-2 whitespace-nowrap',
+      cell: r => fmtDateTime(r.call_at) },
+    { key: 'number', label: 'الرقم', th: 'px-3 py-2 text-right', td: 'px-3 py-2 tabular-nums', dir: 'ltr',
+      cell: r => r.customer_number || '—' },
+    { key: 'customer_name', label: 'العميل', sort: 'text', th: 'px-3 py-2 text-right', td: 'px-3 py-2',
+      cell: r => (<>
+        {r.customer_name || (r.shared_pics?.length > 1 ? 'رقم مشترك' : '—')}
+        {r.pic_excluded && <span className="ms-1 text-gray-400">(مستبعد)</span>}
+      </>) },
+    { key: 'segment', label: 'الشريحة', sort: 'text', th: cell, td: cell, cell: r => r.segment || '—' },
+    { key: 'lifetime_net', label: 'إجمالي صافي', sort: 'number', th: cell, td: cell, cell: r => fmt(r.lifetime_net) },
+    { key: 'last_purchase', label: 'آخر شراء', sort: 'date', th: cell, td: cell,
+      cell: r => (r.last_purchase ? String(r.last_purchase).slice(0, 10) : '—') },
+    { key: 'bought', label: `اشترى خلال ${th.purchase_days ?? '—'} أيام`, th: cell, td: cell,
+      cell: r => (r.pic_excluded ? 'مستبعد' : r.pic ? (r.bought_within_7d ? 'نعم' : 'لا') : '—') },
+    { key: 'returned_at', label: 'تم الرد', sort: 'date', th: cell, td: cell,
+      cell: r => (r.returned_at ? `${fmtDateTime(r.returned_at)} (${fmt(r.minutes_to_return, 0)}د)` : '—') },
+    { key: 'action', label: 'إجراء', pinned: true, th: 'px-3 py-2 text-right', td: 'px-3 py-2', cell: r => {
+      const st = status[r.call_id]
+      return (<>
+        <div className="flex gap-1.5 flex-wrap">
+          <button className="btn-secondary text-xs py-1" disabled={dial.isPending && dial.variables === r.call_id}
+                  onClick={() => dial.mutate(r.call_id)}>📞 اتصل</button>
+          {r.callback_pending
+            ? <span className="text-xs text-amber-700 py-1">🔔 معاودة مجدولة {fmtDateTime(r.callback_pending.due)}</span>
+            : <button className="btn-secondary text-xs py-1" onClick={() => setCb(cb === r.call_id ? null : r.call_id)}>🔔 جدولة معاودة</button>}
+        </div>
+        {cb === r.call_id && (
+          <div className="mt-2 flex gap-1.5 flex-wrap items-center">
+            <input type="datetime-local" className="input text-xs py-1" value={due} onChange={e => setDue(e.target.value)} />
+            <input className="input text-xs py-1" maxLength={500} placeholder="ملاحظة (اختياري)" value={note} onChange={e => setNote(e.target.value)} />
+            <button className="btn-primary text-xs py-1" disabled={!due || schedule.isPending}
+                    onClick={() => schedule.mutate({ id: r.call_id })}>حفظ</button>
+          </div>
+        )}
+        {st && <p className={`mt-1 text-xs ${st.ok ? 'text-green-700' : 'text-red-700'}`}>{st.text}</p>}
+      </>)
+    } },
+  ]
+  const co = useColumnOrder('pic.missed', columns)
 
   return (
     <div className="space-y-4">
@@ -168,6 +220,7 @@ export default function MissedTab({ params, ready }) {
       <div className="bg-white rounded-xl border border-gray-200 overflow-hidden" data-tour="pic-analytics-missed-rows">
         <div className="flex items-center justify-between px-4 pt-3 gap-3 flex-wrap">
           <h3 className="text-sm font-bold text-gray-700">قائمة الاتصال</h3>
+          <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
           <label className="text-xs text-gray-600 flex items-center gap-1.5">
             <input type="checkbox" checked={onlyOpen} onChange={e => { setOnlyOpen(e.target.checked); setPage(1) }} />
             غير المُعاد الاتصال بها فقط
@@ -182,55 +235,22 @@ export default function MissedTab({ params, ready }) {
           <table className="w-full text-xs">
             <thead className="bg-gray-50 text-gray-500">
               <tr>
-                <SortTh {...headerProps('call_at', 'date')} className="px-3 py-2 text-right">وقت المكالمة</SortTh>
-                <th className="px-3 py-2 text-right">الرقم</th>
-                <SortTh {...headerProps('customer_name', 'text')} className="px-3 py-2 text-right">العميل</SortTh>
-                <SortTh {...headerProps('segment', 'text')} className={cell}>الشريحة</SortTh>
-                <SortTh {...headerProps('lifetime_net', 'number')} className={cell}>إجمالي صافي</SortTh>
-                <SortTh {...headerProps('last_purchase', 'date')} className={cell}>آخر شراء</SortTh>
-                <th className={cell}>{`اشترى خلال ${th.purchase_days ?? '—'} أيام`}</th>
-                <SortTh {...headerProps('returned_at', 'date')} className={cell}>تم الرد</SortTh><th className="px-3 py-2 text-right">إجراء</th>
+                {co.ordered.map(c => (
+                  <SortTh key={c.key} {...(c.sort ? headerProps(c.key, c.sort) : {})} className={c.th}
+                          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                ))}
               </tr>
             </thead>
             <tbody>
               {rows.map(r => {
                 const rp = kb.rowProps(r)
-                const st = status[r.call_id]
                 return (
                   <tr key={r.call_id} {...rp} className={`border-t border-gray-100 hover:bg-gray-50 align-top ${rp.className}`}>
-                    <td className="px-3 py-2 whitespace-nowrap">{fmtDateTime(r.call_at)}</td>
-                    <td className="px-3 py-2 tabular-nums" dir="ltr">{r.customer_number || '—'}</td>
-                    <td className="px-3 py-2">
-                      {r.customer_name || (r.shared_pics?.length > 1 ? 'رقم مشترك' : '—')}
-                      {r.pic_excluded && <span className="ms-1 text-gray-400">(مستبعد)</span>}
-                    </td>
-                    <td className={cell}>{r.segment || '—'}</td>
-                    <td className={cell}>{fmt(r.lifetime_net)}</td>
-                    <td className={cell}>{r.last_purchase ? String(r.last_purchase).slice(0, 10) : '—'}</td>
-                    <td className={cell}>{r.pic_excluded ? 'مستبعد' : r.pic ? (r.bought_within_7d ? 'نعم' : 'لا') : '—'}</td>
-                    <td className={cell}>{r.returned_at ? `${fmtDateTime(r.returned_at)} (${fmt(r.minutes_to_return, 0)}د)` : '—'}</td>
-                    <td className="px-3 py-2">
-                      <div className="flex gap-1.5 flex-wrap">
-                        <button className="btn-secondary text-xs py-1" disabled={dial.isPending && dial.variables === r.call_id}
-                                onClick={() => dial.mutate(r.call_id)}>📞 اتصل</button>
-                        {r.callback_pending
-                          ? <span className="text-xs text-amber-700 py-1">🔔 معاودة مجدولة {fmtDateTime(r.callback_pending.due)}</span>
-                          : <button className="btn-secondary text-xs py-1" onClick={() => setCb(cb === r.call_id ? null : r.call_id)}>🔔 جدولة معاودة</button>}
-                      </div>
-                      {cb === r.call_id && (
-                        <div className="mt-2 flex gap-1.5 flex-wrap items-center">
-                          <input type="datetime-local" className="input text-xs py-1" value={due} onChange={e => setDue(e.target.value)} />
-                          <input className="input text-xs py-1" maxLength={500} placeholder="ملاحظة (اختياري)" value={note} onChange={e => setNote(e.target.value)} />
-                          <button className="btn-primary text-xs py-1" disabled={!due || schedule.isPending}
-                                  onClick={() => schedule.mutate({ id: r.call_id })}>حفظ</button>
-                        </div>
-                      )}
-                      {st && <p className={`mt-1 text-xs ${st.ok ? 'text-green-700' : 'text-red-700'}`}>{st.text}</p>}
-                    </td>
+                    {co.ordered.map(c => <td key={c.key} className={c.td} dir={c.dir}>{c.cell(r)}</td>)}
                   </tr>
                 )
               })}
-              {rows.length === 0 && <tr><td colSpan={9} className="px-3 py-6 text-center text-gray-400">لا مكالمات فائتة</td></tr>}
+              {rows.length === 0 && <tr><td colSpan={co.ordered.length} className="px-3 py-6 text-center text-gray-400">لا مكالمات فائتة</td></tr>}
             </tbody>
           </table>
         </div>

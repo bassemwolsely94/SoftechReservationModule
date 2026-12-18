@@ -8,6 +8,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { rpaApi } from '../../api/client'
 import useSortableRows from '../../hooks/useSortableRows'
 import SortTh from '../../components/SortTh'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
 import { asList, errText, fmtTime } from './shared.jsx'
 
 const ONLINE_MS = 2 * 60 * 1000
@@ -62,6 +64,24 @@ export default function DevicesTab({ token, setToken }) {
     onError: e => setErr(errText(e)),
   })
 
+  const columns = [
+    { key: 'label', label: 'الجهاز', sort: ['label'], th: 'p-2 text-start', td: 'p-2', cell: d => d.label },
+    { key: 'staff_name', label: 'صاحبه', sort: ['staff_name'], th: 'p-2 text-start', td: 'p-2 text-muted', cell: d => d.staff_name || '—' },
+    { key: 'last_seen_at', label: 'آخر ظهور', sort: ['last_seen_at', 'date'], th: 'p-2 text-start', td: 'p-2 text-xs whitespace-nowrap',
+      cell: d => fmtTime(d.last_seen_at) },
+    { key: 'state', label: 'الحالة', sort: ['state', 'number'], th: 'p-2 text-start', td: 'p-2',
+      cell: d => (d.revoked_at ? <span className="text-muted">ملغى</span>
+        : online(d) ? <span className="text-green-700 dark:text-green-300">متصل</span>
+          : <span className="text-muted">غير متصل</span>) },
+    { key: 'actions', label: '', pinned: true, th: 'p-2', td: 'p-2 text-end',
+      cell: d => !d.revoked_at && (
+        <button type="button" className="btn-ghost text-sm" disabled={revoke.isPending} onClick={() => revoke.mutate(d.id)}>
+          إلغاء الجهاز
+        </button>
+      ) },
+  ]
+  const co = useColumnOrder('rpa.devices', columns)
+
   return (
     <div className="space-y-4">
       <div data-tour="rpa-main-devices" className="card p-4 space-y-3">
@@ -77,6 +97,7 @@ export default function DevicesTab({ token, setToken }) {
           </button>
         </div>
         {err && <div className="text-sm text-red-600">{err}</div>}
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         {token && <TokenOnce token={token} onDismiss={() => setToken('')} />}
       </div>
 
@@ -84,36 +105,21 @@ export default function DevicesTab({ token, setToken }) {
         <table className="w-full text-sm">
           <thead>
             <tr className="text-muted border-b border-line">
-              <SortTh {...headerProps('label')} className="p-2 text-start">الجهاز</SortTh>
-              <SortTh {...headerProps('staff_name')} className="p-2 text-start">صاحبه</SortTh>
-              <SortTh {...headerProps('last_seen_at', 'date')} className="p-2 text-start">آخر ظهور</SortTh>
-              <SortTh {...headerProps('state', 'number')} className="p-2 text-start">الحالة</SortTh>
-              <th className="p-2" />
+              {co.ordered.map(c => (
+                <SortTh key={c.key} {...(c.sort ? headerProps(...c.sort) : {})} className={c.th}
+                        colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+              ))}
             </tr>
           </thead>
           <tbody>
             {sorted.map(d => (
               <tr key={d.id} className="border-b border-line">
-                <td className="p-2">{d.label}</td>
-                <td className="p-2 text-muted">{d.staff_name || '—'}</td>
-                <td className="p-2 text-xs whitespace-nowrap">{fmtTime(d.last_seen_at)}</td>
-                <td className="p-2">
-                  {d.revoked_at ? <span className="text-muted">ملغى</span>
-                    : online(d) ? <span className="text-green-700 dark:text-green-300">متصل</span>
-                      : <span className="text-muted">غير متصل</span>}
-                </td>
-                <td className="p-2 text-end">
-                  {!d.revoked_at && (
-                    <button type="button" className="btn-ghost text-sm" disabled={revoke.isPending} onClick={() => revoke.mutate(d.id)}>
-                      إلغاء الجهاز
-                    </button>
-                  )}
-                </td>
+                {co.ordered.map(c => <td key={c.key} className={c.td}>{c.cell(d)}</td>)}
               </tr>
             ))}
-            {q.isLoading && <tr><td colSpan={5} className="p-6 text-center text-muted">جارٍ التحميل…</td></tr>}
-            {q.isError && <tr><td colSpan={5} className="p-6 text-center text-red-600">تعذّر تحميل الأجهزة.</td></tr>}
-            {!q.isLoading && !q.isError && !rows.length && <tr><td colSpan={5} className="p-6 text-center text-muted">لا توجد أجهزة.</td></tr>}
+            {q.isLoading && <tr><td colSpan={co.ordered.length} className="p-6 text-center text-muted">جارٍ التحميل…</td></tr>}
+            {q.isError && <tr><td colSpan={co.ordered.length} className="p-6 text-center text-red-600">تعذّر تحميل الأجهزة.</td></tr>}
+            {!q.isLoading && !q.isError && !rows.length && <tr><td colSpan={co.ordered.length} className="p-6 text-center text-muted">لا توجد أجهزة.</td></tr>}
           </tbody>
         </table>
       </div>

@@ -13,6 +13,8 @@ import ItemSearchWidget from '../../components/ItemSearchWidget'
 import { Chip, errText, money } from '../supply/supplyUi'
 import SortTh from '../../components/SortTh'
 import useSortableRows from '../../hooks/useSortableRows'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
 
 const OP_TONE = { planned: 'gray', dry_run: 'amber', posting: 'blue', posted: 'indigo', posted_verified: 'emerald',
                   failed: 'rose', cancelled: 'gray' }
@@ -216,36 +218,40 @@ function CashPayouts({ c, wf, can, busy, run, v }) {
 
 const nativeStatus = (o) => (o.kind === 'purchase' ? 'بانتظار ظهورها في المرآة' : 'بانتظار سند الكاشير')
 
+// entitlement lines — `sort` = [field, type]; each user may drag their own order
 const CALC_COLS = [
-  ['الصنف', 'name', 'text'], ['الكمية', 'qty', 'number'], ['سعر الجمهور', 'public_price', 'number'],
-  ['قيمة الجمهور', 'eligible', 'number'], ['الخصم', 'deduction_pct', 'number'],
-  ['صافي الوحدة', 'unit_net', 'number'], ['الرصيد', 'entitlement', 'number'],
+  { key: 'name', label: 'الصنف', sort: ['name', 'text'], cell: l => <td key="name" className="px-2 py-1">{l.name || l.itemcode}</td> },
+  { key: 'qty', label: 'الكمية', sort: ['qty', 'number'], cell: l => <td key="qty" className="px-2 py-1 tabular-nums">{Number(l.qty)}</td> },
+  { key: 'public_price', label: 'سعر الجمهور', sort: ['public_price', 'number'], cell: l => <td key="public_price" className="px-2 py-1 tabular-nums">{money(l.public_price)}</td> },
+  { key: 'eligible', label: 'قيمة الجمهور', sort: ['eligible', 'number'], cell: l => <td key="eligible" className="px-2 py-1 tabular-nums">{money(l.eligible)}</td> },
+  { key: 'deduction_pct', label: 'الخصم', sort: ['deduction_pct', 'number'], cell: l => <td key="deduction_pct" className="px-2 py-1 tabular-nums">{Number(l.deduction_pct)}%</td> },
+  { key: 'unit_net', label: 'صافي الوحدة', sort: ['unit_net', 'number'], cell: l => <td key="unit_net" className="px-2 py-1 tabular-nums">{l.unit_net}</td> },
+  { key: 'entitlement', label: 'الرصيد', sort: ['entitlement', 'number'], cell: l => <td key="entitlement" className="px-2 py-1 tabular-nums font-semibold">{money(l.entitlement)}</td> },
 ]
 
 /** The server-computed entitlement breakdown — every line is loaded, so the headers sort in the browser. */
 function CalcLinesTable({ lines }) {
   const sorter = useSortableRows(lines, { getValue: (l, k) => (k === 'name' ? (l.name || l.itemcode) : l[k]) })
+  const co = useColumnOrder('replacement.case.calc-lines', CALC_COLS)
   return (
-    <table className="w-full text-sm">
-      <thead className="text-[11px] text-gray-500 bg-gray-50"><tr>
-        {CALC_COLS.map(([h, key, type]) => (
-          <SortTh key={key} {...sorter.headerProps(key, type)} className="px-2 py-1 text-right">{h}</SortTh>
-        ))}
-      </tr></thead>
-      <tbody>
-        {sorter.sorted.map((l) => (
-          <tr key={l.itemcode} className="border-t border-gray-100">
-            <td className="px-2 py-1">{l.name || l.itemcode}</td>
-            <td className="px-2 py-1 tabular-nums">{Number(l.qty)}</td>
-            <td className="px-2 py-1 tabular-nums">{money(l.public_price)}</td>
-            <td className="px-2 py-1 tabular-nums">{money(l.eligible)}</td>
-            <td className="px-2 py-1 tabular-nums">{Number(l.deduction_pct)}%</td>
-            <td className="px-2 py-1 tabular-nums">{l.unit_net}</td>
-            <td className="px-2 py-1 tabular-nums font-semibold">{money(l.entitlement)}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <>
+      <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
+      <table className="w-full text-sm">
+        <thead className="text-[11px] text-gray-500 bg-gray-50"><tr>
+          {co.ordered.map((c) => (
+            <SortTh key={c.key} {...sorter.headerProps(...c.sort)} className="px-2 py-1 text-right"
+                    colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+          ))}
+        </tr></thead>
+        <tbody>
+          {sorter.sorted.map((l) => (
+            <tr key={l.itemcode} className="border-t border-gray-100">
+              {co.ordered.map((c) => c.cell(l))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
   )
 }
 

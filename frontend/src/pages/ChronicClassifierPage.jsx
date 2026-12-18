@@ -10,10 +10,12 @@
  * NOTE: stktransm.phcode = customer personcode (e.g. 04HD1006). It is NOT a
  *       drug code. Classification is done per-item by the pharmacy team.
  */
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import useServerSort from '../hooks/useServerSort'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 import { chronicApi, enrichmentApi } from '../api/client'
 import useHelpTab from '../help/useHelpTab'
 import { confirmBar } from '../components/ui'
@@ -92,12 +94,79 @@ function TagBadge({ tag }) {
 // Tab 1 — Item Classifier
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Movable columns (grid wave 3): code first, then the item name; drag a header / Alt+←→, saved per user.
+// cell(item, x): x = openPanel + the unclassify mutation; the actions column stays last.
+const ITEM_COLS = [
+  { key: 'softech_id', label: 'كود', th: 'px-3 w-24',
+    cell: item => <td className="px-3 py-3 text-xs text-gray-500 font-mono">{item.softech_id}</td> },
+  { key: 'name', label: 'اسم الصنف', th: 'px-4', cell: item => (
+    <td className="px-4 py-3">
+      <div className="font-medium text-gray-900">{item.name}</div>
+      {item.name_scientific && (
+        <div className="text-xs text-gray-400 italic">{item.name_scientific}</div>
+      )}
+    </td>) },
+  { key: 'ingredient', label: 'المادة الفعّالة', th: 'px-3', cell: item => (
+    <td className="px-3 py-3">
+      {item.ingredient ? (
+        <div>
+          <div className="text-xs font-medium text-gray-800">
+            {item.ingredient.name_ar || item.ingredient.name}
+          </div>
+          {item.ingredient.concentration && (
+            <div className="text-xs text-gray-400">{item.ingredient.concentration}</div>
+          )}
+        </div>
+      ) : (
+        <span className="text-gray-300 text-xs">—</span>
+      )}
+    </td>) },
+  { key: 'classification', label: 'التصنيف', type: 'number', th: 'px-3 w-36', cell: item => (
+    <td className="px-3 py-3">
+      {item.is_chronic ? (
+        <ChronicBadge
+          cls={item.ingredient?.chronic_class}
+          label={CHRONIC_CLASSES.find(c => c.value === item.ingredient?.chronic_class)?.label || 'مزمن'}
+        />
+      ) : item.is_classified ? (
+        <span className="text-xs text-gray-400">مصنَّف / غير مزمن</span>
+      ) : (
+        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-gray-100 text-gray-500">
+          غير مصنَّف
+        </span>
+      )}
+    </td>) },
+  { key: 'actions', pinned: true, cell: (item, x) => (
+    <td className="px-3 py-3 text-left" onClick={e => e.stopPropagation()}>
+      <button
+        data-tour="chronic-classifier-classify"
+        onClick={() => x.openPanel(item)}
+        className="text-xs text-brand-600 hover:text-brand-800 font-medium ml-2"
+      >
+        {item.is_classified ? 'تعديل' : 'تصنيف'}
+      </button>
+      {item.is_classified && (
+        <button
+          data-tour="chronic-classifier-unclassify"
+          onClick={async () => {
+            if (await confirmBar('إزالة تصنيف هذا الصنف؟', { tone: 'danger', confirmLabel: 'تأكيد' }))
+              x.unclassifyMut.mutate({ itemId: item.id })
+          }}
+          className="text-xs text-red-400 hover:text-red-600"
+        >
+          حذف
+        </button>
+      )}
+    </td>) },
+]
+
 function ItemClassifier() {
   const qc = useQueryClient()
   const [page, setPage]           = useState(1)
   const [ordering, setOrdering]   = useState('')   // '' = by name
   const { headerProps } = useServerSort(ordering, o => { setOrdering(o); setPage(1) },
     { allowed: ['name', 'softech_id', 'ingredient', 'classification'] })
+  const co = useColumnOrder('chronic.items', ITEM_COLS)
   const [search, setSearch]       = useState('')
   const [statusFilter, setStatus] = useState('all')
   const [selected, setSelected]   = useState(null)
@@ -215,6 +284,7 @@ function ItemClassifier() {
   const items    = data?.results || []
   const count    = data?.count   || 0
   const totalPgs = Math.ceil(count / 30)
+  const x = { openPanel, unclassifyMut }
 
   return (
     <div className="flex gap-4 h-full overflow-hidden">
@@ -263,22 +333,22 @@ function ItemClassifier() {
         </div>
 
         {/* Table */}
+        {co.isCustom && <div className="text-left -mb-1"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>}
         <div data-tour="chronic-classifier-table" className="bg-white rounded-xl border border-gray-200 overflow-auto flex-1">
           <table className="w-full text-sm">
             <thead className="bg-gray-50 border-b border-gray-200 sticky top-0">
               <tr>
-                <SortTh {...headerProps('name', 'text')} className="text-right px-4 py-3 font-semibold text-gray-600">اسم الصنف</SortTh>
-                <SortTh {...headerProps('softech_id', 'text')} className="text-right px-3 py-3 font-semibold text-gray-600 w-24">كود</SortTh>
-                <SortTh {...headerProps('ingredient', 'text')} className="text-right px-3 py-3 font-semibold text-gray-600">المادة الفعّالة</SortTh>
-                <SortTh {...headerProps('classification', 'number')} className="text-right px-3 py-3 font-semibold text-gray-600 w-36">التصنيف</SortTh>
-                <th className="w-28 px-3 py-3"></th>
+                {co.ordered.map(c => c.pinned ? <th key={c.key} className="w-28 px-3 py-3" {...co.colProps(c.key)}></th> : (
+                  <SortTh key={c.key} {...headerProps(c.key, c.type || 'text')} className={`text-right ${c.th} py-3 font-semibold text-gray-600`}
+                          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {isFetching && !items.length ? (
-                <tr><td colSpan={5} className="text-center py-10 text-gray-400">جارٍ التحميل...</td></tr>
+                <tr><td colSpan={co.ordered.length} className="text-center py-10 text-gray-400">جارٍ التحميل...</td></tr>
               ) : items.length === 0 ? (
-                <tr><td colSpan={5} className="text-center py-10 text-gray-400">لا توجد أصناف مطابقة</td></tr>
+                <tr><td colSpan={co.ordered.length} className="text-center py-10 text-gray-400">لا توجد أصناف مطابقة</td></tr>
               ) : items.map(item => (
                 <tr
                   key={item.id}
@@ -287,62 +357,7 @@ function ItemClassifier() {
                   }`}
                   onClick={() => openPanel(item)}
                 >
-                  <td className="px-4 py-3">
-                    <div className="font-medium text-gray-900">{item.name}</div>
-                    {item.name_scientific && (
-                      <div className="text-xs text-gray-400 italic">{item.name_scientific}</div>
-                    )}
-                  </td>
-                  <td className="px-3 py-3 text-xs text-gray-500 font-mono">{item.softech_id}</td>
-                  <td className="px-3 py-3">
-                    {item.ingredient ? (
-                      <div>
-                        <div className="text-xs font-medium text-gray-800">
-                          {item.ingredient.name_ar || item.ingredient.name}
-                        </div>
-                        {item.ingredient.concentration && (
-                          <div className="text-xs text-gray-400">{item.ingredient.concentration}</div>
-                        )}
-                      </div>
-                    ) : (
-                      <span className="text-gray-300 text-xs">—</span>
-                    )}
-                  </td>
-                  <td className="px-3 py-3">
-                    {item.is_chronic ? (
-                      <ChronicBadge
-                        cls={item.ingredient?.chronic_class}
-                        label={CHRONIC_CLASSES.find(c => c.value === item.ingredient?.chronic_class)?.label || 'مزمن'}
-                      />
-                    ) : item.is_classified ? (
-                      <span className="text-xs text-gray-400">مصنَّف / غير مزمن</span>
-                    ) : (
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-gray-100 text-gray-500">
-                        غير مصنَّف
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-3 py-3 text-left" onClick={e => e.stopPropagation()}>
-                    <button
-                      data-tour="chronic-classifier-classify"
-                      onClick={() => openPanel(item)}
-                      className="text-xs text-brand-600 hover:text-brand-800 font-medium ml-2"
-                    >
-                      {item.is_classified ? 'تعديل' : 'تصنيف'}
-                    </button>
-                    {item.is_classified && (
-                      <button
-                        data-tour="chronic-classifier-unclassify"
-                        onClick={async () => {
-                          if (await confirmBar('إزالة تصنيف هذا الصنف؟', { tone: 'danger', confirmLabel: 'تأكيد' }))
-                            unclassifyMut.mutate({ itemId: item.id })
-                        }}
-                        className="text-xs text-red-400 hover:text-red-600"
-                      >
-                        حذف
-                      </button>
-                    )}
-                  </td>
+                  {co.ordered.map(c => <Fragment key={c.key}>{c.cell(item, x)}</Fragment>)}
                 </tr>
               ))}
             </tbody>

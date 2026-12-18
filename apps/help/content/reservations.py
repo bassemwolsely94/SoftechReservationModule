@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 2 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 MODULE = {
     'key': 'reservations', 'group': 'operations', 'icon': '📋',
     'brief': T('صنف مش موجود؟ احجزه للعميل وتابعه لحد ما يستلمه — من غير ورق.',
@@ -416,7 +421,9 @@ SCREENS = [
             T('حدد الحجوزات ثم اختر من «تغيير الحالة…» واضغط «تطبيق».', 'Select reservations, pick from "Change status…" and press "Apply".'),
             T('حدد الحجوزات الأول، وبعدين «📥 تصدير Excel» يصدّر الحجوزات المحددة بس.', 'Select reservations first; "📥 Export Excel" then exports only the selected ones.'),
         ],
-        'tips': [T('رقم العميل بيظهر لموظفي الفرع اللي بيخدموا الحجز علشان يتصلوا؛ دور «مشاهد» وأي حد مقفول عنده عرض الأرقام بيشوفه مخفي.', 'The customer\'s number shows to the branch staff serving the reservation so they can call; the "viewer" role and anyone with phone numbers turned off see it hidden.'),
+        'tips': [_COLUMN_DRAG_TIP,
+            T('علّم الحجوزات بالمربع، وShift+نقر يعلّم مدى كامل، والمربع في العنوان يعلّم كل الصفحة. شريط الإجراءات تحت الجدول ويظهر أول ما تعلّم. لو بعضها اتخطّى بيتفك التحديد كله ويظهر العدّ؛ والحجز اللي اتغيّر بيفضل باهت مكانه. التصدير ما بيغيّرش التحديد.', 'Tick reservations with the box; Shift+click ticks a range and the header box ticks the whole page. The actions bar sits under the table and appears once you tick. If some were skipped every tick is cleared and the counts show; a changed reservation stays in place, faded. Export leaves the ticks as they are.'),
+            T('رقم العميل بيظهر لموظفي الفرع اللي بيخدموا الحجز علشان يتصلوا؛ دور «مشاهد» وأي حد مقفول عنده عرض الأرقام بيشوفه مخفي.', 'The customer\'s number shows to the branch staff serving the reservation so they can call; the "viewer" role and anyone with phone numbers turned off see it hidden.'),
             T('الحجوزات التي لا تسمح حالتها بالانتقال المختار يتم تخطيها تلقائياً، والنظام يخبرك بعددها.',
               'Reservations whose status does not allow the chosen move are skipped automatically, and the system tells you how many.'),
         ],
@@ -441,7 +448,7 @@ SCREENS = [
                        'Changes the status of everything selected at once. Only allowed forward moves are listed.'),
              'when': T('قبل التطبيق بيظهر كام حجز هيتحدّث وكام هيتخطّى.', 'Before applying, it shows how many will update and how many will be skipped.'),
              'warn': T('التغيير الجماعي بيتسجل باسمك على كل حجز، والإلغاء الجماعي محتاج سبب. راجع العدد قبل «تطبيق».', 'A bulk change is logged under your name on every reservation, and a bulk cancel needs a reason. Check the count before "Apply".'),
-             'open_hint': T('حدد حجز واحد على الأقل من الجدول عشان الشريط يظهر.', 'Select at least one reservation in the table to show the bar.'),
+             'open_hint': T('حدد حجز واحد على الأقل من الجدول عشان الشريط يظهر تحت الجدول.', 'Select at least one reservation in the table to show the bar under it.'),
              'more': T(
                  'القائمة بتعرض الانتقالات المسموحة بس للمحدد. «تطبيق» بيغيّر الكل مرة واحدة، والحجز اللي حالته مش بتسمح بيتخطّى والنظام بيقولك عددهم.\n• كل تغيير بيتسجّل في سجل الحجز.',
                  'The list shows only the moves allowed for the selection. "Apply" changes them all at once; reservations whose status does not allow it are skipped and the system tells you how many.\n• Every change is logged on the reservation.')},
@@ -449,16 +456,16 @@ SCREENS = [
              'text': T('ينزّل الحجوزات المحددة في ملف Excel.', 'Downloads the selected reservations as an Excel file.'),
              'open_hint': T('حدد حجوزات من الجدول الأول.', 'Select reservations in the table first.'),
              'more': T(
-                 'بيصدّر الحجوزات المحددة بس في ملف Excel — حدد الأول. «✕ إلغاء التحديد» يفضّي التحديد.',
-                 'It exports only the selected reservations to an Excel file — select first. "✕ Clear selection" empties the selection.'),
+                 'بيصدّر الحجوزات المحددة بس في ملف Excel — حدد الأول. «إلغاء التحديد» في الشريط يفضّي التحديد.',
+                 'It exports only the selected reservations to an Excel file — select first. "إلغاء التحديد" in the bar empties the selection.'),
          },
             {'target': 'reservations-list-table', 'label': T('جدول الحجوزات', 'Reservations table'),
              'text': T('اضغط أي سطر يفتح الحجز بتفاصيله وسجله. عمود «المتابعة» هو موعد المتابعة الجاي.',
                        'Click a row to open the reservation with its details and log. The "Follow-up" column is the next follow-up date.'),
              'when': T('لما تدوّر على حجز معيّن أو تتابع مواعيد المتابعة الجاية.', 'When looking for a specific reservation or tracking the next follow-up dates.'),
              'more': T(
-                 'علّم المربع جنب أي حجز عشان تحدده، أو مربع العنوان لتحديد الصفحة كلها. أول ما تحدد بيظهر شريط فوق فيه عدد المحدد والإجراءات.\n• اضغط على بيانات الحجز في الصف يفتحه.',
-                 'Tick the box next to a reservation to select it, or the header box for the whole page. As soon as you select, a bar appears on top with the count and the actions.\n• Click the reservation details in the row to open it.'),
+                 'علّم المربع جنب أي حجز عشان تحدده، أو مربع العنوان لتحديد الصفحة كلها. أول ما تحدد بيظهر شريط تحت الجدول فيه عدد المحدد والإجراءات.\n• اضغط على بيانات الحجز في الصف يفتحه.',
+                 'Tick the box next to a reservation to select it, or the header box for the whole page. As soon as you select, a bar appears under the table with the count and the actions.\n• Click the reservation details in the row to open it.'),
          },
         ],
         'hints': [
@@ -475,8 +482,8 @@ SCREENS = [
              'when': T('السبب بيتحفظ في سجل حالة الحجز وبيظهر في المتابعة والتقارير.', "The reason is kept in the reservation's status log and shows in follow-up and reports."),
              'open_hint': T('يظهر لما تختار إلغاء الحجز.', 'Appears when you choose to cancel the reservation.')},
         ],
-        'updated': '2026-11-12',
-        'change_note': T('فلاتر الحالة والأولوية والفرع تقبل الآن أكثر من اختيار معاً', 'Status, priority and branch filters now take several choices at once'),
+        'updated': '2026-12-18',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'reservations.new',
@@ -882,6 +889,8 @@ SCREENS = [
             T('غير ذلك؟ «رفض» واختر السبب.', 'Otherwise? "Reject" and pick the reason.'),
         ],
         'tips': [
+            T('علّم الاقتراحات بالمربع أو مسافة، وShift+نقر (أو Shift+↑/↓) يعلّم مدى كامل، والمربع في العنوان يعلّم الكل. سبب الرفض وزر «رفض المحدد» في الشريط تحت الجدول؛ الصف المرفوض بيفضل باهت مكانه، واللي تعذّر بيفضل معلّم ومعاه السبب.', 'Tick suggestions with the box or Space; Shift+click (or Shift+↑/↓) ticks a range and the header box ticks all. The reject reason and the "Reject selected" button are in the bar under the table; a rejected row stays in place, faded, and a refused one stays ticked with its reason.'),
+            _COLUMN_DRAG_TIP,
             T('الشريط فوق القائمة بيقول سجل «المبيعات غير المخزنة» من SOFTECH اتحدّث إمتى (كل ليلة).', 'The bar above the list says when the SOFTECH "unsaved sales" log was last refreshed (nightly).'),
             T('رقم العميل يظهر مُخفى (آخر 3 أرقام) لمن لا يملك صلاحية رؤية أرقام العملاء.', 'The customer number shows masked (last 3 digits) to staff without the see-customer-phones permission.'),
             T('المصدر كاشير النظام الجديد، لأن SOFTECH لا يسجل العميل الحقيقي في سجل المبيعات غير المخزنة. '
@@ -940,8 +949,7 @@ SCREENS = [
              'warn': T('كل سطر بيترفض لوحده ويتسجل باسمك، والرفض نهائي.', 'Each line is rejected on its own and logged under your name; a rejection is final.'),
              'open_hint': T('يظهر لما تحدد سطر أو أكتر في «جديدة».', 'Appears once you tick one or more rows under "New".')},
         ],
-        'updated': '2026-11-20',
-        'change_note': T('مصدر جديد (بمفتاح): أصناف طلبها العميل في مكالمة؛ فلتر «المصدر» و«📍 الفروع»؛ وتحديد أكتر من اقتراح ورفضهم بسبب واحد.',
-                         'A new (switched) source: items asked for on a call; a "Source" filter and «📍 Branches»; and tick several suggestions to reject with one reason.'),
+        'updated': '2026-12-18',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
 ]

@@ -6,6 +6,8 @@ import { useCallback, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { branchesApi } from '../../api/client'
 import SortTh from '../../components/SortTh'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
 import useGridKeyboard from '../../hooks/useGridKeyboard'
 import useSortableRows from '../../hooks/useSortableRows'
 
@@ -153,26 +155,32 @@ export function ActionMsg({ msg }) {
  * Sortable, keyboard-driven grid. Rows sort in the browser (the lists are capped on the server).
  *   columns: [{ key, label, type: 'text'|'number'|'date', value(row), render(row), className, sortable }]
  *   onOpen(row) runs on a row click or Enter; renderOpen(row) draws under the row whose key is openKey.
+ *   gridKey (opt-in): movable columns saved per user (useColumnOrder); a column with `pinned: true` stays put.
  */
-export function Grid({ columns, rows, getKey = r => r.id, defaultSort = null, onOpen, openKey = null, renderOpen, empty = 'لا توجد بيانات', ...rest }) {
+export function Grid({ columns, rows, getKey = r => r.id, defaultSort = null, onOpen, openKey = null, renderOpen, empty = 'لا توجد بيانات', gridKey, ...rest }) {
   const getValue = useCallback((row, key) => {
     const col = columns.find(c => c.key === key)
     return col?.value ? col.value(row) : row?.[key]
   }, [columns])
   const { sorted, headerProps } = useSortableRows(rows, { defaultSort, getValue })
   const kb = useGridKeyboard({ rows: sorted, getKey, onConfirm: onOpen })
+  const co = useColumnOrder(gridKey, columns)
+  const shown = gridKey ? co.ordered : columns
   const click = (e, row) => {
     if (!onOpen || e.target.closest('button,a,input,select,textarea,label')) return
     onOpen(row)
   }
   return (
+    <>
+    {gridKey && co.isCustom && <div className="flex justify-end mb-1"><ColumnOrderReset isCustom reset={co.reset} /></div>}
     <div {...kb.containerProps} {...rest}
       className={`bg-white rounded-xl border border-gray-200 overflow-x-auto ${kb.containerProps.className}`}>
       <table className="w-full text-sm">
         <thead>
           <tr className="bg-gray-50 border-b border-gray-200 text-gray-600 text-xs">
-            {columns.map(c => (
+            {shown.map(c => (
               <SortTh key={c.key} {...(c.sortable === false ? {} : headerProps(c.key, c.type || 'text'))}
+                {...(gridKey ? { colProps: co.colProps(c.key), dropTarget: co.dropTarget } : {})}
                 className="px-2 py-2 font-semibold whitespace-nowrap text-right">{c.label}</SortTh>
             ))}
           </tr>
@@ -187,7 +195,7 @@ export function Grid({ columns, rows, getKey = r => r.id, defaultSort = null, on
             return [
               <tr key={key} {...rp} onClick={e => click(e, row)}
                 className={`border-b border-gray-100 ${onOpen ? 'cursor-pointer hover:bg-gray-50' : ''} ${rp.className}`}>
-                {columns.map(c => (
+                {shown.map(c => (
                   <td key={c.key} className={`px-2 py-2 align-top ${c.className || ''}`}>
                     {c.render ? c.render(row) : (row[c.key] ?? '—')}
                   </td>
@@ -203,6 +211,7 @@ export function Grid({ columns, rows, getKey = r => r.id, defaultSort = null, on
         </tbody>
       </table>
     </div>
+    </>
   )
 }
 

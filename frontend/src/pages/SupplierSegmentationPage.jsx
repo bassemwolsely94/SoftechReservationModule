@@ -12,6 +12,8 @@ import { useProcurementFilters } from '../components/ProcurementFilters'
 import useAuthStore from '../store/authStore'
 import useServerSort from '../hooks/useServerSort'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 
 const TONES = {
   blue:   { badge: 'bg-blue-100 text-blue-800',   bar: 'bg-blue-500' },
@@ -137,6 +139,30 @@ export default function SupplierSegmentationPage() {
   const segments   = Array.isArray(listData) ? listData : (listData?.results ?? [])
   const totalValue = summaryData?.total_value ?? 0
 
+  const SEG_CELLS = {
+    supplier_code: ['px-3 py-2.5 font-mono text-xs text-gray-600', seg => seg.supplier_code],
+    supplier_name: ['px-3 py-2.5 font-medium text-gray-800 max-w-[200px] truncate', seg => seg.supplier_name || '—'],
+    supplier_category: ['px-3 py-2.5', seg => (
+      <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${tone(meta(seg.supplier_category).color).badge}`}>
+        {seg.supplier_category_display || meta(seg.supplier_category).name}
+      </span>)],
+    ptcode: ['px-3 py-2.5 font-mono text-xs text-gray-500', seg => seg.ptcode || '—'],
+    ptclassifcode: ['px-3 py-2.5 font-mono text-xs text-gray-500', seg => seg.ptclassifcode || '—'],
+    purchase_value_365d: ['px-3 py-2.5 text-left dir-ltr font-medium text-gray-800', seg => `${fmt(seg.purchase_value_365d / 1000, 1)}K`],
+    invoice_count_365d: ['px-3 py-2.5 text-left dir-ltr text-gray-600', seg => fmt(seg.invoice_count_365d)],
+    foc_rate_pct: ['px-3 py-2.5 text-left dir-ltr', seg => <span className={seg.foc_rate_pct > 2 ? 'text-emerald-600 font-medium' : 'text-gray-500'}>{fmt(seg.foc_rate_pct, 1)}%</span>],
+    return_pct: ['px-3 py-2.5 text-left dir-ltr', seg => <span className={seg.return_pct > 20 ? 'text-red-600 font-medium' : 'text-gray-500'}>{fmt(seg.return_pct, 1)}%</span>],
+    manual_override: ['px-3 py-2.5', seg => (seg.manual_override
+      ? <span className="inline-flex items-center px-2 py-0.5 rounded text-xs bg-amber-100 text-amber-700">✋ يدوي</span>
+      : <span className="inline-flex items-center px-2 py-0.5 rounded text-xs bg-gray-100 text-gray-500">🤖 آلي</span>)],
+  }
+  const segColumns = [
+    ...SEG_COLS.map(([label, key, type]) => ({ key, label, type, td: SEG_CELLS[key][0], cell: SEG_CELLS[key][1] })),
+    ...(isAdmin ? [{ key: 'action', label: 'إجراء', pinned: true, td: 'px-3 py-2.5', cell: seg => (
+      <button data-tour="purchasing-segments-edit" onClick={() => setEditingSeg(seg)} className="text-xs text-brand-600 hover:text-brand-800 underline">تعديل</button>) }] : []),
+  ]
+  const co = useColumnOrder('purchasing.segments', segColumns)
+
   return (
     <div className="p-6 space-y-6" dir="rtl">
       <div>
@@ -189,6 +215,7 @@ export default function SupplierSegmentationPage() {
             {activeCategory && <span className="text-sm text-brand-600 mr-2">— {meta(activeCategory).name}</span>}
           </h2>
           <div className="flex items-center gap-2">
+            <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
             <input data-tour="purchasing-segments-search" value={searchQ} onChange={e => setSearchQ(e.target.value)} placeholder="بحث بالاسم أو الكود..." className="input-field text-sm w-48" />
             {activeCategory && <button data-tour="purchasing-segments-filter-clear" onClick={() => setActiveCategory('')} className="text-xs text-gray-400 hover:text-gray-600 underline">إلغاء الفلتر</button>}
           </div>
@@ -205,43 +232,19 @@ export default function SupplierSegmentationPage() {
             <table className="w-full text-sm">
               <thead className="bg-gray-50 border-b border-gray-100">
                 <tr>
-                  {SEG_COLS.map(([h, k, t]) => (
-                    <SortTh key={h} {...headerProps(k, t)} className="px-3 py-2.5 text-right text-xs font-semibold text-gray-600 whitespace-nowrap">{h}</SortTh>
-                  ))}
-                  {isAdmin && <th className="px-3 py-2.5 text-right text-xs font-semibold text-gray-600 whitespace-nowrap">إجراء</th>}
+                  {co.ordered.map(c => (c.type
+                    ? <SortTh key={c.key} {...headerProps(c.key, c.type)} colProps={co.colProps(c.key)} dropTarget={co.dropTarget}
+                        className="px-3 py-2.5 text-right text-xs font-semibold text-gray-600 whitespace-nowrap">{c.label}</SortTh>
+                    : <SortTh key={c.key} colProps={co.colProps(c.key)} dropTarget={co.dropTarget}
+                        className="px-3 py-2.5 text-right text-xs font-semibold text-gray-600 whitespace-nowrap">{c.label}</SortTh>))}
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-50">
-                {segments.map(seg => {
-                  const m = meta(seg.supplier_category)
-                  return (
-                    <tr key={seg.id} className="hover:bg-gray-50 transition-colors">
-                      <td className="px-3 py-2.5 font-mono text-xs text-gray-600">{seg.supplier_code}</td>
-                      <td className="px-3 py-2.5 font-medium text-gray-800 max-w-[200px] truncate">{seg.supplier_name || '—'}</td>
-                      <td className="px-3 py-2.5">
-                        <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${tone(m.color).badge}`}>
-                          {seg.supplier_category_display || m.name}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2.5 font-mono text-xs text-gray-500">{seg.ptcode || '—'}</td>
-                      <td className="px-3 py-2.5 font-mono text-xs text-gray-500">{seg.ptclassifcode || '—'}</td>
-                      <td className="px-3 py-2.5 text-left dir-ltr font-medium text-gray-800">{fmt(seg.purchase_value_365d / 1000, 1)}K</td>
-                      <td className="px-3 py-2.5 text-left dir-ltr text-gray-600">{fmt(seg.invoice_count_365d)}</td>
-                      <td className="px-3 py-2.5 text-left dir-ltr"><span className={seg.foc_rate_pct > 2 ? 'text-emerald-600 font-medium' : 'text-gray-500'}>{fmt(seg.foc_rate_pct, 1)}%</span></td>
-                      <td className="px-3 py-2.5 text-left dir-ltr"><span className={seg.return_pct > 20 ? 'text-red-600 font-medium' : 'text-gray-500'}>{fmt(seg.return_pct, 1)}%</span></td>
-                      <td className="px-3 py-2.5">
-                        {seg.manual_override
-                          ? <span className="inline-flex items-center px-2 py-0.5 rounded text-xs bg-amber-100 text-amber-700">✋ يدوي</span>
-                          : <span className="inline-flex items-center px-2 py-0.5 rounded text-xs bg-gray-100 text-gray-500">🤖 آلي</span>}
-                      </td>
-                      {isAdmin && (
-                        <td className="px-3 py-2.5">
-                          <button data-tour="purchasing-segments-edit" onClick={() => setEditingSeg(seg)} className="text-xs text-brand-600 hover:text-brand-800 underline">تعديل</button>
-                        </td>
-                      )}
-                    </tr>
-                  )
-                })}
+                {segments.map(seg => (
+                  <tr key={seg.id} className="hover:bg-gray-50 transition-colors">
+                    {co.ordered.map(c => <td key={c.key} className={c.td}>{c.cell(seg)}</td>)}
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>

@@ -8,8 +8,23 @@ import { useNavigate } from 'react-router-dom'
 import { commerceApi } from '../api/client'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 
 const fmt = n => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+
+// documents grid — `sort` = [field, type]; the «فتح ←» column stays pinned at the end
+const COLUMNS = [
+  { key: 'number', label: 'رقم المستند', sort: ['number', 'text'], cell: d => <td key="number" className="px-3 py-2.5 font-mono text-blue-700 font-semibold">{d.number}</td> },
+  { key: 'type', label: 'النوع', sort: ['type_name', 'text'], cell: d => <td key="type" className="px-3 py-2.5 text-gray-700">{d.type_name}</td> },
+  { key: 'recipient', label: 'الجهة', sort: ['recipient_name', 'text'], cell: d => <td key="recipient" className="px-3 py-2.5 text-gray-700">{d.recipient_name || '—'}</td> },
+  { key: 'date', label: 'التاريخ', sort: ['doc_date', 'date'], cell: d => <td key="date" className="px-3 py-2.5 text-gray-500 text-xs">{d.doc_date}</td> },
+  { key: 'status', label: 'الحالة', sort: ['status', 'text'], cell: d => (
+    <td key="status" className="px-3 py-2.5"><span className="text-xs bg-gray-100 text-gray-600 rounded px-2 py-0.5">{d.status}</span></td>) },
+  { key: 'lines', label: 'البنود', sort: ['line_count', 'number'], cell: d => <td key="lines" className="px-3 py-2.5 text-center text-gray-600">{d.line_count}</td> },
+  { key: 'total', label: 'الإجمالى', sort: ['total', 'number'], cell: d => <td key="total" className="px-3 py-2.5 text-left font-mono font-semibold">{fmt(d.total)}</td> },
+  { key: 'open', label: '', pinned: true, cell: () => <td key="open" className="px-3 py-2.5 text-left text-blue-600 text-xs">فتح ←</td> },
+]
 
 export default function CommerceDocumentsPage() {
   const navigate = useNavigate()
@@ -63,6 +78,7 @@ export default function CommerceDocumentsPage() {
   }
 
   const { sorted: sortedDocs, headerProps } = useSortableRows(docs, {})
+  const co = useColumnOrder('commerce.documents', COLUMNS)
 
   if (loading) return <div className="p-8 text-center text-gray-400">جارٍ التحميل…</div>
   if (enabled === false) return (
@@ -83,27 +99,21 @@ export default function CommerceDocumentsPage() {
         <button data-tour="commerce-documents-new" onClick={() => { setForm({ doc_type: '', recipient: '', doc_date: new Date().toISOString().slice(0, 10) }); setShowNew(true) }}
           className="px-4 py-2 bg-blue-600 text-white text-sm rounded-lg hover:bg-blue-700">+ مستند جديد</button>
       </div>
+      {co.isCustom && <div className="flex justify-end mb-1"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>}
 
       <div data-tour="commerce-documents-table" className="bg-white border border-gray-200 rounded-xl overflow-hidden">
         <table className="w-full text-sm">
           <thead className="bg-gray-50 border-b border-gray-200">
-            <tr>{[['رقم المستند', 'number', 'text'], ['النوع', 'type_name', 'text'], ['الجهة', 'recipient_name', 'text'], ['التاريخ', 'doc_date', 'date'],
-              ['الحالة', 'status', 'text'], ['البنود', 'line_count', 'number'], ['الإجمالى', 'total', 'number'], ['']].map(([h, k, t]) =>
-              <SortTh key={h} {...(k ? headerProps(k, t) : {})} className="text-right px-3 py-2.5 text-xs font-semibold text-gray-500 whitespace-nowrap">{h}</SortTh>)}</tr>
+            <tr>{co.ordered.map(c =>
+              <SortTh key={c.key} {...(c.sort ? headerProps(...c.sort) : {})} className="text-right px-3 py-2.5 text-xs font-semibold text-gray-500 whitespace-nowrap"
+                colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>)}</tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {docs.length === 0 ? (
-              <tr><td colSpan={8} className="text-center py-12 text-gray-400">لا توجد مستندات — أنشئ أول مستند</td></tr>
+              <tr><td colSpan={co.ordered.length} className="text-center py-12 text-gray-400">لا توجد مستندات — أنشئ أول مستند</td></tr>
             ) : sortedDocs.map(d => (
               <tr key={d.id} data-tour="commerce-documents-row" className="hover:bg-gray-50 cursor-pointer" onClick={() => navigate(`/commerce/documents/${d.id}`)}>
-                <td className="px-3 py-2.5 font-mono text-blue-700 font-semibold">{d.number}</td>
-                <td className="px-3 py-2.5 text-gray-700">{d.type_name}</td>
-                <td className="px-3 py-2.5 text-gray-700">{d.recipient_name || '—'}</td>
-                <td className="px-3 py-2.5 text-gray-500 text-xs">{d.doc_date}</td>
-                <td className="px-3 py-2.5"><span className="text-xs bg-gray-100 text-gray-600 rounded px-2 py-0.5">{d.status}</span></td>
-                <td className="px-3 py-2.5 text-center text-gray-600">{d.line_count}</td>
-                <td className="px-3 py-2.5 text-left font-mono font-semibold">{fmt(d.total)}</td>
-                <td className="px-3 py-2.5 text-left text-blue-600 text-xs">فتح ←</td>
+                {co.ordered.map(c => c.cell(d))}
               </tr>
             ))}
           </tbody>

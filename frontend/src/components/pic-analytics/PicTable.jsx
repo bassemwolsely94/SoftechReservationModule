@@ -6,7 +6,9 @@
 import { useState } from 'react'
 import useGridKeyboard from '../../hooks/useGridKeyboard'
 import useServerSort from '../../hooks/useServerSort'
+import useColumnOrder from '../../hooks/useColumnOrder'
 import SortTh from '../SortTh'
+import ColumnOrderReset from '../ColumnOrderReset'
 import { fmt, fmtDate, fmtDateTime, fmtDuration } from './KpiCards'
 
 export const PAGE_SIZE = 50
@@ -33,11 +35,58 @@ export default function PicTable({ data, order, onOrder, page, onPage, branchNam
   const kb = useGridKeyboard({ rows, getKey })
 
   const { headerProps } = useServerSort(order, onOrder, { allowed: SORTABLE, defaultOrdering: '-net' })
-  // a plain function (not a component) so the header button keeps focus when the order changes
-  const th = (k, type, label, title) => (
-    <SortTh {...headerProps(k, type)} title={title} className="px-2 py-2 whitespace-nowrap">{label}</SortTh>
-  )
   const c = 'px-2 py-1.5 tabular-nums whitespace-nowrap'
+  const H = 'px-2 py-2 whitespace-nowrap'      // sortable header
+  const P = 'px-2 py-2'                        // plain header
+  const col = (key, label, show, extra = {}) => ({ key, label, th: P, td: c, cell: show, ...extra })
+  const sortCol = (key, type, label, show, title) => col(key, label, show, { sort: type, th: H, title })
+  // built here: the name cell holds this table's inline «استبعاد» form
+  const columns = [
+    { ...sortCol('name', 'text', 'العميل', r => (<>
+      <div className="font-medium text-gray-800">{r.name || '—'}</div>
+      <div className="text-gray-400 tabular-nums">{r.pic}{r.phone ? ` · ${r.phone}` : ''}</div>
+      {onExclude && open !== r.pic && (
+        <button title="يخرج العميل من كل الأرقام والترتيب (مبيعاته في سطر «عملاء مستبعدون»)؛ ممكن استرجاعه" className="text-xs text-gray-400 hover:text-red-600 hover:underline"
+                onClick={() => { setOpen(r.pic); setReason(''); setErr('') }}>استبعاد</button>
+      )}
+      {onExclude && open === r.pic && (
+        <div className="flex items-center gap-1 mt-1">
+          <input className="input-field text-xs py-1 w-44" autoFocus maxLength={255} value={reason}
+                 placeholder="سبب الاستبعاد (مطلوب)"
+                 onChange={e => setReason(e.target.value)}
+                 onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter' && reason.trim()) submit(r.pic); if (e.key === 'Escape') setOpen(null) }} />
+          <button className="btn-secondary text-xs py-1" disabled={busy || !reason.trim()} onClick={() => submit(r.pic)}>تأكيد</button>
+          <button className="text-xs text-gray-400 hover:underline" onClick={() => setOpen(null)}>إلغاء</button>
+        </div>
+      )}
+      {onExclude && open === r.pic && err && <div className="text-xs text-red-600">{err}</div>}
+    </>)), td: 'px-2 py-1.5 min-w-[10rem]' },
+    col('last_branch', 'آخر فرع', r => (r.last_branch != null ? branchName(r.last_branch) : '—')),
+    col('segment', 'الشريحة', r => SEGMENT[r.segment] || r.segment || '—', { title: 'تصنيف العميل حسب نشاطه (على كل الفروع)' }),
+    sortCol('net', 'number', 'صافي', r => fmt(r.net)),
+    ...(hasGp ? [sortCol('gp', 'number', 'الربح', r => fmt(r.gp))] : []),
+    sortCol('visits', 'number', 'زيارات', r => fmt(r.visits)),
+    sortCol('invoices', 'number', 'فواتير', r => fmt(r.invoices)),
+    sortCol('units', 'number', 'أصناف', r => fmt(r.units)),
+    sortCol('basket_net', 'number', 'سلة', r => fmt(r.basket_net, 2), 'صافي المشتريات ÷ الزيارات'),
+    col('categories', 'الفئات', r => (r.categories || []).length, { title: 'عدد الفئات المختلفة اللي اشتراها' }),
+    col('channels', 'القنوات', r => (r.channels || []).length, { title: 'عدد القنوات اللي اشترى منها' }),
+    col('first_purchase', 'أول شراء', r => fmtDate(r.first_purchase)),
+    sortCol('last_purchase', 'date', 'آخر شراء', r => fmtDate(r.last_purchase)),
+    sortCol('days_since_last', 'number', 'أيام منذ آخر', r => fmt(r.days_since_last), 'الأيام من آخر شراء لحد نهاية الفترة'),
+    col('abc', 'أ/ب/ج', r => `${r.months_a ?? '—'} / ${r.streak_b ?? '—'} / ${BUCKET[r.cycle_bucket] || '—'}`,
+        { title: 'أ: شهور الشراء من آخر 12 · ب: أطول تتابع شهري · ج: دورة الشراء (متوسط الأيام بين زياراته، مجمّع في فئات)' }),
+    col('overdue', 'متأخر', r => (r.overdue ? <span className="text-red-600 font-bold">متأخر</span> : '—'),
+        { title: 'فات على آخر زيارة أكتر من معامل التأخر × دورته المعتادة (محتاج زيارتين على الأقل)' }),
+    col('calls_in', 'وارد', r => r.calls_in ?? '—', { title: 'عدد مكالماته الواردة في الفترة' }),
+    col('calls_out', 'صادر', r => r.calls_out ?? '—', { title: 'عدد المكالمات الصادرة له في الفترة' }),
+    col('missed', 'فائتة', r => r.missed ?? '—', { title: 'واردة منه لم يرد عليها أحد' }),
+    col('last_call', 'آخر مكالمة', r => fmtDateTime(r.last_call), { title: 'تاريخ ووقت آخر مكالمة في الفترة' }),
+    col('avg_days_between_calls', 'أيام بين المكالمات', r => fmt(r.avg_days_between_calls, 1)),
+    col('talk_time', 'مدة الحديث', r => fmtDuration(r.talk_time)),
+    col('call_to_purchase', 'مكالمة ← شراء', r => r.call_to_purchase ?? '—'),
+  ]
+  const co = useColumnOrder('pic.pics', columns)
 
   return (
     <div className="bg-white rounded-xl border border-gray-200 overflow-hidden" data-tour="pic-analytics-pics-grid">
@@ -45,15 +94,10 @@ export default function PicTable({ data, order, onOrder, page, onPage, branchNam
         <table className="w-full text-xs">
           <thead className="bg-gray-50 text-gray-500">
             <tr>
-              {th('name', 'text', 'العميل')}<th className="px-2 py-2">آخر فرع</th><th className="px-2 py-2" title="تصنيف العميل حسب نشاطه (على كل الفروع)">الشريحة</th>
-              {th('net', 'number', 'صافي')}{hasGp && th('gp', 'number', 'الربح')}
-              {th('visits', 'number', 'زيارات')}{th('invoices', 'number', 'فواتير')}{th('units', 'number', 'أصناف')}
-              {th('basket_net', 'number', 'سلة', 'صافي المشتريات ÷ الزيارات')}<th className="px-2 py-2" title="عدد الفئات المختلفة اللي اشتراها">الفئات</th><th className="px-2 py-2" title="عدد القنوات اللي اشترى منها">القنوات</th>
-              <th className="px-2 py-2">أول شراء</th>{th('last_purchase', 'date', 'آخر شراء')}{th('days_since_last', 'number', 'أيام منذ آخر', 'الأيام من آخر شراء لحد نهاية الفترة')}
-              <th className="px-2 py-2" title="أ: شهور الشراء من آخر 12 · ب: أطول تتابع شهري · ج: دورة الشراء (متوسط الأيام بين زياراته، مجمّع في فئات)">أ/ب/ج</th><th className="px-2 py-2" title="فات على آخر زيارة أكتر من معامل التأخر × دورته المعتادة (محتاج زيارتين على الأقل)">متأخر</th>
-              <th className="px-2 py-2" title="عدد مكالماته الواردة في الفترة">وارد</th><th className="px-2 py-2" title="عدد المكالمات الصادرة له في الفترة">صادر</th><th className="px-2 py-2" title="واردة منه لم يرد عليها أحد">فائتة</th>
-              <th className="px-2 py-2" title="تاريخ ووقت آخر مكالمة في الفترة">آخر مكالمة</th><th className="px-2 py-2">أيام بين المكالمات</th>
-              <th className="px-2 py-2">مدة الحديث</th><th className="px-2 py-2">مكالمة ← شراء</th>
+              {co.ordered.map(col => (
+                <SortTh key={col.key} {...(col.sort ? headerProps(col.key, col.sort) : {})} title={col.title} className={col.th}
+                        colProps={co.colProps(col.key)} dropTarget={co.dropTarget}>{col.label}</SortTh>
+              ))}
             </tr>
           </thead>
           <tbody>
@@ -61,51 +105,21 @@ export default function PicTable({ data, order, onOrder, page, onPage, branchNam
               const rp = kb.rowProps(r)
               return (
                 <tr key={r.pic} {...rp} className={`border-t border-gray-100 hover:bg-gray-50 ${rp.className}`}>
-                  <td className="px-2 py-1.5 min-w-[10rem]">
-                    <div className="font-medium text-gray-800">{r.name || '—'}</div>
-                    <div className="text-gray-400 tabular-nums">{r.pic}{r.phone ? ` · ${r.phone}` : ''}</div>
-                    {onExclude && open !== r.pic && (
-                      <button title="يخرج العميل من كل الأرقام والترتيب (مبيعاته في سطر «عملاء مستبعدون»)؛ ممكن استرجاعه" className="text-xs text-gray-400 hover:text-red-600 hover:underline"
-                              onClick={() => { setOpen(r.pic); setReason(''); setErr('') }}>استبعاد</button>
-                    )}
-                    {onExclude && open === r.pic && (
-                      <div className="flex items-center gap-1 mt-1">
-                        <input className="input-field text-xs py-1 w-44" autoFocus maxLength={255} value={reason}
-                               placeholder="سبب الاستبعاد (مطلوب)"
-                               onChange={e => setReason(e.target.value)}
-                               onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter' && reason.trim()) submit(r.pic); if (e.key === 'Escape') setOpen(null) }} />
-                        <button className="btn-secondary text-xs py-1" disabled={busy || !reason.trim()} onClick={() => submit(r.pic)}>تأكيد</button>
-                        <button className="text-xs text-gray-400 hover:underline" onClick={() => setOpen(null)}>إلغاء</button>
-                      </div>
-                    )}
-                    {onExclude && open === r.pic && err && <div className="text-xs text-red-600">{err}</div>}
-                  </td>
-                  <td className={c}>{r.last_branch != null ? branchName(r.last_branch) : '—'}</td>
-                  <td className={c}>{SEGMENT[r.segment] || r.segment || '—'}</td>
-                  <td className={c}>{fmt(r.net)}</td>
-                  {hasGp && <td className={c}>{fmt(r.gp)}</td>}
-                  <td className={c}>{fmt(r.visits)}</td><td className={c}>{fmt(r.invoices)}</td>
-                  <td className={c}>{fmt(r.units)}</td><td className={c}>{fmt(r.basket_net, 2)}</td>
-                  <td className={c}>{(r.categories || []).length}</td><td className={c}>{(r.channels || []).length}</td>
-                  <td className={c}>{fmtDate(r.first_purchase)}</td><td className={c}>{fmtDate(r.last_purchase)}</td>
-                  <td className={c}>{fmt(r.days_since_last)}</td>
-                  <td className={c}>{r.months_a ?? '—'} / {r.streak_b ?? '—'} / {BUCKET[r.cycle_bucket] || '—'}</td>
-                  <td className={c}>{r.overdue ? <span className="text-red-600 font-bold">متأخر</span> : '—'}</td>
-                  <td className={c}>{r.calls_in ?? '—'}</td><td className={c}>{r.calls_out ?? '—'}</td>
-                  <td className={c}>{r.missed ?? '—'}</td><td className={c}>{fmtDateTime(r.last_call)}</td>
-                  <td className={c}>{fmt(r.avg_days_between_calls, 1)}</td><td className={c}>{fmtDuration(r.talk_time)}</td>
-                  <td className={c}>{r.call_to_purchase ?? '—'}</td>
+                  {co.ordered.map(col => <td key={col.key} className={col.td}>{col.cell(r)}</td>)}
                 </tr>
               )
             })}
             {rows.length === 0 && (
-              <tr><td colSpan={24} className="px-3 py-6 text-center text-gray-400">لا بيانات</td></tr>
+              <tr><td colSpan={co.ordered.length} className="px-3 py-6 text-center text-gray-400">لا بيانات</td></tr>
             )}
           </tbody>
         </table>
       </div>
       <div className="flex items-center justify-between px-4 py-2 text-xs text-gray-500 border-t border-gray-100">
-        <span>{fmt(count)} عميل · صفحة {page} من {pages}</span>
+        <span className="flex items-center gap-3">
+          <span>{fmt(count)} عميل · صفحة {page} من {pages}</span>
+          <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
+        </span>
         <span className="flex gap-2">
           <button className="btn-secondary text-xs py-1" disabled={page <= 1} onClick={() => onPage(page - 1)}>← السابق</button>
           <button className="btn-secondary text-xs py-1" disabled={page >= pages} onClick={() => onPage(page + 1)}>التالي →</button>

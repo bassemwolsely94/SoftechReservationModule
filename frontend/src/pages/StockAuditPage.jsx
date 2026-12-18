@@ -9,19 +9,37 @@
  * C13: «📋 مهمة + جرد» turns a finding (or the ticked ones) into a task for the branch and a count of
  * just its items; closing that count closes the finding. The server picks the owner and enforces it all.
  */
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { exportJobsApi, stockAuditApi } from '../api/client'
 import useExportJob from '../hooks/useExportJob'
 import ExportJobStatus from '../components/ExportJobStatus'
 import DataFreshnessBar from '../components/DataFreshnessBar'
-import DataTable, { SortIcon } from '../components/DataTable'
+import DataTable from '../components/DataTable'
+import SharedSortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 import useGridKeyboard from '../hooks/useGridKeyboard'
 import useHelpTab from '../help/useHelpTab'
 import MultiSelectFilter from '../components/MultiSelectFilter'
 import BranchMultiSelect from '../components/BranchMultiSelect'
 import DiscountPolicyTab from '../components/stockAudit/DiscountPolicyTab'
+import useRowSelection from '../hooks/useRowSelection'
+import useActedRows from '../hooks/useActedRows'
+import SelectAllBox from '../components/SelectAllBox'
+import SelectionBar from '../components/SelectionBar'
+import { settleBulk } from '../utils/bulkSettle'
+
+const getKey = r => r.id
+// Both bulk endpoints name every refused finding ({id, reason}). If the answer does not add up to the
+// ids we sent, we cannot tell which rows went through: report counts only (settleBulk unticks all).
+function resultOf(sent, handled, skipped) {
+  if (handled.length + skipped.length !== sent.length) {
+    return { done: [], failed: [], partial: { ok: handled.length, skipped: sent.length - handled.length } }
+  }
+  return { done: handled, failed: skipped.map(x => ({ id: x.id, detail: x.reason })) }
+}
 
 const TABS = [
   { key: 'summary',     label: '📊 ملخص' },
@@ -218,7 +236,7 @@ function MatrixGrid({ rules, branches, onOpenRule }) {
     { key: 'value_open', label: 'القيمة (ج.م)', type: 'currency', width: 130, align: 'center', render: v => fmt(v) },
   ], [rules, onOpenRule])
   return (
-    <DataTable columns={columns} rows={rows} rowKey={b => b.branchcode} stickyHeader={false}
+    <DataTable gridKey="stock_audit.matrix" columns={columns} rows={rows} rowKey={b => b.branchcode} stickyHeader={false}
       defaultSort={{ key: 'value_open', dir: 'desc' }}
       emptyLabel="✅ لا توجد ملاحظات مفتوحة في هذه الفترة" />
   )
@@ -242,7 +260,7 @@ function EvidenceLines({ ev }) {
   if (!lines.length) return null
   return (
     <div className="mt-2 bg-white rounded-lg border border-gray-100">
-      <DataTable columns={EVIDENCE_COLUMNS} rows={lines} stickyHeader={false} />
+      <DataTable gridKey="stock_audit.evidence" columns={EVIDENCE_COLUMNS} rows={lines} stickyHeader={false} />
     </div>
   )
 }
@@ -300,36 +318,58 @@ function ReviewBar({ statuses, onMove, pending, compact }) {
 }
 
 // Server-side sort keys (stock_audit/views.py SORTS). Numbers/dates open descending, text ascending.
+// Movable columns (grid wave 2): every user may drag their own order; the tick column stays first.
 const FINDING_COLUMNS = [
-  { key: 'rule', label: 'الفحص' },
-  { key: 'branch', label: 'الفرع' },
-  { key: 'item', label: 'الصنف' },
-  { key: 'account', label: 'القناة / الحساب' },
-  { key: 'pic', label: 'العميل (PIC)', sortable: false },
-  { key: 'value', label: 'القيمة (ج.م)', align: 'text-left', firstDesc: true },
-  { key: 'status', label: 'الحالة' },
-  { key: 'doc', label: 'المستند' },
-  { key: 'date', label: 'الوقت', firstDesc: true },
-  { key: 'user', label: 'المستخدم' },
+  { key: 'rule', label: 'الفحص', cell: r => (
+    <td className="px-2 py-2 whitespace-nowrap">
+      <span className="inline-flex items-center gap-1.5">
+        <span className={`w-2 h-2 rounded-full ${SEVERITY[r.severity]?.dot}`} title={SEVERITY[r.severity]?.label} />
+        {r.rule.name_ar}
+      </span>
+    </td>) },
+  { key: 'branch', label: 'الفرع', cell: r => <td className="px-2 py-2 whitespace-nowrap">{r.branch_name?.ar}</td> },
+  { key: 'item', label: 'الصنف', cell: r => (
+    <td className="px-2 py-2"><div dir="auto" className="font-medium text-gray-900 truncate max-w-[260px] text-right">{r.item_name || r.itemcode}</div>
+      <div className="text-[11px] text-gray-400">{r.itemcode}</div></td>) },
+  { key: 'account', label: 'القناة / الحساب', cell: r => (
+    <td className="px-2 py-2">{r.sales
+      ? <><div className="font-medium text-gray-900 whitespace-nowrap">{r.sales.channel_label || '—'}</div>
+          <div dir="auto" className="text-[11px] text-gray-500 truncate max-w-[220px] text-right" title={r.sales.account_name}>
+            {r.sales.account_name || r.sales.account_code}</div></>
+      : <span className="text-gray-300">—</span>}</td>) },
+  { key: 'pic', label: 'العميل (PIC)', sortable: false, cell: r => (
+    <td className="px-2 py-2">{r.sales?.pic
+      ? <><div dir="auto" className="text-gray-900 truncate max-w-[200px] text-right">{r.sales.pic_name || '—'}</div>
+          <div className="text-[11px] text-gray-400">{r.sales.pic}</div></>
+      : <span className="text-gray-300">{r.sales ? 'بدون PIC' : '—'}</span>}</td>) },
+  { key: 'value', label: 'القيمة (ج.م)', align: 'text-left', firstDesc: true,
+    cell: r => <td className="px-2 py-2 text-left font-bold whitespace-nowrap">{fmt(r.value_egp)}</td> },
+  { key: 'status', label: 'الحالة', cell: (r, x) => (
+    <td className="px-2 py-2 whitespace-nowrap"><span className={`px-2 py-0.5 rounded-full border text-[11px] ${STATUS[r.status]?.cls}`}>{STATUS[r.status]?.label}</span>
+      {r.task?.status === 'open' && <span className="ms-1" title={`مهمة ${r.task.task_number} — ${r.task.assigned_to || 'بدون مسؤول'}`}>📋</span>}
+      {x?.acted && <div className="text-[11px] font-semibold text-gray-600">✓ {STATUS[x.acted.result]?.label}</div>}</td>) },
+  { key: 'doc', label: 'المستند', cell: r => <td className="px-2 py-2 whitespace-nowrap">{DOC[r.doccode] || r.doccode} {r.docnumber}</td> },
+  { key: 'date', label: 'الوقت', firstDesc: true, cell: r => <td className="px-2 py-2 whitespace-nowrap">{fmtTime(r.occurred_at)}</td> },
+  { key: 'user', label: 'المستخدم', cell: r => <td className="px-2 py-2 whitespace-nowrap">{r.user_name || r.softech_user || '—'}</td> },
 ]
+const FINDING_GRID = [{ key: 'sel', pinned: true }, ...FINDING_COLUMNS]
 
-function SortTh({ col, label, align = 'text-right', firstDesc, sortable = true, sort, onSort }) {
-  if (!sortable) return <th className={`px-2 py-2 font-semibold whitespace-nowrap ${align}`}>{label}</th>
+function SortTh({ col, label, align = 'text-right', firstDesc, sortable = true, sort, onSort, colProps, dropTarget }) {
+  const cls = `px-2 py-2 font-semibold whitespace-nowrap ${align}`
+  if (!sortable) return <SharedSortTh className={cls} colProps={colProps} dropTarget={dropTarget}>{label}</SharedSortTh>
   const active = sort === col || sort === `-${col}`
   const dir = sort === `-${col}` ? 'desc' : 'asc'
   const next = active ? (dir === 'desc' ? col : `-${col}`) : (firstDesc ? `-${col}` : col)
   return (
-    <th onClick={() => onSort(next)}
-      className={`px-2 py-2 font-semibold whitespace-nowrap cursor-pointer select-none hover:bg-gray-100 ${align}`}>
-      {label}<SortIcon active={active} dir={dir} />
-    </th>
+    <SharedSortTh active={active} dir={dir} onSort={() => onSort(next)} className={`${cls} hover:bg-gray-100`}
+                  colProps={colProps} dropTarget={dropTarget}>{label}</SharedSortTh>
   )
 }
 
 function FindingsGrid({ f, rules, access }) {
   const qc = useQueryClient()
   const [page, setPage] = useState(1)
-  const [picked, setPicked] = useState(new Set())
+  const [failedBy, setFailedBy] = useState({ key: null, map: {} })
   const [open, setOpen] = useState(null)
   const [msg, setMsg] = useState('')
   const params = { from: f.from, to: f.to, branch: csv(f.branch), status: csv(f.status),
@@ -337,11 +377,20 @@ function FindingsGrid({ f, rules, access }) {
                    q: f.q || undefined, rule: rules.join(','),
                    sort: f.sort, page }
   const filterKey = [f.from, f.to, csv(f.branch), csv(f.status), csv(f.severity), csv(f.channel), f.q, f.sort, rules.join(',')].join('|')
-  useEffect(() => { setPage(1); setPicked(new Set()) }, [filterKey])
+  useEffect(() => { setPage(1) }, [filterKey])
+  // every query parameter that changes which findings are listed clears the ticks and the faded rows
+  const resetKey = `${filterKey}|${page}`
   const { data, isLoading, error } = useQuery({
     queryKey: ['stock-audit', 'findings', params], queryFn: () => stockAuditApi.findings(params).then(r => r.data),
     placeholderData: prev => prev })
-  const rows = data?.results || []
+  // a finding we just moved stays listed, faded, until the list changes
+  const acted = useActedRows({ rows: data?.results, getKey, resetKey })
+  const rows = acted.rows
+  const { actedOf } = acted
+  const canReview = !!access.can_review
+  const isSelectable = useCallback(r => canReview && !actedOf(r.id), [canReview, actedOf])
+  const sel = useRowSelection({ rows, getKey, isSelectable, resetKey })
+  const failures = failedBy.key === resetKey ? failedBy.map : {}
   const refresh = () => qc.invalidateQueries({ queryKey: ['stock-audit'] })
 
   const one = useMutation({
@@ -349,10 +398,21 @@ function FindingsGrid({ f, rules, access }) {
     onSuccess: () => { setMsg(''); refresh() }, onError: e => setMsg(errText(e)) })
   const bulk = useMutation({
     mutationFn: d => stockAuditApi.bulkReview(d),
-    onSuccess: r => {
+    onSuccess: (r, vars) => {
       const s = r.data.skipped.length
       setMsg(s ? `تم ${r.data.done} — وتُرك ${s}: ${r.data.skipped[0].reason}` : '')
-      setPicked(new Set()); refresh()
+      const skippedIds = new Set(r.data.skipped.map(x => x.id))
+      const handled = vars.ids.filter(id => !skippedIds.has(id))
+      // a finding that vanished is in neither list: trust the per-row answer only if the server's own count agrees
+      const result = r.data.done === handled.length
+        ? resultOf(vars.ids, handled, r.data.skipped)
+        : { done: [], failed: [], partial: { ok: r.data.done, skipped: vars.ids.length - r.data.done } }
+      const map = settleBulk(result, {
+        selection: sel, acted, rowOf: id => rows.find(x => x.id === id),
+        doneResult: vars.status, doneRow: x => ({ ...x, status: vars.status, next_statuses: [] }),
+      })
+      setFailedBy({ key: resetKey, map })
+      refresh()
     },
     onError: e => setMsg(errText(e)) })
   const makeTask = useMutation({
@@ -360,21 +420,24 @@ function FindingsGrid({ f, rules, access }) {
     onSuccess: () => { setMsg(''); refresh() }, onError: e => setMsg(errText(e)) })
   const bulkTask = useMutation({
     mutationFn: ids => stockAuditApi.bulkTask(ids),
-    onSuccess: r => {
+    onSuccess: (r, ids) => {
       const { created, existing, skipped } = r.data
       setMsg(`📋 ${created.length} مهمة جديدة${existing.length ? ` · ${existing.length} لها مهمة بالفعل` : ''}`
         + (skipped.length ? ` · تُرك ${skipped.length}: ${skipped[0].reason}` : ''))
-      setPicked(new Set()); refresh()
+      // a task changes no finding status, so nothing is marked acted: done rows untick, refused ones stay
+      const handled = [...created, ...existing].map(x => x.finding)
+      const map = settleBulk(resultOf(ids, handled, skipped), { selection: sel })
+      setFailedBy({ key: resetKey, map })
+      refresh()
     },
     onError: e => setMsg(errText(e)) })
 
-  const toggle = r => setPicked(p => { const n = new Set(p); n.has(r.id) ? n.delete(r.id) : n.add(r.id); return n })
   const kb = useGridKeyboard({
-    rows, getKey: r => r.id, onToggle: toggle,
+    rows, getKey, ...sel.kbProps,
     onConfirm: r => setOpen(o => (o === r.id ? null : r.id)),
-    onSelectAll: () => setPicked(p => (p.size === rows.length ? new Set() : new Set(rows.map(r => r.id)))),
   })
-  const pickedRows = rows.filter(r => picked.has(r.id))
+  const co = useColumnOrder('stock_audit.findings', FINDING_GRID)
+  const pickedRows = rows.filter(r => sel.selected.has(r.id))
   const bulkMoves = pickedRows.length
     ? [...pickedRows.map(r => new Set(r.next_statuses)).reduce((a, b) => new Set([...a].filter(x => b.has(x))))]
     : []
@@ -392,6 +455,7 @@ function FindingsGrid({ f, rules, access }) {
       <div className="flex flex-wrap items-center gap-2 mb-2 text-xs text-gray-500">
         <span>{fmtInt(data?.count)} ملاحظة · {fmt(data?.totals?.value)} ج.م</span>
         <span className="text-gray-400">· اضغط عنوان أي عمود للترتيب</span>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         {access.can_export && (
           <button data-tour="stock-audit-main-export" onClick={download}
             disabled={exp.busy}
@@ -400,74 +464,42 @@ function FindingsGrid({ f, rules, access }) {
         )}
       </div>
       <div className="flex justify-end mb-2"><ExportJobStatus exp={exp} /></div>
-      {pickedRows.length > 0 && access.can_review && (
-        <div className="mb-2 p-2 rounded-lg bg-primary/5 border border-primary/20 flex flex-wrap items-center gap-2" data-tour="stock-audit-main-bulk">
-          <span className="text-xs font-bold text-gray-700">{pickedRows.length} محددة</span>
-          <div className="grow"><ReviewBar compact statuses={bulkMoves} pending={bulk.isPending}
-            onMove={(s, note, done) => bulk.mutate({ ids: pickedRows.map(r => r.id), status: s, note }, { onSuccess: done })} /></div>
-          {pickedRows.some(r => TASKABLE.has(r.status) && r.task?.status !== 'open') && (
-            <button data-tour="stock-audit-main-bulk-task" disabled={bulkTask.isPending}
-              onClick={() => bulkTask.mutate(pickedRows.map(r => r.id))}
-              className="px-2.5 py-1 rounded-md text-xs font-bold border border-primary/40 bg-white text-primary disabled:opacity-50">
-              📋 مهمة + جرد للمحددة
-            </button>
-          )}
-        </div>
-      )}
       {msg && <div className="mb-2 text-xs text-red-600">{msg}</div>}
       <div {...kb.containerProps} data-tour="stock-audit-main-grid"
         className={`bg-white rounded-xl border border-gray-200 overflow-x-auto ${kb.containerProps.className}`}>
         <table className="w-full text-sm">
           <thead>
             <tr className="bg-gray-50 border-b border-gray-200 text-gray-600 text-xs">
-              <th className="px-2 py-2 w-8"></th>
-              {FINDING_COLUMNS.map(c => <SortTh key={c.key} col={c.key} label={c.label} align={c.align}
-                firstDesc={c.firstDesc} sortable={c.sortable} sort={f.sort} onSort={f.setSort} />)}
+              {co.ordered.map(c => (c.key === 'sel'
+                ? <th key="sel" className="px-2 py-2 w-8" {...co.colProps('sel')}>{canReview && <SelectAllBox selection={sel} />}</th>
+                : <SortTh key={c.key} col={c.key} label={c.label} align={c.align} firstDesc={c.firstDesc} sortable={c.sortable}
+                    sort={f.sort} onSort={f.setSort} colProps={co.colProps(c.key)} dropTarget={co.dropTarget} />))}
             </tr>
           </thead>
           <tbody>
-            {isLoading && <tr><td colSpan={11} className="py-10 text-center text-gray-400">جاري التحميل…</td></tr>}
-            {error && <tr><td colSpan={11} className="py-10 text-center text-red-600">{errText(error)}</td></tr>}
+            {isLoading && <tr><td colSpan={co.ordered.length} className="py-10 text-center text-gray-400">جاري التحميل…</td></tr>}
+            {error && <tr><td colSpan={co.ordered.length} className="py-10 text-center text-red-600">{errText(error)}</td></tr>}
             {!isLoading && !error && rows.length === 0 && (
-              <tr><td colSpan={11} className="py-10 text-center text-gray-400">✅ لا توجد ملاحظات بهذه الفلاتر</td></tr>
+              <tr><td colSpan={co.ordered.length} className="py-10 text-center text-gray-400">✅ لا توجد ملاحظات بهذه الفلاتر</td></tr>
             )}
             {rows.map(r => {
               const rp = kb.rowProps(r)
               return [
                 <tr key={r.id} {...rp} onClick={() => setOpen(o => (o === r.id ? null : r.id))}
-                  className={`border-b border-gray-100 cursor-pointer hover:bg-gray-50 ${rp.className}`}>
-                  <td className="px-2 py-2" onClick={e => e.stopPropagation()}>
-                    {access.can_review && <input type="checkbox" checked={picked.has(r.id)} onChange={() => toggle(r)} />}
-                  </td>
-                  <td className="px-2 py-2 whitespace-nowrap">
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className={`w-2 h-2 rounded-full ${SEVERITY[r.severity]?.dot}`} title={SEVERITY[r.severity]?.label} />
-                      {r.rule.name_ar}
-                    </span>
-                  </td>
-                  <td className="px-2 py-2 whitespace-nowrap">{r.branch_name?.ar}</td>
-                  <td className="px-2 py-2"><div dir="auto" className="font-medium text-gray-900 truncate max-w-[260px] text-right">{r.item_name || r.itemcode}</div>
-                    <div className="text-[11px] text-gray-400">{r.itemcode}</div></td>
-                  <td className="px-2 py-2">{r.sales
-                    ? <><div className="font-medium text-gray-900 whitespace-nowrap">{r.sales.channel_label || '—'}</div>
-                        <div dir="auto" className="text-[11px] text-gray-500 truncate max-w-[220px] text-right" title={r.sales.account_name}>
-                          {r.sales.account_name || r.sales.account_code}</div></>
-                    : <span className="text-gray-300">—</span>}</td>
-                  <td className="px-2 py-2">{r.sales?.pic
-                    ? <><div dir="auto" className="text-gray-900 truncate max-w-[200px] text-right">{r.sales.pic_name || '—'}</div>
-                        <div className="text-[11px] text-gray-400">{r.sales.pic}</div></>
-                    : <span className="text-gray-300">{r.sales ? 'بدون PIC' : '—'}</span>}</td>
-                  <td className="px-2 py-2 text-left font-bold whitespace-nowrap">{fmt(r.value_egp)}</td>
-                  <td className="px-2 py-2 whitespace-nowrap"><span className={`px-2 py-0.5 rounded-full border text-[11px] ${STATUS[r.status]?.cls}`}>{STATUS[r.status]?.label}</span>
-                    {r.task?.status === 'open' && <span className="ms-1" title={`مهمة ${r.task.task_number} — ${r.task.assigned_to || 'بدون مسؤول'}`}>📋</span>}</td>
-                  <td className="px-2 py-2 whitespace-nowrap">{DOC[r.doccode] || r.doccode} {r.docnumber}</td>
-                  <td className="px-2 py-2 whitespace-nowrap">{fmtTime(r.occurred_at)}</td>
-                  <td className="px-2 py-2 whitespace-nowrap">{r.user_name || r.softech_user || '—'}</td>
+                  className={`border-b border-gray-100 cursor-pointer hover:bg-gray-50 ${actedOf(r.id) ? 'opacity-50' : ''} ${rp.className}`}>
+                  {co.ordered.map(c => (c.key === 'sel'
+                    ? <td key="sel" className="px-2 py-2" onClick={e => e.stopPropagation()}>
+                        {canReview && <input type="checkbox" aria-label="تحديد" {...sel.boxProps(r)} />}
+                      </td>
+                    : <Fragment key={c.key}>{c.cell(r, { acted: actedOf(r.id) })}</Fragment>))}
                 </tr>,
+                failures[r.id] && (
+                  <tr key={`${r.id}-f`}><td></td><td colSpan={co.ordered.length - 1} className="px-2 pb-1 text-[11px] text-amber-700">{failures[r.id]}</td></tr>
+                ),
                 open === r.id && (
                   <tr key={`${r.id}-d`} className="bg-gray-50/60 border-b border-gray-100">
                     <td></td>
-                    <td colSpan={10} className="px-2 py-3">
+                    <td colSpan={co.ordered.length - 1} className="px-2 py-3">
                       <div className="text-sm text-gray-800">{r.message_ar}</div>
                       <EvidenceLines ev={r.evidence} />
                       {r.review_note && <pre className="mt-2 text-xs text-gray-600 whitespace-pre-wrap font-sans">{r.review_note}</pre>}
@@ -485,6 +517,19 @@ function FindingsGrid({ f, rules, access }) {
           </tbody>
         </table>
       </div>
+      <SelectionBar selection={sel} testId="stock-audit-bulk-bar">
+        <div className="flex flex-1 flex-wrap items-center gap-2" data-tour="stock-audit-main-bulk">
+          <div className="grow"><ReviewBar compact statuses={bulkMoves} pending={bulk.isPending}
+            onMove={(s, note, done) => bulk.mutate({ ids: pickedRows.map(r => r.id), status: s, note }, { onSuccess: done })} /></div>
+          {pickedRows.some(r => TASKABLE.has(r.status) && r.task?.status !== 'open') && (
+            <button data-tour="stock-audit-main-bulk-task" disabled={bulkTask.isPending}
+              onClick={() => bulkTask.mutate(pickedRows.map(r => r.id))}
+              className="px-2.5 py-1 rounded-md text-xs font-bold border border-primary/40 bg-white text-primary disabled:opacity-50">
+              📋 مهمة + جرد للمحددة
+            </button>
+          )}
+        </div>
+      </SelectionBar>
       {data && (data.next || data.previous) && (
         <div className="flex justify-center gap-2 mt-3 text-xs">
           <button disabled={!data.previous} onClick={() => setPage(p => p - 1)} className="px-3 py-1 border rounded-md disabled:opacity-40">السابق</button>
@@ -521,7 +566,7 @@ function UserRanking({ f }) {
     <div className="mt-6" data-tour="stock-audit-main-ranking">
       <h3 className="font-bold text-gray-900 mb-2">التسويات حسب المستخدم <span className="text-xs font-normal text-gray-500">(كل التسويات في الفترة، بدون حد)</span></h3>
       <div className="bg-white rounded-xl border border-gray-200">
-        <DataTable columns={RANKING_COLUMNS} rows={rows} rowKey={r => `${r.branchcode}-${r.usercode}`}
+        <DataTable gridKey="stock_audit.ranking" columns={RANKING_COLUMNS} rows={rows} rowKey={r => `${r.branchcode}-${r.usercode}`}
           stickyHeader={false} defaultSort={{ key: 'value_egp', dir: 'desc' }} emptyLabel="لا توجد تسويات في الفترة" />
       </div>
     </div>
@@ -679,7 +724,7 @@ function AccessPanel() {
       <div className="font-bold text-gray-900">مديرو الفروع المسموح لهم</div>
       <p className="text-xs text-gray-500 mb-3">يرى مدير الفرع ملاحظات فرعه فقط ويراجعها ويصدّرها، ولا يغيّر الحدود. الإدارة والمشرفون والجودة يرون كل الفروع بصلاحية دورهم.</p>
       <div className="mb-3 rounded-lg border border-gray-100">
-        <DataTable rows={active} rowKey={g => g.id} stickyHeader={false}
+        <DataTable gridKey="stock_audit.manager_access" rows={active} rowKey={g => g.id} stickyHeader={false}
           defaultSort={{ key: 'staff_name', dir: 'asc' }} emptyLabel="لا يوجد مديرو فروع بعد."
           columns={[
             { key: 'staff_name', label: 'الموظف', width: 200, cellClass: 'font-medium' },

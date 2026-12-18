@@ -12,6 +12,31 @@ import { compositionApi } from '../api/client'
 import useServerSort from '../hooks/useServerSort'
 import SortTh from '../components/SortTh'
 import MultiSelectFilter from '../components/MultiSelectFilter'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
+
+// results grid — `sort` = [ordering field, type]; each user may drag their own order
+const COLUMNS = [
+  { key: 'item', label: 'الصنف', sort: ['item_name', 'text'], cell: r => (
+    <td key="item" className="px-3 py-2">
+      {r.item
+        ? <Link data-tour="chronic-ingredient-search-item" to={`/products/${r.item}`} className="text-primary hover:underline">{r.item_name}</Link>
+        : <span className="text-content">{r.item_name || '—'}</span>}
+      <span className="block text-[11px] text-muted">#{r.item_softech_id}</span>
+    </td>) },
+  { key: 'molecule', label: 'المادة الفعّالة', sort: ['molecule', 'text'], cell: r => <td key="molecule" className="px-3 py-2 font-medium text-content">{r.molecule}</td> },
+  { key: 'strength', label: 'التركيز', sort: ['strength_value', 'number'], cell: r => (
+    <td key="strength" className="px-3 py-2 text-primary">{r.strength_value != null ? `${Number(r.strength_value)}${r.strength_unit}` : '—'}</td>) },
+  { key: 'form', label: 'الشكل', sort: ['dosage_form', 'text'], cell: r => <td key="form" className="px-3 py-2 text-content">{r.dosage_form || '—'}</td> },
+  { key: 'class', label: 'التصنيف', sort: ['ingredient_class__name', 'text'], cell: r => (
+    <td key="class" className="px-3 py-2 text-content">{r.class_name || r.class_name_ar || '—'}</td>) },
+  { key: 'source', label: 'المصدر', sort: ['source', 'text'], cell: r => (
+    <td key="source" className="px-3 py-2">
+      <span data-tour="chronic-ingredient-search-badge" className={`rounded px-1.5 text-[11px] ${r.source === 'approved' ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'}`}>
+        {r.source === 'approved' ? 'معتمد' : 'مقترح'}
+      </span>
+    </td>) },
+]
 
 export default function IngredientSearchPage() {
   const [molecule, setMolecule] = useState('')
@@ -25,6 +50,8 @@ export default function IngredientSearchPage() {
   const [ordering, setOrdering] = useState('')
   const { headerProps } = useServerSort(ordering, o => { setOrdering(o); setPage(1) },
     { allowed: ['item_name', 'molecule', 'strength_value', 'dosage_form', 'ingredient_class__name', 'source'] })
+
+  const co = useColumnOrder('chronic.ingredient-search', COLUMNS)
 
   const { data: facets } = useQuery({
     queryKey: ['ai-facets'],
@@ -108,42 +135,29 @@ export default function IngredientSearchPage() {
         <div data-tour="chronic-ingredient-search-results" className="rounded-lg border border-line bg-surface overflow-hidden">
           <div className="flex items-center justify-between border-b border-line px-3 py-2 text-sm">
             <span className="text-content font-medium">{results ? `${results.count} نتيجة` : '…'}</span>
-            {isFetching && <span className="text-muted text-xs">جارٍ البحث…</span>}
+            <span className="flex items-center gap-3">
+              <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
+              {isFetching && <span className="text-muted text-xs">جارٍ البحث…</span>}
+            </span>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-bg text-muted text-xs">
                 <tr>
-                  <SortTh {...headerProps('item_name', 'text')} className="px-3 py-2 text-right">الصنف</SortTh>
-                  <SortTh {...headerProps('molecule', 'text')} className="px-3 py-2 text-right">المادة الفعّالة</SortTh>
-                  <SortTh {...headerProps('strength_value', 'number')} className="px-3 py-2 text-right">التركيز</SortTh>
-                  <SortTh {...headerProps('dosage_form', 'text')} className="px-3 py-2 text-right">الشكل</SortTh>
-                  <SortTh {...headerProps('ingredient_class__name', 'text')} className="px-3 py-2 text-right">التصنيف</SortTh>
-                  <SortTh {...headerProps('source', 'text')} className="px-3 py-2 text-right">المصدر</SortTh>
+                  {co.ordered.map(c => (
+                    <SortTh key={c.key} {...headerProps(...c.sort)} className="px-3 py-2 text-right"
+                      colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                  ))}
                 </tr>
               </thead>
               <tbody>
                 {rows.map(r => (
                   <tr key={r.id} className="border-t border-line hover:bg-bg">
-                    <td className="px-3 py-2">
-                      {r.item
-                        ? <Link data-tour="chronic-ingredient-search-item" to={`/products/${r.item}`} className="text-primary hover:underline">{r.item_name}</Link>
-                        : <span className="text-content">{r.item_name || '—'}</span>}
-                      <span className="block text-[11px] text-muted">#{r.item_softech_id}</span>
-                    </td>
-                    <td className="px-3 py-2 font-medium text-content">{r.molecule}</td>
-                    <td className="px-3 py-2 text-primary">{r.strength_value != null ? `${Number(r.strength_value)}${r.strength_unit}` : '—'}</td>
-                    <td className="px-3 py-2 text-content">{r.dosage_form || '—'}</td>
-                    <td className="px-3 py-2 text-content">{r.class_name || r.class_name_ar || '—'}</td>
-                    <td className="px-3 py-2">
-                      <span data-tour="chronic-ingredient-search-badge" className={`rounded px-1.5 text-[11px] ${r.source === 'approved' ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'}`}>
-                        {r.source === 'approved' ? 'معتمد' : 'مقترح'}
-                      </span>
-                    </td>
+                    {co.ordered.map(c => c.cell(r))}
                   </tr>
                 ))}
                 {rows.length === 0 && !isFetching && (
-                  <tr><td colSpan={6} className="px-3 py-8 text-center text-muted">لا توجد نتائج</td></tr>
+                  <tr><td colSpan={co.ordered.length} className="px-3 py-8 text-center text-muted">لا توجد نتائج</td></tr>
                 )}
               </tbody>
             </table>

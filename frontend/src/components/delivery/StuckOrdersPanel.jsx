@@ -7,6 +7,8 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { deliveryApi } from '../../api/client'
 import SortTh from '../SortTh'
+import ColumnOrderReset from '../ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
 import useSortableRows from '../../hooks/useSortableRows'
 
 const VERDICT = {
@@ -18,6 +20,24 @@ const VERDICT = {
   no_key:     { label: 'بدون رقم SOFTECH', cls: 'bg-gray-50 text-gray-500' },
 }
 
+// each user may drag the columns (saved per grid)
+const COLUMNS = [
+  { key: 'id', type: 'number', label: '#', th: 'text-right px-3 py-2', cell: r => <td key="id" className="px-3 py-1.5 font-mono">{r.id}</td> },
+  { key: 'branch_name', type: 'text', label: 'الفرع', th: 'text-right px-3 py-2', cell: r => <td key="branch_name" className="px-3 py-1.5">{r.branch_name}</td> },
+  { key: 'customer_name', type: 'text', label: 'العميل', th: 'text-right px-3 py-2', cell: r => <td key="customer_name" className="px-3 py-1.5">{r.customer_name}</td> },
+  { key: 'status_label', type: 'text', label: 'الحالة هنا', th: 'text-right px-3 py-2', cell: r => <td key="status_label" className="px-3 py-1.5">{r.status_label}</td> },
+  { key: 'age_hours', type: 'number', label: 'العمر (ساعة)', th: 'text-center px-3 py-2', cell: r => <td key="age_hours" className="px-3 py-1.5 text-center">{r.age_hours}</td> },
+  { key: 'verdict', type: 'text', label: 'آخر فحص SOFTECH', th: 'text-right px-3 py-2', cell: r => {
+    const v = VERDICT[r.verdict]
+    return (
+      <td key="verdict" className="px-3 py-1.5">
+        {v ? <span className={`text-xs px-2 py-0.5 rounded ${v.cls}`}>{v.label}</span>
+           : <span className="text-xs text-gray-400">لم يُفحص بعد</span>}
+      </td>
+    )
+  } },
+]
+
 export default function StuckOrdersPanel({ onOpen }) {
   const [open, setOpen] = useState(false)
   const { data } = useQuery({
@@ -27,6 +47,7 @@ export default function StuckOrdersPanel({ onOpen }) {
   })
   const rows = data?.results || []
   const t = useSortableRows(rows, { defaultSort: { key: 'age_hours', dir: 'desc', type: 'number' } })
+  const co = useColumnOrder('delivery.stuck', COLUMNS)
   if (!data || !data.total) return null
 
   const counts = data.last_run?.counts || {}
@@ -46,34 +67,22 @@ export default function StuckOrdersPanel({ onOpen }) {
       </button>
       {open && (
         <div className="overflow-x-auto border-t border-amber-100 max-h-96">
+          {co.isCustom && <div className="flex justify-end px-3 pt-1.5"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>}
           <table className="w-full text-sm">
             <thead className="bg-gray-50 sticky top-0">
               <tr>
-                <SortTh {...t.headerProps('id', 'number')} className="text-right px-3 py-2">#</SortTh>
-                <SortTh {...t.headerProps('branch_name', 'text')} className="text-right px-3 py-2">الفرع</SortTh>
-                <SortTh {...t.headerProps('customer_name', 'text')} className="text-right px-3 py-2">العميل</SortTh>
-                <SortTh {...t.headerProps('status_label', 'text')} className="text-right px-3 py-2">الحالة هنا</SortTh>
-                <SortTh {...t.headerProps('age_hours', 'number')} className="text-center px-3 py-2">العمر (ساعة)</SortTh>
-                <SortTh {...t.headerProps('verdict', 'text')} className="text-right px-3 py-2">آخر فحص SOFTECH</SortTh>
+                {co.ordered.map(c => (
+                  <SortTh key={c.key} {...t.headerProps(c.key, c.type)} className={c.th}
+                          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                ))}
               </tr>
             </thead>
             <tbody>
-              {t.sorted.map(r => {
-                const v = VERDICT[r.verdict]
-                return (
-                  <tr key={r.id} className="border-t border-gray-100 hover:bg-gray-50 cursor-pointer" onClick={() => onOpen?.(r.id)}>
-                    <td className="px-3 py-1.5 font-mono">{r.id}</td>
-                    <td className="px-3 py-1.5">{r.branch_name}</td>
-                    <td className="px-3 py-1.5">{r.customer_name}</td>
-                    <td className="px-3 py-1.5">{r.status_label}</td>
-                    <td className="px-3 py-1.5 text-center">{r.age_hours}</td>
-                    <td className="px-3 py-1.5">
-                      {v ? <span className={`text-xs px-2 py-0.5 rounded ${v.cls}`}>{v.label}</span>
-                         : <span className="text-xs text-gray-400">لم يُفحص بعد</span>}
-                    </td>
-                  </tr>
-                )
-              })}
+              {t.sorted.map(r => (
+                <tr key={r.id} className="border-t border-gray-100 hover:bg-gray-50 cursor-pointer" onClick={() => onOpen?.(r.id)}>
+                  {co.ordered.map(c => c.cell(r))}
+                </tr>
+              ))}
             </tbody>
           </table>
           {data.total > rows.length && (

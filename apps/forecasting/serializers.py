@@ -154,14 +154,13 @@ class ForecastScenarioSerializer(serializers.ModelSerializer):
         The still-running month is ignored (it changes every refresh by design)."""
         if obj.status != ForecastScenario.STATUS_GENERATED or not obj.generated_at:
             return None
-        from datetime import date
         from django.db.models import Max, Q
-        from apps.forecasting.engine import _shift_month
-        today = date.today()
+        from apps.forecasting.engine import _shift_month, current_ym
+        cur = current_ym()
         q = Q()
         for d in (-12, -1, -2):
             y, m = _shift_month(obj.year, obj.month, d)
-            if (y, m) < (today.year, today.month):
+            if (y, m) < cur:
                 q |= Q(year=y, month=m)
         if not q:
             return None

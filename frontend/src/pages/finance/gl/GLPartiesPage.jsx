@@ -14,6 +14,8 @@ import { usePermissions } from '../../../hooks/usePermission'
 import useSortableRows from '../../../hooks/useSortableRows'
 import useGridKeyboard, { GRID_KEYS_HINT } from '../../../hooks/useGridKeyboard'
 import SortTh from '../../../components/SortTh'
+import ColumnOrderReset from '../../../components/ColumnOrderReset'
+import useColumnOrder from '../../../hooks/useColumnOrder'
 import MultiSelectFilter from '../../../components/MultiSelectFilter'
 import { SkeletonTable, EmptyState } from '../../../components/ui'
 import { errOf, listOf, inputCls, btnPrimary, btnPlain, ErrorBox } from './glUi'
@@ -29,6 +31,49 @@ const STATUS_CLS = {
   confirmed: 'bg-green-50 text-green-700 border-green-200',
   rejected: 'bg-red-50 text-red-700 border-red-200',
 }
+
+const TH_R = 'text-right px-3 py-2'
+// default: code, then the name; the actions column stays last. cell(p, ctx) returns the <td>
+const COLUMNS = [
+  { key: 'code', label: 'الكود', sort: ['code', 'text'], th: TH_R, cell: p => <td className="px-3 py-1.5 font-mono">{p.code}</td> },
+  { key: 'name', label: 'الاسم', sort: ['name'], th: TH_R, cell: p => <td className="px-3 py-1.5">{p.name}</td> },
+  { key: 'party_type', label: 'النوع', sort: ['party_type'], th: TH_R,
+    cell: p => <td className="px-3 py-1.5">{PARTY_TYPES[p.party_type] || p.party_type}</td> },
+  { key: 'softech_name', label: 'الشخص في SOFTECH', sort: ['softech_name'], th: TH_R,
+    cell: p => (
+      <td className="px-3 py-1.5">
+        {p.softech_personcode
+          ? <><span className="font-mono text-gray-500">{p.softech_personcode}</span> · {p.softech_name || '—'}</>
+          : <span className="text-gray-400">—</span>}
+      </td>) },
+  { key: 'proposal_basis', label: 'الأساس', sort: ['proposal_basis'], th: TH_R,
+    cell: p => <td className="px-3 py-1.5 text-xs text-gray-600">{BASIS[p.proposal_basis] || '—'}</td> },
+  { key: 'status', label: 'الحالة', sort: ['status'], th: TH_R,
+    cell: p => (
+      <td className="px-3 py-1.5">
+        <span className={`inline-block px-2 py-0.5 rounded-full border text-xs ${STATUS_CLS[p.status] || ''}`}>
+          {STATUSES[p.status] || p.status}
+        </span>
+      </td>) },
+  { key: 'actions', label: '', pinned: true, th: 'px-3 py-2',
+    cell: (p, { canApprove, confirm, reject, picking, setPicking }) => (
+      <td className="px-3 py-1.5 whitespace-nowrap">
+        {canApprove && (
+          <div className="flex gap-1 justify-end">
+            {p.status === 'proposed' && p.softech_personcode && (
+              <button type="button" className="text-xs text-green-700 hover:underline" disabled={confirm.isPending}
+                      onClick={() => confirm.mutate({ id: p.id, personcode: p.softech_personcode })}>تأكيد</button>
+            )}
+            <button type="button" className="text-xs text-blue-700 hover:underline"
+                    onClick={() => setPicking(picking === p.id ? null : p.id)}>شخص آخر</button>
+            {p.status !== 'rejected' && (
+              <button type="button" className="text-xs text-red-600 hover:underline" disabled={reject.isPending}
+                      onClick={() => reject.mutate(p.id)}>رفض</button>
+            )}
+          </div>
+        )}
+      </td>) },
+]
 
 function useDebounced(v, ms = 300) {
   const [d, setD] = useState(v)
@@ -236,6 +281,8 @@ export default function GLPartiesPage() {
   })
 
   const canApprove = !!perms.approve
+  const co = useColumnOrder('gl.parties', COLUMNS)
+  const ctx = { canApprove, confirm, reject, picking, setPicking }
   const kb = useGridKeyboard({
     rows: sorted, getKey: r => r.id, enabled: canApprove,
     onConfirm: (r) => { if (r.status === 'proposed' && r.softech_personcode && !confirm.isPending) confirm.mutate({ id: r.id, personcode: r.softech_personcode }) },
@@ -253,7 +300,8 @@ export default function GLPartiesPage() {
           options={TYPE_OPTIONS} selected={type} onChange={setType} />
         <input className={`${inputCls} w-64`} placeholder="بحث بالكود أو الاسم (* أو % للبدل)" value={q}
                onChange={e => setQ(e.target.value)} />
-        <span className="text-xs text-gray-500 ms-auto">{rows.length}{next ? '+' : ''} طرف</span>
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="ms-auto" />
+        <span className={`text-xs text-gray-500 ${co.isCustom ? '' : 'ms-auto'}`}>{rows.length}{next ? '+' : ''} طرف</span>
       </div>
 
       {perms.edit && <ImportBar onDone={refresh} />}
@@ -269,52 +317,20 @@ export default function GLPartiesPage() {
           <table className="w-full text-sm">
             <thead className="bg-gray-50 text-gray-600 text-xs">
               <tr>
-                <SortTh {...headerProps('code', 'text')} className="text-right px-3 py-2">الكود</SortTh>
-                <SortTh {...headerProps('name')} className="text-right px-3 py-2">الاسم</SortTh>
-                <SortTh {...headerProps('party_type')} className="text-right px-3 py-2">النوع</SortTh>
-                <SortTh {...headerProps('softech_name')} className="text-right px-3 py-2">الشخص في SOFTECH</SortTh>
-                <SortTh {...headerProps('proposal_basis')} className="text-right px-3 py-2">الأساس</SortTh>
-                <SortTh {...headerProps('status')} className="text-right px-3 py-2">الحالة</SortTh>
-                <th className="px-3 py-2" />
+                {co.ordered.map(c => (
+                  <SortTh key={c.key} {...(c.sort ? headerProps(...c.sort) : {})} className={c.th}
+                          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                ))}
               </tr>
             </thead>
             <tbody>
               {sorted.map(p => (
                 <Fragment key={p.id}>
                   <tr {...kb.rowProps(p)} className={`border-t border-gray-100 hover:bg-gray-50 ${kb.rowProps(p).className}`}>
-                    <td className="px-3 py-1.5 font-mono">{p.code}</td>
-                    <td className="px-3 py-1.5">{p.name}</td>
-                    <td className="px-3 py-1.5">{PARTY_TYPES[p.party_type] || p.party_type}</td>
-                    <td className="px-3 py-1.5">
-                      {p.softech_personcode
-                        ? <><span className="font-mono text-gray-500">{p.softech_personcode}</span> · {p.softech_name || '—'}</>
-                        : <span className="text-gray-400">—</span>}
-                    </td>
-                    <td className="px-3 py-1.5 text-xs text-gray-600">{BASIS[p.proposal_basis] || '—'}</td>
-                    <td className="px-3 py-1.5">
-                      <span className={`inline-block px-2 py-0.5 rounded-full border text-xs ${STATUS_CLS[p.status] || ''}`}>
-                        {STATUSES[p.status] || p.status}
-                      </span>
-                    </td>
-                    <td className="px-3 py-1.5 whitespace-nowrap">
-                      {canApprove && (
-                        <div className="flex gap-1 justify-end">
-                          {p.status === 'proposed' && p.softech_personcode && (
-                            <button type="button" className="text-xs text-green-700 hover:underline" disabled={confirm.isPending}
-                                    onClick={() => confirm.mutate({ id: p.id, personcode: p.softech_personcode })}>تأكيد</button>
-                          )}
-                          <button type="button" className="text-xs text-blue-700 hover:underline"
-                                  onClick={() => setPicking(picking === p.id ? null : p.id)}>شخص آخر</button>
-                          {p.status !== 'rejected' && (
-                            <button type="button" className="text-xs text-red-600 hover:underline" disabled={reject.isPending}
-                                    onClick={() => reject.mutate(p.id)}>رفض</button>
-                          )}
-                        </div>
-                      )}
-                    </td>
+                    {co.ordered.map(c => <Fragment key={c.key}>{c.cell(p, ctx)}</Fragment>)}
                   </tr>
                   {picking === p.id && (
-                    <tr><td colSpan={7} className="px-3 py-2">
+                    <tr><td colSpan={co.ordered.length} className="px-3 py-2">
                       <PersonPicker party={p} busy={confirm.isPending} onClose={() => setPicking(null)}
                                     onPick={(pc) => confirm.mutate({ id: p.id, personcode: pc })} />
                     </td></tr>

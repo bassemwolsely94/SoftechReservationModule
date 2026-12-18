@@ -19,6 +19,8 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 import { useNavigate } from 'react-router-dom'
 import { purchasingApi } from '../api/client'
 import { tint } from '../theme/theme'
@@ -412,8 +414,29 @@ function BranchRankTable({ branches, rateLabel, rateKey, rateColorFn }) {
 // 7. Flagged transfers table
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
+const FLAGGED_COLS = [
+  { key: 'id', label: '#', type: 'number', td: 'py-2.5 px-2 text-xs text-gray-400 font-mono', cell: f => f.id },
+  { key: 'item_name', label: 'الصنف', type: 'text', td: 'py-2.5 px-2', cell: f => (<>
+    <div className="font-semibold text-gray-800 text-xs">{f.item_name}</div>
+    <div className="text-gray-400 font-mono text-xs">{f.softech_id}</div>
+  </>) },
+  { key: 'branch_name', label: 'الفرع الطالب', type: 'text', td: 'py-2.5 px-2 text-xs text-gray-600', cell: f => f.branch_name },
+  { key: 'qty', label: 'الكمية', type: 'number', td: 'py-2.5 px-2 text-xs font-bold tabular-nums text-gray-800', cell: f => f.qty },
+  { key: 'days_since', label: 'أيام بلا مبيعات', type: 'number', td: 'py-2.5 px-2', cell: f => (
+    <span
+      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold"
+      style={{
+        background: (f.days_since || 0) > 21 ? '#fef2f2' : '#fff7ed',
+        color: (f.days_since || 0) > 21 ? RED : ORANGE,
+      }}
+    >
+      ⚠ {f.days_since ?? '?'} يوم
+    </span>) },
+]
+
 function FlaggedTable({ flagged, onRowClick }) {
   const { sorted: flaggedRows, headerProps: fH } = useSortableRows(flagged || [], {})
+  const co = useColumnOrder('purchasing.dashboard.flagged', FLAGGED_COLS)
   if (!flagged || flagged.length === 0) return (
     <div className="flex flex-col items-center justify-center py-10 text-center">
       <div className="text-4xl mb-2">✅</div>
@@ -426,15 +449,14 @@ function FlaggedTable({ flagged, onRowClick }) {
 
   return (
     <div className="overflow-x-auto">
-      <p className="text-[11px] text-gray-400 mb-1">الترتيب بالعناوين على القائمة المعروضة فقط.</p>
+      <p className="text-[11px] text-gray-400 mb-1">الترتيب بالعناوين على القائمة المعروضة فقط.
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="ms-2" /></p>
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-gray-100">
-            <SortTh {...fH('id', 'number')} className="text-right pb-2 px-2 text-xs font-semibold text-gray-400">#</SortTh>
-            <SortTh {...fH('item_name', 'text')} className="text-right pb-2 px-2 text-xs font-semibold text-gray-400">الصنف</SortTh>
-            <SortTh {...fH('branch_name', 'text')} className="text-right pb-2 px-2 text-xs font-semibold text-gray-400">الفرع الطالب</SortTh>
-            <SortTh {...fH('qty', 'number')} className="text-right pb-2 px-2 text-xs font-semibold text-gray-400">الكمية</SortTh>
-            <SortTh {...fH('days_since', 'number')} className="text-right pb-2 px-2 text-xs font-semibold text-gray-400">أيام بلا مبيعات</SortTh>
+            {co.ordered.map(c => (
+              <SortTh key={c.key} {...fH(c.key, c.type)} colProps={co.colProps(c.key)} dropTarget={co.dropTarget}
+                className="text-right pb-2 px-2 text-xs font-semibold text-gray-400">{c.label}</SortTh>))}
           </tr>
         </thead>
         <tbody className="divide-y divide-gray-50">
@@ -444,26 +466,7 @@ function FlaggedTable({ flagged, onRowClick }) {
               onClick={() => onRowClick(f.id)}
               className="cursor-pointer hover:bg-red-50 transition-colors"
             >
-              <td className="py-2.5 px-2 text-xs text-gray-400 font-mono">{f.id}</td>
-              <td className="py-2.5 px-2">
-                <div className="font-semibold text-gray-800 text-xs">{f.item_name}</div>
-                <div className="text-gray-400 font-mono text-xs">{f.softech_id}</div>
-              </td>
-              <td className="py-2.5 px-2 text-xs text-gray-600">{f.branch_name}</td>
-              <td className="py-2.5 px-2 text-xs font-bold tabular-nums text-gray-800">
-                {f.qty}
-              </td>
-              <td className="py-2.5 px-2">
-                <span
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold"
-                  style={{
-                    background: (f.days_since || 0) > 21 ? '#fef2f2' : '#fff7ed',
-                    color: (f.days_since || 0) > 21 ? RED : ORANGE,
-                  }}
-                >
-                  ⚠ {f.days_since ?? '?'} يوم
-                </span>
-              </td>
+              {co.ordered.map(c => <td key={c.key} className={c.td}>{c.cell(f)}</td>)}
             </tr>
           ))}
         </tbody>
@@ -476,8 +479,43 @@ function FlaggedTable({ flagged, onRowClick }) {
 // 8. Recommended for order widget
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
+// default: SOFTECH code first, the item name right after it (grid wave 4)
+const RECOMMENDED_COLS = [
+  { key: 'softech_id', label: 'كود سوفتك', type: 'text', td: 'py-3 px-3 font-mono text-xs text-gray-500', cell: item => item.softech_id },
+  { key: 'item_name', label: 'الصنف', type: 'text', td: 'py-3 px-3', cell: item => (<>
+    <div className="font-bold text-gray-900 text-xs">{item.item_name}</div>
+    <div className="text-xs text-brand-600 mt-0.5">{item.reason}</div>
+  </>) },
+  { key: 'request_count', label: 'عدد الطلبات', type: 'number', td: 'py-3 px-3', cell: item => (
+    <span
+      className="inline-flex items-center justify-center w-8 h-8 rounded-full text-sm font-black text-white"
+      style={{ background: BRAND }}
+    >
+      {item.request_count}
+    </span>) },
+  { key: 'total_qty', label: 'إجمالي الكميات', type: 'number', td: 'py-3 px-3 text-xs font-semibold tabular-nums text-gray-700',
+    cell: item => <>{item.total_qty?.toFixed(1)} وحدة</> },
+  { key: 'accept_rate', label: 'نسبة القبول', type: 'number', td: 'py-3 px-3', cell: item => (
+    <div className="flex items-center gap-2">
+      <div className="flex-1 h-1.5 bg-gray-100 rounded-full overflow-hidden max-w-16">
+        <div
+          className="h-full rounded-full"
+          style={{
+            width: `${item.accept_rate}%`,
+            background: item.accept_rate >= 70 ? GREEN
+                      : item.accept_rate >= 40 ? ORANGE : RED,
+          }}
+        />
+      </div>
+      <span className="text-xs font-bold tabular-nums">
+        {item.accept_rate}%
+      </span>
+    </div>) },
+]
+
 function RecommendedTable({ items }) {
   const { sorted: recRows, headerProps: rH } = useSortableRows(items || [], {})
+  const co = useColumnOrder('purchasing.dashboard.recommended', RECOMMENDED_COLS)
   if (!items || items.length === 0) return (
     <div className="flex flex-col items-center justify-center py-8 text-center">
       <div className="text-3xl mb-2">📦</div>
@@ -490,55 +528,20 @@ function RecommendedTable({ items }) {
 
   return (
     <div className="overflow-x-auto">
-      <p className="text-[11px] text-gray-400 mb-1">الترتيب بالعناوين على القائمة المعروضة فقط.</p>
+      <p className="text-[11px] text-gray-400 mb-1">الترتيب بالعناوين على القائمة المعروضة فقط.
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="ms-2" /></p>
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b-2 border-brand-100">
-            <SortTh {...rH('item_name', 'text')} className="text-right pb-3 px-3 text-xs font-bold text-brand-700">الصنف</SortTh>
-            <SortTh {...rH('softech_id', 'text')} className="text-right pb-3 px-3 text-xs font-bold text-brand-700">كود سوفتك</SortTh>
-            <SortTh {...rH('request_count', 'number')} className="text-right pb-3 px-3 text-xs font-bold text-brand-700">عدد الطلبات</SortTh>
-            <SortTh {...rH('total_qty', 'number')} className="text-right pb-3 px-3 text-xs font-bold text-brand-700">إجمالي الكميات</SortTh>
-            <SortTh {...rH('accept_rate', 'number')} className="text-right pb-3 px-3 text-xs font-bold text-brand-700">نسبة القبول</SortTh>
+            {co.ordered.map(c => (
+              <SortTh key={c.key} {...rH(c.key, c.type)} colProps={co.colProps(c.key)} dropTarget={co.dropTarget}
+                className="text-right pb-3 px-3 text-xs font-bold text-brand-700">{c.label}</SortTh>))}
           </tr>
         </thead>
         <tbody className="divide-y divide-brand-50">
           {recRows.map((item, i) => (
             <tr key={item.item_id || i} className="hover:bg-brand-50 transition-colors">
-              <td className="py-3 px-3">
-                <div className="font-bold text-gray-900 text-xs">{item.item_name}</div>
-                <div className="text-xs text-brand-600 mt-0.5">{item.reason}</div>
-              </td>
-              <td className="py-3 px-3 font-mono text-xs text-gray-500">
-                {item.softech_id}
-              </td>
-              <td className="py-3 px-3">
-                <span
-                  className="inline-flex items-center justify-center w-8 h-8 rounded-full text-sm font-black text-white"
-                  style={{ background: BRAND }}
-                >
-                  {item.request_count}
-                </span>
-              </td>
-              <td className="py-3 px-3 text-xs font-semibold tabular-nums text-gray-700">
-                {item.total_qty?.toFixed(1)} وحدة
-              </td>
-              <td className="py-3 px-3">
-                <div className="flex items-center gap-2">
-                  <div className="flex-1 h-1.5 bg-gray-100 rounded-full overflow-hidden max-w-16">
-                    <div
-                      className="h-full rounded-full"
-                      style={{
-                        width: `${item.accept_rate}%`,
-                        background: item.accept_rate >= 70 ? GREEN
-                                  : item.accept_rate >= 40 ? ORANGE : RED,
-                      }}
-                    />
-                  </div>
-                  <span className="text-xs font-bold tabular-nums">
-                    {item.accept_rate}%
-                  </span>
-                </div>
-              </td>
+              {co.ordered.map(c => <td key={c.key} className={c.td}>{c.cell(item)}</td>)}
             </tr>
           ))}
         </tbody>

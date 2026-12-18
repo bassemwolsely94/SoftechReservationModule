@@ -1,5 +1,10 @@
 from . import T
 
+# grid wave 2 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
+_COLUMN_DRAG_TIP = T(
+    'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
+    'Drag any column header in a table to a new place (or Alt+← / Alt+→ on the keyboard) — the order is saved for you only, and «استعادة الترتيب» puts it back. Excel files keep their fixed order.')
+
 MODULE = {
     'key': 'pos', 'group': 'operations', 'icon': '🧾',
     'brief': T('شاشة البيع: تسجّل طلب العميل هنا ويتبعت للكاشير في SOFTECH يقفله.',
@@ -844,7 +849,8 @@ SCREENS = [
             T('المشرف: قسم «مبيعات بدون فحص مباشر» — راجع الخصم واكتب ملاحظة، وأضف النقاط الناقصة بعد التحصيل.',
               'Supervisor: the "Sales without a live check" section — review the discount with a note, and add the missing points after collection.'),
         ],
-        'tips': [T('الصيدلي بيشوف المبيعات الضايعة لفرعه بس؛ المشرف بيشوف كل الفروع.', "A pharmacist sees their own branch's lost sales only; a supervisor sees every branch."),
+        'tips': [T('في قسم «مبيعات بدون فحص مباشر»: علّم بالمربع أو مسافة، وShift+نقر يعلّم مدى كامل، والمربع في العنوان يعلّم المفتوح كله. الملاحظة وزر «تمت مراجعة المحدد» في الشريط تحت الجدول، والسطر اللي اتراجع بيفضل باهت، واللي رفضه السيرفر بيفضل معلّم ومعاه السبب.', 'In the "Sales without a live check" section: tick with the box or Space, Shift+click ticks a range, and the header box ticks every open row. The note and the "Reviewed (selected)" button sit in the bar under the table; a reviewed row stays faded, and one the server refused stays ticked with its reason.'),
+            _COLUMN_DRAG_TIP, T('الصيدلي بيشوف المبيعات الضايعة لفرعه بس؛ المشرف بيشوف كل الفروع.', "A pharmacist sees their own branch's lost sales only; a supervisor sees every branch."),
                  T('الصفحة تتحدّث تلقائياً كل 30 ثانية، ولا تكتب في SOFTECH من نفسها.', 'The page refreshes every 30 seconds and never writes to SOFTECH on its own.'),
                  T('سبب المراجعة «pending_deleted_at_cashier» يعني إن SOFTECH نفسه سجّل إن الأمر المعلّق اتحذف من عند الكاشير. الأمر مش بيتلغي لوحده ومش بيتبعت تاني لوحده: اتأكد من الفرع قبل أي إجراء، ولو محتاج تتصرّف فيه كلّم المشرف.',
                    'The review reason "pending_deleted_at_cashier" means SOFTECH itself recorded that the pending order was deleted at the cashier. The order is never cancelled or resent by itself: check with the branch before doing anything, and ask a supervisor if it needs action.'),
@@ -938,9 +944,8 @@ SCREENS = [
              'text': T('يجهّز رسالة بالتفاصيل ويفتح واتساب — على رقم العميل لو معروف، وإلا تختار المحادثة.', "Builds a message with the details and opens WhatsApp — to the customer's number when known, else you pick the chat."),
              'when': T('الرسالة مش بتتبعت لوحدها: راجعها واضغط إرسال في واتساب.', 'Nothing is sent by itself: review it and press send in WhatsApp.')},
         ],
-        'updated': '2026-12-16',
-        'change_note': T('سبب مراجعة جديد لما SOFTECH يسجّل حذف الأمر عند الكاشير، و«إلغاء» بقى يحذف المستند المعلّق بتاريخه فقط',
-                         'A new review reason when SOFTECH records the order as deleted at the cashier, and "Cancel" now deletes the pending document on its own date only'),
+        'updated': '2026-12-18',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'pos.offers',
@@ -959,7 +964,7 @@ SCREENS = [
             T('حدد قيمة العرض ومصدرها، وقواعد التجميع مع عروض أخرى والموافقة، وحدود الاستخدام، وفترة الصلاحية.', 'Set the value and its source, stacking and approval rules, usage limits and the validity window.'),
             T('راجع لوحة التعارضات قبل التفعيل، ثم «حفظ العرض» وغيّر الحالة إلى «فعّال».', 'Check the contradictions panel before activating, then "Save offer" and set status to "Active".'),
         ],
-        'tips': [T('تقدر تضيف كذا صنف مرة واحدة: Ctrl+مسافة يعلّم الصنف المظلّل ثم Enter، أو Ctrl+F1 وعلّم الأصناف ثم «إضافة المحدد».', 'Add several items at once: Ctrl+Space ticks the highlighted row, then Enter; or Ctrl+F1, tick the rows, then «Add selected».'),
+        'tips': [_COLUMN_DRAG_TIP, T('تقدر تضيف كذا صنف مرة واحدة: Ctrl+مسافة يعلّم الصنف المظلّل ثم Enter، أو Ctrl+F1 وعلّم الأصناف ثم «إضافة المحدد».', 'Add several items at once: Ctrl+Space ticks the highlighted row, then Enter; or Ctrl+F1, tick the rows, then «Add selected».'),
             T('الاسم العلمي في الكتالوج قد يكون غير دقيق — راجع قائمة الأصناف المطابقة دائماً.', 'The scientific name in the catalog may be inaccurate — always review the matched item list.'),
             T('تنفيذ العروض داخل SOFTECH مُقيَّد بمفتاح تشغيل؛ النظام يحسب العرض ويعرضه في نقطة البيع.', 'Executing offers inside SOFTECH is behind a switch; the system calculates the offer and shows it at the POS.'),
             T('عند تطبيق posdiscp النظام بيحفظ القيمة اللي كانت في SOFTECH قبله، والإرجاع بيرجّعها هي (مش صفر) — بس لو محدش غيّرها بعدنا. الصنف اللي عليه عرض خصم أصلي في سوفتك بيتخطّى، وعرض الخصم الأصلي بيترفض على صنف عليه posdiscp من عرض لسه ما اترجعش.',
@@ -1074,8 +1079,8 @@ SCREENS = [
              'text': T('يلغي الصنف المختار ويرجّع خانة البحث عشان تختار صنف تاني.', 'Clears the chosen item and brings the search box back so you can pick another.'),
              'when': T('لو اخترت صنف غلط أو العميل غيّر رأيه.', 'When you picked the wrong item or the customer changed their mind.')},
         ],
-        'updated': '2026-12-16',
-        'change_note': T('posdiscp من العروض بيحفظ القيمة السابقة وبيترجع لها، ومفيش خصمين على نفس الصنف من قناتين؛ عرض «مكافأة عند تجاوز مبلغ» موقوف في جدول عروض سوفتك.', 'Offer posdiscp keeps the previous value and is reverted to it, and one item never gets two discounts from the two channels; a "reward over a spend" offer is blocked in SOFTECH\'s offers table.'),
+        'updated': '2026-12-17',
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
         'key': 'pos.usage_print',

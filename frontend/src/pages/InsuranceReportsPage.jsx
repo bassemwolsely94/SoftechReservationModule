@@ -4,13 +4,15 @@
  * (apps/insurance/portfolio.py); this page only displays, sorts, orders and exports.
  */
 import MultiSelectFilter from '../components/MultiSelectFilter'
-import { useState, useEffect, useMemo } from 'react'
+import { Fragment, useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { insuranceApi } from '../api/client'
 import useBranchLabels from '../hooks/useBranchLabels'
 import useSortableRows from '../hooks/useSortableRows'
 import { nextSort, sortRows, ariaSortOf } from '../hooks/sortCompare'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 
 const inp = 'border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500'
 const n0 = (v) => Number(v || 0).toLocaleString('en-US', { maximumFractionDigits: 0 })
@@ -28,42 +30,106 @@ function monthStart() { const d = new Date(); d.setMonth(d.getMonth() - 1); d.se
 function monthEnd() { const d = new Date(); d.setDate(0); return d.toISOString().slice(0, 10) }
 
 // a sortable table over plain rows; cols = [key, label, kind(text|int|money|pct), total?]
-function Grid({ rows, cols, initial, tour, total = true }) {
+// gridKey: movable columns (grid wave 3) — drag a header / Alt+←→, saved per user; the totals label sits in the
+// first column (in the user's order) that has no sum.
+function Grid({ rows, cols, initial, tour, total = true, gridKey }) {
   const kindOf = Object.fromEntries(cols.map(([k, , kind]) => [k, kind === 'text' ? 'text' : 'number']))
   const first = initial || cols[0][0]
   const { sorted, headerProps } = useSortableRows(rows, { defaultSort: { key: first, dir: 'desc', type: kindOf[first] || 'number' } })
   const fmt = (v, kind) => kind === 'money' ? n2(v) : kind === 'int' ? n0(v) : kind === 'pct' ? pct(v) : (v ?? '—')
   const sums = cols.filter(c => c[2] === 'money' || c[2] === 'int')
+  const co = useColumnOrder(gridKey, cols.map(([key]) => ({ key })))
+  const byKey = Object.fromEntries(cols.map(c => [c[0], c]))
+  const shown = co.ordered.map(c => byKey[c.key])
+  const labelAt = shown.findIndex(c => !sums.some(s => s[0] === c[0]))
   return (
+    <div className="space-y-1">
+    {gridKey && <div className="text-left"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>}
     <div className="bg-white rounded-xl border border-gray-200 overflow-auto max-h-[calc(100vh-330px)]" data-tour={tour}>
       <table className="w-full text-xs">
         <thead className="bg-gray-50 text-gray-500 sticky top-0 z-10"><tr>
-          {cols.map(([k, l, kind]) => (
+          {shown.map(([k, l, kind]) => (
             <SortTh key={k} {...headerProps(k, kindOf[k])}
-              className={`px-2 py-2 font-semibold whitespace-nowrap ${kind === 'text' ? 'text-right' : 'text-left'}`}>{l}</SortTh>
+              className={`px-2 py-2 font-semibold whitespace-nowrap ${kind === 'text' ? 'text-right' : 'text-left'}`}
+              colProps={gridKey ? co.colProps(k) : undefined} dropTarget={co.dropTarget}>{l}</SortTh>
           ))}</tr></thead>
         <tbody className="divide-y divide-gray-100">
           {sorted.map((r, i) => (
             <tr key={i} className="hover:bg-gray-50">
-              {cols.map(([k, , kind]) => (
+              {shown.map(([k, , kind]) => (
                 <td key={k} className={`px-2 py-1.5 whitespace-nowrap ${kind === 'text' ? 'text-right text-gray-800' : 'text-left font-mono'}`}>{fmt(r[k], kind)}</td>
               ))}
             </tr>
           ))}
           {total && rows.length > 0 && (
             <tr className="bg-green-50 font-bold">
-              {cols.map(([k, , kind], i) => (
+              {shown.map(([k, , kind], i) => (
                 <td key={k} className={`px-2 py-1.5 ${kind === 'text' ? 'text-right' : 'text-left font-mono'}`}>
-                  {i === 0 ? 'الإجمالى' : sums.some(s => s[0] === k) ? fmt(rows.reduce((s, r) => s + Number(r[k] || 0), 0), kind) : ''}
+                  {i === labelAt ? 'الإجمالى' : sums.some(s => s[0] === k) ? fmt(rows.reduce((s, r) => s + Number(r[k] || 0), 0), kind) : ''}
                 </td>
               ))}
             </tr>
           )}
-          {!rows.length && <tr><td colSpan={cols.length} className="px-3 py-8 text-center text-gray-400">لا بيانات.</td></tr>}
+          {!rows.length && <tr><td colSpan={shown.length} className="px-3 py-8 text-center text-gray-400">لا بيانات.</td></tr>}
         </tbody>
       </table>
     </div>
+    </div>
   )
+}
+
+// «المطالبات» grid columns: cell(m, x) and total(T) (none = part of the totals label run); x = page helpers
+const MONEY_COLS = [['local_before', 'محلى'], ['imported_before', 'مستورد'], ['tarsia_before', 'ترسية'], ['gross', 'الإجمالى'],
+  ['discount', 'الخصم'], ['net', 'الصافى'], ['patient_share', 'نصيب المريض'], ['cost', 'التكلفة'], ['gp', 'مجمل الربح']]
+const MOTALBA_COLS = [
+  { key: 'sel', pinned: true,
+    head: (x, cp) => (
+      <th key="sel" className="px-2 py-2" {...cp}><input type="checkbox" title="تحديد / إلغاء تحديد الكل"
+        checked={x.ordered.length > 0 && x.picked.size === x.ordered.length}
+        onChange={e => x.setPicked(e.target.checked ? new Set(x.ordered.map(m => m.claim_id)) : new Set())} /></th>),
+    cell: (m, x) => <td className="px-2 text-center"><input type="checkbox" checked={x.picked.has(m.claim_id)} onChange={() => x.togglePick(m.claim_id)} /></td>,
+    total: () => <td /> },
+  { key: 'move', pinned: true, head: (x, cp) => <th key="move" className="px-2 py-2" {...cp} />,
+    cell: (m, x, i) => (
+      <td className="px-1 whitespace-nowrap"><button onClick={() => x.move(m.claim_id, -1)} disabled={i === 0} className="px-1 text-gray-400 disabled:opacity-20">▲</button>
+        <button onClick={() => x.move(m.claim_id, 1)} disabled={i === x.ordered.length - 1} className="px-1 text-gray-400 disabled:opacity-20">▼</button></td>),
+    total: () => <td /> },
+  { key: 'claim_number', label: 'المطالبة',
+    cell: m => <td className="px-2 py-1.5 font-mono"><a className="text-blue-700 hover:underline" href={`/insurance/claims/${m.claim_id}`}>{m.claim_number}</a></td> },
+  { key: 'client', label: 'الجهة', cell: m => <td className="px-2 text-gray-800 max-w-[220px] truncate" title={m.client}>{m.client}</td> },
+  { key: 'subclient', label: 'الفئة', cell: m => <td className="px-2 text-gray-600">{m.subclient}</td> },
+  { key: 'period_from', label: 'الفترة', type: 'date',
+    cell: m => <td className="px-2 font-mono text-gray-500 whitespace-nowrap">{m.period_from} ← {m.period_to}</td> },
+  { key: 'status', label: 'الحالة', cell: m => <td className="px-2">{STATUS[m.status] || m.status}</td> },
+  { key: 'rx_count', label: 'روشتات', type: 'number', cell: m => <td className="px-2 text-left font-mono">{n0(m.rx_count)}</td>,
+    total: T => <td className="px-2 text-left font-mono">{n0(T.rx_count)}</td> },
+  ...MONEY_COLS.map(([k, label]) => ({ key: k, label, type: 'number',
+    cell: m => <td className={`px-2 text-left font-mono ${k === 'gp' ? 'text-green-700 font-semibold' : ''}`}>{n2(m[k])}</td>,
+    total: T => <td className="px-2 text-left font-mono">{n2(T[k])}</td> })),
+  { key: 'gp_pct', label: 'GP%', type: 'number', cell: m => <td className="px-2 text-left font-mono">{pct(m.gp_pct)}</td>,
+    total: T => <td className="px-2 text-left font-mono">{pct(T.gp_pct)}</td> },
+  ...[['local_gp_pct', 'محلى%'], ['imported_gp_pct', 'مستورد%'], ['tarsia_gp_pct', 'ترسية%']].map(([k, label]) => ({
+    key: k, label, type: 'number', cell: m => <td className="px-2 text-left font-mono">{pct(m[k])}</td> })),
+  { key: 'balance', label: 'الرصيد', type: 'number', cell: m => <td className="px-2 text-left font-mono text-amber-700">{n2(m.balance)}</td>,
+    total: T => <td className="px-2 text-left font-mono">{n2(T.balance)}</td> },
+]
+
+// totals row in the user's column order: the first run of no-sum columns holds the label (one colSpan), other
+// no-sum columns stay empty — the default order gives the same row as before
+function motalbaTotals(cols, T) {
+  const out = []
+  let labelled = false
+  for (let i = 0; i < cols.length; i++) {
+    const c = cols[i]
+    if (c.total) { out.push(<Fragment key={c.key}>{c.total(T)}</Fragment>); continue }
+    if (labelled) { out.push(<td key={c.key} />); continue }
+    let span = 1
+    while (i + span < cols.length && !cols[i + span].total) span++
+    out.push(<td key={c.key} className="px-2 py-1.5" colSpan={span}>الإجمالى ({n0(T.motalbas)} مطالبة)</td>)
+    labelled = true
+    i += span - 1
+  }
+  return out
 }
 
 function Bars({ rows, label, value, fmtV = n0 }) {
@@ -174,6 +240,8 @@ export default function InsuranceReportsPage() {
     } catch { setErr('تعذّر تصدير الأصناف') } finally { setItemsBusy(false) }
   }
   const togglePick = (id) => setPicked(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n })
+  const mco = useColumnOrder('insurance.reports.motalbas', MOTALBA_COLS)
+  const mx = { ordered, picked, setPicked, togglePick, move }
 
   const T = data?.totals || {}
   const bridgeRows = ordered.map(m => ({ claim_number: m.claim_number, client: m.client, ...Object.fromEntries(
@@ -264,49 +332,24 @@ export default function InsuranceReportsPage() {
                   className="mr-auto px-3 py-1.5 rounded bg-green-600 text-white disabled:opacity-40">
                   {itemsBusy ? 'جارٍ…' : picked.size ? `📥 تصدير أصناف المحدد (${picked.size})` : `📥 تصدير أصناف كل المطالبات (${ordered.length})`}</button>
                 {picked.size > 0 && <button onClick={() => setPicked(new Set())} className="px-2 py-1 rounded border border-gray-300 bg-white">إلغاء التحديد</button>}
+                <ColumnOrderReset isCustom={mco.isCustom} reset={mco.reset} />
               </div>
               <div className="bg-white rounded-xl border border-gray-200 overflow-auto max-h-[calc(100vh-360px)]" data-tour="insurance-reports-motalbas">
                 <table className="w-full text-xs">
                   <thead className="bg-gray-50 text-gray-500 sticky top-0"><tr>
-                    <th className="px-2 py-2"><input type="checkbox" title="تحديد / إلغاء تحديد الكل"
-                      checked={ordered.length > 0 && picked.size === ordered.length}
-                      onChange={e => setPicked(e.target.checked ? new Set(ordered.map(m => m.claim_id)) : new Set())} /></th>
-                    <th className="px-2 py-2" />
-                    {[['claim_number', 'المطالبة'], ['client', 'الجهة'], ['subclient', 'الفئة'], ['period_from', 'الفترة', 'date'],
-                      ['status', 'الحالة'], ['rx_count', 'روشتات', 'number'], ['local_before', 'محلى', 'number'],
-                      ['imported_before', 'مستورد', 'number'], ['tarsia_before', 'ترسية', 'number'], ['gross', 'الإجمالى', 'number'],
-                      ['discount', 'الخصم', 'number'], ['net', 'الصافى', 'number'], ['patient_share', 'نصيب المريض', 'number'],
-                      ['cost', 'التكلفة', 'number'], ['gp', 'مجمل الربح', 'number'], ['gp_pct', 'GP%', 'number'],
-                      ['local_gp_pct', 'محلى%', 'number'], ['imported_gp_pct', 'مستورد%', 'number'],
-                      ['tarsia_gp_pct', 'ترسية%', 'number'], ['balance', 'الرصيد', 'number']].map(([k, l, t]) => (
-                      <SortTh key={k} {...orderHead(k, t)} className="px-2 py-2 text-right whitespace-nowrap">{l}</SortTh>
+                    {mco.ordered.map(c => c.head ? c.head(mx, mco.colProps(c.key)) : (
+                      <SortTh key={c.key} {...orderHead(c.key, c.type)} className="px-2 py-2 text-right whitespace-nowrap"
+                              colProps={mco.colProps(c.key)} dropTarget={mco.dropTarget}>{c.label}</SortTh>
                     ))}
                   </tr></thead>
                   <tbody className="divide-y divide-gray-100">
                     {ordered.map((m, i) => (
                       <tr key={m.claim_id} className={picked.has(m.claim_id) ? 'bg-blue-50/60' : 'hover:bg-gray-50'}>
-                        <td className="px-2 text-center"><input type="checkbox" checked={picked.has(m.claim_id)} onChange={() => togglePick(m.claim_id)} /></td>
-                        <td className="px-1 whitespace-nowrap"><button onClick={() => move(m.claim_id, -1)} disabled={i === 0} className="px-1 text-gray-400 disabled:opacity-20">▲</button>
-                          <button onClick={() => move(m.claim_id, 1)} disabled={i === ordered.length - 1} className="px-1 text-gray-400 disabled:opacity-20">▼</button></td>
-                        <td className="px-2 py-1.5 font-mono"><a className="text-blue-700 hover:underline" href={`/insurance/claims/${m.claim_id}`}>{m.claim_number}</a></td>
-                        <td className="px-2 text-gray-800 max-w-[220px] truncate" title={m.client}>{m.client}</td>
-                        <td className="px-2 text-gray-600">{m.subclient}</td>
-                        <td className="px-2 font-mono text-gray-500 whitespace-nowrap">{m.period_from} ← {m.period_to}</td>
-                        <td className="px-2">{STATUS[m.status] || m.status}</td>
-                        <td className="px-2 text-left font-mono">{n0(m.rx_count)}</td>
-                        {['local_before', 'imported_before', 'tarsia_before', 'gross', 'discount', 'net', 'patient_share', 'cost', 'gp'].map(k =>
-                          <td key={k} className={`px-2 text-left font-mono ${k === 'gp' ? 'text-green-700 font-semibold' : ''}`}>{n2(m[k])}</td>)}
-                        {['gp_pct', 'local_gp_pct', 'imported_gp_pct', 'tarsia_gp_pct'].map(k => <td key={k} className="px-2 text-left font-mono">{pct(m[k])}</td>)}
-                        <td className="px-2 text-left font-mono text-amber-700">{n2(m.balance)}</td>
+                        {mco.ordered.map(c => <Fragment key={c.key}>{c.cell(m, mx, i)}</Fragment>)}
                       </tr>
                     ))}
                     <tr className="bg-green-50 font-bold">
-                      <td /><td /><td className="px-2 py-1.5" colSpan={5}>الإجمالى ({n0(T.motalbas)} مطالبة)</td>
-                      <td className="px-2 text-left font-mono">{n0(T.rx_count)}</td>
-                      {['local_before', 'imported_before', 'tarsia_before', 'gross', 'discount', 'net', 'patient_share', 'cost', 'gp'].map(k =>
-                        <td key={k} className="px-2 text-left font-mono">{n2(T[k])}</td>)}
-                      <td className="px-2 text-left font-mono">{pct(T.gp_pct)}</td><td colSpan={3} />
-                      <td className="px-2 text-left font-mono">{n2(T.balance)}</td>
+                      {motalbaTotals(mco.ordered, T)}
                     </tr>
                   </tbody>
                 </table>
@@ -314,7 +357,7 @@ export default function InsuranceReportsPage() {
             </div>
           )}
 
-          {tab === 'bridge' && <Grid tour="insurance-reports-bridge" rows={bridgeRows} initial="b_softech_edits_delta" cols={[
+          {tab === 'bridge' && <Grid gridKey="insurance.reports.bridge" tour="insurance-reports-bridge" rows={bridgeRows} initial="b_softech_edits_delta" cols={[
             ['claim_number', 'المطالبة', 'text'], ['client', 'الجهة', 'text'], ['b_import_net', 'قيمة الاستيراد', 'money'],
             ['b_softech_edits', 'إيصالات عُدّلت فى سوفتك', 'int'], ['b_softech_edits_delta', 'زيادة من تعديلات سوفتك', 'money'],
             ['b_catalog_delta', 'فرق تطبيق الكتالوج', 'money'], ['b_excluded_count', 'مستبعد', 'int'], ['b_excluded_net', 'قيمة المستبعد', 'money'],
@@ -322,23 +365,23 @@ export default function InsuranceReportsPage() {
             ['b_from_other_count', 'من مطالبات أخرى', 'int'], ['b_from_other_net', 'قيمتها', 'money'],
             ['b_supplements_net', 'ملاحق', 'money'], ['b_other_adjustments', 'تعديلات أخرى', 'money'], ['b_final_net', 'القيمة النهائية', 'money']]} />}
 
-          {tab === 'branches' && <Grid tour="insurance-reports-branches" rows={data.branches.map(b => ({ ...b, branch_label: bl(b.branch) }))} initial="net" cols={[
+          {tab === 'branches' && <Grid gridKey="insurance.reports.branches" tour="insurance-reports-branches" rows={data.branches.map(b => ({ ...b, branch_label: bl(b.branch) }))} initial="net" cols={[
             ['branch_label', 'الفرع', 'text'], ['motalbas', 'مطالبات', 'int'], ['rx', 'روشتات', 'int'], ['net', 'الصافى', 'money'],
             ['patient_share', 'نصيب المريض', 'money'], ['revenue', 'الإيراد', 'money'], ['cost', 'التكلفة', 'money'], ['gp', 'مجمل الربح', 'money'], ['gp_pct', 'GP%', 'pct']]} />}
 
-          {tab === 'claim_branch' && <Grid tour="insurance-reports-claim-branch" rows={data.by_branch_claim.map(b => ({ ...b, branch_label: bl(b.branch) }))} initial="net" cols={[
+          {tab === 'claim_branch' && <Grid gridKey="insurance.reports.claim_branch" tour="insurance-reports-claim-branch" rows={data.by_branch_claim.map(b => ({ ...b, branch_label: bl(b.branch) }))} initial="net" cols={[
             ['claim_number', 'المطالبة', 'text'], ['branch_label', 'الفرع', 'text'], ['rx', 'روشتات', 'int'], ['net', 'الصافى', 'money'],
             ['revenue', 'الإيراد', 'money'], ['cost', 'التكلفة', 'money'], ['gp', 'مجمل الربح', 'money'], ['gp_pct', 'GP%', 'pct']]} />}
 
-          {tab === 'sellers' && <Grid tour="insurance-reports-sellers" rows={data.sellers.map(b => ({ ...b, branch_label: bl(b.branch) }))} initial="net" cols={[
+          {tab === 'sellers' && <Grid gridKey="insurance.reports.sellers" tour="insurance-reports-sellers" rows={data.sellers.map(b => ({ ...b, branch_label: bl(b.branch) }))} initial="net" cols={[
             ['seller', 'البائع', 'text'], ['branch_label', 'الفرع', 'text'], ['usercode', 'كود سوفتك', 'text'], ['rx', 'روشتات', 'int'],
             ['net', 'الصافى', 'money'], ['revenue', 'الإيراد', 'money'], ['cost', 'التكلفة', 'money'], ['gp', 'مجمل الربح', 'money'], ['gp_pct', 'GP%', 'pct']]} />}
 
-          {tab === 'categories' && <Grid tour="insurance-reports-categories" rows={data.categories} initial="net" cols={[
+          {tab === 'categories' && <Grid gridKey="insurance.reports.categories" tour="insurance-reports-categories" rows={data.categories} initial="net" cols={[
             ['label', 'الفئة المالية', 'text'], ['gross', 'قبل الخصم', 'money'], ['net', 'الصافى', 'money'], ['cost', 'التكلفة', 'money'],
             ['gp', 'مجمل الربح', 'money'], ['gp_pct', 'GP%', 'pct']]} />}
 
-          {tab === 'moves' && <Grid tour="insurance-reports-moves" rows={data.moves.map(m => ({ ...m, from_txt: m.from_claims.join('، ') || '—', branch_label: bl(m.branch) }))}
+          {tab === 'moves' && <Grid gridKey="insurance.reports.moves" tour="insurance-reports-moves" rows={data.moves.map(m => ({ ...m, from_txt: m.from_claims.join('، ') || '—', branch_label: bl(m.branch) }))}
             initial="net" cols={[['to_claim', 'أُضيفت إلى', 'text'], ['from_txt', 'من المطالبة', 'text'], ['docnumber', 'الإيصال', 'text'],
               ['branch_label', 'الفرع', 'text'], ['patient', 'المريض', 'text'], ['net', 'الصافى', 'money'], ['note', 'ملاحظة', 'text']]} />}
         </>

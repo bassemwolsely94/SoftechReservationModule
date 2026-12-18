@@ -2,7 +2,9 @@
  * TaskSchedulesPage.jsx
  * Manage recurring task schedules (create, edit, run, toggle).
  */
-import { useState, useEffect, useCallback } from 'react'
+import { cloneElement, Fragment, useState, useEffect, useCallback } from 'react'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from '../components/ColumnOrderReset'
 import { useNavigate } from 'react-router-dom'
 import { tasksApi, branchesApi, usersApi } from '../api/client'
 import SortTh from '../components/SortTh'
@@ -218,6 +220,17 @@ export default function TaskSchedulesPage() {
     }
   }
 
+  const co = useColumnOrder('tasks.schedules', [{ key: 'name' }, { key: 'frequency' }, { key: 'branch' }, { key: 'assign_to' }, { key: 'generated_count' }, { key: 'last_run_at' }, { key: 'is_active' }, { key: 'actions', pinned: true }])
+  const heads = {
+    name: <SortTh {...headerProps('name', 'text')} className="px-4 py-3">الاسم</SortTh>,
+    frequency: <SortTh {...headerProps('frequency', 'number')} className="px-4 py-3">التكرار</SortTh>,
+    branch: <SortTh {...headerProps('branch', 'text')} className="px-4 py-3">الفرع</SortTh>,
+    assign_to: <SortTh {...headerProps('assign_to', 'text')} className="px-4 py-3">المُعيَّن إليه</SortTh>,
+    generated_count: <SortTh {...headerProps('generated_count', 'number')} className="px-4 py-3">المهام المولَّدة</SortTh>,
+    last_run_at: <SortTh {...headerProps('last_run_at', 'date')} className="px-4 py-3">آخر تشغيل</SortTh>,
+    is_active: <SortTh {...headerProps('is_active', 'number')} className="px-4 py-3">الحالة</SortTh>,
+    actions: <SortTh className="px-4 py-3">إجراءات</SortTh>,
+  }
   return (
     <div className="min-h-full bg-gray-50" dir="rtl">
       <div className="bg-white border-b px-6 py-4 flex items-center justify-between">
@@ -269,37 +282,47 @@ export default function TaskSchedulesPage() {
             <button data-tour="tasks-schedules-new" onClick={() => setShowForm(true)} className="text-sm text-brand-600 underline">إنشاء أول جدول</button>
           </div>
         ) : (
+          <>
+          <div className="flex justify-end"><ColumnOrderReset isCustom={co.isCustom} reset={co.reset} /></div>
           <div data-tour="tasks-schedules-table" className="bg-white rounded-xl border border-gray-200 overflow-hidden">
             <table className="w-full text-right">
               <thead>
                 <tr className="bg-gray-50 border-b text-xs text-gray-500 font-semibold">
-                  <SortTh {...headerProps('name', 'text')} className="px-4 py-3">الاسم</SortTh>
-                  <SortTh {...headerProps('frequency', 'number')} className="px-4 py-3">التكرار</SortTh>
-                  <SortTh {...headerProps('branch', 'text')} className="px-4 py-3">الفرع</SortTh>
-                  <SortTh {...headerProps('assign_to', 'text')} className="px-4 py-3">المُعيَّن إليه</SortTh>
-                  <SortTh {...headerProps('generated_count', 'number')} className="px-4 py-3">المهام المولَّدة</SortTh>
-                  <SortTh {...headerProps('last_run_at', 'date')} className="px-4 py-3">آخر تشغيل</SortTh>
-                  <SortTh {...headerProps('is_active', 'number')} className="px-4 py-3">الحالة</SortTh>
-                  <th className="px-4 py-3">إجراءات</th>
+                  {co.ordered.map(c => cloneElement(heads[c.key], { key: c.key, colProps: co.colProps(c.key), dropTarget: co.dropTarget }))}
                 </tr>
               </thead>
               <tbody>
-                {schedules.map(s => (
-                  <tr key={s.id} className="border-b border-gray-50 hover:bg-gray-50 transition-colors">
+                {schedules.map(s => {
+                  const cells = {
+                    name: (
                     <td className="px-4 py-3">
                       <p className="text-sm font-medium text-gray-800">{s.name}</p>
                       <p className="text-xs text-gray-400">{s.title_template}</p>
                     </td>
+                    ),
+                    frequency: (
                     <td className="px-4 py-3 text-sm text-gray-600">{FREQ_LABELS[s.frequency] || s.frequency}</td>
+                    ),
+                    branch: (
                     <td className="px-4 py-3 text-sm text-gray-600">{s.branch_name || 'جميع'}</td>
+                    ),
+                    assign_to: (
                     <td className="px-4 py-3 text-sm text-gray-600">{s.assign_to_name || '—'}</td>
+                    ),
+                    generated_count: (
                     <td className="px-4 py-3 text-sm text-gray-600 text-center">{s.generated_count}</td>
+                    ),
+                    last_run_at: (
                     <td className="px-4 py-3 text-xs text-gray-400">{fmt(s.last_run_at)}</td>
+                    ),
+                    is_active: (
                     <td className="px-4 py-3">
                       <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${s.is_active ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
                         {s.is_active ? 'نشط' : 'موقوف'}
                       </span>
                     </td>
+                    ),
+                    actions: (
                     <td className="px-4 py-3">
                       <div className="flex gap-2" data-tour="tasks-schedules-actions">
                         {s.is_active && (
@@ -309,11 +332,18 @@ export default function TaskSchedulesPage() {
                         <button data-tour="tasks-schedules-delete" onClick={() => deleteSchedule(s.id)} className="text-xs text-red-400 hover:underline">حذف</button>
                       </div>
                     </td>
+                    ),
+                  }
+                  return (
+                  <tr key={s.id} className="border-b border-gray-50 hover:bg-gray-50 transition-colors">
+                    {co.ordered.map(c => <Fragment key={c.key}>{cells[c.key]}</Fragment>)}
                   </tr>
-                ))}
+                  )
+                })}
               </tbody>
             </table>
           </div>
+          </>
         )}
       </div>
     </div>

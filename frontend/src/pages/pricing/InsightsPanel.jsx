@@ -10,6 +10,8 @@ import { pricingApprovalsApi } from '../../api/client'
 import { fa } from '../../utils/flowArrow'
 import useSortableRows from '../../hooks/useSortableRows'
 import SortTh from '../../components/SortTh'
+import ColumnOrderReset from '../../components/ColumnOrderReset'
+import useColumnOrder from '../../hooks/useColumnOrder'
 
 function fmtDate(s) {
   if (!s) return '—'
@@ -49,6 +51,29 @@ export default function InsightsPanel() {
       return c[k]
     },
   })
+  const changeCo = useColumnOrder('pricing.insights.discount_impact', [
+    { key: 'item_name', label: 'الصنف', type: 'text', th: 'py-1.5', td: 'py-1.5', cell: c => (<>
+      <div className="text-gray-700 break-words max-w-[140px]">{c.item_name}</div>
+      <div className="text-xs text-gray-400 font-mono">{c.item_softech_id}</div>
+    </>) },
+    { key: 'changed', label: 'التغيير', type: 'text', th: 'py-1.5', td: 'py-1.5 text-xs text-gray-600', cell: c => Object.entries(c.changed).filter(([, v]) => v.is_discount)
+      .map(([k, v]) => `${k.replace('_discp','')}: ${v.old ?? '—'}${fa()}${v.new}`).join('، ') || '—' },
+    { key: 'per_before', label: 'قبل/يوم', type: 'number', th: 'py-1.5 text-center', td: 'py-1.5 text-center text-xs',
+      cell: c => (c.before.qty / c.before.days).toFixed(1) },
+    { key: 'per_after', label: 'بعد/يوم', type: 'number', th: 'py-1.5 text-center', td: 'py-1.5 text-center text-xs',
+      cell: c => (c.after.days ? (c.after.qty / c.after.days).toFixed(1) : '—') },
+    { key: 'qty_lift_pct', label: 'التغير', type: 'number', th: 'py-1.5 text-center', td: 'py-1.5 text-center', cell: c => {
+      const lift = c.qty_lift_pct
+      return lift != null
+        ? <span className={`text-xs font-semibold ${lift > 0 ? 'text-emerald-600' : lift < 0 ? 'text-red-600' : 'text-gray-400'}`}>
+            {lift > 0 ? '+' : ''}{lift}%</span>
+        : <span className="text-xs text-gray-300">—</span>
+    } },
+    { key: 'maturity', label: '', pinned: true, th: 'py-1.5', td: 'py-1.5', cell: c => (<>
+      {c.maturity === 'too_recent' && <span className="text-[11px] text-amber-500">حديث جداً</span>}
+      {c.maturity === 'no_baseline' && <span className="text-[11px] text-gray-400">بلا أساس</span>}
+    </>) },
+  ])
   const { data: policy } = useQuery({
     queryKey: ['repl-policy'],
     queryFn: () => pricingApprovalsApi.policyGet().then(r => r.data),
@@ -150,6 +175,7 @@ export default function InsightsPanel() {
           <h3 className="font-bold text-gray-800 text-sm">أثر الخصومات على المبيعات</h3>
           <p className="text-xs text-gray-400 mt-0.5">
             مقارنة مبيعات الصنف قبل/بعد تغيير الخصم ({days} يوم لكل جانب) — متوسط يومي · الترتيب يشمل آخر 12 تغيير المعروضة فقط
+            <ColumnOrderReset isCustom={changeCo.isCustom} reset={changeCo.reset} className="ms-2" />
           </p>
         </div>
         <div className="p-4">
@@ -173,41 +199,18 @@ export default function InsightsPanel() {
           </div>
           <table className="w-full text-sm">
             <thead><tr className="text-right text-xs text-gray-500 border-b">
-              <SortTh {...headerProps('item_name', 'text')} className="py-1.5">الصنف</SortTh>
-              <SortTh {...headerProps('changed', 'text')} className="py-1.5">التغيير</SortTh>
-              <SortTh {...headerProps('per_before', 'number')} className="py-1.5 text-center">قبل/يوم</SortTh>
-              <SortTh {...headerProps('per_after', 'number')} className="py-1.5 text-center">بعد/يوم</SortTh>
-              <SortTh {...headerProps('qty_lift_pct', 'number')} className="py-1.5 text-center">التغير</SortTh><th className="py-1.5"></th>
+              {changeCo.ordered.map(c => (
+                <SortTh key={c.key} {...(c.pinned ? {} : headerProps(c.key, c.type))} colProps={changeCo.colProps(c.key)} dropTarget={changeCo.dropTarget}
+                  className={c.th}>{c.label}</SortTh>))}
             </tr></thead>
             <tbody>
-              {changeRows.map(c => {
-                const lift = c.qty_lift_pct
-                const disc = Object.entries(c.changed).filter(([, v]) => v.is_discount)
-                  .map(([k, v]) => `${k.replace('_discp','')}: ${v.old ?? '—'}${fa()}${v.new}`).join('، ')
-                return (
-                  <tr key={c.request_id} className="border-b border-gray-50">
-                    <td className="py-1.5">
-                      <div className="text-gray-700 break-words max-w-[140px]">{c.item_name}</div>
-                      <div className="text-xs text-gray-400 font-mono">{c.item_softech_id}</div>
-                    </td>
-                    <td className="py-1.5 text-xs text-gray-600">{disc || '—'}</td>
-                    <td className="py-1.5 text-center text-xs">{(c.before.qty / c.before.days).toFixed(1)}</td>
-                    <td className="py-1.5 text-center text-xs">{c.after.days ? (c.after.qty / c.after.days).toFixed(1) : '—'}</td>
-                    <td className="py-1.5 text-center">
-                      {lift != null
-                        ? <span className={`text-xs font-semibold ${lift > 0 ? 'text-emerald-600' : lift < 0 ? 'text-red-600' : 'text-gray-400'}`}>
-                            {lift > 0 ? '+' : ''}{lift}%</span>
-                        : <span className="text-xs text-gray-300">—</span>}
-                    </td>
-                    <td className="py-1.5">
-                      {c.maturity === 'too_recent' && <span className="text-[11px] text-amber-500">حديث جداً</span>}
-                      {c.maturity === 'no_baseline' && <span className="text-[11px] text-gray-400">بلا أساس</span>}
-                    </td>
-                  </tr>
-                )
-              })}
+              {changeRows.map(c => (
+                <tr key={c.request_id} className="border-b border-gray-50">
+                  {changeCo.ordered.map(col => <td key={col.key} className={col.td}>{col.cell(c)}</td>)}
+                </tr>
+              ))}
               {!impact?.changes?.length && (
-                <tr><td colSpan={6} className="text-center py-6 text-gray-400 text-sm">لا توجد تغييرات منفّذة بعد</td></tr>
+                <tr><td colSpan={changeCo.ordered.length} className="text-center py-6 text-gray-400 text-sm">لا توجد تغييرات منفّذة بعد</td></tr>
               )}
             </tbody>
           </table>

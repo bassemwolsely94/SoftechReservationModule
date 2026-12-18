@@ -91,10 +91,10 @@ export default function TargetsPage() {
                   <div className={`h-full rounded-full ${a.pace === 'behind' || a.pace === 'missed' ? 'bg-amber-500' : 'bg-emerald-500'}`} style={{ width: `${pct}%` }} />
                   {/* expected-to-date marker */}
                   {a.target > 0 && (
-                    <div className="absolute top-0 bottom-0 w-0.5 bg-gray-400" style={{ right: `${Math.min((a.expected_to_date / a.target) * 100, 100)}%` }} title="المتوقّع حتى اليوم" />
+                    <div className="absolute top-0 bottom-0 w-0.5 bg-gray-400" style={{ right: `${Math.min((a.expected_to_date / a.target) * 100, 100)}%` }} title={a.data_through ? `المستهدف حتى ${a.data_through}` : 'المستهدف حتى آخر يوم مكتمل'} />
                   )}
                 </div>
-                <div className="text-[11px] text-gray-400 mt-1">المتوقّع حتى اليوم: {fmt(a.expected_to_date)}{isMoney ? ' ج.م' : ''}</div>
+                <div className="text-[11px] text-gray-400 mt-1" data-tour="analytics-targets-through">{a.data_through ? `المستهدف حتى ${a.data_through}` : 'لا يوجد يوم مكتمل بعد'}: {fmt(a.expected_to_date)}{isMoney ? ' ج.م' : ''} · البيانات حتى آخر يوم مكتمل</div>
               </div>
             )
           })}

@@ -8,9 +8,11 @@
  *   - "Discover from Softech" panel: query Softech by date range → pick & import
  *   - Quick status badge + print button per row
  */
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import { Fragment, useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 import { useNavigate } from 'react-router-dom'
 import { insuranceApi } from '../api/client'
 import DataFreshnessBar from '../components/DataFreshnessBar'
@@ -20,6 +22,17 @@ import { wildcardMatch } from '../utils/wildcard'
 import { fa } from '../utils/flowArrow'
 import { useToast } from '../components/ui'
 import { useConfirm } from '../components/InlineConfirm'
+import useRowSelection from '../hooks/useRowSelection'
+import useActedRows from '../hooks/useActedRows'
+import SelectAllBox from '../components/SelectAllBox'
+import SelectionBar from '../components/SelectionBar'
+import BulkResultNote from '../components/BulkResultNote'
+import { runEach } from '../utils/bulkRun'
+import { settleBulk } from '../utils/bulkSettle'
+
+// stable keys for the selection / acted hooks
+const claimKey = c => c.id
+const discoverKey = r => `${r.subclient_id}__${r.motalbano}`
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 const fmt = (n) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })
@@ -64,6 +77,136 @@ function Btn({ children, onClick, variant = 'primary', size = 'md', className = 
 }
 
 // ── Discover from Softech panel ────────────────────────────────────────────────
+// ── Movable columns (grid wave 3): drag a header / Alt+←→; saved per user, «استعادة الترتيب» resets ──
+const TH_D = 'px-3 py-2 text-xs font-semibold text-gray-500'
+// Discover results: cell(r, x) — x = the row's flags (imported / configured / selected) + toggleSelect
+const DISCOVER_COLS = [
+  { key: 'sel', pinned: true,
+    head: (x, cp) => (
+      <th key="sel" className="w-8 px-2 py-2" {...cp}>
+        <SelectAllBox selection={x.sel} label="تحديد الكل غير المستورد" className="rounded" />
+      </th>),
+    cell: (r, x) => (
+      <td className="px-2 py-2 text-center">
+        {x.canSelect && (() => {
+          const bp = x.sel.boxProps(r)
+          return <input type="checkbox" className="rounded" aria-label="تحديد" {...bp}
+            onClick={e => { e.stopPropagation(); bp.onClick(e) }} />
+        })()}
+        {x.isImported && <span className="text-green-500 text-xs">✓</span>}
+        {!x.isConfigured && !x.isImported && (
+          <span className="text-amber-500 text-xs" title="عميل غير مُعدّ">!</span>
+        )}
+      </td>) },
+  { key: 'motalbano', label: 'رقم المطالبة', type: 'number',
+    cell: (r, x) => (
+      <td className="px-3 py-2 font-mono text-blue-700 font-semibold">#{r.motalbano}
+        {x.acted && <div className="text-[11px] font-semibold text-gray-600">✓ تم الاستيراد</div>}
+        {x.failure && <div className="font-sans text-[11px] font-normal text-amber-700">{x.failure}</div>}
+      </td>) },
+  { key: 'client_name_short', label: 'العميل / كود', cell: (r, x) => (
+    <td className="px-3 py-2">
+      {x.isConfigured ? (
+        <span className="font-medium text-gray-800">{r.client_name_short}</span>
+      ) : (
+        <div>
+          {r.softech_personname
+            ? <span className="font-medium text-gray-700">{r.softech_personname}</span>
+            : <span className="text-amber-700">عميل غير معروف</span>}
+          <span className="text-amber-600 font-mono text-xs block">كود: {r.personcode}</span>
+        </div>
+      )}
+    </td>) },
+  { key: 'subclient_name', label: 'الفئة', cell: r => (
+    <td className="px-3 py-2 text-gray-600 text-xs">
+      {r.subclient_name || <span className="text-amber-600">غير مُعدّ</span>}
+    </td>) },
+  { key: 'motfromdate', label: 'الفترة', type: 'date', cell: r => (
+    <td className="px-3 py-2 text-gray-500 text-xs whitespace-nowrap">
+      {r.motfromdate} {fa()} {r.mottodate}
+    </td>) },
+  { key: 'rxcount', label: 'الروشتات', type: 'number', cell: r => <td className="px-3 py-2 text-center">{r.rxcount}</td> },
+  { key: 'docvaluetotal', label: 'الإجمالى', type: 'number', align: 'left', cell: r => (
+    <td className="px-3 py-2 text-left font-mono text-gray-700 text-xs">
+      {fmtPlain(r.docvaluetotal)}
+    </td>) },
+  { key: 'status', label: 'الحالة', cell: (r, x) => (
+    <td className="px-3 py-2">
+      {x.isImported ? (
+        <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full whitespace-nowrap">
+          {r.existing_claim?.claim_number || 'مستوردة'}
+        </span>
+      ) : !x.isConfigured ? (
+        <span className="text-xs bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full whitespace-nowrap">
+          يحتاج إعداد
+        </span>
+      ) : (
+        <span className="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full whitespace-nowrap">
+          جاهزة للاستيراد
+        </span>
+      )}
+    </td>) },
+]
+
+// Claims list: cell(claim, x) — x = selection + row actions; checkbox first and actions last stay fixed
+const CLAIM_COLS = [
+  { key: 'sel', pinned: true,
+    head: (x, cp) => (
+      <th key="sel" className="w-8 px-3 py-3" {...cp}>
+        <SelectAllBox selection={x.sel} className="rounded" />
+      </th>),
+    cell: (claim, x) => (
+      <td className="px-3 py-2.5" onClick={e => e.stopPropagation()}>
+        <input type="checkbox" className="rounded" aria-label="تحديد" {...x.sel.boxProps(claim)} />
+      </td>) },
+  { key: 'claim_number', label: 'رقم المطالبة', cell: (claim, x) => (
+    <td className="px-3 py-2.5">
+      <div className="font-mono text-xs text-blue-700 font-semibold">{claim.claim_number}</div>
+      {claim.softech_motalba_no && (
+        <div className="text-xs text-gray-400">سوفتك #{claim.softech_motalba_no}</div>
+      )}
+      {x.actedOf(claim.id) && <div className="text-[11px] font-semibold text-gray-600">🗑 تم الحذف</div>}
+      {x.failures[claim.id] && <div className="text-[11px] text-amber-700">{x.failures[claim.id]}</div>}
+    </td>) },
+  { key: 'client_name', label: 'العميل', cell: claim => <td className="px-3 py-2.5 font-medium text-gray-800">{claim.client_name}</td> },
+  { key: 'subclient_name', label: 'الفئة', cell: claim => <td className="px-3 py-2.5 text-gray-600 text-xs">{claim.subclient_name}</td> },
+  { key: 'period_from', label: 'الفترة', type: 'date', cell: claim => (
+    <td className="px-3 py-2.5 text-gray-500 text-xs whitespace-nowrap">
+      {claim.period_from} <span className="text-gray-300 mx-0.5">—</span> {claim.period_to}
+    </td>) },
+  { key: 'final_rx_count', label: 'الروشتات', type: 'number', align: 'center',
+    cell: claim => <td className="px-3 py-2.5 text-center text-gray-700">{claim.final_rx_count}</td> },
+  { key: 'final_gross_before', label: 'الإجمالى', type: 'number', align: 'left',
+    cell: claim => <td className="px-3 py-2.5 text-left font-mono text-gray-700 text-xs">{fmt(claim.final_gross_before)}</td> },
+  { key: 'final_total_discount', label: 'الخصم', type: 'number', align: 'left',
+    cell: claim => <td className="px-3 py-2.5 text-left font-mono text-red-600 text-xs">{fmt(claim.final_total_discount)}</td> },
+  { key: 'final_net_after', label: 'الصافى', type: 'number', align: 'left',
+    cell: claim => <td className="px-3 py-2.5 text-left font-mono font-semibold text-gray-900 text-xs">{fmt(claim.final_net_after)}</td> },
+  { key: 'total_paid', label: 'المُحصَّل', type: 'number', align: 'left',
+    cell: claim => <td className="px-3 py-2.5 text-left font-mono text-green-700 text-xs">{fmt(claim.total_paid)}</td> },
+  { key: 'balance', label: 'الرصيد', type: 'number', align: 'left',
+    cell: claim => <td className="px-3 py-2.5 text-left font-mono text-amber-700 text-xs">{fmt(claim.balance)}</td> },
+  { key: 'status', label: 'الحالة', cell: claim => <td className="px-3 py-2.5"><StatusBadge status={claim.status} /></td> },
+  { key: 'actions', pinned: true, head: (x, cp) => <th key="actions" className="px-3 py-3" {...cp}></th>,
+    cell: (claim, x) => (
+      <td className="px-3 py-2.5 whitespace-nowrap" onClick={e => e.stopPropagation()}>
+        {x.actedOf(claim.id) ? null : <>
+        <button
+          onClick={() => x.navigate(`/insurance/claims/${claim.id}/print`)} data-tour="insurance-claims-row-print"
+          className="text-xs text-blue-600 hover:text-blue-800 border border-blue-200 rounded px-2 py-0.5">
+          طباعة
+        </button>
+        <button data-tour="insurance-claims-row-delete"
+          onClick={() => x.deleteClaims([claim.id])} disabled={x.deleting}
+          title="حذف المطالبة (الاستيراد المحلى فقط)"
+          className="text-xs text-red-500 hover:text-white hover:bg-red-500 border border-red-200 rounded px-2 py-0.5 mr-1 disabled:opacity-50">
+          🗑
+        </button>
+        </>}
+      </td>) },
+]
+const alignCls = a => (a === 'left' ? 'text-left' : a === 'center' ? 'text-center' : 'text-right')
+
 function DiscoverPanel({ clients, subclients, onImported, onClose }) {
   const [dateFrom, setDateFrom]     = useState('')
   const [dateTo, setDateTo]         = useState('')
@@ -71,10 +214,19 @@ function DiscoverPanel({ clients, subclients, onImported, onClose }) {
   const [subClientId, setSubClientId] = useState('')
   const [loading, setLoading]       = useState(false)
   const [results, setResults]       = useState(null)
-  const [selected, setSelected]     = useState(new Set())
+  const [run, setRun]               = useState(0)          // a new search clears ticks and acted rows
   const [importing, setImporting]   = useState(false)
   const [importLog, setImportLog]   = useState([])
-  const { sorted: sortedResults, headerProps: rHead } = useSortableRows(results)
+  const [importSummary, setImportSummary] = useState(null)
+  const [failedBy, setFailedBy]     = useState({ run: 0, map: {} })
+  const acted = useActedRows({ rows: results, getKey: discoverKey, resetKey: run })
+  const { actedOf } = acted
+  const { sorted: sortedResults, headerProps: rHead } = useSortableRows(acted.rows)
+  const isSelectable = useCallback(
+    r => r.status !== 'imported' && !!r.configured && !actedOf(discoverKey(r)), [actedOf])
+  const sel = useRowSelection({ rows: acted.rows, visibleRows: sortedResults, getKey: discoverKey, isSelectable, resetKey: run })
+  const failures = failedBy.run === run ? failedBy.map : {}
+  const dco = useColumnOrder('insurance.claims.discover', DISCOVER_COLS)
 
   const filteredSubs = subclients.filter(sc =>
     !clientId || String(sc.client_id) === String(clientId)
@@ -82,7 +234,7 @@ function DiscoverPanel({ clients, subclients, onImported, onClose }) {
 
   const discover = async () => {
     if (!dateFrom || !dateTo) return
-    setLoading(true); setResults(null); setSelected(new Set()); setImportLog([])
+    setLoading(true); setResults(null); setRun(n => n + 1); setImportLog([]); setImportSummary(null)
     try {
       const params = { date_from: dateFrom, date_to: dateTo }
       if (subClientId) params.subclient_id = subClientId
@@ -96,43 +248,43 @@ function DiscoverPanel({ clients, subclients, onImported, onClose }) {
     }
   }
 
-  const toggleSelect = (key) =>
-    setSelected(prev => {
-      const s = new Set(prev)
-      s.has(key) ? s.delete(key) : s.add(key)
-      return s
-    })
-
-  const toggleAll = () => {
-    const importable = (results || []).filter(r => r.status === 'not_imported' && r.configured)
-    if (selected.size === importable.length)
-      setSelected(new Set())
-    else
-      setSelected(new Set(importable.map(r => `${r.subclient_id}__${r.motalbano}`)))
-  }
-
+  // bulk-import answers per claim by motalbano (its results carry no subclient). They are trusted only
+  // if every sent claim answers exactly once; otherwise we only know the counts.
   const importSelected = async () => {
-    if (!selected.size) return
-    const items = (results || [])
-      .filter(r => selected.has(`${r.subclient_id}__${r.motalbano}`))
-      .map(r => ({ subclient_id: r.subclient_id, motalbano: r.motalbano }))
+    if (!sel.count) return
+    const picked = acted.rows.filter(r => sel.selected.has(discoverKey(r)))
+    const items = picked.map(r => ({ subclient_id: r.subclient_id, motalbano: r.motalbano }))
+    const sentKeys = picked.map(discoverKey)
 
     setImporting(true); setImportLog([])
     try {
       const { data } = await insuranceApi.bulkImport(items)
-      setImportLog(data.results || [])
+      const res = data.results || []
+      setImportLog(res)
+      const byMot = new Map(items.map(i => [String(i.motalbano), discoverKey(i)]))
+      const keyOf = r => (r.subclient_id != null ? discoverKey(r) : (byMot.size === items.length ? byMot.get(String(r.motalbano)) : undefined))
+      const keys = res.map(keyOf)
+      const sent = new Set(sentKeys)
+      const trusted = res.length === items.length && keys.every(k => k !== undefined && sent.has(k)) && new Set(keys).size === items.length
+      const okCount = res.filter(r => r.status === 'imported').length
       // Refresh discovery results to mark newly imported ones
-      const imported = new Set(
-        (data.results || [])
-          .filter(r => r.status === 'imported')
-          .map(r => String(r.motalbano))
-      )
-      setResults(prev => (prev || []).map(r =>
-        imported.has(String(r.motalbano))
-          ? { ...r, status: 'imported' }
-          : r
-      ))
-      setSelected(new Set())
+      const imported = new Set(res.filter(r => r.status === 'imported').map(r => String(r.motalbano)))
+      setResults(prev => (prev || []).map(r => (imported.has(String(r.motalbano)) ? { ...r, status: 'imported' } : r)))
+      if (trusted) {
+        const done = [], failed = []
+        res.forEach((r, i) => {
+          if (r.status === 'imported') done.push(keys[i])
+          else failed.push({ id: keys[i], detail: r.error || (r.status === 'already_imported' ? 'مستوردة مسبقاً' : String(r.status)) })
+        })
+        setFailedBy({ run, map: settleBulk({ done, failed }, {
+          selection: sel, acted, rowOf: k => picked.find(r => discoverKey(r) === k),
+          doneResult: 'imported', doneRow: r => ({ ...r, status: 'imported' }),
+        }) })
+        setImportSummary({ ok: okCount, other: failed.length, trusted: true })
+      } else {
+        setFailedBy({ run, map: settleBulk({ done: [], failed: [], partial: { ok: okCount, skipped: items.length - okCount } }, { selection: sel, acted }) })
+        setImportSummary({ ok: okCount, other: items.length - okCount, trusted: false })
+      }
       onImported()
     } finally {
       setImporting(false)
@@ -225,20 +377,20 @@ function DiscoverPanel({ clients, subclients, onImported, onClose }) {
                     )}
                   </span>
                   {notImportedCount > 0 && (
-                    <button onClick={toggleAll}
+                    <button onClick={sel.selectVisible}
                       className="text-xs text-blue-600 hover:underline">
-                      {selected.size === notImportedCount ? 'إلغاء تحديد الكل' : 'تحديد الكل غير المستورد'}
+                      {sel.headerState === 'all' ? 'إلغاء تحديد الكل' : 'تحديد الكل غير المستورد'}
                     </button>
                   )}
+                  <ColumnOrderReset isCustom={dco.isCustom} reset={dco.reset} />
                 </div>
-                {selected.size > 0 && (
-                  <Btn onClick={importSelected} disabled={importing} variant="success" size="sm" data-tour="insurance-claims-discover-import">
-                    {importing
-                      ? 'جارٍ الاستيراد...'
-                      : `⬇ استيراد ${selected.size} مطالبة`}
-                  </Btn>
-                )}
               </div>
+
+              {importSummary && (
+                <div data-testid="insurance-import-counts" role="status" className="mb-2 text-xs text-gray-700">
+                  استُورد {importSummary.ok}{importSummary.other > 0 && ` · لم يُستورد ${importSummary.other}${importSummary.trusted ? ' (ما زالت محددة)' : ''}`}
+                </div>
+              )}
 
               {/* Import log */}
               {importLog.length > 0 && (
@@ -269,14 +421,9 @@ function DiscoverPanel({ clients, subclients, onImported, onClose }) {
               <table className="w-full text-sm">
                 <thead className="bg-gray-50 border-b border-gray-200">
                   <tr>
-                    <th className="w-8 px-2 py-2"></th>
-                    <SortTh {...rHead('motalbano', 'number')} className="text-right px-3 py-2 text-xs font-semibold text-gray-500">رقم المطالبة</SortTh>
-                    <SortTh {...rHead('client_name_short')} className="text-right px-3 py-2 text-xs font-semibold text-gray-500">العميل / كود</SortTh>
-                    <SortTh {...rHead('subclient_name')} className="text-right px-3 py-2 text-xs font-semibold text-gray-500">الفئة</SortTh>
-                    <SortTh {...rHead('motfromdate', 'date')} className="text-right px-3 py-2 text-xs font-semibold text-gray-500">الفترة</SortTh>
-                    <SortTh {...rHead('rxcount', 'number')} className="text-right px-3 py-2 text-xs font-semibold text-gray-500">الروشتات</SortTh>
-                    <SortTh {...rHead('docvaluetotal', 'number')} className="text-left px-3 py-2 text-xs font-semibold text-gray-500">الإجمالى</SortTh>
-                    <SortTh {...rHead('status')} className="text-right px-3 py-2 text-xs font-semibold text-gray-500">الحالة</SortTh>
+                    {dco.ordered.map(c => c.head ? c.head({ sel }, dco.colProps(c.key)) : (
+                      <SortTh key={c.key} {...rHead(c.key, c.type || 'text')} className={`${alignCls(c.align)} ${TH_D}`}
+                              colProps={dco.colProps(c.key)} dropTarget={dco.dropTarget}>{c.label}</SortTh>))}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
@@ -284,65 +431,26 @@ function DiscoverPanel({ clients, subclients, onImported, onClose }) {
                     const key = `${r.subclient_id}__${r.motalbano}`
                     const isImported  = r.status === 'imported'
                     const isConfigured = r.configured
-                    const isSelected  = selected.has(key)
-                    const canSelect   = !isImported && isConfigured
+                    const isSelected  = sel.selected.has(key)
+                    const canSelect   = isSelectable(r)
+                    const isActed     = !!actedOf(key)
                     return (
                       <tr key={key}
-                        className={`${isImported ? 'bg-green-50/40' : !isConfigured ? 'bg-amber-50/40 opacity-70' : 'hover:bg-blue-50/30'} cursor-pointer`}
-                        onClick={() => canSelect && toggleSelect(key)}>
-                        <td className="px-2 py-2 text-center">
-                          {canSelect && (
-                            <input type="checkbox" checked={isSelected} onChange={() => toggleSelect(key)}
-                              className="rounded" onClick={e => e.stopPropagation()} />
-                          )}
-                          {isImported && <span className="text-green-500 text-xs">✓</span>}
-                          {!isConfigured && !isImported && (
-                            <span className="text-amber-500 text-xs" title="عميل غير مُعدّ">!</span>
-                          )}
-                        </td>
-                        <td className="px-3 py-2 font-mono text-blue-700 font-semibold">#{r.motalbano}</td>
-                        <td className="px-3 py-2">
-                          {isConfigured ? (
-                            <span className="font-medium text-gray-800">{r.client_name_short}</span>
-                          ) : (
-                            <div>
-                              {r.softech_personname
-                                ? <span className="font-medium text-gray-700">{r.softech_personname}</span>
-                                : <span className="text-amber-700">عميل غير معروف</span>}
-                              <span className="text-amber-600 font-mono text-xs block">كود: {r.personcode}</span>
-                            </div>
-                          )}
-                        </td>
-                        <td className="px-3 py-2 text-gray-600 text-xs">
-                          {r.subclient_name || <span className="text-amber-600">غير مُعدّ</span>}
-                        </td>
-                        <td className="px-3 py-2 text-gray-500 text-xs whitespace-nowrap">
-                          {r.motfromdate} {fa()} {r.mottodate}
-                        </td>
-                        <td className="px-3 py-2 text-center">{r.rxcount}</td>
-                        <td className="px-3 py-2 text-left font-mono text-gray-700 text-xs">
-                          {fmtPlain(r.docvaluetotal)}
-                        </td>
-                        <td className="px-3 py-2">
-                          {isImported ? (
-                            <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full whitespace-nowrap">
-                              {r.existing_claim?.claim_number || 'مستوردة'}
-                            </span>
-                          ) : !isConfigured ? (
-                            <span className="text-xs bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full whitespace-nowrap">
-                              يحتاج إعداد
-                            </span>
-                          ) : (
-                            <span className="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full whitespace-nowrap">
-                              جاهزة للاستيراد
-                            </span>
-                          )}
-                        </td>
+                        className={`${isImported ? 'bg-green-50/40' : !isConfigured ? 'bg-amber-50/40 opacity-70' : 'hover:bg-blue-50/30'} ${isActed ? 'opacity-50' : ''} cursor-pointer`}
+                        onClick={e => canSelect && sel.toggle(key, { shift: e.shiftKey })}>
+                        {dco.ordered.map(c => (
+                          <Fragment key={c.key}>{c.cell(r, { key, isImported, isConfigured, isSelected, canSelect, sel, acted: isActed, failure: isSelected ? failures[key] : undefined })}</Fragment>))}
                       </tr>
                     )
                   })}
                 </tbody>
               </table>
+
+              <SelectionBar selection={sel} testId="insurance-import-bar">
+                <Btn onClick={importSelected} disabled={importing} variant="success" size="sm" data-tour="insurance-claims-discover-import">
+                  {importing ? 'جارٍ الاستيراد...' : `⬇ استيراد ${sel.count} مطالبة`}
+                </Btn>
+              </SelectionBar>
             </>
           )}
         </div>
@@ -535,8 +643,9 @@ export default function InsuranceClaimsPage() {
   const [showDiscover, setShowDiscover] = useState(false)
   const [clients, setClients]         = useState([])
   const [subclients, setSubclients]   = useState([])
-  const [selected, setSelected]       = useState(new Set())
   const [deleting, setDeleting]       = useState(false)
+  const [deleteResult, setDeleteResult] = useState(null)
+  const [failedBy, setFailedBy]       = useState({ key: null, map: {} })
   const [syncing, setSyncing]         = useState(false)
   const [cacheStats, setCacheStats]   = useState(null)
 
@@ -610,8 +719,10 @@ export default function InsuranceClaimsPage() {
     }
   }
 
-  const load = useCallback(async () => {
-    setLoading(true)
+  // load({ quiet: true }) refreshes in place (no spinner, so the list is not remounted after a bulk action)
+  const load = useCallback(async (opts) => {
+    const quiet = opts?.quiet === true
+    if (!quiet) setLoading(true)
     try {
       const params = {}
       if (filters.status.length)       params.status       = filters.status.join(',')
@@ -620,7 +731,7 @@ export default function InsuranceClaimsPage() {
       if (filters.subclient_id.length) params.subclient_id = filters.subclient_id.join(',')
       const { data } = await insuranceApi.claims(params)
       setClaims(data.results || data)
-    } finally { setLoading(false) }
+    } finally { if (!quiet) setLoading(false) }
   }, [filters.status, filters.year, filters.client_id, filters.subclient_id])   // arrays are replaced on change, never mutated
 
   useEffect(() => { load() }, [load])
@@ -657,8 +768,14 @@ export default function InsuranceClaimsPage() {
   }, [])
 
   // ── Client-side sub-filters (date range, search) ──────────────────────────
+  // Deleted claims stay listed, faded, until the server filters change (useActedRows). Ticks used to survive
+  // every filter here (the list is client-filtered over what is loaded), so the selection keeps a constant
+  // resetKey; keys the server no longer returns are pruned by the hook.
+  const filterSig = [filters.status, filters.year, filters.client_id, filters.subclient_id].map(a => a.join(',')).join('|')
+  const acted = useActedRows({ rows: claims, getKey: claimKey, resetKey: filterSig })
+  const { actedOf } = acted
   const filteredClaims = useMemo(() => {
-    let list = claims
+    let list = acted.rows
     if (filters.search && searchMode === 'claim') {
       list = list.filter(c =>
         wildcardMatch([c.claim_number, c.client_name, c.subclient_name, c.softech_motalba_no], filters.search)
@@ -671,40 +788,29 @@ export default function InsuranceClaimsPage() {
       list = list.filter(c => c.period_to <= filters.date_to)
     }
     return list
-  }, [claims, filters.search, filters.date_from, filters.date_to, searchMode])
+  }, [acted.rows, filters.search, filters.date_from, filters.date_to, searchMode])
 
   // ── Sortable data grid (shared hook; newest claim number first until a header is clicked) ──
   const { sorted: sortedClaims, headerProps } = useSortableRows(filteredClaims, {
     defaultSort: { key: 'claim_number', dir: 'desc', type: 'text' },
   })
+  const cco = useColumnOrder('insurance.claims', CLAIM_COLS)
 
   const filteredSubclients = useMemo(() =>
     subclients.filter(sc => !filters.client_id.length || filters.client_id.includes(sc.client_id)),
     [subclients, filters.client_id]
   )
 
-  // ── Selection helpers ──────────────────────────────────────────────────────
-  const toggleSelect = (id) =>
-    setSelected(prev => {
-      const s = new Set(prev)
-      s.has(id) ? s.delete(id) : s.add(id)
-      return s
-    })
-
-  const toggleAll = () =>
-    setSelected(prev =>
-      prev.size === filteredClaims.length
-        ? new Set()
-        : new Set(filteredClaims.map(c => c.id))
-    )
-
-  const allSelected = filteredClaims.length > 0 && selected.size === filteredClaims.length
+  // ── Selection ──────────────────────────────────────────────────────────────
+  const isSelectable = useCallback(c => !actedOf(claimKey(c)), [actedOf])
+  const sel = useRowSelection({ rows: acted.rows, visibleRows: sortedClaims, getKey: claimKey, isSelectable, resetKey: 'claims' })
+  const failures = failedBy.key === filterSig ? failedBy.map : {}
 
   // ── Delete motalba(s) ──────────────────────────────────────────────────────
   // Removes our imported copy only (prescriptions/lines cascade). SOFTECH is
   // untouched — the motalba can be re-imported. Used to drop a wrong/duplicate
   // import for a period before pulling a fresh one.
-  const deleteClaims = async (ids) => {
+  const deleteClaims = async (ids, { fromSelection = false } = {}) => {
     const list = [...ids]
     if (!list.length || deleting) return
     const rows = claims.filter(c => list.includes(c.id))
@@ -717,25 +823,35 @@ export default function InsuranceClaimsPage() {
       `${warn}\n\nيُحذف الاستيراد المحلى فقط — بيانات سوفتك لا تتأثر ويمكن إعادة الاستيراد.`,
       { tone: 'danger', confirmLabel: 'حذف نهائياً' }))) return
     setDeleting(true)
-    let ok = 0, fail = []
-    for (const id of list) {
-      try { await insuranceApi.deleteClaim(id); ok++ }
-      catch (e) { fail.push(claims.find(c => c.id === id)?.claim_number || id) }
+    try {
+      // the same per-claim endpoint as before; one refusal does not stop the rest
+      const result = await runEach(rows, c => insuranceApi.deleteClaim(c.id), claimKey)
+      if (fromSelection) {
+        setFailedBy({ key: filterSig, map: settleBulk(result, {
+          selection: sel, acted, rowOf: id => claims.find(c => c.id === id), doneResult: 'deleted',
+        }) })
+      } else {
+        // a single row's own button: leave the other ticks alone
+        result.done.forEach(id => acted.mark(id, 'deleted', claims.find(c => c.id === id)))
+        setFailedBy({ key: filterSig, map: Object.fromEntries(result.failed.map(f => [f.id, f.detail])) })
+      }
+      setDeleteResult(result)
+      await load({ quiet: true })
+    } finally {
+      setDeleting(false)
     }
-    setSelected(new Set())
-    await load()
-    setDeleting(false)
-    if (fail.length) toast.error(`حُذف ${ok}. تعذّر حذف: ${fail.join('، ')}`)
   }
 
   // ── KPIs ───────────────────────────────────────────────────────────────────
-  const totalNet     = filteredClaims.reduce((s, c) => s + Number(c.final_net_after || 0), 0)
-  const totalPaid    = filteredClaims.reduce((s, c) => s + Number(c.total_paid || 0), 0)
-  const totalBalance = filteredClaims.reduce((s, c) => s + Number(c.balance || 0), 0)
+  const liveClaims   = filteredClaims.filter(c => !actedOf(c.id))   // deleted rows no longer count
+  const totalNet     = liveClaims.reduce((s, c) => s + Number(c.final_net_after || 0), 0)
+  const totalPaid    = liveClaims.reduce((s, c) => s + Number(c.total_paid || 0), 0)
+  const totalBalance = liveClaims.reduce((s, c) => s + Number(c.balance || 0), 0)
 
   const years = Array.from({ length: 5 }, (_, i) => new Date().getFullYear() - i)
 
   const inp = 'border border-gray-300 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500'
+  const cx = { sel, navigate, deleteClaims, deleting, actedOf, failures }
 
   return (
     <div className="min-h-screen bg-gray-50" dir="rtl">
@@ -805,7 +921,7 @@ export default function InsuranceClaimsPage() {
       {/* KPI strip */}
       <div className="grid grid-cols-3 gap-4 px-6 py-4" data-tour="insurance-claims-kpis">
         {[
-          { label: 'إجمالى المطالبات المعروضة', value: fmt(totalNet), sub: `${filteredClaims.length} مطالبة`, color: 'text-blue-700' },
+          { label: 'إجمالى المطالبات المعروضة', value: fmt(totalNet), sub: `${liveClaims.length} مطالبة`, color: 'text-blue-700' },
           { label: 'المُحصَّل', value: fmt(totalPaid), color: 'text-green-700' },
           { label: 'الرصيد المتبقي', value: fmt(totalBalance), color: totalBalance > 0 ? 'text-amber-700' : 'text-gray-500' },
         ].map(kpi => (
@@ -879,23 +995,14 @@ export default function InsuranceClaimsPage() {
 
       {searchMode !== 'claim' && <InsuranceReceiptResults {...rcpt} />}
 
-      {/* Bulk action bar */}
-      {selected.size > 0 && (
-        <div className="mx-6 mb-3 px-4 py-2.5 bg-blue-600 text-white rounded-lg flex items-center justify-between">
-          <span className="text-sm font-medium">تم تحديد {selected.size} مطالبة</span>
-          <div className="flex gap-2 items-center">
-            <button onClick={() => deleteClaims(selected)} disabled={deleting} data-tour="insurance-claims-delete-selected"
-              className="text-xs bg-white/15 hover:bg-red-600 border border-white/30 rounded px-3 py-1 font-medium disabled:opacity-50">
-              {deleting ? '⏳ جارٍ الحذف…' : `🗑 حذف المحدد (${selected.size})`}
-            </button>
-            <button onClick={() => setSelected(new Set())}
-              className="text-xs text-blue-200 hover:text-white">إلغاء التحديد</button>
-          </div>
-        </div>
-      )}
+      <div className="px-6">
+        <BulkResultNote result={deleteResult} verb="تم حذف" listFailures={false} onClose={() => setDeleteResult(null)}
+                        testId="insurance-claims-bulk-result" />
+      </div>
 
       {/* Table */}
       <div className="px-6 pb-8">
+        {cco.isCustom && <div className="mb-1 text-left"><ColumnOrderReset isCustom={cco.isCustom} reset={cco.reset} /></div>}
         <div className="bg-white rounded-xl border border-gray-200 overflow-hidden" data-tour="insurance-claims-table">
           {loading ? (
             <div className="py-20 text-center text-gray-400">جارٍ التحميل...</div>
@@ -913,64 +1020,19 @@ export default function InsuranceClaimsPage() {
             <table className="w-full text-sm">
               <thead className="bg-gray-50 border-b border-gray-200">
                 <tr>
-                  <th className="w-8 px-3 py-3">
-                    <input type="checkbox" checked={allSelected} onChange={toggleAll} className="rounded" />
-                  </th>
-                  {[
-                    ['claim_number', 'رقم المطالبة', 'text'], ['client_name', 'العميل', 'text'], ['subclient_name', 'الفئة', 'text'],
-                    ['period_from', 'الفترة', 'date'], ['final_rx_count', 'الروشتات', 'number', 'center'],
-                    ['final_gross_before', 'الإجمالى', 'number', 'left'], ['final_total_discount', 'الخصم', 'number', 'left'],
-                    ['final_net_after', 'الصافى', 'number', 'left'], ['total_paid', 'المُحصَّل', 'number', 'left'],
-                    ['balance', 'الرصيد', 'number', 'left'], ['status', 'الحالة', 'text'],
-                  ].map(([key, label, type, align]) => (
-                    <SortTh key={key} {...headerProps(key, type)}
-                      className={`px-3 py-3 text-xs font-semibold whitespace-nowrap ${
-                        align === 'left' ? 'text-left' : align === 'center' ? 'text-center' : 'text-right'
-                      } text-gray-500`}>{label}</SortTh>
+                  {cco.ordered.map(c => c.head ? c.head(cx, cco.colProps(c.key)) : (
+                    <SortTh key={c.key} {...headerProps(c.key, c.type || 'text')}
+                      className={`px-3 py-3 text-xs font-semibold whitespace-nowrap ${alignCls(c.align)} text-gray-500`}
+                      colProps={cco.colProps(c.key)} dropTarget={cco.dropTarget}>{c.label}</SortTh>
                   ))}
-                  <th className="px-3 py-3"></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {sortedClaims.map(claim => (
                   <tr key={claim.id}
-                    className={`hover:bg-gray-50/70 cursor-pointer ${selected.has(claim.id) ? 'bg-blue-50' : ''}`}
-                    onClick={() => navigate(`/insurance/claims/${claim.id}`)}>
-                    <td className="px-3 py-2.5" onClick={e => e.stopPropagation()}>
-                      <input type="checkbox" checked={selected.has(claim.id)}
-                        onChange={() => toggleSelect(claim.id)} className="rounded" />
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <div className="font-mono text-xs text-blue-700 font-semibold">{claim.claim_number}</div>
-                      {claim.softech_motalba_no && (
-                        <div className="text-xs text-gray-400">سوفتك #{claim.softech_motalba_no}</div>
-                      )}
-                    </td>
-                    <td className="px-3 py-2.5 font-medium text-gray-800">{claim.client_name}</td>
-                    <td className="px-3 py-2.5 text-gray-600 text-xs">{claim.subclient_name}</td>
-                    <td className="px-3 py-2.5 text-gray-500 text-xs whitespace-nowrap">
-                      {claim.period_from} <span className="text-gray-300 mx-0.5">—</span> {claim.period_to}
-                    </td>
-                    <td className="px-3 py-2.5 text-center text-gray-700">{claim.final_rx_count}</td>
-                    <td className="px-3 py-2.5 text-left font-mono text-gray-700 text-xs">{fmt(claim.final_gross_before)}</td>
-                    <td className="px-3 py-2.5 text-left font-mono text-red-600 text-xs">{fmt(claim.final_total_discount)}</td>
-                    <td className="px-3 py-2.5 text-left font-mono font-semibold text-gray-900 text-xs">{fmt(claim.final_net_after)}</td>
-                    <td className="px-3 py-2.5 text-left font-mono text-green-700 text-xs">{fmt(claim.total_paid)}</td>
-                    <td className="px-3 py-2.5 text-left font-mono text-amber-700 text-xs">{fmt(claim.balance)}</td>
-                    <td className="px-3 py-2.5"><StatusBadge status={claim.status} /></td>
-                    <td className="px-3 py-2.5 whitespace-nowrap" onClick={e => e.stopPropagation()}>
-                      <button
-                        onClick={() => navigate(`/insurance/claims/${claim.id}/print`)} data-tour="insurance-claims-row-print"
-                        className="text-xs text-blue-600 hover:text-blue-800 border border-blue-200 rounded px-2 py-0.5">
-                        طباعة
-                      </button>
-                      <button data-tour="insurance-claims-row-delete"
-                        onClick={() => deleteClaims([claim.id])} disabled={deleting}
-                        title="حذف المطالبة (الاستيراد المحلى فقط)"
-                        className="text-xs text-red-500 hover:text-white hover:bg-red-500 border border-red-200 rounded px-2 py-0.5 mr-1 disabled:opacity-50">
-                        🗑
-                      </button>
-                    </td>
+                    className={`hover:bg-gray-50/70 cursor-pointer ${sel.selected.has(claim.id) ? 'bg-blue-50' : ''} ${actedOf(claim.id) ? 'opacity-50' : ''}`}
+                    onClick={() => { if (!actedOf(claim.id)) navigate(`/insurance/claims/${claim.id}`) }}>
+                    {cco.ordered.map(c => <Fragment key={c.key}>{c.cell(claim, cx)}</Fragment>)}
                   </tr>
                 ))}
               </tbody>
@@ -983,6 +1045,12 @@ export default function InsuranceClaimsPage() {
             {filteredClaims.length !== claims.length && ` (من إجمالى ${claims.length})`}
           </p>
         )}
+        <SelectionBar selection={sel} testId="insurance-claims-bulk-bar">
+          <button onClick={() => deleteClaims(sel.selected, { fromSelection: true })} disabled={deleting} data-tour="insurance-claims-delete-selected"
+            className="text-xs bg-white hover:bg-red-600 hover:text-white text-red-600 border border-red-300 rounded px-3 py-1 font-medium disabled:opacity-50">
+            {deleting ? '⏳ جارٍ الحذف…' : `🗑 حذف المحدد (${sel.count})`}
+          </button>
+        </SelectionBar>
       </div>
 
       {/* Modals */}

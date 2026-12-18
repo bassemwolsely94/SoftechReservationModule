@@ -8,7 +8,7 @@
  * Tab 2: 🧊 مخزون راكد (P-27 part A, read-only — cash/DeadStockTab.jsx). Tab 3: 🎯 التغطية حسب الفئة (C25 / P-34,
  * read-only — cash/CoverTiersTab.jsx). فائض is still to come.
  */
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { purchasingApi } from '../api/client'
@@ -17,6 +17,8 @@ import DeadStockTab from './cash/DeadStockTab'   // P-27 part A
 import CoverTiersTab from './cash/CoverTiersTab' // C25 / P-34 (read-only)
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
+import ColumnOrderReset from '../components/ColumnOrderReset'
+import useColumnOrder from '../hooks/useColumnOrder'
 import MultiSelectFilter from '../components/MultiSelectFilter'
 import { notify } from '../components/ui'
 
@@ -47,6 +49,38 @@ function SpikeTab() {
   const { sorted: rows, headerProps } = useSortableRows(data?.items, {
     defaultSort: { key: 'ratio', dir: 'desc', type: 'number' }, getValue: spikeValue,
   })
+  // movable columns (grid wave 2); the action column stays last
+  const columns = [
+    { key: 'tierRank', sort: 'tierRank', type: 'number', label: 'الدرجة', cell: r => (
+      <td className="px-3 py-2 whitespace-nowrap">
+        {r.tier === 'strong'
+          ? <span className="text-xs px-2 py-0.5 rounded-full bg-red-100 text-red-700">قوية</span>
+          : <span className="text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">مراقبة</span>}
+        {r.confirmed && <span className="mr-1 text-xs px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700">مؤكَّد</span>}
+      </td>) },
+    { key: 'code', sort: 'code', label: 'الكود', cell: r => <td className="px-3 py-2 font-mono text-xs text-gray-500">{r.code}</td> },
+    { key: 'name', sort: 'name', label: 'الصنف',
+      cell: r => <td className="px-3 py-2">{r.name}{r.abc && <span className="mr-1 text-xs text-gray-400">[{r.abc}]</span>}</td> },
+    { key: 'ratio', sort: 'ratio', type: 'number', label: 'المضاعف',
+      cell: r => <td className="px-3 py-2 tabular-nums font-semibold text-orange-700">{r.ratio >= 999 ? 'جديد' : `${r.ratio}×`}</td> },
+    { key: 'recent', sort: 'recent', type: 'number', label: 'المعدل الحديث/شهر', cell: r => <td className="px-3 py-2 tabular-nums">{egp(r.recent)}</td> },
+    { key: 'prior', sort: 'prior', type: 'number', label: 'السابق/شهر', cell: r => <td className="px-3 py-2 tabular-nums text-gray-500">{r.prior}</td> },
+    { key: 'stock', sort: 'stock', type: 'number', label: 'الرصيد', cell: r => <td className="px-3 py-2 tabular-nums">{egp(r.stock)}</td> },
+    { key: 'order', sort: 'order', type: 'number', label: 'المطلوب', cell: r => <td className="px-3 py-2 tabular-nums">{egp(r.order_qty)}</td> },
+    { key: 'capped_qty', sort: 'capped_qty', type: 'number', label: 'بعد التقليل',
+      cell: r => <td className="px-3 py-2 tabular-nums text-emerald-700">{r.confirmed ? egp(r.capped_qty) : '—'}</td> },
+    { key: 'avoided_value', sort: 'avoided_value', type: 'number', label: 'توفير محتمل',
+      cell: r => <td className="px-3 py-2 tabular-nums text-gray-500">{r.confirmed ? `${egp(r.avoided_value)} ج` : '—'}</td> },
+    { key: 'action', pinned: true, label: 'إجراء', cell: r => (
+      <td className="px-3 py-2 whitespace-nowrap">
+        {r.tier !== 'strong'
+          ? <span className="text-xs text-gray-400">مراقبة فقط</span>
+          : r.confirmed
+            ? <button data-tour="purchasing-cash-unconfirm" onClick={() => unconfirm.mutate(r.item_id)} className="px-2 py-1 text-xs text-gray-600 border border-gray-300 rounded hover:bg-gray-100">إلغاء التأكيد</button>
+            : <button onClick={() => confirm.mutate(r.item_id)} data-tour="purchasing-cash-confirm" className="px-2 py-1 text-xs text-red-700 border border-red-200 rounded hover:bg-red-50">تأكيد (طبّق التقليل)</button>}
+      </td>) },
+  ]
+  const co = useColumnOrder('cash.spikes', columns)
   return (
     <div>
       <p className="text-sm text-gray-500 mb-3">
@@ -69,6 +103,7 @@ function SpikeTab() {
         <MultiSelectFilter className="w-48" options={(medTypes || []).map(([v, l]) => ({ code: v, name: l }))}
                            selected={med} onChange={setMed} allLabel="كل التصنيفات" showCode={false} />
         <input value={q} onChange={e => setQ(e.target.value)} placeholder="بحث بالكود/الاسم…" className="border rounded-lg px-3 py-2 text-sm flex-1 min-w-[200px]" />
+        <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       </div>
       {isLoading ? <p className="text-gray-400 py-10 text-center">جارٍ التحميل…</p>
         : !rows.length ? <p className="text-gray-400 py-10 text-center">لا توجد ذروات</p>
@@ -77,44 +112,16 @@ function SpikeTab() {
               <table className="w-full text-sm text-right">
                 <thead className="bg-gray-50 text-gray-600 border-b">
                   <tr>
-                    <SortTh {...headerProps('tierRank', 'number')} className="px-3 py-2 font-semibold">الدرجة</SortTh>
-                    <SortTh {...headerProps('code')} className="px-3 py-2 font-semibold">الكود</SortTh>
-                    <SortTh {...headerProps('name')} className="px-3 py-2 font-semibold">الصنف</SortTh>
-                    <SortTh {...headerProps('ratio', 'number')} className="px-3 py-2 font-semibold">المضاعف</SortTh>
-                    <SortTh {...headerProps('recent', 'number')} className="px-3 py-2 font-semibold">المعدل الحديث/شهر</SortTh>
-                    <SortTh {...headerProps('prior', 'number')} className="px-3 py-2 font-semibold">السابق/شهر</SortTh>
-                    <SortTh {...headerProps('stock', 'number')} className="px-3 py-2 font-semibold">الرصيد</SortTh>
-                    <SortTh {...headerProps('order', 'number')} className="px-3 py-2 font-semibold">المطلوب</SortTh>
-                    <SortTh {...headerProps('capped_qty', 'number')} className="px-3 py-2 font-semibold">بعد التقليل</SortTh>
-                    <SortTh {...headerProps('avoided_value', 'number')} className="px-3 py-2 font-semibold">توفير محتمل</SortTh>
-                    <th className="px-3 py-2 font-semibold">إجراء</th>
+                    {co.ordered.map(c => (
+                      <SortTh key={c.key} {...(c.sort ? headerProps(c.sort, c.type) : {})} className="px-3 py-2 font-semibold"
+                              colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>
+                    ))}
                   </tr>
                 </thead>
                 <tbody className="divide-y">
                   {rows.map(r => (
                     <tr key={r.item_id} className="hover:bg-gray-50">
-                      <td className="px-3 py-2 whitespace-nowrap">
-                        {r.tier === 'strong'
-                          ? <span className="text-xs px-2 py-0.5 rounded-full bg-red-100 text-red-700">قوية</span>
-                          : <span className="text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">مراقبة</span>}
-                        {r.confirmed && <span className="mr-1 text-xs px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700">مؤكَّد</span>}
-                      </td>
-                      <td className="px-3 py-2 font-mono text-xs text-gray-500">{r.code}</td>
-                      <td className="px-3 py-2">{r.name}{r.abc && <span className="mr-1 text-xs text-gray-400">[{r.abc}]</span>}</td>
-                      <td className="px-3 py-2 tabular-nums font-semibold text-orange-700">{r.ratio >= 999 ? 'جديد' : `${r.ratio}×`}</td>
-                      <td className="px-3 py-2 tabular-nums">{egp(r.recent)}</td>
-                      <td className="px-3 py-2 tabular-nums text-gray-500">{r.prior}</td>
-                      <td className="px-3 py-2 tabular-nums">{egp(r.stock)}</td>
-                      <td className="px-3 py-2 tabular-nums">{egp(r.order_qty)}</td>
-                      <td className="px-3 py-2 tabular-nums text-emerald-700">{r.confirmed ? egp(r.capped_qty) : '—'}</td>
-                      <td className="px-3 py-2 tabular-nums text-gray-500">{r.confirmed ? `${egp(r.avoided_value)} ج` : '—'}</td>
-                      <td className="px-3 py-2 whitespace-nowrap">
-                        {r.tier !== 'strong'
-                          ? <span className="text-xs text-gray-400">مراقبة فقط</span>
-                          : r.confirmed
-                            ? <button data-tour="purchasing-cash-unconfirm" onClick={() => unconfirm.mutate(r.item_id)} className="px-2 py-1 text-xs text-gray-600 border border-gray-300 rounded hover:bg-gray-100">إلغاء التأكيد</button>
-                            : <button onClick={() => confirm.mutate(r.item_id)} data-tour="purchasing-cash-confirm" className="px-2 py-1 text-xs text-red-700 border border-red-200 rounded hover:bg-red-50">تأكيد (طبّق التقليل)</button>}
-                      </td>
+                      {co.ordered.map(c => <Fragment key={c.key}>{c.cell(r)}</Fragment>)}
                     </tr>
                   ))}
                 </tbody>

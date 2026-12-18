@@ -77,8 +77,52 @@ describe('ApprovalsPage bulk + keyboard', () => {
     renderPage()
     fireEvent.click(await screen.findByLabelText('تحديد الكل'))
     fireEvent.click(screen.getByRole('button', { name: /موافقة على المحدد \(3\)/ }))
-    expect(await screen.findByText('لا توجد طلبات بانتظار القرار')).toBeTruthy()
+    // decided rows stay listed in place, faded, with the result — the list does not jump
+    await waitFor(() => expect(screen.getAllByText('✓ تمت الموافقة')).toHaveLength(3))
     expect(screen.getByTestId('approvals-bulk-result').textContent).toContain('تمت الموافقة على 3')
+    expect(screen.getByLabelText('تحديد سلفة منى').checked).toBe(false)
+    expect(screen.getByLabelText('تحديد سلفة منى').closest('tr').className).toContain('opacity-50')
+  })
+
+  it('header box: ▣ when some are ticked, ☑ when all, a click on ☑ clears; the bar carries the actions', async () => {
+    renderPage()
+    fireEvent.click(await screen.findByLabelText('تحديد إجازة أحمد'))
+    const header = screen.getByLabelText('تحديد الكل')
+    expect(header.indeterminate).toBe(true)
+    expect(header.getAttribute('aria-checked')).toBe('mixed')
+    const bar = screen.getByTestId('approvals-bulk-bar')
+    expect(bar.textContent).toContain('1 محدد من 3')
+    expect(bar.querySelector('input[aria-label="ملاحظة للقرار الجماعي"]')).toBeTruthy()
+    fireEvent.click(header)
+    expect(header.checked).toBe(true)
+    expect(header.indeterminate).toBe(false)
+    fireEvent.click(header)
+    expect(header.checked).toBe(false)
+    expect(screen.queryByTestId('approvals-bulk-bar')).toBeNull()
+  })
+
+  it('Shift+click ticks a range', async () => {
+    renderPage()
+    fireEvent.click(await screen.findByLabelText('تحديد إجازة أحمد'))
+    fireEvent.click(screen.getByLabelText('تحديد عزل دفعة'), { shiftKey: true })
+    expect(ROWS.map(r => screen.getByLabelText(`تحديد ${r.title}`).checked)).toEqual([true, true, true])
+  })
+
+  it('a decided row is not selectable any more, and a refused one shows its reason under the title', async () => {
+    approvalsApi.decide.mockImplementation(id => (id === 2
+      ? Promise.reject({ response: { status: 400, data: { detail: 'لا يمكن اعتماد طلبك بنفسك.' } } })
+      : Promise.resolve({ data: {} })))
+    renderPage()
+    fireEvent.click(await screen.findByLabelText('تحديد الكل'))
+    fireEvent.click(screen.getByRole('button', { name: /موافقة على المحدد \(3\)/ }))
+    await screen.findByTestId('approvals-bulk-result')
+    expect(screen.getByLabelText('تحديد إجازة أحمد').disabled).toBe(true)      // acted
+    expect(screen.getByLabelText('تحديد سلفة منى').disabled).toBe(false)
+    expect(screen.getByLabelText('تحديد سلفة منى').checked).toBe(true)
+    const row = screen.getByLabelText('تحديد سلفة منى').closest('tr')
+    expect(row.textContent).toContain('لا يمكن اعتماد طلبك بنفسك.')
+    expect(row.className).not.toContain('opacity-50')
+    expect(screen.getByLabelText('تحديد إجازة أحمد').closest('tr').className).toContain('opacity-50')
   })
 
   it('bulk reject stays disabled until a reason is written, then sends it', async () => {
@@ -101,7 +145,9 @@ describe('ApprovalsPage bulk + keyboard', () => {
     fireEvent.click(screen.getByRole('button', { name: /موافقة على المحدد \(3\)/ }))
     const result = await screen.findByTestId('approvals-bulk-result')
     expect(result.textContent).toContain('تعذّر 1')
-    expect(result.textContent).toContain('سلفة منى — لا يمكن اعتماد طلبك بنفسك.')
+    // the reason shows once, on the row — not again in the result line
+    expect(result.textContent).not.toContain('لا يمكن اعتماد طلبك بنفسك.')
+    expect(screen.getAllByText('لا يمكن اعتماد طلبك بنفسك.')).toHaveLength(1)
     expect(screen.getByLabelText('تحديد سلفة منى').checked).toBe(true)
     expect(screen.getByLabelText('تحديد إجازة أحمد').checked).toBe(false)
   })

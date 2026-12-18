@@ -24,8 +24,13 @@
  *   maxHeight     CSS string e.g. 'calc(100vh - 300px)' — enables vertical scroll
  *   defaultSort   { key, dir: 'asc'|'desc' }
  *   theadClass    string extra classes on <thead>
+ *   gridKey       string — opt-in movable columns (useColumnOrder): drag a header or Alt+←/→ on it,
+ *                 saved per user; «استعادة الترتيب» appears above the table once the order differs.
+ *                 Widths are kept per column key, so a width follows its column.
  */
 import { useState, useRef, useMemo, useCallback } from 'react'
+import useColumnOrder from '../hooks/useColumnOrder'
+import ColumnOrderReset from './ColumnOrderReset'
 
 export function SortIcon({ active, dir }) {
   if (!active) {
@@ -40,7 +45,17 @@ export function SortIcon({ active, dir }) {
   )
 }
 
-export default function DataTable({
+export default function DataTable(props) {
+  return props.gridKey ? <MovableDataTable {...props} /> : <DataTableCore {...props} />
+}
+
+function MovableDataTable(props) {
+  const co = useColumnOrder(props.gridKey, props.columns || [])
+  return <DataTableCore {...props} co={co} />
+}
+
+function DataTableCore({
+  co,
   columns = [],
   rows = [],
   rowKey,
@@ -53,39 +68,38 @@ export default function DataTable({
 }) {
   const [sortKey, setSortKey] = useState(defaultSort?.key ?? null)
   const [sortDir, setSortDir] = useState(defaultSort?.dir ?? 'desc')
-  const [widths,  setWidths]  = useState(() => columns.map(c => c.width ?? 120))
+  const [widthByKey, setWidthByKey] = useState({})
+  const shown  = co ? co.ordered : columns
+  const widthOf = col => widthByKey[col.key] ?? col.width ?? 120
+  const resizing = useRef(false) // a press on the resize strip must not start a column move
 
   // ── resize tracking via ref (no stale closures) ──────────────────────
   const dragRef = useRef(null)
 
-  const onResizeStart = useCallback((e, colIndex) => {
+  const onResizeStart = useCallback((e, col, startWidth) => {
     e.preventDefault()
     e.stopPropagation()
+    resizing.current = true
     const startX     = e.clientX
-    const startWidth = widths[colIndex]
-    dragRef.current  = { colIndex, startX, startWidth }
+    dragRef.current  = { key: col.key, minW: col.minWidth ?? 60, startX, startWidth }
 
     const onMove = (ev) => {
       if (!dragRef.current) return
-      const { colIndex: ci, startX: sx, startWidth: sw } = dragRef.current
-      const minW = columns[ci]?.minWidth ?? 60
+      const { key, minW, startX: sx, startWidth: sw } = dragRef.current
       const newW = Math.max(minW, sw + ev.clientX - sx)
-      setWidths(prev => {
-        const next = [...prev]
-        next[ci] = newW
-        return next
-      })
+      setWidthByKey(prev => ({ ...prev, [key]: newW }))
     }
 
     const onUp = () => {
       dragRef.current = null
+      resizing.current = false
       document.removeEventListener('mousemove', onMove)
       document.removeEventListener('mouseup',   onUp)
     }
 
     document.addEventListener('mousemove', onMove)
     document.addEventListener('mouseup',   onUp)
-  }, [widths, columns])
+  }, [])
 
   // ── column sort toggle ────────────────────────────────────────────────
   const handleSort = useCallback((key, type) => {
@@ -117,7 +131,7 @@ export default function DataTable({
     })
   }, [rows, sortKey, sortDir, columns])
 
-  const totalWidth = widths.reduce((a, b) => a + b, 0)
+  const totalWidth = shown.reduce((a, c) => a + widthOf(c), 0)
 
   const containerStyle = {}
   if (maxHeight) {
@@ -126,6 +140,8 @@ export default function DataTable({
   }
 
   return (
+    <>
+    {co?.isCustom && <div className="flex justify-end"><ColumnOrderReset isCustom reset={co.reset} /></div>}
     <div className="overflow-x-auto w-full" style={containerStyle}>
       <table
         style={{
@@ -139,14 +155,23 @@ export default function DataTable({
           style={stickyHeader ? { boxShadow: '0 1px 0 #e5e7eb' } : {}}
         >
           <tr>
-            {columns.map((col, ci) => {
+            {shown.map(col => {
               const canSort = col.sortable !== false
               const align   = col.align ?? 'right'
+              const cp      = co ? co.colProps(col.key) : null
+              const target  = cp && co.dropTarget === col.key
+              const move    = cp?.draggable ? {
+                ...cp,
+                tabIndex: 0,
+                onDragStart: e => { if (resizing.current) { e.preventDefault(); return } cp.onDragStart(e) },
+              } : (cp || {})
               return (
                 <th
                   key={col.key}
+                  {...move}
+                  {...(target ? { 'data-drop-target': 'true' } : {})}
                   style={{
-                    width:    widths[ci],
+                    width:    widthOf(col),
                     minWidth: col.minWidth ?? 60,
                     position: 'relative',
                     userSelect: 'none',
@@ -155,6 +180,8 @@ export default function DataTable({
                     text-${align}
                     ${canSort ? 'cursor-pointer hover:bg-gray-100' : ''}
                     ${col.headerClass ?? ''}
+                    ${cp?.draggable ? 'cursor-grab' : ''}
+                    ${target ? 'border-s-2 border-s-brand-600' : ''}
                   `}
                   onClick={() => canSort && handleSort(col.key, col.type ?? 'text')}
                 >
@@ -165,7 +192,7 @@ export default function DataTable({
 
                   {/* Resize handle — thin draggable strip at the right edge */}
                   <div
-                    onMouseDown={e => onResizeStart(e, ci)}
+                    onMouseDown={e => onResizeStart(e, col, widthOf(col))}
                     onClick={e => e.stopPropagation()}
                     title="اسحب لتغيير العرض"
                     style={{
@@ -191,7 +218,7 @@ export default function DataTable({
           {sortedRows.length === 0 ? (
             <tr>
               <td
-                colSpan={columns.length}
+                colSpan={shown.length}
                 className="text-center py-14 text-gray-400 text-sm"
               >
                 {emptyLabel}
@@ -205,13 +232,13 @@ export default function DataTable({
                   rowClassName ? rowClassName(row, i) : ''
                 }`}
               >
-                {columns.map((col, ci) => {
+                {shown.map(col => {
                   const align = col.align ?? 'right'
                   const raw   = row[col.key]
                   return (
                     <td
                       key={col.key}
-                      style={{ width: widths[ci] }}
+                      style={{ width: widthOf(col) }}
                       className={`px-3 py-2 text-sm whitespace-nowrap text-${align} ${col.cellClass ?? ''}`}
                     >
                       {col.render
@@ -226,5 +253,6 @@ export default function DataTable({
         </tbody>
       </table>
     </div>
+    </>
   )
 }
