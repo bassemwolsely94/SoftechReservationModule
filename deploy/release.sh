@@ -22,7 +22,9 @@ if ! $U git diff --quiet $OLD $NEW -- deploy/; then
 fi
 # torch from the CPU index first: requirements.txt has a torch security floor, and if pip had to
 # satisfy it from PyPI it would pull the ~3 GB CUDA build. No-op when the installed torch is new enough.
-echo "== python deps (app)";  $U /opt/elrezeiky/venv/bin/pip install -q "torch>=2.13.0" --index-url https://download.pytorch.org/whl/cpu
+# torchvision from the same index: a PyPI torchvision does not match a +cpu torch (easyocr fails with
+# "operator torchvision::nms does not exist" — seen on the VPS 2026-12-18).
+echo "== python deps (app)";  $U /opt/elrezeiky/venv/bin/pip install -q "torch>=2.13.0" torchvision --index-url https://download.pytorch.org/whl/cpu
 $U /opt/elrezeiky/venv/bin/pip install -q -r requirements.txt
 if ! $U git diff --quiet $OLD $NEW -- ocr_sidecar/requirements.txt; then
   echo "== python deps (OCR sidecar)"; $U /opt/elrezeiky/ocr-venv/bin/pip install -q -r ocr_sidecar/requirements.txt

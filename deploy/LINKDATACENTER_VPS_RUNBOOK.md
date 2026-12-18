@@ -857,7 +857,7 @@ sudo -u elrezeiky git checkout main
 sudo -u elrezeiky python3.12 -m venv /opt/elrezeiky/venv
 sudo -u elrezeiky /opt/elrezeiky/venv/bin/pip install --upgrade pip wheel
 # CPU-only torch first, or easyocr drags in ~3 GB of CUDA libraries:
-sudo -u elrezeiky /opt/elrezeiky/venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
+sudo -u elrezeiky /opt/elrezeiky/venv/bin/pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
 sudo -u elrezeiky /opt/elrezeiky/venv/bin/pip install -r requirements.txt
 sudo -u elrezeiky mkdir -p logs media backups
 ```
@@ -2101,7 +2101,7 @@ ssh-keygen -t ed25519 -C "bassemwolsely94@erp workbench"     # add the .pub to Y
 mkdir -p /home/bassemwolsely94/work && cd /home/bassemwolsely94/work
 git clone git@github.com:bassemwolsely94/SoftechReservationModule.git app
 python3.12 -m venv /home/bassemwolsely94/work/venv
-/home/bassemwolsely94/work/venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
+/home/bassemwolsely94/work/venv/bin/pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
 cd app
 /home/bassemwolsely94/work/venv/bin/pip install -r requirements.txt -r requirements-ci.txt
 sudo cp -r /opt/elrezeiky/app/ocr_tessdata ./ocr_tessdata && sudo chown -R bassemwolsely94:bassemwolsely94 ocr_tessdata   # git-ignored OCR language data
@@ -2237,7 +2237,9 @@ if [[ $OLD == "$NEW" ]]; then echo "Nothing new on main."; exit 0; fi
 $U git log --oneline $OLD..$NEW
 # torch from the CPU index first: requirements.txt has a torch security floor, and if pip had to
 # satisfy it from PyPI it would pull the ~3 GB CUDA build. No-op when the installed torch is new enough.
-echo "== python deps (app)";  $U /opt/elrezeiky/venv/bin/pip install -q "torch>=2.13.0" --index-url https://download.pytorch.org/whl/cpu
+# torchvision from the same index: a PyPI torchvision does not match a +cpu torch (easyocr fails with
+# "operator torchvision::nms does not exist" — seen on the VPS 2026-12-18).
+echo "== python deps (app)";  $U /opt/elrezeiky/venv/bin/pip install -q "torch>=2.13.0" torchvision --index-url https://download.pytorch.org/whl/cpu
 $U /opt/elrezeiky/venv/bin/pip install -q -r requirements.txt
 if ! $U git diff --quiet $OLD $NEW -- ocr_sidecar/requirements.txt; then
   echo "== python deps (OCR sidecar)"; $U /opt/elrezeiky/ocr-venv/bin/pip install -q -r ocr_sidecar/requirements.txt
