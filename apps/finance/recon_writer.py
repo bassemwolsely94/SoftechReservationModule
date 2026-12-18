@@ -60,6 +60,23 @@ class ReconWriteIntegrityError(ReconWriteError):
     A bulk run must STOP on this — never keep writing over an inconsistent state."""
 
 
+class ReconWriteRefused(ReconWriteError):
+    """A check INSIDE the SOFTECH transaction refused the write before any DML ran
+    (D-06). The transaction is rolled back; nothing was written, so no rollback proof is
+    needed."""
+
+
+class ReconWriteConflict(ReconWriteRefused):
+    """SOFTECH changed between the plan and the write (D-06): the invoice no longer has
+    room for the allocation, or the link appeared meanwhile. `detail` holds the values
+    the plan saw and the values SOFTECH holds now; it is audited as
+    'allocation_write_conflict'."""
+
+    def __init__(self, message: str, detail: dict):
+        super().__init__(message)
+        self.detail = detail
+
+
 # ── settings gates ────────────────────────────────────────────────────────────
 
 def writer_enabled() -> bool:
@@ -223,23 +240,13 @@ def _push_allocation_unlocked(allocation: Allocation, *, dry_run: bool = True,
     Record ONE approved allocation into SOFTECH. With AP_RECONCILE_WRITER_ENABLED
     off (default) or dry_run=True, returns the plan and writes NOTHING.
 
-    Live path (flag on + dry_run False): idempotency guard → re-validate live →
-    INSERT chequestrans → UPDATE stktransm → verify-readback → mark 'written'.
+    Live path (flag on + dry_run False): routing read (link already there?) → ONE SOFTECH
+    transaction: invoice read HOLDLOCK + duplicate-link guard + balance/voucher checks →
+    INSERT chequestrans → docvaluepay = docvaluepay + amount (row count 1) → read-backs →
+    COMMIT → mark 'written'. A balance that no longer covers it is a rolled-back conflict
+    (D-06, see _write_in_tran).
     """
-    if 'customer' in (allocation.invoice.party_type, allocation.payment.party_type):
-        raise ReconWriteError('customer (contract) allocations are never written to SOFTECH')
-    if allocation.origin not in (Allocation.ORIGIN_APPROVED,):
-        raise ReconWriteError(
-            f"only approved allocations are writable (got '{allocation.origin}')")
-    # cheques.cheqtype '10' = مقبوضات (money RECEIVED from the supplier: refunds,
-    # returns, «دخول خطأ» reversals). SOFTECH settles those against RETURNS only —
-    # never let one pay a purchase invoice. (Write path only: reversal must still work.)
-    if ((allocation.payment.cheqtype or '').strip() == '10'
-            and not allocation.invoice.is_return):
-        raise ReconWriteError('receipt voucher (مقبوضات, cheqtype 10) cannot settle a purchase invoice')
-    if allocation.payment.chain_role in ('reversed', 'reversal'):
-        raise ReconWriteError('payment was cancelled by a مقبوضات receipt — it cannot settle an invoice')
-
+    check_writable(allocation)
     plan = build_plan(allocation)
 
     if not writer_enabled() or dry_run:
@@ -258,6 +265,8 @@ def _push_allocation_unlocked(allocation: Allocation, *, dry_run: bool = True,
     except Exception as exc:
         # every SOFTECH interaction is audited — including the blocked/failed ones
         result['error'] = str(exc)
+        if isinstance(exc, ReconWriteConflict):
+            result['conflict'] = exc.detail
         _audit_write(allocation, user, result)
         raise
     finally:
@@ -268,9 +277,30 @@ def _push_allocation_unlocked(allocation: Allocation, *, dry_run: bool = True,
                 pass
 
 
+def check_writable(allocation: Allocation) -> None:
+    """The write-path refusals that need no SOFTECH read (also used by ap_allocation_probe)."""
+    if 'customer' in (allocation.invoice.party_type, allocation.payment.party_type):
+        raise ReconWriteError('customer (contract) allocations are never written to SOFTECH')
+    if allocation.origin not in (Allocation.ORIGIN_APPROVED,):
+        raise ReconWriteError(
+            f"only approved allocations are writable (got '{allocation.origin}')")
+    # cheques.cheqtype '10' = مقبوضات (money RECEIVED from the supplier: refunds,
+    # returns, «دخول خطأ» reversals). SOFTECH settles those against RETURNS only —
+    # never let one pay a purchase invoice. (Write path only: reversal must still work.)
+    if ((allocation.payment.cheqtype or '').strip() == '10'
+            and not allocation.invoice.is_return):
+        raise ReconWriteError('receipt voucher (مقبوضات, cheqtype 10) cannot settle a purchase invoice')
+    if allocation.payment.chain_role in ('reversed', 'reversal'):
+        raise ReconWriteError('payment was cancelled by a مقبوضات receipt — it cannot settle an invoice')
+
+
 def _audit_write(allocation: Allocation, user, result: dict) -> None:
     from .models import ReconAuditEvent
-    if result.get('error'):
+    if result.get('conflict'):
+        # D-06: SOFTECH changed between plan and write — rolled back, nothing written.
+        # Not 'allocation_write_failed', so complete_half_write never treats it as ours.
+        action = 'allocation_write_conflict'
+    elif result.get('error'):
         action = 'allocation_write_failed'
     elif result.get('already_present'):
         action = 'allocation_write_skipped'
@@ -283,7 +313,8 @@ def _audit_write(allocation: Allocation, user, result: dict) -> None:
                       'allocation_origin_before': 'approved'},
         after_state={k: result.get(k) for k in
                      ('written', 'already_present', 'projected_docvaluepay',
-                      'fatcurrentstatus', 'steps', 'error')},
+                      'fatcurrentstatus', 'steps', 'error', 'conflict', 'live_before',
+                      'rowcount')},
         detail=(f'SOFTECH سداد: سند {pay.branchcode}/{pay.cheqsno} → فاتورة '
                 f'{inv.branchcode}/{inv.doccode}/{inv.docnumber} مبلغ {allocation.amount}'
                 + (f' — خطأ: {result["error"]}' if result.get('error') else ''))[:1000],
@@ -310,19 +341,39 @@ def _scalar_fn(cur):
     return _scalar
 
 
-def _atomic(conn, cur, result: dict, *, work, restored) -> None:
+def _atomic(conn, cur, result: dict, *, work, restored, commit: bool = True, inspect=None) -> None:
     """Run `work` (several DML statements) as ONE transaction when the connection
     supports it. On any failure: roll back, then PROVE the rollback restored SOFTECH
     (`restored()` re-reads it) — if not, raise an integrity error instead of trusting
-    it. Connections without transaction control (test fakes) run `work` directly."""
+    it. Connections without transaction control (test fakes) run `work` directly.
+
+    A ReconWriteRefused raised by `work` (a check that runs before any DML — D-06) is
+    rolled back and re-raised as is: nothing was written, so there is nothing to prove.
+    commit=False is the rollback probe (ap_allocation_probe): `work` runs for real,
+    `inspect()` reads what it did inside the transaction, then it is ALWAYS rolled back."""
     tx = all(hasattr(conn, m) for m in ('begin', 'commit', 'rollback'))
     if not tx:
+        if not commit:
+            raise ReconWriteError('rollback probe needs a connection with transaction control')
         work()
         return
     conn.begin()
     try:
         work()
+        if not commit:
+            if inspect is not None:
+                result['inspect'] = inspect()
+            conn.rollback()
+            result['steps'].append('probe_rolled_back')
+            return
         conn.commit()
+    except ReconWriteRefused:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        result['steps'].append('rolled_back_before_write')
+        raise
     except Exception as exc:
         try:
             conn.rollback()
@@ -389,71 +440,229 @@ def _bounded_lock_wait(cur) -> None:
         pass
 
 
+PAID_TOL = Decimal('0.005')
+
+
+def _update_count(cur):
+    """Rows the last UPDATE touched (config.sybase.CursorWrapper.rowcount = JDBC getUpdateCount).
+    None when the driver cannot tell — treated as NOT written."""
+    rc = getattr(cur, 'rowcount', None)
+    return rc if isinstance(rc, int) and rc >= 0 else None
+
+
+def _relative_header_update(cur, inv_key, *, delta: Decimal, expected_paid: Decimal, fat: str,
+                            result: dict) -> None:
+    """D-06: raise stktransm.docvaluepay by `delta` RELATIVE to the row's own value, and only
+    while the row still holds `expected_paid` (read HOLDLOCK earlier in this transaction).
+    Exactly one row must change, else the caller's transaction is rolled back.
+
+    docvaluepaybc is listed FIRST and computed from docvaluepay, so it ends equal to the new
+    docvaluepay whether ASE evaluates SET items against the old row or left to right."""
+    cur.execute(
+        f"UPDATE {DB}.stktransm SET fatcurrentstatus='{fat}', "
+        f"docvaluepaybc=ISNULL(docvaluepay,0)+{delta}, docvaluepay=ISNULL(docvaluepay,0)+{delta} "
+        f"WHERE {inv_key} AND ABS(ISNULL(docvaluepay,0)-{expected_paid}) <= {PAID_TOL}")
+    rc = _update_count(cur)
+    result['rowcount'] = rc
+    if rc != 1:
+        raise ReconWriteError(f'stktransm UPDATE changed {rc} rows (expected exactly 1)')
+    result['steps'].append('stktransm_update')
+
+
+def _live_invoice(cur, inv_key):
+    """The invoice header read INSIDE the write transaction with HOLDLOCK: its shared lock is
+    held until COMMIT/ROLLBACK, so nobody can change docvaluepay between this read and our
+    UPDATE (D-06). Returns (docvalue, docvaluepay, bcrate) or None."""
+    cur.execute(f"SELECT docvalue, docvaluepay, bcurrency, bcrate FROM {DB}.stktransm HOLDLOCK "
+                f"WHERE {inv_key}")
+    inv = cur.fetchone()
+    if not inv:
+        return None
+    bcrate = _dec(inv[3]) if inv[3] is not None else Decimal('1')
+    return _dec(inv[0]), _dec(inv[1]), bcrate
+
+
+def _conflict_detail(reason, allocation, amount, live_docvalue=None, live_paid=None, **extra) -> dict:
+    """Before (what the plan saw in our mirror) and after (what SOFTECH holds now)."""
+    inv = allocation.invoice
+    planned_paid = _dec(inv.doc_value_pay)
+    d = {'reason': reason, 'amount': str(amount),
+         'planned': {'docvalue': str(_dec(inv.doc_value)), 'docvaluepay': str(planned_paid),
+                     'remaining': str(_dec(inv.doc_value) - planned_paid)}}
+    if live_paid is not None:
+        d['live'] = {'docvalue': str(live_docvalue), 'docvaluepay': str(live_paid),
+                     'remaining': str(live_docvalue - live_paid)}
+    d.update({k: str(v) for k, v in extra.items()})
+    return d
+
+
+def _check_voucher_room(_scalar, allocation, cheqsno, cheqbranch, amount_effect_of) -> None:
+    """Never allocate more than the voucher holds (read inside the transaction)."""
+    cheq_value = _scalar(
+        f"SELECT cheqvalue FROM {DB}.cheques WHERE cheqsno={cheqsno} "
+        f"AND branchcode='{cheqbranch}'")
+    if cheq_value is None:
+        raise ReconWriteRefused('voucher not found in SOFTECH at write time')
+    # signed like SOFTECH netting: in a مدفوعات a return row is a credit; in a
+    # مقبوضات the return row is what the refund pays
+    ret_sign, pur_sign = ('1', '-1') if allocation.payment.is_receipt else ('-1', '1')
+    cheq_used = _dec(_scalar(
+        f"SELECT SUM(CASE WHEN doccode='120' THEN {ret_sign} ELSE {pur_sign} END * docvaluepaynow) "
+        f"FROM {DB}.chequestrans WHERE cheqsno={cheqsno} AND cheqbranchcode='{cheqbranch}'"))
+    amount, label = amount_effect_of
+    effect = allocation.payment.allocation_effect(amount, allocation.invoice.is_return)
+    if cheq_used + effect > _dec(cheq_value) + Decimal('0.01'):
+        raise ReconWriteRefused(
+            f'{label} {amount} would over-allocate voucher {cheqbranch}/{cheqsno} '
+            f'(already {cheq_used} of {cheq_value})')
+
+
 def _top_up(conn, cur, _scalar, allocation, inv_key, cheqsno, cheqbranch, row_now, result) -> None:
     """Raise OUR existing chequestrans row for this voucher + invoice from `row_now` to
     allocation.amount, and the invoice header by the same difference — one transaction,
     both verified, a failed rollback proven (2026-09-29: 29 partial links written while
     fifo links held part of the invoice). docvaluepaid («owed before») is left as is;
-    the date-order re-chain after the round sets it. Native rows are never modified."""
+    the date-order re-chain after the round sets it. Native rows are never modified.
+    D-06: the invoice and our row are re-read inside the transaction (HOLDLOCK) and the
+    header is raised relatively."""
     from .models import ReconAuditEvent
     if not ReconAuditEvent.objects.filter(action='allocation_written', allocation=allocation).exists():
         raise ReconWriteError('the existing link was entered in SOFTECH itself — not modified (review)')
     target = _dec(allocation.amount)
     delta = target - row_now
     row_key = f"{inv_key} AND cheqsno={cheqsno} AND cheqbranchcode='{cheqbranch}'"
-    cur.execute(f"SELECT docvalue, docvaluepay, bcurrency, bcrate FROM {DB}.stktransm WHERE {inv_key}")
-    inv = cur.fetchone()
-    if not inv:
-        raise ReconWriteError('invoice not found in SOFTECH at write time')
-    live_docvalue, live_paid = _dec(inv[0]), _dec(inv[1])
-    bcrate = _dec(inv[3]) if inv[3] is not None else Decimal('1')
-    if bcrate not in (Decimal('0'), Decimal('1')):
-        raise ReconWriteError(f'foreign-currency invoice (bcrate {bcrate}) — not auto-written')
-    if live_paid + delta > live_docvalue + Decimal('0.01'):
-        raise ReconWriteError(f'top-up {delta} would over-pay invoice (live paid {live_paid} + {delta} > {live_docvalue})')
-    cheq_value = _scalar(f"SELECT cheqvalue FROM {DB}.cheques WHERE cheqsno={cheqsno} AND branchcode='{cheqbranch}'")
-    if cheq_value is None:
-        raise ReconWriteError('voucher not found in SOFTECH at write time')
-    ret_sign, pur_sign = ('1', '-1') if allocation.payment.is_receipt else ('-1', '1')
-    cheq_used = _dec(_scalar(
-        f"SELECT SUM(CASE WHEN doccode='120' THEN {ret_sign} ELSE {pur_sign} END * docvaluepaynow) "
-        f"FROM {DB}.chequestrans WHERE cheqsno={cheqsno} AND cheqbranchcode='{cheqbranch}'"))
-    effect = allocation.payment.allocation_effect(delta, allocation.invoice.is_return)
-    if cheq_used + effect > _dec(cheq_value) + Decimal('0.01'):
-        raise ReconWriteError(f'top-up {delta} would over-allocate voucher {cheqbranch}/{cheqsno} '
-                              f'(already {cheq_used} of {cheq_value})')
-    new_paid = live_paid + delta
-    fat = '90' if new_paid >= live_docvalue else '15'
+    live = {}
 
     def _work():
+        inv = _live_invoice(cur, inv_key)
+        if inv is None:
+            raise ReconWriteConflict('invoice not found in SOFTECH at write time',
+                                     _conflict_detail('invoice_missing', allocation, delta))
+        live_docvalue, live_paid, bcrate = inv
+        live['paid'] = live_paid
+        result['live_before'] = {'docvalue': str(live_docvalue), 'docvaluepay': str(live_paid)}
+        if bcrate not in (Decimal('0'), Decimal('1')):
+            raise ReconWriteRefused(f'foreign-currency invoice (bcrate {bcrate}) — not auto-written')
+        now = _scalar(f"SELECT docvaluepaynow FROM {DB}.chequestrans HOLDLOCK WHERE {row_key}")
+        if now is None or abs(_dec(now) - row_now) > Decimal('0.01'):
+            raise ReconWriteConflict(
+                f'our link changed since the plan ({row_now} → {now}) — not written',
+                _conflict_detail('link_changed', allocation, delta, live_docvalue, live_paid,
+                                 link_planned=row_now, link_live=now))
+        if live_paid + delta > live_docvalue + Decimal('0.01'):
+            raise ReconWriteConflict(
+                f'top-up {delta} would over-pay invoice (live paid {live_paid} + {delta} > {live_docvalue})',
+                _conflict_detail('balance_changed', allocation, delta, live_docvalue, live_paid))
+        _check_voucher_room(_scalar, allocation, cheqsno, cheqbranch, (delta, 'top-up'))
+        new_paid = live_paid + delta
+        fat = '90' if new_paid >= live_docvalue else '15'
+        result.update({'projected_docvaluepay': str(new_paid), 'fatcurrentstatus': fat})
+
         cur.execute(f"UPDATE {DB}.chequestrans SET docvaluepaynow={target} WHERE {row_key}")
         result['steps'].append('chequestrans_topup')
         if abs(_dec(_scalar(f"SELECT docvaluepaynow FROM {DB}.chequestrans WHERE {row_key}")) - target) > Decimal('0.01'):
             raise ReconWriteIntegrityError('chequestrans top-up did not land — STOP')
-        cur.execute(f"UPDATE {DB}.stktransm SET fatcurrentstatus='{fat}', "
-                    f"docvaluepay={new_paid}, docvaluepaybc={new_paid} WHERE {inv_key}")
-        result['steps'].append('stktransm_update')
+        _relative_header_update(cur, inv_key, delta=delta, expected_paid=live_paid, fat=fat, result=result)
         if abs(_dec(_scalar(f"SELECT docvaluepay FROM {DB}.stktransm WHERE {inv_key}")) - new_paid) > Decimal('0.01'):
             raise ReconWriteIntegrityError('stktransm header did not update — STOP')
 
     _atomic(conn, cur, result, work=_work,
             restored=lambda q: (abs(_dec(q(f"SELECT docvaluepaynow FROM {DB}.chequestrans WHERE {row_key} AT ISOLATION 0")) - row_now) <= Decimal('0.01')
-                                and abs(_dec(q(f"SELECT docvaluepay FROM {DB}.stktransm WHERE {inv_key} AT ISOLATION 0")) - live_paid) <= Decimal('0.01')))
+                                and ('paid' not in live
+                                     or abs(_dec(q(f"SELECT docvaluepay FROM {DB}.stktransm WHERE {inv_key} AT ISOLATION 0")) - live['paid']) <= Decimal('0.01'))))
     hdr_after = _dec(_scalar(f"SELECT docvaluepay FROM {DB}.stktransm WHERE {inv_key}"))
     _mark_written(allocation, header_paid=hdr_after)
-    result.update({'written': True, 'topped_up': str(delta), 'from': str(row_now),
-                   'projected_docvaluepay': str(new_paid), 'fatcurrentstatus': fat})
+    result.update({'written': True, 'topped_up': str(delta), 'from': str(row_now)})
+
+
+def _write_in_tran(conn, cur, allocation: Allocation, plan: dict, result: dict, *,
+                   commit: bool = True, inspect=None) -> None:
+    """The write itself, every check and every statement in ONE SOFTECH transaction (D-06):
+
+      BEGIN
+        a. invoice header read HOLDLOCK (full key: branch + doccode + docnumber + docdate —
+           docnumbers repeat per branch and doctype)                     → missing: conflict
+        b. duplicate-link guard: our (voucher, invoice) link, HOLDLOCK    → present: conflict
+        c. the live remaining balance must still cover the allocation    → else: conflict
+        d. voucher room (cheques + its chequestrans links)               → else: refused
+        e. INSERT chequestrans, read it back
+        f. UPDATE stktransm docvaluepay = docvaluepay + amount WHERE <key> AND docvaluepay
+           still = the value read in (a); row count must be exactly 1
+        g. read the header back
+      COMMIT — or ROLLBACK on any refusal/failure (a conflict records planned vs live values).
+
+    commit=False (ap_allocation_probe) runs a..g for real, calls `inspect()` inside the
+    transaction, then always rolls back. Writes nothing to our database."""
+    _scalar = _scalar_fn(cur)
+    ib, dc, dn, dd = (plan['invoice']['branchcode'], plan['invoice']['doccode'],
+                      plan['invoice']['docnumber'], plan['invoice']['docdate'])
+    cheqsno, cheqbranch = plan['cheque']['cheqsno'], plan['cheque']['branchcode']
+    inv_key = (f"branchcode='{ib}' AND doccode='{dc}' AND docnumber={dn} "
+               f"AND docdate='{dd}'")
+    row_key = f"{inv_key} AND cheqsno={cheqsno} AND cheqbranchcode='{cheqbranch}'"
+    amount = _dec(allocation.amount)
+    live = {}
+
+    def _work():
+        # a. the invoice, locked for the rest of the transaction
+        inv = _live_invoice(cur, inv_key)
+        if inv is None:
+            raise ReconWriteConflict('invoice not found in SOFTECH at write time',
+                                     _conflict_detail('invoice_missing', allocation, amount))
+        live_docvalue, live_paid, bcrate = inv
+        live['paid'] = live_paid
+        result['live_before'] = {'docvalue': str(live_docvalue), 'docvaluepay': str(live_paid)}
+        if bcrate not in (Decimal('0'), Decimal('1')):
+            raise ReconWriteRefused(f'foreign-currency invoice (bcrate {bcrate}) — not auto-written')
+        # b. duplicate-link guard inside the transaction: a link that landed after the
+        #    plan (or an earlier attempt whose reply was lost) is never linked twice
+        if _scalar(f"SELECT COUNT(*) FROM {DB}.chequestrans HOLDLOCK WHERE {row_key}"):
+            raise ReconWriteConflict(
+                'the link is already in SOFTECH — not written again (a retry records it)',
+                _conflict_detail('link_present', allocation, amount, live_docvalue, live_paid))
+        # c. the remaining balance, as SOFTECH holds it now
+        if live_paid + amount > live_docvalue + Decimal('0.01'):
+            raise ReconWriteConflict(
+                f'allocation {amount} would over-pay invoice '
+                f'(live paid {live_paid} + {amount} > docvalue {live_docvalue})',
+                _conflict_detail('balance_changed', allocation, amount, live_docvalue, live_paid))
+        # d. the voucher side
+        _check_voucher_room(_scalar, allocation, cheqsno, cheqbranch, (amount, 'allocation'))
+        new_paid = live_paid + amount
+        fat = '90' if new_paid >= live_docvalue else '15'
+        result.update({'projected_docvaluepay': str(new_paid), 'fatcurrentstatus': fat})
+
+        # e. INSERT chequestrans FIRST (idempotency key; reversible — no trigger).
+        #    docvaluepaid = what is still owed before this voucher, from the LOCKED read.
+        cur.execute(_chequestrans_insert_sql(
+            cheqsno, ib, dc, dn, dd, payment_usercode(allocation), amount,
+            live_docvalue - live_paid, cheqbranch))
+        result['steps'].append('chequestrans_insert')
+        if _scalar(plan['statements'][-1]['sql']) is None:
+            raise ReconWriteIntegrityError('chequestrans did not land (readback empty) — STOP')
+        # f. the header, relative to its own value, exactly one row
+        _relative_header_update(cur, inv_key, delta=amount, expected_paid=live_paid, fat=fat,
+                                result=result)
+        # g. read the header back
+        hdr = _dec(_scalar(f"SELECT docvaluepay FROM {DB}.stktransm WHERE {inv_key}"))
+        if abs(hdr - new_paid) > Decimal('0.01'):
+            raise ReconWriteIntegrityError(
+                f'stktransm header did not update (docvaluepay {hdr} ≠ {new_paid}) — STOP')
+
+    # a failed rollback is proven, not assumed: our link absent and the header back at the
+    # value the locked read saw (nothing to compare when the failure came before that read)
+    _atomic(conn, cur, result, work=_work, commit=commit, inspect=inspect,
+            restored=lambda q: (not q(plan['statements'][0]['sql'] + ' AT ISOLATION 0')
+                                and ('paid' not in live
+                                     or abs(_dec(q(f"SELECT docvaluepay FROM {DB}.stktransm WHERE {inv_key} AT ISOLATION 0"))
+                                            - live['paid']) <= Decimal('0.01'))))
 
 
 def _live_write(conn, allocation: Allocation, plan: dict, result: dict, force: bool) -> None:
     """Guarded live write of one allocation; fills `result`, raises on any failure."""
     cur = conn.cursor()
     _bounded_lock_wait(cur)
-
-    def _scalar(sql):
-        cur.execute(sql)
-        row = cur.fetchone()
-        return row[0] if row else None
+    _scalar = _scalar_fn(cur)
 
     ib, dc, dn, dd = (plan['invoice']['branchcode'], plan['invoice']['doccode'],
                       plan['invoice']['docnumber'], plan['invoice']['docdate'])
@@ -461,10 +670,12 @@ def _live_write(conn, allocation: Allocation, plan: dict, result: dict, force: b
     inv_key = (f"branchcode='{ib}' AND doccode='{dc}' AND docnumber={dn} "
                f"AND docdate='{dd}'")
 
-    # 1. idempotency — a matching chequestrans already exists ⇒ no writes. But
-    #    first prove the invoice HEADER reflects its allocations; a header that
-    #    lags Σ docvaluepaynow means an earlier write half-landed → never mark
-    #    'written' over it silently (surface for manual repair instead).
+    # 1. routing — a matching chequestrans already exists ⇒ no new link (record it, or top
+    #    it up). First prove the invoice HEADER reflects its allocations; a header that lags
+    #    Σ docvaluepaynow means an earlier write half-landed → never mark 'written' over it
+    #    silently (surface for manual repair instead). This read is only the route: the
+    #    guard that decides is re-run inside the write transaction (D-06), so `force`
+    #    can never produce a second link.
     exists = _scalar(plan['statements'][0]['sql'])
     if exists and not force:
         alloc_sum = _dec(_scalar(
@@ -485,72 +696,11 @@ def _live_write(conn, allocation: Allocation, plan: dict, result: dict, force: b
         result.update({'written': True, 'already_present': True})
         return
 
-    # 2. re-validate against live SOFTECH — invoice side
-    cur.execute(plan['statements'][1]['sql'])
-    inv = cur.fetchone()
-    if not inv:
-        raise ReconWriteError('invoice not found in SOFTECH at write time')
-    live_docvalue, live_paid = _dec(inv[0]), _dec(inv[1])
-    bcrate = _dec(inv[3]) if inv[3] is not None else Decimal('1')
-    if bcrate not in (Decimal('0'), Decimal('1')):
-        raise ReconWriteError(f'foreign-currency invoice (bcrate {bcrate}) — not auto-written')
-    amount = _dec(allocation.amount)
-    if live_paid + amount > live_docvalue + Decimal('0.01'):
-        raise ReconWriteError(
-            f'allocation {amount} would over-pay invoice '
-            f'(live paid {live_paid} + {amount} > docvalue {live_docvalue})')
-    new_paid = live_paid + amount
-    fat = '90' if new_paid >= live_docvalue else '15'
-
-    # 2b. re-validate — voucher side: never allocate more than the voucher holds
-    cheq_value = _scalar(
-        f"SELECT cheqvalue FROM {DB}.cheques WHERE cheqsno={cheqsno} "
-        f"AND branchcode='{cheqbranch}'")
-    if cheq_value is None:
-        raise ReconWriteError('voucher not found in SOFTECH at write time')
-    # signed like SOFTECH netting: in a مدفوعات a return row is a credit; in a
-    # مقبوضات the return row is what the refund pays
-    ret_sign, pur_sign = ('1', '-1') if allocation.payment.is_receipt else ('-1', '1')
-    cheq_used = _dec(_scalar(
-        f"SELECT SUM(CASE WHEN doccode='120' THEN {ret_sign} ELSE {pur_sign} END * docvaluepaynow) "
-        f"FROM {DB}.chequestrans WHERE cheqsno={cheqsno} AND cheqbranchcode='{cheqbranch}'"))
-    effect = allocation.payment.allocation_effect(amount, allocation.invoice.is_return)
-    if cheq_used + effect > _dec(cheq_value) + Decimal('0.01'):
-        raise ReconWriteError(
-            f'allocation {amount} would over-allocate voucher {cheqbranch}/{cheqsno} '
-            f'(already {cheq_used} of {cheq_value})')
-
-    def _write_steps():
-        # 3. INSERT chequestrans FIRST (idempotency key; reversible — no trigger).
-        #    Rebuilt against LIVE paid: docvaluepaid = what is still owed before this voucher.
-        cur.execute(_chequestrans_insert_sql(
-            cheqsno, ib, dc, dn, dd, payment_usercode(allocation), amount,
-            live_docvalue - live_paid, cheqbranch))
-        result['steps'].append('chequestrans_insert')
-        # 4. verify-readback the allocation BEFORE touching the header
-        if _scalar(plan['statements'][-1]['sql']) is None:
-            raise ReconWriteIntegrityError('chequestrans did not land (readback empty) — STOP')
-        # 5. UPDATE stktransm header (recomputed against live paid)
-        cur.execute(
-            f"UPDATE {DB}.stktransm SET fatcurrentstatus='{fat}', "
-            f"docvaluepay={new_paid}, docvaluepaybc={new_paid} WHERE {inv_key}")
-        result['steps'].append('stktransm_update')
-        # 6. verify-readback the header
-        hdr = _dec(_scalar(f"SELECT docvaluepay FROM {DB}.stktransm WHERE {inv_key}"))
-        if abs(hdr - new_paid) > Decimal('0.01'):
-            raise ReconWriteIntegrityError(
-                f'stktransm header did not update (docvaluepay {hdr} ≠ {new_paid}) — STOP')
-
-    # INSERT + header UPDATE as ONE transaction; a failed rollback is proven, not assumed
-    _atomic(conn, cur, result, work=_write_steps,
-            restored=lambda q: (not q(plan['statements'][0]['sql'] + ' AT ISOLATION 0')
-                                and abs(_dec(q(f"SELECT docvaluepay FROM {DB}.stktransm WHERE {inv_key} AT ISOLATION 0"))
-                                        - live_paid) <= Decimal('0.01')))
+    # 2. lock, re-check and write — one transaction
+    _write_in_tran(conn, cur, allocation, plan, result)
     hdr_after = _dec(_scalar(f"SELECT docvaluepay FROM {DB}.stktransm WHERE {inv_key}"))
-
     _mark_written(allocation, header_paid=hdr_after)
-    result.update({'written': True, 'projected_docvaluepay': str(new_paid),
-                   'fatcurrentstatus': fat})
+    result['written'] = True
 
 
 # ── reversal (GATED) — undo an allocation WE wrote ────────────────────────────

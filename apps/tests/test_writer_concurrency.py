@@ -238,6 +238,10 @@ class _SharedFakeSoftech:
     def fetchone(self):
         return self.fake.fetchone()
 
+    @property
+    def rowcount(self):                         # the writer requires exactly 1 on its UPDATE (D-06)
+        return self.fake.rowcount
+
     def execute(self, sql):
         if sql.lstrip().upper().startswith('INSERT') and 'chequestrans' in sql:
             self._insert(None, 'chequestrans', sql)

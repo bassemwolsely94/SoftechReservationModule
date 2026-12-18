@@ -1492,6 +1492,8 @@ SCREENS = [
             T('الشريط فوق بيقول آخر تشغيل للتسوية إمتى (بيشتغل كل يوم الصبح بعد سحب السداد من SOFTECH). لو أصفر يبقى المقترحات ممكن تكون قديمة.', 'The bar at the top says when reconciliation last ran (every morning after the payments are pulled from SOFTECH). Amber means the proposals may be out of date.'),
             T('«🖊 كتابة في SOFTECH» خطوة منفصلة بعد الاعتماد، للمدير فقط. وهي معطّلة بإعداد في السيرفر: تعرض «تشغيل تجريبي» ولا تكتب شيئاً.',
               '"🖊 Write to SOFTECH" is a separate step after approval, admins only. While a server setting keeps it off it shows a "dry run" and writes nothing.'),
+            T('وقت الكتابة النظام بيقرا الفاتورة من SOFTECH من جديد ويقفلها لحد ما يخلص. لو حد سدد جزء منها من وقت الاعتماد والمتبقي مبقاش يكفي المبلغ، أو الربط ده لقاه موجود أصلاً، مفيش حاجة بتتكتب: بيظهر «would over-pay invoice» أو «already in SOFTECH» ويتسجّل «تعارض» بالرصيد وقت الاعتماد والرصيد دلوقتي. راجع المطابقة قبل ما تحاول تاني.',
+              'At write time the system re-reads the invoice from SOFTECH and locks it until it is done. If someone paid part of it since the approval and the remaining balance no longer covers the amount, or the link is already there, nothing is written: it shows «would over-pay invoice» or «already in SOFTECH» and records a «conflict» with the balance at approval and the balance now. Review the match before trying again.'),
             T('في «الاستثناءات»: علّم الحالات بالمربع أو مسافة، وShift+نقر (أو Shift+↑/↓) يعلّم مدى كامل، والمربع «تحديد الكل» يعلّم كل الصفحة. شريط القرار يظهر أسفل الشاشة بعد التعليم؛ المقترحات (الاعتماد/الكتابة) ليها تحديدها المنفصل.',
               'In "Exceptions": tick cases with the box or Space, Shift+click (or Shift+↑/↓) ticks a whole range, and "Select all" ticks the page. The decision bar appears at the bottom once rows are ticked; Proposals (approve/write) keep their own separate selection.'),
         ],
@@ -1684,7 +1686,8 @@ SCREENS = [
              'open_hint': T('تبويب «غير المسددة (للمالية)».', 'The "Unpaid (for finance)" tab.')},
         ],
         'updated': '2026-12-18',
-        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
+        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل. وكمان: الكتابة في SOFTECH بتقرا الفاتورة وتقفلها جوه نفس العملية، ولو الرصيد اتغيّر ومبقاش يكفي بتترجع من غير ما تكتب حاجة وتتسجّل «تعارض». وقبلها: سند القبض من المورد (استرداد) بيزوّد الرصيد بدل ما يقلله، ومش بيظهر كدفعة في «المدفوعات غير المكتملة» سواء اتسحب قبل التعديل أو بعده؛ العملاء نوع 10 بس',
+                         'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it. Also: writing to SOFTECH now reads and locks the invoice inside the same transaction; if the balance changed and no longer covers it, the write is undone with nothing written and recorded as a «conflict». Before that: a receipt from a supplier (refund) now raises the balance instead of lowering it, and is not listed as a payment under "incomplete payments" whether it was mirrored before or after the fix; customers are type 10 only'),
     },
     {
         'key': 'finance.gl_close',
