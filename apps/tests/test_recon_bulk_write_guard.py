@@ -35,6 +35,13 @@ class BulkWriteSelectionGuardTests(TestCase):
     def test_non_digit_candidate_ids_refused(self):
         self._refused({'candidate_ids': ['x', 'y']})
 
+    def test_string_candidate_ids_refused(self):
+        # a string is never iterated into digits ("123" -> 1, 2, 3)
+        self._refused({'candidate_ids': '123'})
+
+    def test_int_candidate_ids_refused(self):
+        self._refused({'candidate_ids': 5})
+
     def test_no_ids_and_no_all_refused(self):
         self._refused({})
 

@@ -174,8 +174,9 @@ export function useDisplayedRows(rows) {
  *   onOpen(row) runs on a row click or Enter; renderOpen(row) draws under the row whose key is openKey.
  *   gridKey (opt-in): movable columns saved per user (useColumnOrder); a column with `pinned: true` stays put.
  *   onToggle / onExtend / onSelectAll (opt-in): spread `sel.kbProps` of useRowSelection for Space, Shift+↑/↓, Ctrl+A.
- *   rowClass(row) (opt-in): extra classes per row (ticked / faded). Rows sort here, so selection ranges follow the
- *   order the rows are passed in, which is the default order.
+ *   rowClass(row) (opt-in): extra classes per row (ticked / faded). Rows sort here, so the order on screen is not the
+ *   order passed in: report it with onSorted (the displayed rows) and build selection ranges from that
+ *   (useDisplayedRows), never from the rows prop.
  */
 export function Grid({ columns, rows, getKey = r => r.id, defaultSort = null, onOpen, openKey = null, renderOpen, empty = 'لا توجد بيانات', gridKey, onToggle, onSelectAll, onExtend, rowClass, onSorted, ...rest }) {
   const getValue = useCallback((row, key) => {

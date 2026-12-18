@@ -2582,6 +2582,9 @@ class InsuranceClaimViewSet(viewsets.ModelViewSet):
         raw_ids        = request.data.get('line_ids', None)
         line_ids = None
         if raw_ids is not None:
+            if not isinstance(raw_ids, list):
+                return Response({'error': 'line_ids يجب أن تكون قائمة أرقام'},
+                                status=status.HTTP_400_BAD_REQUEST)
             try:
                 line_ids = {int(x) for x in raw_ids}
             except (TypeError, ValueError):

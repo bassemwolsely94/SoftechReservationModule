@@ -771,7 +771,9 @@ def bulk_write_softech(request):
     # Refused here, before the writer flag check and before any SOFTECH connection.
     body_ids = request.data.get('candidate_ids')
     if body_ids is not None:
-        cand_ids = [int(x) for x in (body_ids or []) if str(x).isdigit()]
+        if not isinstance(body_ids, list):
+            return Response({'detail': 'لا توجد صفوف محددة للكتابة'}, status=400)
+        cand_ids =[int(x) for x in (body_ids or []) if str(x).isdigit()]
         if not cand_ids:
             return Response({'detail': 'لا توجد صفوف محددة للكتابة'}, status=400)
     else:

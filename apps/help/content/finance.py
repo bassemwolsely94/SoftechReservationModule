@@ -850,7 +850,7 @@ SCREENS = [
              'open_hint': T('افتح قيداً أو «+ قيد يدوي».', 'Open an entry or "+ Manual entry".')},
         ],
         'updated': '2026-12-18',
-        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
+        'change_note': T('اعتماد القيود بقى من شريط التحديد المشترك تحت الجدول: القيود بتتعتمد بترتيب التاريخ ثم الرقم مهما كان ترتيب التعليم، والحد ٥٠٠ في المرة، والقيد المرفوض أو اللي مجاوبش السيرفر عليه بيفضل معلّم وسببه تحت سطره.', 'Approving entries now uses the shared selection bar under the table: entries are approved by date then id whatever order you ticked them in, at most 500 at a time, and an entry that is refused or gets no answer stays ticked with its reason under the row.'),
     },
     {
         'key': 'finance.gl_parties',
