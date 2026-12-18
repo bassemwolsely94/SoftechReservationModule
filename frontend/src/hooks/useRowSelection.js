@@ -49,7 +49,7 @@ export default function useRowSelection({ rows, visibleRows, getKey, isSelectabl
   const lastCount = useRef(0)
   // resetKey changed: forget the ticks (no effect needed); say so if there were any
   if (!fresh) {
-    setState({ resetKey, keys: EMPTY, anchor: null, note: lastCount.current > 0 })
+    setState({ resetKey, keys: EMPTY, anchor: null, note: lastCount.current > 0 || state.note })
     lastCount.current = 0
   } else {
     lastCount.current = selected.size

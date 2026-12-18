@@ -118,6 +118,16 @@ describe('FollowUpsPage list selection', () => {
     expect(cardOf(1).className).not.toContain('opacity-50')
   })
 
+  it('apply preset leaves the done rows faded in place', async () => {
+    await openList()
+    followupsApi.bulkAction.mockResolvedValue({ data: { processed: 1, errors: [] } })
+    fireEvent.click(box(1))
+    fireEvent.click(bar().querySelector('[data-tour="followups-tasks-bulk-preset"]'))
+    fireEvent.click(await screen.findByText('✅ أكّد الحضور للفرع'))
+    await waitFor(() => expect(followupsApi.bulkAction).toHaveBeenCalledWith([1], 'apply_preset', { preset_id: 'confirmed_visit', note: '' }))
+    await waitFor(() => expect(cardOf(1).className).toContain('opacity-50'))
+  })
+
   it('a status-tab change clears the ticks with the note and shows no actions', async () => {
     await openList()
     fireEvent.click(box(1))

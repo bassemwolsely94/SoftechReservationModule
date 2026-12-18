@@ -1093,8 +1093,8 @@ SCREENS = [
             T('الشحنة يجب أن تُستلم في SOFTECH قبل انتهاء مهلة الإلغاء، وإلا تظهر «انتهت مهلة الإلغاء — يجب الاستلام».',
               'The shipment must be received in SOFTECH before its cancellation window ends, otherwise "cancellation window over — must receive" appears.'),
             T('«بطاقة مساءلة الفروع» أسفل الصفحة تعرض أداء كل فرع في الاستلام والمخزون العائم.', 'The "branch accountability card" at the bottom shows each branch\'s receiving performance and floating stock.'),
-            T('علّم الشحنات بالمربع أو مسافة، وShift+نقر (أو Shift+↑/↓) يعلّم مدى كامل، ومربع العنوان يعلّم كل الظاهر. شريط ورقة التجميع/الترصيص يظهر أسفل الشاشة بعد التعليم، والتصدير ما بيلغيش التحديد عشان تطلّع الورقة التانية لنفس الشحنات. تغيير الفلتر أو الترتيب يلغي التحديد.',
-              'Tick shipments with the box or Space, Shift+click (or Shift+↑/↓) ticks a whole range, and the header box ticks everything shown. The picking/stocking sheet bar appears at the bottom once rows are ticked; exporting keeps the ticks so you can export the other sheet for the same shipments. Changing the filter or the sort clears the ticks.'),
+            T('علّم الشحنات بالمربع، وShift+نقر يعلّم مدى كامل، ومربع العنوان يعلّم كل الظاهر. شريط ورقة التجميع/الترصيص يظهر أسفل الشاشة بعد التعليم، والتصدير ما بيلغيش التحديد عشان تطلّع الورقة التانية لنفس الشحنات. تغيير الفلتر أو الترتيب يلغي التحديد.',
+              'Tick shipments with the box, Shift+click ticks a whole range, and the header box ticks everything shown. The picking/stocking sheet bar appears at the bottom once rows are ticked; exporting keeps the ticks so you can export the other sheet for the same shipments. Changing the filter or the sort clears the ticks.'),
         ],
         'related': ['transfers.list', 'transfers.pick_zones'],
         'tour': [

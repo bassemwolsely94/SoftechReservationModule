@@ -249,8 +249,8 @@ SCREENS = [
               'The phone appears masked (●●●) if your role may not see it; then the WhatsApp button is hidden.'),
             T('لا تغلق المهمة «مكتمل» إلا لو العميل اشترى أو أكد فعلاً؛ لو اشترى من فرع آخر ستُغلق تلقائياً.',
               'Only mark a task "Done" if the customer bought or really confirmed; if they bought at another branch it closes automatically.'),
-            T('في عرض «☰ قائمة»: علّم المهام بالمربع أو مسافة، وShift+نقر (أو Shift+↑/↓) يعلّم مدى كامل، والمربع فوق القائمة يعلّم كل الظاهر. شريط الإجراءات يظهر أسفل الشاشة بعد التعليم؛ اللي تعذّر يفضل معلّماً وسببه تحت الكارت.',
-              'In "☰ List" view: tick tasks with the box or Space, Shift+click (or Shift+↑/↓) ticks a whole range, and the box above the list ticks everything shown. The action bar appears at the bottom once rows are ticked; a task that failed stays ticked with its reason under the card.'),
+            T('في عرض «☰ قائمة»: علّم المهام بالمربع، وShift+نقر يعلّم مدى كامل، والمربع فوق القائمة يعلّم كل الظاهر. شريط الإجراءات يظهر أسفل الشاشة بعد التعليم؛ اللي تعذّر يفضل معلّماً وسببه تحت الكارت.',
+              'In "☰ List" view: tick tasks with the box, Shift+click ticks a whole range, and the box above the list ticks everything shown. The action bar appears at the bottom once rows are ticked; a task that failed stays ticked with its reason under the card.'),
         ],
         'related': ['followups.reminders', 'customers.detail', 'chronic.classifier'],
         'tour': [

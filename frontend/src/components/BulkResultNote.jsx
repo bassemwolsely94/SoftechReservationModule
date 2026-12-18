@@ -5,7 +5,7 @@ export default function BulkResultNote({ result, verb = 'تم', labelOf = id => 
   return (
     <div role="status" data-testid={testId} className="mb-3 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm">
       <span className={failed.length ? 'text-amber-700' : 'text-green-700'}>
-        {verb} {done.length}{failed.length ? ` · تعذّر ${failed.length} (ما زالت محددة):` : ''}
+        {verb} {done.length}{failed.length ? ` · تعذّر ${failed.length} (ما زالت محددة)${listFailures ? ':' : ''}` : ''}
       </span>
       {onClose && <button type="button" onClick={onClose} className="ms-2 text-xs text-gray-400 hover:text-gray-600">✕</button>}
       {listFailures && failed.length > 0 && (

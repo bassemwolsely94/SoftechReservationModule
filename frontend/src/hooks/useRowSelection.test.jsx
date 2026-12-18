@@ -76,6 +76,17 @@ describe('useRowSelection', () => {
     expect(result.current.clearedNote).toBeNull()
   })
 
+  it('two resetKey changes in a row (filter + page reset) keep the note', () => {
+    vi.useFakeTimers()
+    const { result, rerender } = setup()
+    act(() => result.current.toggle(1))
+    rerender({ rows: ROWS, resetKey: 'b' })
+    rerender({ rows: ROWS, resetKey: 'c' })
+    expect(result.current.clearedNote).toBe(NOTE)
+    act(() => { vi.advanceTimersByTime(4000) })
+    expect(result.current.clearedNote).toBeNull()
+  })
+
   it('the note shows when rows swap to [] in the same render as the resetKey change', () => {
     const { result, rerender } = setup()
     act(() => result.current.toggle(1))

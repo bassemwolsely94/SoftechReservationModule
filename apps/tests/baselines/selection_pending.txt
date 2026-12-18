@@ -1,5 +1,5 @@
 # Selection screens not yet on useRowSelection (table UX wave 2, spec docs/superpowers/specs/2026-12-17-table-ux-design.md). Only shrinks.
-# Lines with no reason are converted in this wave.
+# Every remaining entry carries a `# reason:` (wave 2b, a later wave, or not row selection).
 # note: ReconciliationPage left this list when its exceptions grid converted (wave 2a, Task 7); its candidates grid stays wave 2b (SOFTECH write/reverse) and has NO guard coverage until then.
 # reason: wave 2b — SOFTECH write (item origin/discount class)
 frontend/src/pages/DiscountAlignmentPage.jsx

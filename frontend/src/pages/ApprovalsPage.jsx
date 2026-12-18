@@ -255,7 +255,7 @@ export default function ApprovalsPage() {
         <div className="mb-3 rounded-xl border border-gray-200 bg-white p-3 text-sm" role="status" data-testid="approvals-bulk-result">
           <span className={bulkResult.failed.length ? 'text-amber-700' : 'text-green-700'}>
             {bulkResult.decision === 'approved' ? 'تمت الموافقة على' : 'تم رفض'} {bulkResult.done.length}
-            {bulkResult.failed.length ? ` · تعذّر ${bulkResult.failed.length} (ما زالت محددة):` : ''}
+            {bulkResult.failed.length ? ` · تعذّر ${bulkResult.failed.length} (ما زالت محددة)` : ''}
           </span>
         </div>
       )}

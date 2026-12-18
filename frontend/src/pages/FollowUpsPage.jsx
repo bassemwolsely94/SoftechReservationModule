@@ -48,7 +48,7 @@ import SelectionBar from '../components/SelectionBar'
 import { settleBulk } from '../utils/bulkSettle'
 
 const getTaskKey = t => t.id
-// bulk action → the status the task ends in (pin/unpin/apply_preset change no status, so nothing is marked acted)
+// bulk action → the status the task ends in (pin/unpin change no status, so nothing is marked acted; apply_preset ends in the chosen preset's result_status)
 const ACTED_STATUS = { mark_called: 'called', mark_done: 'done', mark_missed: 'missed', cancel: 'cancelled' }
 
 // ─────────────────────────────────────────────
@@ -2221,6 +2221,7 @@ export default function FollowUpsPage() {
         ? { done: sent.filter(id => !errIds.includes(id)), failed: errors.map(e => ({ id: e.task_id, detail: e.error })) }
         : { done: [], failed: [], partial: { ok: processed, skipped: Math.max(sent.length - processed, 1) } }
       const status = ACTED_STATUS[action]
+        ?? (action === 'apply_preset' ? LOCAL_PRESETS.find(p => p.id === opts?.preset_id)?.result_status : undefined)
       const map = settleBulk(result, {
         selection: sel, acted: status ? acted : undefined, rowOf: id => acted.rows.find(t => t.id === id),
         doneResult: status, doneRow: t => ({ ...t, status }),
