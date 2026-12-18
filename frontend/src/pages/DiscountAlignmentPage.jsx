@@ -408,10 +408,10 @@ export default function DiscountAlignmentPage() {
       <SelectionBar selection={sel} testId="alignment-bulk-bar">
         <div data-tour="pricing-alignment-bulk" className="flex flex-wrap items-center gap-2">
           {/* Lead action — apply each item's own family-aware suggestion */}
-          <button data-tour="pricing-alignment-apply-suggested-softech" onClick={doApplySuggestions} disabled={applyMut.isLoading || overCap || selWithSugg.length === 0}
+          <button data-tour="pricing-alignment-apply-suggested-softech" onClick={doApplySuggestions} disabled={applyMut.isPending || overCap || selWithSugg.length === 0}
             className="text-xs px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 disabled:opacity-40"
             title="يُعيَّن لكل صنف المنشأ/تصنيف الخصم المطابق لفئته (محلى/مستورد…) ونسبته">
-            {applyMut.isLoading ? '⏳ جارٍ...' : `✨ تطبيق المقترح لكل صنف (${selWithSugg.length})`}
+            {applyMut.isPending ? '⏳ جارٍ...' : `✨ تطبيق المقترح لكل صنف (${selWithSugg.length})`}
           </button>
           <span className="text-gray-300">|</span>
           <span className="text-[11px] text-gray-500">أو تعيين مُوحَّد:</span>
@@ -436,9 +436,9 @@ export default function DiscountAlignmentPage() {
               </option>
             ))}
           </select>
-          <button data-tour="pricing-alignment-apply-softech" onClick={doApply} disabled={applyMut.isLoading || overCap}
+          <button data-tour="pricing-alignment-apply-softech" onClick={doApply} disabled={applyMut.isPending || overCap}
             className="text-xs px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 disabled:opacity-50">
-            {applyMut.isLoading ? '⏳ جارٍ الكتابة...' : '✔ تطبيق على SOFTECH'}
+            {applyMut.isPending ? '⏳ جارٍ الكتابة...' : '✔ تطبيق على SOFTECH'}
           </button>
           {overCap && <span className="text-xs text-amber-700">الحد ١٠٠٠ صنف في المرة</span>}
         </div>

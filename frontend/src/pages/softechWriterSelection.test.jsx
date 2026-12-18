@@ -132,6 +132,20 @@ describe('DiscountAlignmentPage selection', () => {
     expect(boxOf('صنف 1').checked).toBe(false)
   })
 
+  it('the SOFTECH apply buttons are disabled and show ⏳ while the request is in flight', async () => {
+    fx.fns.alignmentApply = () => new Promise(() => {})
+    show(<DiscountAlignmentPage />)
+    await screen.findByText('صنف 1')
+    fireEvent.click(header())
+    fireEvent.click(suggestBtn())
+    const dlg = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dlg).getByRole('button', { name: 'تطبيق فى SOFTECH' }))
+    const lead = () => bar().querySelector('[data-tour="pricing-alignment-apply-suggested-softech"]')
+    await waitFor(() => expect(lead().disabled).toBe(true))
+    expect(lead().textContent).toContain('⏳')
+    expect(within(bar()).getByRole('button', { name: /جارٍ الكتابة/ }).disabled).toBe(true)
+  })
+
   it('above 1000 ticked both buttons are disabled with «الحد ١٠٠٠ صنف في المرة»', async () => {
     fx.alignmentScan = { rows: Array.from({ length: 1001 }, (_, i) => item(i + 1)), stats: {} }
     show(<DiscountAlignmentPage />)
@@ -199,6 +213,36 @@ describe('InvoicePage selection', () => {
     expect(pushBtn().disabled).toBe(true)
     fireEvent.change(typed(), { target: { value: '1' } })
     expect(pushBtn().disabled).toBe(false)
+  })
+
+  it('a dry-run answer (writer off) is not done: the card stays ticked, not faded, with the preview reason', async () => {
+    fx.fns.pushBatch = () => Promise.resolve({ data: { total: 1, succeeded: 1, failed: 0, results: [
+      { id: 4, ok: true, mode: 'dry_run', wrote_to_softech: false, supplier: 'مورد 4' },
+    ] } })
+    show(<InvoicePage />)
+    await screen.findByText('مورد 4')
+    fireEvent.click(boxOf('مورد 4'))
+    fireEvent.change(typed(), { target: { value: '1' } })
+    fireEvent.click(pushBtn())
+    await screen.findByText('نتيجة ترحيل الدفعة')
+    expect(boxOf('مورد 4').checked).toBe(true)
+    expect(cardOf('مورد 4').textContent).toContain('معاينة (الترحيل غير مُفعّل)')
+    expect(cardOf('مورد 4').textContent).not.toContain('اترحّلت')
+    expect(cardOf('مورد 4').className).not.toContain('opacity-50')
+  })
+
+  it('a re-tick after a filter reset needs a fresh typed count', async () => {
+    show(<InvoicePage />)
+    await screen.findByText('مورد 4')
+    fireEvent.click(boxOf('مورد 4'))
+    fireEvent.change(typed(), { target: { value: '1' } })
+    expect(pushBtn().disabled).toBe(false)
+    fireEvent.click(screen.getByText('✓ نظيفة'))
+    await waitFor(() => expect(bar().textContent).toContain('تم إلغاء التحديد بعد تغيير الفلتر'))
+    await screen.findByText('مورد 4')
+    fireEvent.click(boxOf('مورد 4'))
+    expect(typed().value).toBe('')
+    expect(pushBtn().disabled).toBe(true)
   })
 
   it('a failed invoice stays ticked with its reason; a pushed one fades; the result modal still shows', async () => {

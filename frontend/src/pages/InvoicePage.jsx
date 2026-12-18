@@ -1519,6 +1519,8 @@ export default function InvoicePage() {
   const isSelectable = useCallback(inv => PUSHABLE.has(inv.status) && !actedOf(inv.id), [actedOf])
   const sel = useRowSelection({ rows: listRows, getKey: getInvoiceKey, isSelectable, resetKey })
   const failures = failedBy.key === resetKey ? failedBy.map : {}
+  // a filter reset must not leave an old typed count or warnings reason behind
+  useEffect(() => { setBatchTyped(''); setBatchReason('') }, [resetKey])
   const runBatchPush = async () => {
     const ids = pushOrder(listRows, sel.selected)
     if (!ids.length) return
@@ -1531,14 +1533,18 @@ export default function InvoicePage() {
       setBatchResult(r.data)
       // a pushed invoice fades in place; one that failed (or got no answer) stays ticked with its reason
       const byId = new Map((r.data.results || []).map(x => [x.id, x]))
-      const done = ids.filter(id => byId.get(id)?.ok)
-      const failed = ids.filter(id => !byId.get(id)?.ok).map(id => {
+      // done = really posted (or already posted); a dry run answers ok without writing, so it is NOT done
+      const posted = x => !!x && !!x.ok && (x.wrote_to_softech || x.already_finalized || x.mode === 'idempotent')
+      const done = ids.filter(id => posted(byId.get(id)))
+      const failed = ids.filter(id => !posted(byId.get(id))).map(id => {
         const x = byId.get(id)
-        return { id, detail: x ? (x.error || x.detail || 'فشل') : 'لم يصل رد من السيرفر' }
+        if (!x) return { id, detail: 'لم يصل رد من السيرفر' }
+        if (x.ok && (x.mode === 'dry_run' || x.dry_run)) return { id, detail: 'معاينة (الترحيل غير مُفعّل)' }
+        return { id, detail: x.error || x.detail || (x.ok ? 'لم يُكتب في SOFTECH' : 'فشل') }
       })
       const map = settleBulk({ done, failed }, {
         selection: sel, acted,
-        rowOf: id => ({ ...listRows.find(inv => inv.id === id), status: 'finalized', softech_docnumber: byId.get(id)?.docnumber }),
+        rowOf: id => ({ ...listRows.find(inv => inv.id === id), status: byId.get(id)?.status || 'finalized', softech_docnumber: byId.get(id)?.docnumber }),
         doneResult: 'pushed',
       })
       setFailedBy({ key: resetKey, map })
