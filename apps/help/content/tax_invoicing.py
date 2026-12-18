@@ -194,14 +194,16 @@ SCREENS = [
                        'Upload an xlsx file, read its columns, then map each field to its column by hand; nothing is guessed from header names. "Preview without saving" shows the counts, errors and conflicts and writes nothing, and applying does exactly what you saw. VAT in the file stays an input until the accountant confirms it.')},
             {'key': 'codes', 'title': T('🔖 أكواد المصلحة', '🔖 ETA codes'),
              'body': T('الصنف بلا كود معتمد يوقف كل مستند هو عليه. «فحص الأكواد» يسأل المصلحة هل تملك كل كود في المنظومة الحالية. اختر الأصناف التي تحتاج كوداً ثم «تجهيز طلبات»: يُكوَّن لكل صنف كودنا الداخلي EG-رقم التسجيل-كود الصنف تحت كود GPC من 8 أرقام، ولا يُرسل شيء. '
-                       'من يملك الاعتماد النهائي يختار الطلبات ويكتب عددها ثم «إرسال للمصلحة». «تحديث الحالة من المصلحة» يسأل عن قرارها: الاعتماد يجعل كود الصنف معتمداً، والرفض يتركه موقوفاً ويسمح بطلب جديد. '
+                       'التحديد في كل قائمة: مربع رأس العمود يحدد كل الظاهر، وShift+نقر أو Shift+↑/↓ يحدد مدى، والمسافة تحدد الصف، وتغيير البحث أو الحالة يلغي التحديد. الأزرار في الشريط أسفل القائمة. بعد التجهيز يبقى الصنف باهتاً، وما تُرك يبقى محدداً وسببه تحته. '
+                       'من يملك الاعتماد النهائي يحدد الطلبات ويكتب عدد المحدد ثم «إرسال للمصلحة» من الشريط: يظهر «اختبار n · إنتاج m»، ولا يُرسل اختبار وإنتاج معاً («ابعت اختبار لوحده وإنتاج لوحده»)، و٢٠٠ طلب على الأكثر في المرة. بعد الإرسال تُقرأ القائمة من جديد: ما صار «لدى المصلحة» يبهت، وما لم يُرسل يبقى محدداً بسببه (أو بسبب التوقف). «تحديث الحالة من المصلحة» يسأل عن قرارها: الاعتماد يجعل كود الصنف معتمداً، والرفض يتركه موقوفاً ويسمح بطلب جديد. '
                        'النتيجة غير المؤكدة توقف الإرسال حتى الاستعلام. أعلى التبويب «منظومة المصلحة»: التجريبية أو الفعلية، والمفاتيح المفتوحة، و«اختبار الدخول».',
                        'An item with no approved code blocks every document it is on. "Check codes" asks ETA whether it holds each code in the system in use. Pick the items that need a code, then "Prepare requests": each gets our internal code EG-<tax id>-<item code> under an 8-digit GPC code, and nothing is sent. '
-                       'Someone who holds finalize ticks the requests, types their count, then "Send to the Authority". "Refresh status from the Authority" asks for its decision: approval makes the item code approved, rejection keeps it blocked and allows a new request. '
+                       'Selection in each list: the header box ticks everything shown, Shift+click or Shift+↑/↓ ticks a range, Space ticks the row, and changing the search or status clears the ticks. The buttons are in the bar under the list. After preparing, an item stays faded, and one that was left stays ticked with its reason under it. '
+                       'Someone who holds finalize ticks the requests, types the ticked count, then "Send to the Authority" in the bar: it shows "test n · production m", never sends test and production together ("send test alone and production alone"), and takes 200 requests at most per send. After a send the list is read again: requests now "with the Authority" fade, and ones not sent stay ticked with the reason (or the stop message). "Refresh status from the Authority" asks for its decision: approval makes the item code approved, rejection keeps it blocked and allows a new request. '
                        'An uncertain result stops sending until the status is refreshed. At the top, "Authority system" shows pre-production or production, the switches that are on, and "Test login".')},
             {'key': 'queue', 'title': T('🧮 طابور الترميز', '🧮 Coding queue'),
              'body': T('أصناف بيعت على إيصالات المنظومة الفعلية بلا كود، مرتبة بقيمة المبيعات. لكل صنف مقترح من مصادر شرائه (كوّد أو استبعد) ونسبة ضريبة من SOFTECH، وكلاهما مدخل فقط؛ قرارك هو ما يُحفظ ويُسجَّل بمن قرر ومتى. '
-                       'حدد الأصناف بالمسافة ثم Enter لقبول مقترح كل صنف (الصنف بلا مقترح يُترك)، أو C للتكويد أو K للاستبعاد. النسبة بالأحمر تحتاج تأكيداً: اختر 0 أو 14 ثم قرر الصنف وحده؛ القبول الجماعي معطل طالما في المختار صنف كهذا. '
+                       'حدد الأصناف بالمسافة أو بمربع رأس العمود (و Shift+↑/↓ لمدى)، وتغيير الصفحة أو الترتيب أو الفلتر يلغي التحديد، والأزرار في الشريط أسفل القائمة؛ الصنف المتروك يبقى محدداً وسببه تحته. ثم Enter لقبول مقترح كل صنف (الصنف بلا مقترح يُترك)، أو C للتكويد أو K للاستبعاد. النسبة بالأحمر تحتاج تأكيداً: اختر 0 أو 14 ثم قرر الصنف وحده؛ القبول الجماعي معطل طالما في المختار صنف كهذا. '
                        '«إعادة فتح» تحت تفاصيل الصنف (M أو الضغط عليه) تمسح القرار بسبب مكتوب وتُبقي نسبة الضريبة المؤكدة؛ لتغييرها عدّلها في تبويب «الأصناف». «ما لدى المصلحة» يعرض الأكواد المفعلة لدى المصلحة الفعلية وليست في ملف الأكواد. القرار وحده لا يُرسل شيئاً للمصلحة. '
                        'عمود «الفئة (GPC)» يقترح فئة كل صنف ومصدرها: قرارات سابقة لأصناف نفس العائلة، أو أكواد المصلحة لنفس العائلة، أو ملف الشركة، أو «دواء»، أو «اقتراح ذكي» بدرجة ثقته وسببه. '
                        'الذكاء الاصطناعي يقترح فقط والشخص يؤكد؛ وهو متوقف حتى يفعّله المالك، و«اقترح مرة أخرى» تقول ذلك؛ وهي تسأل عن 5 أصناف على الأكثر في المرة وتتوقف عند أول صنف لا يرد فيه المزود. «تغيير» يفتح بحثاً عن الفئة (↑↓ ثم Enter). الاقتراح الذكي غير عالي الثقة يُقرر صنفاً صنفاً. '
@@ -216,12 +218,12 @@ SCREENS = [
                        'إن كان في الملف الحالي تعديلات يدوية توقف الكتابة: «استورد التعديلات» يجعله نسختنا التالية (وإن نقصه أصناف مكوّدة تؤكد حذفها)، أو «اكتب فوقها» بسبب مكتوب يُسجَّل. '
                        'كل ليلة 03:00 يُقرأ الملف، ويُكتب إن كان المفتاح مفتوحاً. «الملف مفتوح في المحصّل» = لم يُكتب، أغلقه وأعد المحاولة. '
                        '«طلبات الإنتاج» تطلب الأكواد من منظومة المصلحة الفعلية: «جهّز الطلبات» (أو «جهّز الطلب» على صف الصنف) يكوّن طلباً لكل صنف قراره «يُكوَّد» من فئته وأسمائه، ولا يُرسل شيئاً؛ المتروك يظهر بسببه. '
-                       '«أرسل» لمن يملك الاعتماد النهائي، بعد كتابة عدد الطلبات، وهو مغلق حتى يفتح المالك مفتاح TAX_ETA_CODING_PRODUCTION_ENABLED. '
+                       '«أرسل المحدد (n)» لمن يملك الاعتماد النهائي، بعد تحديد الطلبات وكتابة عددها، ولا يُرسل شيء بلا تحديد؛ «أرسل كل الجاهز (m)» يحدد كل الجاهز فقط ثم تضغط «أرسل المحدد». بعد الإرسال تُقرأ القائمة: ما صار لدى المصلحة يبهت، وما لم يُرسل يبقى محدداً بسببه. وهو مغلق حتى يفتح المالك مفتاح TAX_ETA_CODING_PRODUCTION_ENABLED. '
                        'حتى تعتمد المصلحة أول طلب يُرسل طلب واحد فقط، ولا يُرسل غيره وهو لديها. الطلب المرفوض قبل الإرسال يظهر بسببه، و«إلغاء» بسبب مكتوب للطلب الجاهز أو غير المقبول. '
                        '«حدّث من المصلحة» يسأل عن قرارها: الاعتماد يجعل الصنف معتمداً وفي القائمة البيضاء، فتُعاد مراجعة الإيصالات والمسودات المحجوزة عليه. '
                        'إن رفضت المصلحة كود EGS وللصنف باركود GS1 صحيح يظهر «جرّب GS1» ليجهّز طلب GS1؛ لا يحدث ذلك وحده.',
                        'Items sold on production receipts with no code, biggest sales first. Each has a suggestion from where it was bought (code or keep out) and a VAT rate from SOFTECH; both are inputs only, and your decision is what is saved, with who and when. '
-                       'Tick items with Space, then Enter accepts each one’s suggestion (an item with none is left), or C to code and K to keep out. A red rate needs checking: pick 0 or 14, then decide that item on its own; bulk accept is off while the selection holds one. '
+                       'Tick items with Space or the header box (Shift+↑/↓ for a range); changing the page, sort or a filter clears the ticks, the buttons are in the bar under the list, and an item that was left stays ticked with its reason under it. Then Enter accepts each one’s suggestion (an item with none is left), or C to code and K to keep out. A red rate needs checking: pick 0 or 14, then decide that item on its own; bulk accept is off while the selection holds one. '
                        '"Reopen" in the item details (M or a click) clears the decision with a written reason and keeps the confirmed VAT rate; to change the rate, edit it on the items tab. "What ETA holds" lists codes active on ETA production that are not in the coding sheet. A decision alone sends nothing to ETA. '
                        'The "Category (GPC)" column suggests each item’s brick and where it came from: earlier decisions for items of the same family, ETA codes of the same family, the company sheet, "Medicine", or "AI suggestion" with its confidence and reason. '
                        'The AI only suggests; a person confirms. It is off until the owner turns it on, and "Suggest again" says so; it asks about 5 items at most at a time and stops at the first item the provider does not answer. "Change" opens a brick search (↑↓ then Enter). An AI suggestion that is not high-confidence is decided one item at a time. '
@@ -236,7 +238,7 @@ SCREENS = [
                        'If the current file has hand edits, writing stops: "Import the edits" makes it our next version (confirm if it drops coded items), or "Write over them" with a written, logged reason. '
                        'Each night at 03:00 the file is read, and written if the switch is on. "File open in the Invoicer" = not written; close it and try again. '
                        '"Production requests" asks ETA production for codes: "Prepare requests" (or "Prepare request" on an item row) drafts one per item decided "code" from its brick and names, and sends nothing; a skipped item shows why. '
-                       '"Send" is for those who hold finalize, after typing the number of requests, and it is off until the owner turns on TAX_ETA_CODING_PRODUCTION_ENABLED. '
+                       '"Send selected (n)" is for those who hold finalize, after ticking requests and typing their count; nothing is sent with no ticks, and "Send all ready (m)" only ticks every ready request, then you press "Send selected". After a send the list is read again: requests now with ETA fade, and ones not sent stay ticked with the reason. It is off until the owner turns on TAX_ETA_CODING_PRODUCTION_ENABLED. '
                        'Until ETA approves the first request, one request goes at a time and none while it is with ETA. A request refused before sending shows its reason; "Cancel" with a written reason works on a prepared or failed one. '
                        '"Refresh from ETA" asks for its decision: approval makes the item approved and white-listed, and the receipts and drafts held on it are checked again. '
                        'If ETA rejects an EGS code and the item has a valid GS1 barcode, "Try GS1" drafts a GS1 request; it never happens by itself.')},
@@ -492,9 +494,9 @@ SCREENS = [
             {'target': 'tax-invoicing-main-codes-requests', 'label': T('طلبات الأكواد', 'Code requests'),
              'text': T('كل طلب بحالته عند المصلحة. اضغط طلباً جاهزاً لتعديل GPC أو الاسم أو إلغائه قبل إرساله.', 'Each request with its status at ETA. Click a prepared request to correct its GPC or name, or cancel it before sending.')},
             {'target': 'tax-invoicing-main-codes-send', 'label': T('إرسال للمصلحة', 'Send to the Authority'),
-             'text': T('يرسل الطلبات المختارة واحداً واحداً. يحتاج كتابة عددها.', 'Sends the ticked requests one by one. Needs their count typed.'),
+             'text': T('يرسل الطلبات المحددة واحداً واحداً. يحتاج كتابة عدد المحدد؛ لا يخلط اختباراً بإنتاج، و٢٠٠ على الأكثر.', 'Sends the ticked requests one by one. Needs the ticked count typed; never mixes test and production, 200 at most.'),
              'warn': T('معطل طالما طلب الأكواد مغلق، والإرسال للمنظومة الفعلية يحتاج موافقة المالك.', 'Disabled while code requests are off; sending to production needs the owner’s switch.'),
-             'open_hint': T('لمن يملك الاعتماد النهائي، عند وجود طلبات جاهزة.', 'For those who hold finalize, when requests are prepared.')},
+             'open_hint': T('لمن يملك الاعتماد النهائي، بعد تحديد طلب جاهز واحد على الأقل.', 'For those who hold finalize, after ticking at least one prepared request.')},
             {'target': 'tax-invoicing-main-codes-check', 'label': T('فحص الأكواد لدى المصلحة', 'Check codes at the Authority'),
              'text': T('هل تملك المصلحة كود كل صنف في المنظومة الحالية؟ النتيجة تُحفظ باسم المنظومة، والكود غير الموجود يوقف بنوده فيها.',
                        'Does ETA hold each item code in the system in use? The answer is kept per system; a missing code blocks its lines there.')},
@@ -503,12 +505,14 @@ SCREENS = [
             {'target': 'tax-invoicing-main-codes-mirror', 'label': T('تجهيز تسجيلها', 'Prepare to register them'),
              'text': T('في المنظومة التجريبية فقط: يطلب تسجيل كودنا الحالي كما هو، لتحمله المستندات التجريبية. لا يغير الترميز الفعلي.',
                        'Test system only: asks to register our existing code as it is, so test documents can carry it. The real coding is unchanged.'),
-             'open_hint': T('بعد الفحص، عند وجود أكواد غير موجودة.', 'After a check, when codes are missing.')},
+             'open_hint': T('بعد الفحص، عند وجود أكواد غير موجودة، وبعد تحديد كود واحد على الأقل.', 'After a check, when codes are missing, and after ticking at least one.')},
             {'target': 'tax-invoicing-main-codes-refresh', 'label': T('تحديث الحالة من المصلحة', 'Refresh status from the Authority'),
              'text': T('يسأل المصلحة عن الطلبات المرسلة. قرارها وحده يغير ترميز الصنف.', 'Asks ETA about sent requests. Only its decision changes the item coding.')},
             {'target': 'tax-invoicing-queue-grid', 'label': T('طابور الترميز', 'Coding queue'),
-             'text': T('Enter يقبل مقترح المحدد، C كوّد، K استبعد. النسبة الحمراء تُختار ثم يُقرر الصنف وحده. السيرفر يسجل كل قرار.',
-                       'Enter accepts the selection’s suggestion, C codes, K keeps out. Pick a red rate, then decide that item alone. The server logs each decision.'),
+             'text': T('Enter يقبل مقترح المحدد (أو الصف الحالي إن لم يُحدد شيء)، C كوّد، K استبعد. مربع الرأس وShift+↑/↓ للتحديد، والأزرار في الشريط.',
+                       'Enter accepts the selection’s suggestion (or the current row if none is ticked), C codes, K keeps out. Header box and Shift+↑/↓ tick; buttons are in the bar.'),
+             'warn': T('النسبة الحمراء تُختار ثم يُقرر الصنف وحده. السيرفر يسجل كل قرار.',
+                       'Pick a red rate, then decide that item alone. The server logs each decision.'),
              'open_hint': T('تبويب «🧮 طابور الترميز».', 'The "🧮 Coding queue" tab.')},
             {'target': 'tax-invoicing-queue-brick', 'label': T('الفئة (GPC)', 'Category (GPC)'),
              'text': T('فئة مقترحة ومصدرها. الذكاء الاصطناعي يقترح فقط والشخص يؤكد، وهو متوقف حتى يفعّله المالك.',
@@ -529,11 +533,13 @@ SCREENS = [
                        'Only the owner turns the write switch on. "Write over them" erases the hand edits and is logged with its reason.'),
              'open_hint': T('داخل «ملف أكواد الإيصالات (المحصّل)» في تبويب «🧮 طابور الترميز».', 'Inside "Receipt codes file (Invoicer)" on the "🧮 Coding queue" tab.')},
             {'target': 'tax-invoicing-queue-production', 'label': T('طلبات الإنتاج', 'Production requests'),
-             'text': T('طلبات أكواد المنظومة الفعلية من قرارات «يُكوَّد». الإرسال مغلق حتى يفتحه المالك، ويحتاج الاعتماد النهائي وكتابة العدد، وأول طلب وحده.',
-                       'Production code requests from "code" decisions. Sending is off until the owner opens it, needs finalize and the typed count, and the first goes alone.'),
+             'text': T('طلبات أكواد المنظومة الفعلية من قرارات «يُكوَّد». «أرسل كل الجاهز» يحدد فقط ولا يرسل.',
+                       'Production code requests from "code" decisions. "Send all ready" only ticks.'),
+             'warn': T('الإرسال مغلق حتى يفتحه المالك، ويحتاج الاعتماد النهائي وتحديد الطلبات وكتابة العدد، وأول طلب وحده.',
+                       'Sending is off until the owner opens it; it needs finalize, ticked requests and the typed count, and the first goes alone.'),
              'open_hint': T('تبويب «🧮 طابور الترميز»، فوق «ملف أكواد الإيصالات».', 'The "🧮 Coding queue" tab, above "Receipt codes file".')},
         ],
-        'updated': '2026-12-17',
-        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
+        'updated': '2026-12-18',
+        'change_note': T('التحديد في أكواد المصلحة وطابور الترميز: مربع رأس العمود وShift لمدى، والأزرار في الشريط أسفل القائمة. «أرسل» بقى «أرسل المحدد» (لا يرسل شيئاً بلا تحديد) و«أرسل كل الجاهز» يحدد فقط. بعد الإرسال تُقرأ القائمة وما لم يُرسل يبقى محدداً بسببه.', 'Selection on ETA codes and the coding queue: a header box and Shift for a range, with the buttons in the bar under the list. "Send" is now "Send selected" (nothing goes with no ticks) and "Send all ready" only ticks. After a send the list is read again, and what was not sent stays ticked with its reason.'),
     },
 ]

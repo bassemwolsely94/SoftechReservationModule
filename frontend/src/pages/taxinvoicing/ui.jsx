@@ -2,7 +2,7 @@
  * Shared pieces of the Tax Invoicing screens (doc 36). Display only: every rule lives on the server,
  * and a refused action comes back here as its `detail` and `issues`.
  */
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { branchesApi } from '../../api/client'
 import SortTh from '../../components/SortTh'
@@ -152,18 +152,42 @@ export function ActionMsg({ msg }) {
 }
 
 /**
+ * The rows of a Grid in the order shown (after a header sort), for useRowSelection's `visibleRows`, so Shift ranges
+ * follow the screen. Returns [visibleRows, onSorted]; pass onSorted to Grid. Until Grid reports (or if the row set
+ * changed meanwhile) it is undefined and the selection uses the rows' own order.
+ */
+export function useDisplayedRows(rows) {
+  const [shown, setShown] = useState(null)
+  const visible = useMemo(() => {
+    if (!shown || shown.length !== rows.length) return undefined
+    const set = new Set(rows)
+    return shown.every(r => set.has(r)) ? shown : undefined
+  }, [shown, rows])
+  // Grid re-sorts on every render when its columns are rebuilt; keep the same array while the order is unchanged
+  const onSorted = useCallback(next => setShown(prev => (prev && prev.length === next.length && prev.every((r, i) => r === next[i]) ? prev : next)), [])
+  return [visible, onSorted]
+}
+
+/**
  * Sortable, keyboard-driven grid. Rows sort in the browser (the lists are capped on the server).
  *   columns: [{ key, label, type: 'text'|'number'|'date', value(row), render(row), className, sortable }]
  *   onOpen(row) runs on a row click or Enter; renderOpen(row) draws under the row whose key is openKey.
  *   gridKey (opt-in): movable columns saved per user (useColumnOrder); a column with `pinned: true` stays put.
+ *   onToggle / onExtend / onSelectAll (opt-in): spread `sel.kbProps` of useRowSelection for Space, Shift+↑/↓, Ctrl+A.
+ *   rowClass(row) (opt-in): extra classes per row (ticked / faded). Rows sort here, so the order on screen is not the
+ *   order passed in: report it with onSorted (the displayed rows) and build selection ranges from that
+ *   (useDisplayedRows), never from the rows prop.
  */
-export function Grid({ columns, rows, getKey = r => r.id, defaultSort = null, onOpen, openKey = null, renderOpen, empty = 'لا توجد بيانات', gridKey, ...rest }) {
+export function Grid({ columns, rows, getKey = r => r.id, defaultSort = null, onOpen, openKey = null, renderOpen, empty = 'لا توجد بيانات', gridKey, onToggle, onSelectAll, onExtend, rowClass, onSorted, ...rest }) {
   const getValue = useCallback((row, key) => {
     const col = columns.find(c => c.key === key)
     return col?.value ? col.value(row) : row?.[key]
   }, [columns])
   const { sorted, headerProps } = useSortableRows(rows, { defaultSort, getValue })
-  const kb = useGridKeyboard({ rows: sorted, getKey, onConfirm: onOpen })
+  // onToggle / onSelectAll / onExtend (opt-in, from useRowSelection's kbProps): Space, Ctrl+A, Shift+↑/↓
+  // onSorted(sorted): the order on screen, for a selection whose ranges must follow it (see useDisplayedRows)
+  useEffect(() => { onSorted?.(sorted) }, [sorted, onSorted])
+  const kb = useGridKeyboard({ rows: sorted, getKey, onConfirm: onOpen, onToggle, onSelectAll, onExtend })
   const co = useColumnOrder(gridKey, columns)
   const shown = gridKey ? co.ordered : columns
   const click = (e, row) => {
@@ -194,7 +218,7 @@ export function Grid({ columns, rows, getKey = r => r.id, defaultSort = null, on
             const rp = kb.rowProps(row)
             return [
               <tr key={key} {...rp} onClick={e => click(e, row)}
-                className={`border-b border-gray-100 ${onOpen ? 'cursor-pointer hover:bg-gray-50' : ''} ${rp.className}`}>
+                className={`border-b border-gray-100 ${onOpen ? 'cursor-pointer hover:bg-gray-50' : ''} ${rowClass ? rowClass(row) : ''} ${rp.className}`}>
                 {shown.map(c => (
                   <td key={c.key} className={`px-2 py-2 align-top ${c.className || ''}`}>
                     {c.render ? c.render(row) : (row[c.key] ?? '—')}

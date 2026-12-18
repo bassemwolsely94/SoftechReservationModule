@@ -10,12 +10,15 @@
  * An accountant-edited entry SOFTECH changed (ledger_error / edited_by_user, Ruling P23) shows both
  * versions side by side with «اعتماد نسخة سوفتيك» / «إبقاء تعديلي» (ledger.approve).
  */
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useCallback, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { glApi } from '../../../api/client'
 import useSortableRows from '../../../hooks/useSortableRows'
 import useGridKeyboard, { GRID_KEYS_HINT } from '../../../hooks/useGridKeyboard'
+import useRowSelection from '../../../hooks/useRowSelection'
+import SelectionBar from '../../../components/SelectionBar'
+import SelectAllBox from '../../../components/SelectAllBox'
 import SortTh from '../../../components/SortTh'
 import ColumnOrderReset from '../../../components/ColumnOrderReset'
 import useColumnOrder from '../../../hooks/useColumnOrder'
@@ -430,14 +433,25 @@ function RowActions({ ex, perms, onDone, onOpenRule, onRunStarted, onBusy }) {
   )
 }
 
+const getKey = r => r.id
+
+/** What «إعادة الترحيل» will really cover: the server redrafts the WHOLE date window and every source type of the
+ *  ticked documents (finance's own journal groups have no SOFTECH reader and add nothing), not only the ticked rows. */
+export function redraftWindow(rows) {
+  const docs = rows.map(r => r.doc).filter(d => d && d.source_type !== 'manual_import' && d.doc_date)
+  if (!docs.length) return null
+  const dates = docs.map(d => d.doc_date).sort()
+  const types = [...new Set(docs.map(d => d.source_type))].sort().map(sourceLabel)
+  return { from: dates[0], to: dates[dates.length - 1], types }
+}
+
 const TH_R = 'text-right px-3 py-2'
 // exceptions grid; cell(r, ctx) returns the <td>. Tick box first and «معالجة» last stay put.
 const EXC_COLUMNS = [
   { key: 'sel', label: null, pinned: true, th: 'px-2 py-2 w-8',
-    head: ({ selectable, selected, selectAll }) => (
-      <input type="checkbox" checked={!!selectable.length && selected.size === selectable.length} onChange={selectAll} title="تحديد الكل" />),
-    cell: (r, { selected, toggle }) => (
-      <td className="px-2 py-1.5" onClick={e => e.stopPropagation()}><input type="checkbox" disabled={NOT_REDRAFTABLE.has(r.kind)} checked={selected.has(r.id)} onChange={() => toggle(r)} /></td>) },
+    head: ({ sel }) => <SelectAllBox selection={sel} label="تحديد الكل" />,
+    cell: (r, { sel }) => (
+      <td className="px-2 py-1.5" onClick={e => e.stopPropagation()}><input type="checkbox" aria-label="تحديد" {...sel.boxProps(r)} /></td>) },
   { key: '_date', label: 'التاريخ', sort: ['_date', 'date'], th: TH_R, cell: r => <td className="px-3 py-1.5 whitespace-nowrap">{r._date}</td> },
   { key: '_branch', label: 'الفرع', sort: ['_branch'], th: TH_R, cell: r => <td className="px-3 py-1.5">{r._branch}</td> },
   { key: '_source', label: 'المصدر', sort: ['_source'], th: TH_R, cell: r => <td className="px-3 py-1.5">{r._source}</td> },
@@ -460,7 +474,6 @@ export default function ExceptionsTab({ filters, perms, onRunStarted, onBusy }) 
   }
   const [searchParams] = useSearchParams()
   const [kindFilter, setKindFilter] = useState(() => searchParams.get('kind') || '')   // the close checklist links here
-  const [selected, setSelected] = useState(() => new Set())
   const [openRow, setOpenRow] = useState(null)
   const [ruleFor, setRuleFor] = useState(null)
   const [msg, setMsg] = useState('')
@@ -488,33 +501,28 @@ export default function ExceptionsTab({ filters, perms, onRunStarted, onBusy }) 
   })
   const groups = useMemo(() => KIND_ORDER.map(k => ({ kind: k, items: sorted.filter(r => r.kind === k) })).filter(g => g.items.length), [sorted])
   const flat = useMemo(() => groups.flatMap(g => g.items), [groups])
-  const selectable = useMemo(() => flat.filter(r => !NOT_REDRAFTABLE.has(r.kind)), [flat])
   const countsQ = useQuery({
     queryKey: ['gl', 'exceptions', 'counts', filters.source_type || 'all'],
     queryFn: () => glApi.exceptionsCounts({ source_type: filters.source_type || undefined }).then(r => r.data),
   })
   const byKind = countsQ.data?.by_kind || {}
 
-  useEffect(() => { setSelected(new Set()) }, [params])
-  // keep only selections still in the loaded rows (after a redraft / ignore reload)
-  useEffect(() => {
-    setSelected(s => {
-      const live = new Set(selectable.map(r => r.id))
-      const n = new Set([...s].filter(id => live.has(id)))
-      return n.size === s.size ? s : n
-    })
-  }, [selectable])
+  const canSelect = !!perms.create
+  const isSelectable = useCallback(r => canSelect && !NOT_REDRAFTABLE.has(r.kind), [canSelect])
+  // every server filter clears the ticks; a redraft or ignore reload prunes the rows that vanished
+  const sel = useRowSelection({ rows: flat, getKey, isSelectable, resetKey: JSON.stringify(params) })
+  const pickedRows = useMemo(() => flat.filter(r => sel.selected.has(r.id)), [flat, sel.selected])
+  const win = useMemo(() => redraftWindow(pickedRows), [pickedRows])
   const refresh = () => { qc.invalidateQueries({ queryKey: ['gl', 'exceptions'] }) }
-  const toggle = (r) => !NOT_REDRAFTABLE.has(r.kind) && setSelected(s => { const n = new Set(s); n.has(r.id) ? n.delete(r.id) : n.add(r.id); return n })
-  const selectAll = () => setSelected(s => (s.size === selectable.length ? new Set() : new Set(selectable.map(r => r.id))))
   const kb = useGridKeyboard({
-    rows: flat, getKey: r => r.id, onToggle: toggle, onSelectAll: selectAll,
+    rows: flat, getKey, ...sel.kbProps,
     onConfirm: (r) => setOpenRow(o => (o === r.id ? null : r.id)), onClose: () => setOpenRow(null),
   })
 
   const redraft = useMutation({
-    mutationFn: () => glApi.exceptionsRedraft([...selected]).then(r => r.data),
-    onSuccess: (d) => { setErr(''); setMsg(''); setSelected(new Set()); onRunStarted(d.run_id) },
+    mutationFn: (ids) => glApi.exceptionsRedraft(ids).then(r => r.data),
+    // a job, not a per-row result: untick all and mark nothing; the resolved rows vanish on refetch
+    onSuccess: (d) => { setErr(''); setMsg(''); sel.clear(); onRunStarted(d.run_id) },
     onError: (e) => {
       if (e?.response?.status === 409) { setErr('يعمل بالفعل — هناك ترحيل جارٍ الآن'); onBusy?.() } else setErr(errOf(e, 'تعذّرت إعادة الترحيل'))
     },
@@ -527,10 +535,9 @@ export default function ExceptionsTab({ filters, perms, onRunStarted, onBusy }) 
     setRuleFor({ key: ex.id, source_type: d.source_type, conditions })
   }
 
-  const canSelect = !!perms.create
   const co = useColumnOrder('gl.exceptions', canSelect ? EXC_COLUMNS : EXC_COLUMNS_NO_SEL)
   const colSpan = co.ordered.length
-  const ctx = { selectable, selected, selectAll, toggle, openRow }
+  const ctx = { sel, openRow }
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -547,11 +554,6 @@ export default function ExceptionsTab({ filters, perms, onRunStarted, onBusy }) 
           </button>
         )}
         {!showPatterns && <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="ms-auto" />}
-        {canSelect && !showPatterns && (
-          <button type="button" className={`${btnPrimary} ${co.isCustom ? '' : 'ms-auto'}`} disabled={!selected.size || redraft.isPending} onClick={() => redraft.mutate()}>
-            {redraft.isPending ? 'جاري البدء…' : `إعادة الترحيل${selected.size ? ` (${selected.size})` : ''}`}
-          </button>
-        )}
       </div>
       {msg && <div className="text-sm text-green-700">{msg}</div>}
       <ErrorBox>{err || (listQ.isError ? errOf(listQ.error, 'تعذّر تحميل الاستثناءات') : '')}</ErrorBox>
@@ -579,7 +581,7 @@ export default function ExceptionsTab({ filters, perms, onRunStarted, onBusy }) 
                     const isOpen = openRow === r.id
                     return (
                       <Fragment key={r.id}>
-                        <tr {...kbp} className={`border-t border-gray-100 cursor-pointer hover:bg-gray-50 ${selected.has(r.id) ? 'bg-green-50/60' : ''} ${isOpen ? 'bg-blue-50/60' : ''} ${kbp.className}`}
+                        <tr {...kbp} className={`border-t border-gray-100 cursor-pointer hover:bg-gray-50 ${sel.isSelected(r.id) ? 'bg-green-50/60' : ''} ${isOpen ? 'bg-blue-50/60' : ''} ${kbp.className}`}
                             onClick={() => setOpenRow(isOpen ? null : r.id)}>
                           {co.ordered.map(c => <Fragment key={c.key}>{c.cell(r, ctx)}</Fragment>)}
                         </tr>
@@ -601,8 +603,24 @@ export default function ExceptionsTab({ filters, perms, onRunStarted, onBusy }) 
                       onSaved={() => { setMsg('تم حفظ القاعدة — اضغط «إعادة الترحيل» للمستندات المعنية'); refresh() }} />
         )}
       </div>
+      {canSelect && (
+        <SelectionBar selection={sel} testId="exceptions-bulk-bar">
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className={btnPrimary} disabled={!sel.count || redraft.isPending}
+                    onClick={() => redraft.mutate([...sel.selected])}>
+              {redraft.isPending ? 'جاري البدء…' : `إعادة الترحيل (${sel.count})`}
+            </button>
+            {win && (
+              <span className="text-xs text-gray-600" data-testid="exceptions-window">
+                إعادة ترحيل الفترة {win.from} → {win.to} · {win.types.join('، ')}
+                <span className="block text-[11px] text-amber-700">كل مستندات الفترة دي هتتعاد، مش المحدد بس</span>
+              </span>
+            )}
+          </div>
+        </SelectionBar>
+      )}
       <div className="flex items-center gap-3 text-xs text-gray-400">
-        <span>{GRID_KEYS_HINT.replace('Enter تأكيد · M مطابقة', 'Enter معالجة')}</span>
+        <span>{GRID_KEYS_HINT.replace('Enter تأكيد · M مطابقة', 'Enter معالجة · Shift+↑/↓ مدى')}</span>
         {listQ.hasNextPage && (
           <button type="button" className={`${btnPlain} ms-auto`} disabled={listQ.isFetchingNextPage} onClick={() => listQ.fetchNextPage()}>
             {listQ.isFetchingNextPage ? 'جارٍ التحميل…' : 'تحميل المزيد'}

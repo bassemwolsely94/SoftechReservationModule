@@ -20,6 +20,11 @@ import useAuthStore from '../store/authStore'
 import ItemSearchWidget from '../components/ItemSearchWidget'
 import useHelpTab from '../help/useHelpTab'
 import { fa } from '../utils/flowArrow'
+import useRowSelection from '../hooks/useRowSelection'
+import useActedRows from '../hooks/useActedRows'
+import SelectAllBox from '../components/SelectAllBox'
+import SelectionBar from '../components/SelectionBar'
+import { countsToResult, settleBulk } from '../utils/bulkSettle'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
 import ColumnOrderReset from '../components/ColumnOrderReset'
@@ -2889,13 +2894,15 @@ const TAG_LABELS = {
   high_margin:  { label: 'هامش عالي',     color: 'bg-green-100 text-green-700 border-green-200' },
 }
 
-function SuggestionsTab({ selectedProgram }) {
+const sugKey = it => it.item_code
+
+export function SuggestionsTab({ selectedProgram }) {
   const [expiryDays, setExpiryDays] = useState('90')
   const [branchCode, setBranchCode] = useState('')
   const [data, setData]             = useState(null)
   const [loading, setLoading]       = useState(false)
   const [err, setErr]               = useState('')
-  const [selected, setSelected]     = useState(new Set())
+  const [loadNo, setLoadNo]         = useState(0)   // every «تحليل وعرض» is a new list: it clears ticks and faded rows
   // Add-to-rule state
   const [rules, setRules]           = useState([])
   const [targetRuleId, setTargetRuleId] = useState('')
@@ -2905,6 +2912,12 @@ function SuggestionsTab({ selectedProgram }) {
   const { sorted: sugItems, headerProps: sugHp } = useSortableRows(data?.items || [], {
     getValue: (it, k) => (k === 'tags' ? (it.tags || []).map(t => TAG_LABELS[t]?.label || t).join(' ') : it[k]),
   })
+  // an item we just added to the rule stays listed, faded; ticks follow the shown rows (no client filter here)
+  const acted = useActedRows({ rows: sugItems, getKey: sugKey, resetKey: loadNo })
+  const sugRows = acted.rows
+  const { actedOf } = acted
+  const isSelectable = useCallback(it => !actedOf(it.item_code), [actedOf])
+  const sel = useRowSelection({ rows: sugRows, getKey: sugKey, isSelectable, resetKey: loadNo })
 
   // Load the selected program's rules (so suggestions can be added to one)
   useEffect(() => {
@@ -2925,42 +2938,22 @@ function SuggestionsTab({ selectedProgram }) {
       if (branchCode.trim()) params.branch_code = branchCode.trim()
       const { data: res } = await incentivesApi.suggestItems(params)
       setData(res)
-      setSelected(new Set())
+      setLoadNo(n => n + 1)
       setAddMsg('')
     } catch (e) {
       setErr(e.response?.data?.detail || 'فشل الاستعلام')
     } finally { setLoading(false) }
   }
 
-  const toggleAll = () => {
-    if (selected.size === data?.items?.length) {
-      setSelected(new Set())
-    } else {
-      setSelected(new Set(data.items.map(i => i.item_code)))
-    }
-  }
-
-  const toggleOne = code => setSelected(s => {
-    const next = new Set(s)
-    next.has(code) ? next.delete(code) : next.add(code)
-    return next
-  })
   const sugCo = useColumnOrder('incentives.suggestions', [
     { key: 'sel', pinned: true, th: 'px-3 py-2', td: 'px-3 py-2 text-center',
-      label: (
-        <input type="checkbox"
-          checked={selected.size === (data?.items?.length ?? 0) && (data?.items?.length ?? 0) > 0}
-          onChange={toggleAll} />
-      ),
-      cell: item => (
-        <input type="checkbox"
-          checked={selected.has(item.item_code)}
-          onChange={() => toggleOne(item.item_code)} />
-      ) },
+      label: <SelectAllBox selection={sel} />,
+      cell: item => <input type="checkbox" aria-label="تحديد" {...sel.boxProps(item)} /> },
     { key: 'item_name', type: 'text', label: 'الصنف', td: 'px-3 py-2',
       cell: item => <>
         <div className="font-medium text-gray-800 max-w-[200px] break-words">{item.item_name}</div>
         <div className="font-mono text-gray-400">{item.item_code}</div>
+        {actedOf(item.item_code) && <div className="text-[11px] font-semibold text-gray-600">✓ أُضيف للقاعدة</div>}
       </> },
     { key: 'tags', type: 'text', label: 'السبب', td: 'px-3 py-2',
       cell: item => (
@@ -2993,17 +2986,21 @@ function SuggestionsTab({ selectedProgram }) {
   ])
 
   const addSelectedToRule = async () => {
-    if (!targetRuleId || selected.size === 0) return
+    if (!targetRuleId || sel.count === 0) return
     setAdding(true); setAddMsg('')
     try {
-      const items = data.items
-        .filter(i => selected.has(i.item_code))
+      const sent = [...sel.selected]
+      const items = sugRows
+        .filter(i => sel.selected.has(i.item_code))
         .map(i => ({ item_code: i.item_code, item_name: i.item_name }))
       const { data: res } = await incentivesApi.importRuleItems(targetRuleId, {
         items, mode: 'append',
       })
       setAddMsg(`تمت إضافة ${res.created} صنف (${res.updated} محدّث) — الإجمالي ${res.total}`)
-      setSelected(new Set())
+      // counts only: a clean answer means every sent item is done, a skipped/failed count unticks all
+      settleBulk(countsToResult(sent, res), {
+        selection: sel, acted, rowOf: code => sugRows.find(i => i.item_code === code), doneResult: 'added',
+      })
     } catch (e) {
       setAddMsg('فشل: ' + (e.response?.data?.detail || 'خطأ غير معروف'))
     } finally { setAdding(false) }
@@ -3037,38 +3034,10 @@ function SuggestionsTab({ selectedProgram }) {
       </div>
 
       {data && (
-        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm">
           <div className="px-5 py-4 border-b border-gray-100 flex flex-wrap items-center justify-between gap-3">
             <span className="font-semibold text-gray-700">{data.count} صنف مرشح</span>
             <ColumnOrderReset isCustom={sugCo.isCustom} reset={sugCo.reset} />
-            {selected.size > 0 && (
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs text-brand-600 font-semibold bg-brand-50 px-3 py-1 rounded-full">
-                  {selected.size} محدد
-                </span>
-                {!selectedProgram ? (
-                  <span className="text-xs text-amber-600">اختر برنامجاً لإضافة الأصناف لقاعدة</span>
-                ) : rules.length === 0 ? (
-                  <span className="text-xs text-amber-600">لا توجد قواعد في البرنامج — أنشئ قاعدة أولاً</span>
-                ) : (
-                  <>
-                    <select className="input text-xs py-1"
-                      value={targetRuleId}
-                      onChange={e => setTargetRuleId(e.target.value)}>
-                      {rules.map(r => (
-                        <option key={r.id} value={r.id}>
-                          {r.rule_name || r.item_name || `قاعدة #${r.id}`}
-                        </option>
-                      ))}
-                    </select>
-                    <button data-tour="incentives-programs-suggest-add" className="btn-primary text-xs py-1"
-                      onClick={addSelectedToRule} disabled={adding}>
-                      {adding ? 'جارٍ الإضافة...' : `إضافة ${selected.size} للقاعدة`}
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
             {addMsg && (
               <span className="text-xs text-green-700 bg-green-50 px-3 py-1 rounded-full w-full md:w-auto">
                 {addMsg}
@@ -3088,10 +3057,10 @@ function SuggestionsTab({ selectedProgram }) {
                   <tr>{orderedHeads(sugCo, sugHp, 'px-3 py-2 text-right font-medium text-gray-500')}</tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
-                  {sugItems.map(item => (
+                  {sugRows.map(item => (
                     <tr key={item.item_code}
-                      className={`hover:bg-gray-50 ${selected.has(item.item_code) ? 'bg-brand-50' : ''}`}
-                      onClick={() => toggleOne(item.item_code)}
+                      className={`hover:bg-gray-50 ${sel.isSelected(item.item_code) ? 'bg-brand-50' : ''} ${actedOf(item.item_code) ? 'opacity-50' : ''}`}
+                      onClick={() => { if (isSelectable(item)) sel.toggle(item.item_code) }}
                     >
                       {sugCo.ordered.map(c => (
                         <td key={c.key} className={c.td} onClick={c.key === 'sel' ? e => e.stopPropagation() : undefined}>
@@ -3104,6 +3073,30 @@ function SuggestionsTab({ selectedProgram }) {
               </table>
             </div>
           )}
+
+          <SelectionBar selection={sel} testId="incentives-suggest-bar">
+            {!selectedProgram ? (
+              <span className="text-xs text-amber-600">اختر برنامجاً لإضافة الأصناف لقاعدة</span>
+            ) : rules.length === 0 ? (
+              <span className="text-xs text-amber-600">لا توجد قواعد في البرنامج — أنشئ قاعدة أولاً</span>
+            ) : (
+              <>
+                <select className="input text-xs py-1"
+                  value={targetRuleId}
+                  onChange={e => setTargetRuleId(e.target.value)}>
+                  {rules.map(r => (
+                    <option key={r.id} value={r.id}>
+                      {r.rule_name || r.item_name || `قاعدة #${r.id}`}
+                    </option>
+                  ))}
+                </select>
+                <button data-tour="incentives-programs-suggest-add" className="btn-primary text-xs py-1"
+                  onClick={addSelectedToRule} disabled={adding || sel.count === 0}>
+                  {adding ? 'جارٍ الإضافة...' : `إضافة ${sel.count} للقاعدة`}
+                </button>
+              </>
+            )}
+          </SelectionBar>
         </div>
       )}
     </div>

@@ -1,9 +1,14 @@
-import { Fragment, useState, useMemo } from 'react'
+import { Fragment, useState, useMemo, useCallback } from 'react'
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 import { pricingApprovalsApi } from '../api/client'
 import useSortableRows from '../hooks/useSortableRows'
 import SortTh from '../components/SortTh'
 import useColumnOrder from '../hooks/useColumnOrder'
+import useRowSelection from '../hooks/useRowSelection'
+import useActedRows from '../hooks/useActedRows'
+import SelectionBar from '../components/SelectionBar'
+import SelectAllBox from '../components/SelectAllBox'
+import { settleBulk } from '../utils/bulkSettle'
 import ColumnOrderReset from '../components/ColumnOrderReset'
 import { useToast } from '../components/ui'
 import { useConfirm } from '../components/InlineConfirm'
@@ -19,6 +24,29 @@ const FLAG_OPTIONS = [{ value: '', label: 'كل التنبيهات' },
 
 // Target % the classification labels SHOULD reflect (master-policy direction:
 // the real discount is the truth, labels get fixed to match).
+const getKey = r => r.item_id
+const MAX_APPLY = 1000   // the server refuses more than 1000 items in one call
+
+// Per-item results come back keyed by `softech_id` (only the not-found case carries `item_id`). Map them
+// onto the ticked item ids: a result that maps to no loaded row, or an id with no result, is never done.
+export function settleAlignment(ids, results, rows) {
+  const itemOf = new Map(rows.map(r => [String(r.softech_id), r.item_id]))
+  const byItem = new Map()
+  for (const res of results || []) {
+    const id = itemOf.get(String(res.softech_id)) ?? res.item_id
+    if (id !== undefined && id !== null) byItem.set(id, res)
+  }
+  const done = []
+  const failed = []
+  for (const id of ids) {
+    const res = byItem.get(id)
+    if (!res) failed.push({ id, detail: 'لم يصل رد من السيرفر' })
+    else if (res.ok === false || res.ok === undefined) failed.push({ id, detail: res.error || 'فشل' })
+    else done.push({ id, result: res.unchanged ? 'unchanged' : 'applied' })
+  }
+  return { done, failed }
+}
+
 const targetPct = r => (r.master_pct != null ? Number(r.master_pct) : Number(r.pharmacy_discp))
 
 function Pct({ v }) {
@@ -141,7 +169,7 @@ export default function DiscountAlignmentPage() {
   const [flag, setFlag]         = useState('')
   const [onlyMis, setOnlyMis]   = useState(true)
   const [inclInactive, setIncl] = useState(false)
-  const [sel, setSel]           = useState(() => new Set())
+  const [failedBy, setFailedBy]  = useState({ key: '', map: {} })
   const [newOrigin, setNewOrigin] = useState('')
   const [newStore, setNewStore]   = useState('')
   const [showCreate, setShowCreate] = useState(false)
@@ -161,7 +189,13 @@ export default function DiscountAlignmentPage() {
     staleTime: 10 * 60_000,
   })
 
-  const rows  = data?.rows  || []
+  const serverRows = useMemo(() => data?.rows || [], [data])
+  // every query param of the scan clears the ticks and the faded rows (nothing hidden is ever sent)
+  const resetKey = `${search}|${flag}|${onlyMis}|${inclInactive}`
+  // an item we just applied stays listed, faded, with its result, until the filters change
+  const acted = useActedRows({ rows: serverRows, getKey, resetKey })
+  const { actedOf } = acted
+  const rows = acted.rows
   const { sorted: sortedRows, headerProps } = useSortableRows(rows, {
     getValue: (r, k) => (k === 'target' ? targetPct(r) : k === 'flags' ? (r.flags || []).length : r[k]),
   })
@@ -169,28 +203,32 @@ export default function DiscountAlignmentPage() {
   const origins = tiers?.origins || []
   const stores  = tiers?.store_classifs || []
 
-  const selRows = useMemo(() => rows.filter(r => sel.has(r.item_id)), [rows, sel])
+  const isSelectable = useCallback(r => !actedOf(r.item_id), [actedOf])
+  const sel = useRowSelection({ rows: sortedRows, getKey, isSelectable, resetKey })
+  const failures = failedBy.key === resetKey ? failedBy.map : {}
+  const selRows = useMemo(() => rows.filter(r => sel.selected.has(r.item_id)), [rows, sel.selected])
   // Distinct target %s among the selected rows (to guide/validate the fix)
   const targets = useMemo(() => [...new Set(selRows.map(targetPct).filter(Number.isFinite))], [selRows])
   const oneTarget = targets.length === 1 ? targets[0] : null
 
-  const toggle = id => setSel(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n })
-  const allVisible = rows.length > 0 && rows.every(r => sel.has(r.item_id))
-  const toggleAll = () => setSel(allVisible ? new Set() : new Set(rows.map(r => r.item_id)))
-  const clearSel = () => { setSel(new Set()); setNewOrigin(''); setNewStore('') }
 
   // movable columns (grid wave 2): drag a header / Alt+←→; the tick box stays first
   const columns = [
     { key: 'sel', pinned: true, th: 'px-2 py-2 w-8 text-center',
-      label: <input data-tour="pricing-alignment-select-all" type="checkbox" checked={allVisible} onChange={toggleAll} className="rounded" />,
+      label: <span data-tour="pricing-alignment-select-all"><SelectAllBox selection={sel} className="rounded" /></span>,
       cell: r => (
         <td className="px-2 py-2 text-center">
-          <input type="checkbox" checked={sel.has(r.item_id)} onChange={() => toggle(r.item_id)} className="rounded" />
+          <input type="checkbox" aria-label="تحديد" {...sel.boxProps(r)} className="rounded" />
         </td>) },
     { key: 'name', label: 'الصنف', type: 'text', th: 'px-3 py-2 text-right', cell: r => (
       <td className="px-3 py-2">
         <div className="font-medium text-gray-900 whitespace-nowrap">{r.name}</div>
         <div className="text-[11px] text-gray-400">{r.softech_id}{r.no_more_use && <span className="text-red-400"> · موقوف</span>}</div>
+        {actedOf(r.item_id) && (
+          <div className="text-[11px] text-emerald-700">
+            {actedOf(r.item_id).result === 'unchanged' ? '✓ كان مطابقًا — لم يتغير' : '✓ اتطبّق على SOFTECH'}
+          </div>)}
+        {failures[r.item_id] !== undefined && <div className="text-[11px] text-amber-700">{failures[r.item_id]}</div>}
       </td>) },
     { key: 'supplier_name', label: 'المورد', type: 'text', th: 'px-3 py-2 text-right', cell: r => <td className="px-3 py-2 text-xs text-gray-600 whitespace-nowrap">{r.supplier_name || r.supplier_code}</td> },
     { key: 'origin_name', label: 'المنشأ (الحالى)', type: 'text', th: 'px-3 py-2 text-right', cell: r => <td className="px-3 py-2 text-xs text-gray-600 whitespace-nowrap">{r.origin_name}</td> },
@@ -235,10 +273,15 @@ export default function DiscountAlignmentPage() {
     [selRows])
 
   const applyMut = useMutation({
-    mutationFn: (payload) => pricingApprovalsApi.alignmentApply(payload).then(r => r.data),
-    onSuccess: (res) => {
+    mutationFn: ({ payload }) => pricingApprovalsApi.alignmentApply(payload).then(r => r.data),
+    onSuccess: (res, { ids }) => {
       toast[res.failed ? 'warning' : 'success'](`تم التطبيق: ${res.applied} نجح · ${res.failed} فشل.`, res.note || undefined)
-      clearSel()
+      const { done, failed } = settleAlignment(ids, res.results, serverRows)
+      // failed rows stay ticked with their reason; applied ones untick and stay faded in place
+      const map = settleBulk({ done: done.map(d => d.id), failed }, { selection: sel })
+      for (const d of done) acted.mark(d.id, d.result, rows.find(r => r.item_id === d.id))
+      setFailedBy({ key: resetKey, map })
+      if (failed.length === 0) { setNewOrigin(''); setNewStore('') }
       qc.invalidateQueries({ queryKey: ['discount-alignment'] })
     },
     onError: (err) => toast.error(err?.response?.data?.detail || 'فشل التطبيق'),
@@ -250,13 +293,14 @@ export default function DiscountAlignmentPage() {
     const oLbl = origins.find(o => o.code === newOrigin)?.name || '—'
     const sLbl = stores.find(s => s.code === newStore)?.name || '—'
     if (!await confirmInline(
-      `تطبيق مُوحَّد على ${sel.size} صنف في SOFTECH:\n` +
+      `تطبيق مُوحَّد على ${sel.count} صنف في SOFTECH:\n` +
       (newOrigin ? `• المنشأ ← ${oLbl}\n` : '') +
       (newStore  ? `• تصنيف الخصم ← ${sLbl}\n` : '') +
       `\nستُكتب على HQ وتنتشر للفروع خلال ~30 دقيقة. متابعة؟`,
       { confirmLabel: 'تطبيق فى SOFTECH' }
     )) return
-    applyMut.mutate({ item_ids: [...sel], origin_code: newOrigin || undefined, store_classif: newStore || undefined })
+    const ids = [...sel.selected]
+    applyMut.mutate({ ids, payload: { item_ids: ids, origin_code: newOrigin || undefined, store_classif: newStore || undefined } })
   }
 
   // Per-row: apply each selected item's OWN family-aware suggestion
@@ -269,14 +313,18 @@ export default function DiscountAlignmentPage() {
       { confirmLabel: 'تطبيق فى SOFTECH' }
     )) return
     applyMut.mutate({
-      changes: selWithSugg.map(r => ({
-        item_id: r.item_id,
-        origin_code:  r.suggested_origin_code  || undefined,
-        store_classif: r.suggested_store_code  || undefined,
-      })),
+      ids: selWithSugg.map(r => r.item_id),
+      payload: {
+        changes: selWithSugg.map(r => ({
+          item_id: r.item_id,
+          origin_code:  r.suggested_origin_code  || undefined,
+          store_classif: r.suggested_store_code  || undefined,
+        })),
+      },
     })
   }
 
+  const overCap = sel.count > MAX_APPLY
   const tierOpt = t => `${t.name}${t.pct != null ? ` · ${Number(t.pct)}%` : ''}`
 
   return (
@@ -331,16 +379,39 @@ export default function DiscountAlignmentPage() {
         />
       )}
 
-      {/* Bulk-fix bar */}
-      {sel.size > 0 && (
-        <div data-tour="pricing-alignment-bulk" className="flex flex-wrap items-center gap-2 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 sticky top-0 z-20">
-          <span className="text-sm font-bold text-emerald-800">✎ {sel.size} صنف محدد</span>
+      {/* Table */}
+      <div data-tour="pricing-alignment-table" className="bg-white border border-gray-200 rounded-xl overflow-hidden">
+        <div className="overflow-x-auto" style={{ maxHeight: 'calc(100vh - 260px)' }}>
+          <table className="w-full text-sm">
+            <thead className="sticky top-0 bg-gray-50 text-gray-500 text-xs font-bold z-10">
+              <tr>
+                {co.ordered.map(c => (
+                  <SortTh key={c.key} {...(c.type ? headerProps(c.key, c.type) : {})} className={c.th}
+                          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-100">
+              {isLoading && <tr><td colSpan={co.ordered.length} className="text-center py-12 text-gray-400">جارٍ التحميل...</td></tr>}
+              {!isLoading && rows.length === 0 && (
+                <tr><td colSpan={co.ordered.length} className="text-center py-12 text-green-600 font-semibold">✓ لا توجد أصناف غير متوافقة</td></tr>
+              )}
+              {sortedRows.map(r => (
+                <tr key={r.item_id} data-tour="pricing-alignment-row" className={`hover:bg-gray-50 ${actedOf(r.item_id) ? 'opacity-50' : ''} ${sel.isSelected(r.item_id) ? 'bg-emerald-50/60' : r.misaligned ? 'bg-red-50/40' : ''}`}>
+                  {co.ordered.map(c => <Fragment key={c.key}>{c.cell(r)}</Fragment>)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
 
+      <SelectionBar selection={sel} testId="alignment-bulk-bar">
+        <div data-tour="pricing-alignment-bulk" className="flex flex-wrap items-center gap-2">
           {/* Lead action — apply each item's own family-aware suggestion */}
-          <button data-tour="pricing-alignment-apply-suggested-softech" onClick={doApplySuggestions} disabled={applyMut.isLoading || selWithSugg.length === 0}
+          <button data-tour="pricing-alignment-apply-suggested-softech" onClick={doApplySuggestions} disabled={applyMut.isPending || overCap || selWithSugg.length === 0}
             className="text-xs px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 disabled:opacity-40"
             title="يُعيَّن لكل صنف المنشأ/تصنيف الخصم المطابق لفئته (محلى/مستورد…) ونسبته">
-            {applyMut.isLoading ? '⏳ جارٍ...' : `✨ تطبيق المقترح لكل صنف (${selWithSugg.length})`}
+            {applyMut.isPending ? '⏳ جارٍ...' : `✨ تطبيق المقترح لكل صنف (${selWithSugg.length})`}
           </button>
           <span className="text-gray-300">|</span>
           <span className="text-[11px] text-gray-500">أو تعيين مُوحَّد:</span>
@@ -365,39 +436,13 @@ export default function DiscountAlignmentPage() {
               </option>
             ))}
           </select>
-          <button data-tour="pricing-alignment-apply-softech" onClick={doApply} disabled={applyMut.isLoading}
+          <button data-tour="pricing-alignment-apply-softech" onClick={doApply} disabled={applyMut.isPending || overCap}
             className="text-xs px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 disabled:opacity-50">
-            {applyMut.isLoading ? '⏳ جارٍ الكتابة...' : '✔ تطبيق على SOFTECH'}
+            {applyMut.isPending ? '⏳ جارٍ الكتابة...' : '✔ تطبيق على SOFTECH'}
           </button>
-          <button onClick={clearSel} className="text-xs text-gray-500 hover:text-gray-700">إلغاء التحديد</button>
+          {overCap && <span className="text-xs text-amber-700">الحد ١٠٠٠ صنف في المرة</span>}
         </div>
-      )}
-
-      {/* Table */}
-      <div data-tour="pricing-alignment-table" className="bg-white border border-gray-200 rounded-xl overflow-hidden">
-        <div className="overflow-x-auto" style={{ maxHeight: 'calc(100vh - 260px)' }}>
-          <table className="w-full text-sm">
-            <thead className="sticky top-0 bg-gray-50 text-gray-500 text-xs font-bold z-10">
-              <tr>
-                {co.ordered.map(c => (
-                  <SortTh key={c.key} {...(c.type ? headerProps(c.key, c.type) : {})} className={c.th}
-                          colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100">
-              {isLoading && <tr><td colSpan={co.ordered.length} className="text-center py-12 text-gray-400">جارٍ التحميل...</td></tr>}
-              {!isLoading && rows.length === 0 && (
-                <tr><td colSpan={co.ordered.length} className="text-center py-12 text-green-600 font-semibold">✓ لا توجد أصناف غير متوافقة</td></tr>
-              )}
-              {sortedRows.map(r => (
-                <tr key={r.item_id} data-tour="pricing-alignment-row" className={`hover:bg-gray-50 ${sel.has(r.item_id) ? 'bg-emerald-50/60' : r.misaligned ? 'bg-red-50/40' : ''}`}>
-                  {co.ordered.map(c => <Fragment key={c.key}>{c.cell(r)}</Fragment>)}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      </SelectionBar>
 
       <p className="text-[11px] text-gray-400">
         «الهدف» = الخصم الفعلى (خصم أساسى) وهو المرجع. حدِّد الأصناف واختر المنشأ/تصنيف الخصم الذى يطابق الهدف ثم «تطبيق على SOFTECH».

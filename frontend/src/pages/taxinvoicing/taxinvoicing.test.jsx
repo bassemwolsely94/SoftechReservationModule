@@ -629,7 +629,7 @@ describe('production coding queue', () => {
   it('decides a flagged row on its own with the rate chosen for it', async () => {
     show(<QueueTab me={ME} />)
     fireEvent.click(await screen.findByLabelText('اختيار 902'))
-    const code = screen.getAllByRole('button', { name: 'كوّد' })[0]
+    const code = within(screen.getByTestId('queue-bulk-bar')).getByRole('button', { name: 'كوّد' })
     expect(code.disabled).toBe(true)
     fireEvent.change(screen.getByLabelText('نسبة ضريبة 902'), { target: { value: '14' } })
     fireEvent.keyDown(screen.getByTestId('coding-queue-grid'), { code: 'KeyC', key: 'c' })
@@ -1035,8 +1035,9 @@ describe('production code requests panel', () => {
     await screen.findByText('Item 900')
     await waitFor(() => expect(screen.getAllByText(SWITCH_OFF).length).toBe(2))
     expect(SWITCH_OFF).toBe('إرسال الأكواد للمنظومة الفعلية مغلق (TAX_ETA_CODING_PRODUCTION_ENABLED)')
+    fireEvent.click(screen.getByLabelText('اختيار طلب 900'))
     fireEvent.change(screen.getByLabelText('اكتب عدد الطلبات للتأكيد'), { target: { value: '1' } })
-    expect(screen.getByRole('button', { name: 'أرسل' }).disabled).toBe(true)
+    expect(screen.getByRole('button', { name: 'أرسل المحدد (1)' }).disabled).toBe(true)
   })
 
   it('applies the first-request rule to more than one request', async () => {
@@ -1044,13 +1045,14 @@ describe('production code requests panel', () => {
     api.codes.mockResolvedValue(list([req(1, '900', 'prepared'), req(2, '901', 'prepared')]))
     show(<ProductionRequestsPanel me={ME} />)
     await screen.findByText('Item 901')
+    fireEvent.click(screen.getByLabelText('تحديد كل الطلبات'))
     fireEvent.change(screen.getByLabelText('اكتب عدد الطلبات للتأكيد'), { target: { value: '2' } })
-    expect(screen.getByRole('button', { name: 'أرسل' }).disabled).toBe(true)
+    expect(screen.getByRole('button', { name: 'أرسل المحدد (2)' }).disabled).toBe(true)
     expect(FIRST_ONLY).toBe('أرسل طلباً واحداً أولاً حتى تعتمده المصلحة')
     expect(screen.getAllByText(FIRST_ONLY).length).toBe(2)    // the notice and the button's reason
-    fireEvent.click(screen.getByLabelText('اختيار طلب 900'))
+    fireEvent.click(screen.getByLabelText('اختيار طلب 901'))      // untick one: a single request may go first
     fireEvent.change(screen.getByLabelText('اكتب عدد الطلبات للتأكيد'), { target: { value: '1' } })
-    expect(screen.getByRole('button', { name: 'أرسل' }).disabled).toBe(false)
+    expect(screen.getByRole('button', { name: 'أرسل المحدد (1)' }).disabled).toBe(false)
   })
 
   it('sends with the typed count and shows the refused reasons', async () => {
@@ -1059,12 +1061,15 @@ describe('production code requests panel', () => {
     api.codesSend.mockResolvedValue({ data: { submitted: 1, failed: 0, uncertain: 0, stopped: '', refused: [{ id: 2, why: 'لا يمكن الوصول' }] } })
     show(<ProductionRequestsPanel me={ME} />)
     await screen.findByText('Item 901')
+    fireEvent.click(screen.getByLabelText('تحديد كل الطلبات'))
     await waitFor(() => expect(screen.getByText('اكتب عدد الطلبات (2) للتأكيد')).toBeTruthy())
-    const send = screen.getByRole('button', { name: 'أرسل' })
+    const send = screen.getByRole('button', { name: 'أرسل المحدد (2)' })
     expect(send.disabled).toBe(true)
     fireEvent.change(screen.getByLabelText('اكتب عدد الطلبات للتأكيد'), { target: { value: '2' } })
     fireEvent.click(send)
-    await waitFor(() => expect(api.codesSend).toHaveBeenCalledWith({ ids: [1, 2], confirm: '2' }))
+    await waitFor(() => expect(api.codesSend).toHaveBeenCalledTimes(1))
+    expect([...api.codesSend.mock.calls[0][0].ids].sort()).toEqual([1, 2])
+    expect(api.codesSend.mock.calls[0][0].confirm).toBe('2')
     expect(within(await screen.findByTestId('production-refused')).getByText('901: لا يمكن الوصول')).toBeTruthy()
   })
 
@@ -1097,7 +1102,7 @@ describe('production code requests panel', () => {
     show(<ProductionRequestsPanel me={{ ...ME, can_edit: false, can_finalize: false }} />)
     await screen.findByText('Item 902')
     await waitFor(() => expect(api.codingProduction).toHaveBeenCalled())
-    for (const name of [/جهّز الطلبات/, 'حدّث من المصلحة', 'إلغاء', 'جرّب GS1', 'أرسل']) {
+    for (const name of [/جهّز الطلبات/, 'حدّث من المصلحة', 'إلغاء', 'جرّب GS1', /أرسل/]) {
       expect(screen.queryByRole('button', { name })).toBeNull()
     }
     expect(screen.queryByLabelText('اكتب عدد الطلبات للتأكيد')).toBeNull()

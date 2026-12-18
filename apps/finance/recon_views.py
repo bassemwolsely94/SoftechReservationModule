@@ -767,6 +767,19 @@ def bulk_write_softech(request):
     from . import recon_writer as W
     if not _is_admin(request.user):
         return Response({'detail': 'صلاحية غير كافية للكتابة في SOFTECH'}, status=403)
+    # An empty selection never means "all": ticked ids, or an explicit all=true for the filter scope.
+    # Refused here, before the writer flag check and before any SOFTECH connection.
+    body_ids = request.data.get('candidate_ids')
+    if body_ids is not None:
+        if not isinstance(body_ids, list):
+            return Response({'detail': 'لا توجد صفوف محددة للكتابة'}, status=400)
+        cand_ids = [int(x) for x in (body_ids or []) if str(x).isdigit()]
+        if not cand_ids:
+            return Response({'detail': 'لا توجد صفوف محددة للكتابة'}, status=400)
+    else:
+        cand_ids = []
+        if request.data.get('all') is not True:
+            return Response({'detail': 'لا توجد صفوف محددة للكتابة'}, status=400)
     if not W.writer_enabled():
         return Response({'detail': 'الكتابة في SOFTECH معطّلة (AP_RECONCILE_WRITER_ENABLED)'}, status=400)
     try:
@@ -784,7 +797,6 @@ def bulk_write_softech(request):
         if val:
             qs = qs.filter(**{field: val})
     qs = _apply_body_filters(qs, request, 'allocation')
-    cand_ids = [int(x) for x in (request.data.get('candidate_ids') or []) if str(x).isdigit()]
     if cand_ids:                                   # only the rows ticked in the grid
         qs = qs.filter(candidate_id__in=cand_ids)
     skip_ids = [int(x) for x in (request.data.get('skip_ids') or []) if str(x).isdigit()]

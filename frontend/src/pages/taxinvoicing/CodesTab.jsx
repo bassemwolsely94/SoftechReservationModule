@@ -2,10 +2,16 @@
  * EGS item-code requests to ETA (doc 36 §coding). Display only: the server builds each request, sends it
  * behind its switches and permission, and moves the item's coding only from ETA's answer.
  */
-import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useCallback, useMemo, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { taxInvoicingApi } from '../../api/client'
-import { ActionMsg, Badge, Btn, Failed, Field, fmtInt, fmtTime, Grid, INPUT, Loading, Notice, Section, useAction } from './ui'
+import useRowSelection from '../../hooks/useRowSelection'
+import useActedRows from '../../hooks/useActedRows'
+import SelectionBar from '../../components/SelectionBar'
+import SelectAllBox from '../../components/SelectAllBox'
+import { settleBulk } from '../../utils/bulkSettle'
+import { MAX_SEND, MIXED_ENV, OVER_CAP, envSplit, readBack, settlePrepare } from './codeSelection'
+import { ActionMsg, Badge, Btn, Failed, Field, fmtInt, fmtTime, Grid, INPUT, Loading, Notice, Section, useAction, useDisplayedRows } from './ui'
 
 const TONE = {
   prepared: 'bg-gray-100 text-gray-700 border-gray-200',
@@ -17,6 +23,42 @@ const TONE = {
   uncertain: 'bg-amber-50 text-amber-800 border-amber-300',
   cancelled: 'bg-gray-100 text-gray-500 border-gray-200',
 }
+
+const getId = r => r.id
+const SENDABLE = ['prepared', 'failed']
+
+/**
+ * Ticks for a list whose action only drafts requests (nothing goes to ETA): the shared selection, the rows the
+ * user already prepared kept faded in place, and each skipped row's reason under it.
+ */
+function usePrepareSelection(serverRows, resetKey, enabled) {
+  const acted = useActedRows({ rows: serverRows, getKey: getId, resetKey })
+  const { actedOf } = acted
+  const rows = useMemo(() => acted.rows.map(r => (actedOf(r.id) ? { ...r, _done: true } : r)), [acted.rows, actedOf])
+  const isSelectable = useCallback(r => enabled && !r._done, [enabled])
+  // ranges follow the order the grid shows after a header sort
+  const [visibleRows, onSorted] = useDisplayedRows(rows)
+  const sel = useRowSelection({ rows, visibleRows, getKey: getId, isSelectable, resetKey })
+  const [failedBy, setFailedBy] = useState({ key: '', map: {} })
+  const failures = failedBy.key === resetKey ? failedBy.map : {}
+  // the prepare answer: skipped[] names rows by itemcode; created rows are done
+  const settle = (sentIds, resp) => {
+    const sentRows = sentIds.map(id => rows.find(r => r.id === id) || { id, itemcode: '' })
+    const result = settlePrepare(sentRows, resp)
+    const map = settleBulk(result, { selection: sel, acted, rowOf: id => ({ ...rows.find(r => r.id === id), _done: true }), doneResult: 'prepared' })
+    setFailedBy({ key: resetKey, map })
+  }
+  return { sel, rows, actedOf, failures, settle, onSorted }
+}
+
+/** The tick column's cells: the box, then the faded «✓» and a failed row's reason go under the item code. */
+const rowNote = (r, { actedOf, failures }, done) => (
+  <>
+    {actedOf(r.id) && <div className="text-[11px] text-emerald-700">{done}</div>}
+    {failures[r.id] && <div className="text-[11px] text-amber-700">{failures[r.id]}</div>}
+  </>
+)
+const rowClass = (sel, actedOf) => r => `${actedOf(r.id) ? 'opacity-50' : ''} ${sel.isSelected(r.id) ? 'bg-primary/5' : ''}`
 
 export function EtaConnection({ me }) {
   const q = useQuery({ queryKey: ['tax-invoicing', 'eta-status'], queryFn: () => taxInvoicingApi.etaStatus().then(r => r.data) })
@@ -75,17 +117,19 @@ export function Candidates({ me }) {
   const summary = useQuery({ queryKey: ['tax-invoicing', 'codes', ''], queryFn: () => taxInvoicingApi.codes({ status: '' }).then(r => r.data) })
   const newInCatalog = summary.data?.summary?.catalog_without_profile || 0
   const [q, setQ] = useState('')
-  const [picked, setPicked] = useState([])
   const [gpc, setGpc] = useState('')
   const [useSuggested, setUseSuggested] = useState(true)
   const act = useAction()
   const list = useQuery({ queryKey: ['tax-invoicing', 'code-candidates', q], queryFn: () => taxInvoicingApi.codeCandidates({ q }).then(r => r.data) })
-  const toggle = id => setPicked(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id]))
+  const serverRows = useMemo(() => list.data || [], [list.data])
+  // a new search shows other items: the ticks and the faded rows go with the old list
+  const pick = usePrepareSelection(serverRows, `candidates|${q}`, !!me.can_edit)
+  const { sel } = pick
   const BASIS = { family: 'العائلة', category: 'التصنيف', type: 'النوع' }
   const columns = [
-    { key: 'pick', label: '', sortable: false, render: r => (
-      <input type="checkbox" checked={picked.includes(r.id)} onChange={() => toggle(r.id)} aria-label={`اختيار ${r.itemcode}`} />) },
-    { key: 'itemcode', label: 'الكود', className: 'whitespace-nowrap' },
+    { key: 'pick', label: me.can_edit ? <SelectAllBox selection={sel} label="تحديد كل الأصناف" /> : '', sortable: false, render: r => (me.can_edit
+      ? <input type="checkbox" {...sel.boxProps(r)} aria-label={`اختيار ${r.itemcode}`} /> : null) },
+    { key: 'itemcode', label: 'الكود', className: 'whitespace-nowrap', render: r => <>{r.itemcode}{rowNote(r, pick, '✓ جُهّز')}</> },
     { key: 'item_name', label: 'الاسم الإنجليزي', render: r => r.item_name || '—', className: 'max-w-[220px] truncate' },
     { key: 'item_name_ar', label: 'الاسم العربي', render: r => r.item_name_ar || '—', className: 'max-w-[200px] truncate' },
     { key: 'gpc_code', label: 'فئة GPC', render: r => (r.gpc_code ? <span title={r.gpc_name}>{r.gpc_code}</span> : '—') },
@@ -96,6 +140,12 @@ export function Candidates({ me }) {
       : '—'), className: 'max-w-[240px] truncate' },
     { key: 'coding_status', label: 'الترميز', value: r => r.coding_status_label, render: r => <Badge>{r.coding_status_label}</Badge> },
   ]
+  const prepare = () => {
+    const ids = [...sel.selected]
+    act.run(() => taxInvoicingApi.codesPrepare({ ids, parent_code: gpc, use_suggested: useSuggested }),
+      d => `جُهّز ${fmtInt(d.created.length)} طلب${d.skipped.length ? ` — تُرك ${fmtInt(d.skipped.length)}: ${d.skipped.slice(0, 3).map(s => `${s.itemcode} (${s.why})`).join('، ')}` : ''}`,
+      d => pick.settle(ids, d))
+  }
   return (
     <Section title="أصناف تحتاج كوداً" hint="بلا كود، أو رفضت المصلحة كودها السابق، ولا يوجد لها طلب مفتوح."
       actions={me.can_edit && (
@@ -111,17 +161,20 @@ export function Candidates({ me }) {
             <input type="checkbox" checked={useSuggested} onChange={e => setUseSuggested(e.target.checked)} />
             الفئة المقترحة لما ليس له فئة
           </label>
-          <Btn variant="primary" disabled={!picked.length || act.pending} data-tour="tax-invoicing-main-codes-prepare"
-            onClick={() => act.run(() => taxInvoicingApi.codesPrepare({ ids: picked, parent_code: gpc, use_suggested: useSuggested }),
-              d => `جُهّز ${fmtInt(d.created.length)} طلب${d.skipped.length ? ` — تُرك ${fmtInt(d.skipped.length)}: ${d.skipped.slice(0, 3).map(s => `${s.itemcode} (${s.why})`).join('، ')}` : ''}`,
-              () => setPicked([]))}>
-            تجهيز طلبات ({fmtInt(picked.length)})
-          </Btn>
         </>
       )}>
       <div className="mb-2"><input className={`${INPUT} w-64`} placeholder="بحث بالكود أو الاسم" value={q} onChange={e => setQ(e.target.value)} /></div>
       {list.isLoading ? <Loading /> : list.error ? <Failed error={list.error} /> : (
-        <Grid columns={columns} rows={list.data} onOpen={r => toggle(r.id)} empty="✅ لا توجد أصناف تحتاج كوداً" />
+        <Grid columns={columns} rows={pick.rows} onOpen={r => sel.toggle(r.id)} {...sel.kbProps} onSorted={pick.onSorted} rowClass={rowClass(sel, pick.actedOf)}
+          empty="✅ لا توجد أصناف تحتاج كوداً" />
+      )}
+      {me.can_edit && (
+        <SelectionBar selection={sel} testId="candidates-bulk-bar">
+          <Btn variant="primary" disabled={!sel.count || sel.count > MAX_SEND || act.pending} data-tour="tax-invoicing-main-codes-prepare" onClick={prepare}>
+            تجهيز طلبات ({fmtInt(sel.count)})
+          </Btn>
+          {sel.count > MAX_SEND && <span role="note" className="text-xs text-amber-700">{OVER_CAP}</span>}
+        </SelectionBar>
       )}
       <div className="mt-2"><ActionMsg msg={act.msg} /></div>
     </Section>
@@ -130,29 +183,37 @@ export function Candidates({ me }) {
 
 /** Uncoded items whose barcode is a valid GS1 code: ask ETA to let us use the manufacturer's code. */
 export function Gs1Candidates({ me }) {
-  const [picked, setPicked] = useState([])
   const act = useAction()
   const list = useQuery({ queryKey: ['tax-invoicing', 'code-candidates', 'gs1'], queryFn: () => taxInvoicingApi.codeCandidates({ kind: 'gs1' }).then(r => r.data) })
-  const toggle = id => setPicked(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id]))
+  const serverRows = useMemo(() => list.data || [], [list.data])
+  const pick = usePrepareSelection(serverRows, 'gs1', !!me.can_edit)
+  const { sel } = pick
+  const prepare = () => {
+    const ids = [...sel.selected]
+    act.run(() => taxInvoicingApi.codesPrepare({ ids, kind: 'gs1' }),
+      d => `جُهّز ${fmtInt(d.created.length)} طلب استخدام GS1${d.skipped.length ? ` — تُرك ${fmtInt(d.skipped.length)}` : ''}`,
+      d => pick.settle(ids, d))
+  }
   return (
     <Section title="أصناف لها باركود GS1" data-tour="tax-invoicing-main-codes-gs1"
-      hint="باركود المصنع موجود غالباً لدى المصلحة من GS1 مصر؛ نطلب استخدامه بدل كود EGS جديد. إن لم تجده المصلحة يُرفض الطلب ويبقى كود EGS."
-      actions={me.can_edit && (
-        <Btn variant="primary" disabled={!picked.length || act.pending}
-          onClick={() => act.run(() => taxInvoicingApi.codesPrepare({ ids: picked, kind: 'gs1' }),
-            d => `جُهّز ${fmtInt(d.created.length)} طلب استخدام GS1${d.skipped.length ? ` — تُرك ${fmtInt(d.skipped.length)}` : ''}`,
-            () => setPicked([]))}>
-          تجهيز طلبات GS1 ({fmtInt(picked.length)})
-        </Btn>
-      )}>
+      hint="باركود المصنع موجود غالباً لدى المصلحة من GS1 مصر؛ نطلب استخدامه بدل كود EGS جديد. إن لم تجده المصلحة يُرفض الطلب ويبقى كود EGS.">
       {list.isLoading ? <Loading /> : list.error ? <Failed error={list.error} /> : (
-        <Grid rows={list.data} onOpen={r => toggle(r.id)} empty="لا توجد أصناف غير مرمزة بباركود GS1 صحيح" columns={[
-          { key: 'pick', label: '', sortable: false, render: r => (
-            <input type="checkbox" checked={picked.includes(r.id)} onChange={() => toggle(r.id)} aria-label={`اختيار ${r.itemcode}`} />) },
-          { key: 'itemcode', label: 'الكود', className: 'whitespace-nowrap' },
+        <Grid rows={pick.rows} onOpen={r => sel.toggle(r.id)} {...sel.kbProps} onSorted={pick.onSorted} rowClass={rowClass(sel, pick.actedOf)}
+          empty="لا توجد أصناف غير مرمزة بباركود GS1 صحيح" columns={[
+          { key: 'pick', label: me.can_edit ? <SelectAllBox selection={sel} label="تحديد كل أصناف GS1" /> : '', sortable: false, render: r => (me.can_edit
+            ? <input type="checkbox" {...sel.boxProps(r)} aria-label={`اختيار ${r.itemcode}`} /> : null) },
+          { key: 'itemcode', label: 'الكود', className: 'whitespace-nowrap', render: r => <>{r.itemcode}{rowNote(r, pick, '✓ جُهّز')}</> },
           { key: 'barcode', label: 'الباركود', render: r => <span dir="ltr" className="font-mono text-xs">{r.barcode}</span> },
           { key: 'item_name', label: 'الاسم', className: 'max-w-[260px] truncate' },
         ]} />
+      )}
+      {me.can_edit && (
+        <SelectionBar selection={sel} testId="gs1-bulk-bar">
+          <Btn variant="primary" disabled={!sel.count || sel.count > MAX_SEND || act.pending} onClick={prepare}>
+            تجهيز طلبات GS1 ({fmtInt(sel.count)})
+          </Btn>
+          {sel.count > MAX_SEND && <span role="note" className="text-xs text-amber-700">{OVER_CAP}</span>}
+        </SelectionBar>
       )}
       <div className="mt-2"><ActionMsg msg={act.msg} /></div>
     </Section>
@@ -165,7 +226,6 @@ export function Gs1Candidates({ me }) {
  */
 export function CodeCheck({ me, summary }) {
   const act = useAction()
-  const [picked, setPicked] = useState([])
   const env = summary.environment || {}
   const testSystem = env.api_base && !env.is_production
   const checks = summary.checks || {}
@@ -174,7 +234,15 @@ export function CodeCheck({ me, summary }) {
     queryFn: () => taxInvoicingApi.codeCandidates({ kind: 'mirror' }).then(r => r.data),
     enabled: !!testSystem,
   })
-  const toggle = id => setPicked(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id]))
+  const mirrorRows = useMemo(() => mirror.data || [], [mirror.data])
+  const pick = usePrepareSelection(mirrorRows, 'mirror', !!me.can_edit)
+  const { sel } = pick
+  const prepareMirror = () => {
+    const ids = [...sel.selected]
+    act.run(() => taxInvoicingApi.codesPrepare({ ids, kind: 'mirror' }),
+      d => `جُهّز ${fmtInt(d.created.length)} طلب تسجيل${d.skipped.length ? ` — تُرك ${fmtInt(d.skipped.length)}` : ''}`,
+      d => pick.settle(ids, d))
+  }
   return (
     <Section title="فحص الأكواد لدى المصلحة" data-tour="tax-invoicing-main-codes-check"
       hint={`في ${env.label || 'المنظومة الحالية'}: موجود ${fmtInt(checks.found)} · غير مفعل ${fmtInt(checks.inactive)} · غير موجود ${fmtInt(checks.not_found)} · لم يُفحص ${fmtInt(checks.unchecked)}`}
@@ -188,27 +256,27 @@ export function CodeCheck({ me, summary }) {
       <p className="text-xs text-gray-500 mb-2">
         الكود غير الموجود أو غير المفعل في المنظومة الحالية يوقف بنوده فيها. الفحص لا يغير ترميز الصنف.
       </p>
-      {testSystem && (mirror.data || []).length > 0 && (
+      {testSystem && mirrorRows.length > 0 && (
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-bold text-gray-700">أكوادنا الحالية غير الموجودة في المنظومة التجريبية</span>
-            {me.can_edit && (
-              <Btn variant="primary" disabled={!picked.length || act.pending} data-tour="tax-invoicing-main-codes-mirror"
-                onClick={() => act.run(() => taxInvoicingApi.codesPrepare({ ids: picked, kind: 'mirror' }),
-                  d => `جُهّز ${fmtInt(d.created.length)} طلب تسجيل${d.skipped.length ? ` — تُرك ${fmtInt(d.skipped.length)}` : ''}`,
-                  () => setPicked([]))}>
-                تجهيز تسجيلها ({fmtInt(picked.length)})
-              </Btn>
-            )}
           </div>
-          <Grid rows={mirror.data} onOpen={r => toggle(r.id)} columns={[
-            { key: 'pick', label: '', sortable: false, render: r => (
-              <input type="checkbox" checked={picked.includes(r.id)} onChange={() => toggle(r.id)} aria-label={`اختيار ${r.itemcode}`} />) },
-            { key: 'itemcode', label: 'الكود', className: 'whitespace-nowrap' },
+          <Grid rows={pick.rows} onOpen={r => sel.toggle(r.id)} {...sel.kbProps} onSorted={pick.onSorted} rowClass={rowClass(sel, pick.actedOf)} columns={[
+            { key: 'pick', label: me.can_edit ? <SelectAllBox selection={sel} label="تحديد كل الأكواد" /> : '', sortable: false, render: r => (me.can_edit
+              ? <input type="checkbox" {...sel.boxProps(r)} aria-label={`اختيار ${r.itemcode}`} /> : null) },
+            { key: 'itemcode', label: 'الكود', className: 'whitespace-nowrap', render: r => <>{r.itemcode}{rowNote(r, pick, '✓ جُهّز')}</> },
             { key: 'eta_code', label: 'كود المصلحة', render: r => <span dir="ltr" className="font-mono text-xs">{r.eta_code}</span> },
             { key: 'item_name', label: 'الاسم', className: 'max-w-[240px] truncate' },
             { key: 'gpc_code', label: 'GPC', render: r => r.gpc_code || '—' },
           ]} />
+          {me.can_edit && (
+            <SelectionBar selection={sel} testId="mirror-bulk-bar">
+              <Btn variant="primary" disabled={!sel.count || sel.count > MAX_SEND || act.pending} data-tour="tax-invoicing-main-codes-mirror" onClick={prepareMirror}>
+                تجهيز تسجيلها ({fmtInt(sel.count)})
+              </Btn>
+              {sel.count > MAX_SEND && <span role="note" className="text-xs text-amber-700">{OVER_CAP}</span>}
+            </SelectionBar>
+          )}
         </div>
       )}
       <div className="mt-2"><ActionMsg msg={act.msg} /></div>
@@ -242,28 +310,72 @@ function EditRequest({ row }) {
   )
 }
 
+const requestsKey = status => ['tax-invoicing', 'codes', status]
+const fetchRequests = status => taxInvoicingApi.codes({ status }).then(r => r.data)
+const selectableRequest = r => SENDABLE.includes(r.status) && !r._done
+
 function Requests({ me }) {
+  const qc = useQueryClient()
   const [status, setStatus] = useState('')
-  const [picked, setPicked] = useState([])
-  const [confirm, setConfirm] = useState('')
+  const [typedRaw, setTypedRaw] = useState({ key: '', v: '' })
+  const [failedBy, setFailedBy] = useState({ key: '', map: {} })
   const [open, setOpen] = useState(null)
   const act = useAction()
-  const list = useQuery({ queryKey: ['tax-invoicing', 'codes', status], queryFn: () => taxInvoicingApi.codes({ status }).then(r => r.data) })
+  const list = useQuery({ queryKey: requestsKey(status), queryFn: () => fetchRequests(status) })
+  const serverRows = useMemo(() => list.data?.rows || [], [list.data])
+  // the status filter shows other requests: ticks, typed count, faded rows and reasons go with the old list
+  const resetKey = `requests|${status}`
+  const acted = useActedRows({ rows: serverRows, getKey: getId, resetKey })
+  const { actedOf } = acted
+  const rows = useMemo(() => acted.rows.map(r => (actedOf(r.id) ? { ...r, _done: true } : r)), [acted.rows, actedOf])
+  const canSend = !!me.can_finalize
+  const isSelectable = useCallback(r => canSend && selectableRequest(r), [canSend])
+  const [visibleRows, onSorted] = useDisplayedRows(rows)
+  const sel = useRowSelection({ rows, visibleRows, getKey: getId, isSelectable, resetKey })
+  const typed = typedRaw.key === resetKey ? typedRaw.v : ''
+  const setTyped = v => setTypedRaw({ key: resetKey, v })
+  const failures = failedBy.key === resetKey ? failedBy.map : {}
+  const split = envSplit(rows, sel.selected)
   if (list.isLoading) return <Loading />
   if (list.error) return <Failed error={list.error} />
-  const { summary, rows } = list.data
-  const sendable = rows.filter(r => ['prepared', 'failed'].includes(r.status))
-  const toggle = id => setPicked(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id]))
+  const { summary } = list.data
+  const sendable = rows.filter(selectableRequest)
+  // reasons that disable the button; the server re-checks all of them
+  const sendBlock = (() => {
+    if (sel.count > MAX_SEND) return OVER_CAP
+    if (split.test > 0 && split.production > 0) return MIXED_ENV
+    return ''
+  })()
+  const typedOk = typed.trim() === String(sel.count)
+  const send = () => {
+    const ids = [...sel.selected]
+    act.run(() => taxInvoicingApi.codesSend({ ids, confirm: typed }),
+      d => `أُرسل ${fmtInt(d.submitted)} · لم يُقبل ${fmtInt(d.failed)} · غير مؤكد ${fmtInt(d.uncertain)}${d.stopped ? ` — ${d.stopped}` : ''}`,
+      d => { setTyped(''); afterSend(ids, d) })
+  }
+  // the answer is counts only: read the list again and let each row's own status say what happened
+  const afterSend = async (ids, d) => {
+    const { result, fresh } = await readBack({ sent: ids, resp: d, fetchRows: async () =>
+      (await qc.fetchQuery({ queryKey: requestsKey(status), queryFn: () => fetchRequests(status), staleTime: 0 })).rows })
+    const map = settleBulk(result, { selection: sel, acted, rowOf: id => fresh.find(r => r.id === id), doneResult: 'sent' })
+    setFailedBy({ key: resetKey, map })
+  }
   const columns = [
-    { key: 'pick', label: '', sortable: false, render: r => (['prepared', 'failed'].includes(r.status)
-      ? <input type="checkbox" checked={picked.includes(r.id)} onChange={() => toggle(r.id)} aria-label={`اختيار ${r.item_code}`} /> : null) },
+    { key: 'pick', label: canSend ? <SelectAllBox selection={sel} label="تحديد كل الطلبات" /> : '', sortable: false, render: r => (canSend && SENDABLE.includes(r.status)
+      ? <input type="checkbox" {...sel.boxProps(r)} aria-label={`اختيار ${r.item_code}`} /> : null) },
     { key: 'itemcode', label: 'صنف SOFTECH', className: 'whitespace-nowrap' },
     { key: 'item_code', label: 'كود المصلحة', className: 'font-mono text-xs whitespace-nowrap', render: r => <span dir="ltr">{r.item_code}</span> },
     { key: 'purpose', label: 'النوع', value: r => r.purpose_label, render: r => (r.purpose === 'mirror' ? <Badge>تسجيل كود قائم</Badge> : r.purpose === 'gs1' ? <Badge>GS1</Badge> : 'جديد') },
     { key: 'code_name', label: 'الاسم', render: r => r.code_name_ar || r.code_name, className: 'max-w-[220px] truncate' },
     { key: 'parent_code', label: 'GPC' },
     { key: 'status', label: 'الحالة', value: r => r.status_label, render: r => <Badge tone={TONE[r.status]}>{r.status_label}</Badge> },
-    { key: 'error', label: 'ملاحظة', render: r => r.error || r.eta_status || '—', className: 'max-w-[260px] text-xs text-gray-500' },
+    { key: 'error', label: 'ملاحظة', className: 'max-w-[260px] text-xs text-gray-500', render: r => (
+      <>
+        {r.error || r.eta_status || '—'}
+        {actedOf(r.id) && <div className="text-[11px] text-emerald-700">✓ أُرسل</div>}
+        {failures[r.id] && <div className="text-[11px] text-amber-700">{failures[r.id]}</div>}
+      </>
+    ) },
     { key: 'sent_at', label: 'أُرسل', type: 'date', render: r => (r.sent_at ? `${fmtTime(r.sent_at)} · ${r.sent_by}` : '—') },
     { key: 'checked_at', label: 'آخر استعلام', type: 'date', render: r => fmtTime(r.checked_at) },
   ]
@@ -285,23 +397,28 @@ function Requests({ me }) {
           )}
         </>
       )}>
-      {me.can_finalize && sendable.length > 0 && (
-        <div className="flex flex-wrap items-end gap-2 mb-3" data-tour="tax-invoicing-main-codes-send">
-          {!me.coding_send_enabled && <Notice tone="gray">🔕 طلب الأكواد من المصلحة مغلق (TAX_ETA_CODING_ENABLED).</Notice>}
-          <Field label={`اكتب عدد المختار (${picked.length}) للتأكيد`}>
-            <input className={`${INPUT} w-20`} value={confirm} onChange={e => setConfirm(e.target.value)} inputMode="numeric" />
-          </Field>
-          <Btn variant="primary" disabled={!picked.length || !me.coding_send_enabled || act.pending}
-            onClick={() => act.run(() => taxInvoicingApi.codesSend({ ids: picked, confirm }),
-              d => `أُرسل ${fmtInt(d.submitted)} · لم يُقبل ${fmtInt(d.failed)} · غير مؤكد ${fmtInt(d.uncertain)}${d.stopped ? ` — ${d.stopped}` : ''}`,
-              () => { setPicked([]); setConfirm('') })}>
-            إرسال للمصلحة
-          </Btn>
-        </div>
+      {canSend && sendable.length > 0 && !me.coding_send_enabled && (
+        <div className="mb-3"><Notice tone="gray">🔕 طلب الأكواد من المصلحة مغلق (TAX_ETA_CODING_ENABLED).</Notice></div>
       )}
       <Grid columns={columns} rows={rows} openKey={open}
         onOpen={r => setOpen(o => (o === r.id || r.status !== 'prepared' || !me.can_edit ? null : r.id))}
+        {...sel.kbProps} onSorted={onSorted} rowClass={r => `${actedOf(r.id) ? 'opacity-50' : ''} ${sel.isSelected(r.id) ? 'bg-primary/5' : ''}`}
         renderOpen={r => <EditRequest row={r} />} empty="لا توجد طلبات" />
+      {canSend && (
+        <SelectionBar selection={sel} testId="codes-bulk-bar">
+          <div className="flex flex-wrap items-end gap-2" data-tour="tax-invoicing-main-codes-send">
+            <span className="text-xs text-gray-600">اختبار {fmtInt(split.test)} · إنتاج {fmtInt(split.production)}</span>
+            <Field label={`اكتب عدد المختار (${sel.count}) للتأكيد`}>
+              <input className={`${INPUT} w-20`} value={typed} onChange={e => setTyped(e.target.value)} inputMode="numeric" />
+            </Field>
+            <Btn variant="primary" disabled={!sel.count || !me.coding_send_enabled || act.pending || !!sendBlock || !typedOk}
+              title={sendBlock || (typedOk ? '' : `اكتب عدد المختار (${sel.count}) للتأكيد`)} onClick={send}>
+              إرسال للمصلحة
+            </Btn>
+            {sendBlock && <span role="note" className="text-xs text-amber-700">{sendBlock}</span>}
+          </div>
+        </SelectionBar>
+      )}
       <div className="mt-2"><ActionMsg msg={act.msg} /></div>
     </Section>
   )
