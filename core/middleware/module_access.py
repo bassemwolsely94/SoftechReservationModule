@@ -71,6 +71,7 @@ MODULE_BY_PREFIX = {
     'dashboard': 'dashboard',
     'audit': 'audit',
     'sync': 'sync',
+    'softech-parallel': 'sync',   # writer gates + parity cases tab on /sync (Stage 0)
     'users': 'users',
     'access': 'access_control',   # networks / devices / zone policies (role review 2026-11-20); whoami is open below
     'tasks': 'tasks',         # own module since 2026-11-03 (owner); views check it too

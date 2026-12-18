@@ -2139,6 +2139,27 @@ def _run_gl_drafting():
         return None
 
 
+_parity_recheck_off_logged = False
+
+
+def _run_softech_parity_recheck():
+    """Daily 07:30 Cairo: recheck unchecked parity cases and those first checked yesterday
+    (apps/softech_parallel). SELECT-only on SOFTECH. OFF unless settings.SOFTECH_PARITY_RECHECK_ENABLED."""
+    global _parity_recheck_off_logged
+    from django.conf import settings
+    if not getattr(settings, 'SOFTECH_PARITY_RECHECK_ENABLED', False):
+        if not _parity_recheck_off_logged:
+            logger.info('[softech_parity] scheduled recheck is off (SOFTECH_PARITY_RECHECK_ENABLED=False)')
+            _parity_recheck_off_logged = True
+        return None
+    from apps.softech_parallel.management.commands.softech_parity_recheck import run
+    try:
+        return run()
+    except Exception:
+        logger.exception('[softech_parity] recheck crashed')
+        return None
+
+
 _gl_compare_off_logged = False
 GL_COMPARE_FROM = _dt.date(2026, 1, 1)
 
@@ -4359,6 +4380,11 @@ def start_scheduler():
     # Finance GL drafting - 08:30, after the 07:30 morning chain (A/P mirror) has finished.
     _scheduler.add_job(
         _run_gl_drafting, 'cron', hour=8, minute=30, id='gl_drafting',
+        replace_existing=True, max_instances=1, misfire_grace_time=3600,
+    )
+    # SOFTECH parallel-operation parity recheck - 07:30 (read-only; gated by SOFTECH_PARITY_RECHECK_ENABLED).
+    _scheduler.add_job(
+        _run_softech_parity_recheck, 'cron', hour=7, minute=30, id='softech_parity_recheck',
         replace_existing=True, max_instances=1, misfire_grace_time=3600,
     )
     # Finance GL ledger-vs-SOFTECH comparison - 03:30, after the 02:15 finance sync; plus one catch-up run

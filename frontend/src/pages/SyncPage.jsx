@@ -3,6 +3,8 @@ import useColumnOrder from '../hooks/useColumnOrder'
 import ColumnOrderReset from '../components/ColumnOrderReset'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { syncApi } from '../api/client'
+import useHelpTab from '../help/useHelpTab'
+import WriterGatesTab from './sync/WriterGatesTab'
 import useRoles from '../hooks/useRoles'
 import { format } from 'date-fns'
 import { ar } from 'date-fns/locale'
@@ -535,6 +537,8 @@ function SoftechLoadPanel() {
 
 export default function SyncPage() {
   const qc = useQueryClient()
+  const [tab, setTab] = useState('status')
+  useHelpTab(tab)
 
   const { data: status, isLoading: statusLoading } = useQuery({
     queryKey: ['syncStatus'],
@@ -603,7 +607,25 @@ export default function SyncPage() {
         }
       />
 
-      <div className="page-body space-y-5">
+      <div className="px-6 pt-4">
+        <div className="flex gap-1 bg-gray-100 rounded-lg p-1 w-fit" data-tour="admin-sync-tabs">
+          {[
+            { key: 'status', label: 'حالة المزامنة' },
+            { key: 'writer-gates', label: 'بوابات الكتابة' },
+          ].map(t => (
+            <button key={t.key} onClick={() => setTab(t.key)}
+              className={`px-4 py-2 rounded-md text-sm font-medium transition ${
+                tab === t.key ? 'bg-white shadow text-gray-900' : 'text-gray-500 hover:text-gray-700'
+              }`}>
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {tab === 'writer-gates' && <WriterGatesTab />}
+
+      {tab === 'status' && <div className="page-body space-y-5">
 
         {/* Scheduler-down warning */}
         {schedulerState && !schedulerState.running && (
@@ -778,7 +800,7 @@ export default function SyncPage() {
             </div>
           )}
         </div>
-      </div>
+      </div>}
     </div>
   )
 }

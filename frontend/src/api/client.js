@@ -415,6 +415,12 @@ export const branchesApi = {
 
 // ── Sync ──────────────────────────────────────────────────────────────────────
 
+export const softechParallelApi = {                                                       // Stage 0: writer gates + parity
+  gates:       (cursor) => api.get('/softech-parallel/gates/', cursor ? { params: { cursor } } : undefined),
+  switchGate:  (body) => api.post('/softech-parallel/gates/switch/', body),
+  parityCases: (params = {}) => api.get('/softech-parallel/parity-cases/', { params }),
+}
+
 export const syncApi = {
   status:       () => api.get('/sync/status/'),
   trigger:      (full = false) => api.post('/sync/trigger/', { full }),

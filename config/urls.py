@@ -15,6 +15,7 @@ urlpatterns = [
     path('api/search/', include('apps.catalog.search_urls')),   # unified universal search
     path('api/branches/', include('apps.branches.urls')),
     path('api/sync/', include('apps.sync.urls')),
+    path('api/softech-parallel/', include('apps.softech_parallel.urls')),
     path('api/dashboard/', include('apps.dashboard.urls')),
     path('api/notifications/', include('apps.notifications.urls')),
     path('api/transfers/', include('apps.transfers.urls')),

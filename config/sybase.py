@@ -763,6 +763,38 @@ def node_identity_error(conn, expected_branch) -> str:
     return ''
 
 
+# ── Test-server guard (SOFTECH parallel operation, Stage 0) ──────────────────
+# Capture / golden-comparison tooling may only run against the named TEST server. Only the
+# exact name in SOFTECH_TEST_SERVER_NAME (empty = nothing allowed) passes; every other outcome,
+# including a failed query, returns the Arabic refusal below. Never raises.
+TEST_SERVER_REFUSAL = (
+    'الاتصال الحالي ليس خادم الاختبار المعتمد (SOFTECH_TEST_SERVER_NAME)، '
+    'لذلك أدوات الالتقاط والمقارنة معطلة.'
+)
+
+
+def test_server_error(conn) -> str:
+    """'' when the connection's @@servername is the configured test server, else the refusal."""
+    expected = (getattr(settings, 'SOFTECH_TEST_SERVER_NAME', '') or '').strip().lower()
+    if not expected:
+        return TEST_SERVER_REFUSAL
+    cur = None
+    try:
+        cur = conn.cursor()
+        cur.execute('select @@servername')
+        row = cur.fetchone()
+        actual = str(row[0] if row else '').strip().lower()
+    except Exception:
+        return TEST_SERVER_REFUSAL
+    finally:
+        if cur is not None:
+            try:
+                cur.close()
+            except Exception:
+                pass
+    return '' if actual == expected else TEST_SERVER_REFUSAL
+
+
 def probe_connection(host, port=5000, db_name='SOFTECHDB9', login_timeout=None):
     """
     Fast, SINGLE-attempt reachability probe for one Sybase node (HQ or a branch).

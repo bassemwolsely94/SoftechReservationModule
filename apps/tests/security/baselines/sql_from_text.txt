@@ -328,3 +328,6 @@ apps/stockcount/management/commands/investigate_stockcount_entry.py::Command.s_d
 apps/stockcount/management/commands/investigate_stockcount_entry.py::Command.s_spread
 #   table names from sysobjects pass _ident(); no value interpolated
 apps/stockcount/management/commands/investigate_stockcount_entry.py::Command.s_tables
+# Owner: Task 4 (softech_parallel capture, read-only snapshot for the test server)
+#   table names pass _ident() (identifier regex) or come from sysobjects filtered by the same regex; where-clauses come from translate_where with every value bound as a parameter
+apps/softech_parallel/capture.py::snapshot
