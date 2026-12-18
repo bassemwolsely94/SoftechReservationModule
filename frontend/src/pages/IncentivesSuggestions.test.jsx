@@ -79,4 +79,22 @@ describe('IncentivesPage suggestions selection', () => {
     expect(box(1).checked).toBe(false)
     expect(screen.queryByText(/إضافة \d/)).toBeNull()
   })
+
+  it('the bar sits after the table and no overflow-hidden ancestor clips its sticky', async () => {
+    await open()
+    fireEvent.click(box(1))
+    const bar = screen.getByTestId('incentives-suggest-bar')
+    expect(rowOf(1).compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(bar.closest('.overflow-hidden')).toBeNull()
+  })
+
+  it('a partial answer (skipped > 0) unticks all and marks nothing', async () => {
+    incentivesApi.importRuleItems.mockResolvedValue({ data: { created: 1, updated: 0, skipped: 2, total: 1 } })
+    await open()
+    fireEvent.click(header())
+    await waitFor(() => expect(screen.getByText('إضافة 3 للقاعدة')).toBeTruthy())
+    fireEvent.click(screen.getByText('إضافة 3 للقاعدة'))
+    await waitFor(() => expect(box(1).checked).toBe(false))
+    expect(rowOf(1).className).not.toContain('opacity-50')
+  })
 })

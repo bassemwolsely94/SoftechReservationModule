@@ -78,8 +78,26 @@ describe('ReconciliationPage candidates selection bar', () => {
     const write = screen.getByText('🖊 كتابة المحدد في SOFTECH (0)')
     expect(write.disabled).toBe(true)
     expect(screen.getByText('↩ عكس المحدد من SOFTECH (0)').disabled).toBe(true)
+  })
+
+  it('run() itself refuses an empty id list: a forced click on the disabled write button sends nothing', async () => {
+    renderPage()
+    await screen.findByText(/مورد 2/)
+    fireEvent.click(boxes()[1])
+    const write = screen.getByText('🖊 كتابة المحدد في SOFTECH (0)')
+    write.disabled = false                                   // bypass the disabled attribute to reach run()
     fireEvent.click(write)
+    fireEvent.click(write)                                   // would be the confirming second click
     expect(reconciliationApi.bulkWrite).not.toHaveBeenCalled()
+    expect(reconciliationApi.selectionAction).not.toHaveBeenCalled()
+  })
+
+  it('the bar sits after the list so its sticky-bottom works', async () => {
+    renderPage()
+    await screen.findByText(/مورد 1/)
+    fireEvent.click(boxes()[0])
+    const rowEl = document.querySelector('[data-tour="finance-reconciliation-row"]')
+    expect(rowEl.compareDocumentPosition(bar()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('write keeps the double-click confirm and sends the approved ids only', async () => {

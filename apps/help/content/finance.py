@@ -1496,7 +1496,7 @@ SCREENS = [
             T('«🖊 كتابة في SOFTECH» خطوة منفصلة بعد الاعتماد، للمدير فقط. وهي معطّلة بإعداد في السيرفر: تعرض «تشغيل تجريبي» ولا تكتب شيئاً.',
               '"🖊 Write to SOFTECH" is a separate step after approval, admins only. While a server setting keeps it off it shows a "dry run" and writes nothing.'),
             T('في «الاستثناءات»: علّم الحالات بالمربع أو مسافة، وShift+نقر (أو Shift+↑/↓) يعلّم مدى كامل، والمربع «تحديد الكل» يعلّم كل الصفحة. شريط القرار يظهر أسفل الشاشة بعد التعليم؛ المقترحات (الاعتماد/الكتابة) ليها تحديدها المنفصل: شريطها بنفس الشكل ويحافظ على التحديد بين الصفحات (من غير مسافة أو Shift+↑/↓).',
-              'In "Exceptions": tick cases with the box or Space, Shift+click (or Shift+↑/↓) ticks a whole range, and "Select all" ticks the page. The decision bar appears at the bottom once rows are ticked; Proposals (approve/write) keep their own separate selection.'),
+              'In "Exceptions": tick cases with the box or Space, Shift+click (or Shift+↑/↓) ticks a whole range, and "Select all" ticks the page. The decision bar appears at the bottom once rows are ticked; Proposals (approve/write) keep their own separate selection: its bar looks the same and keeps ticks across pages (no Space or Shift+↑/↓ there).'),
         ],
         'tour': [
             {'target': 'finance-reconciliation-freshness', 'label': T('آخر تشغيل للتسوية', 'Last reconciliation run'),

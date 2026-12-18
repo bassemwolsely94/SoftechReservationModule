@@ -871,7 +871,6 @@ function CandidatesTab({ scope }) {
         </div>
       )}
       {(approve.isError || reject.isError || group.isError) && <div className="text-red-600 text-sm mb-2">{(approve.error || reject.error || group.error)?.response?.data?.detail || 'فشل الإجراء'}</div>}
-      <SelectionBar sel={sel} clear={() => setSel(new Map())} done={done} loadedIds={loadedIds} />
       {isLoading ? <div className="text-gray-400 py-8 text-center">جارٍ التحميل…</div> : grouped ? (
         <div className="space-y-3">
           {rows.length === 0 && <div className="text-gray-400 py-8 text-center">لا توجد مجموعات في هذا النطاق</div>}
@@ -902,6 +901,7 @@ function CandidatesTab({ scope }) {
           <Pager page={page} setPage={setPage} count={data?.count} size={pageSize} />
         </div>
       )}
+      <SelectionBar sel={sel} clear={() => setSel(new Map())} done={done} loadedIds={loadedIds} />
     </div>
   )
 }

@@ -2997,8 +2997,8 @@ export function SuggestionsTab({ selectedProgram }) {
         items, mode: 'append',
       })
       setAddMsg(`تمت إضافة ${res.created} صنف (${res.updated} محدّث) — الإجمالي ${res.total}`)
-      // counts only and no per-item failure: every sent item is done
-      settleBulk(countsToResult(sent, {}), {
+      // counts only: a clean answer means every sent item is done, a skipped/failed count unticks all
+      settleBulk(countsToResult(sent, res), {
         selection: sel, acted, rowOf: code => sugRows.find(i => i.item_code === code), doneResult: 'added',
       })
     } catch (e) {
@@ -3034,7 +3034,7 @@ export function SuggestionsTab({ selectedProgram }) {
       </div>
 
       {data && (
-        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm">
           <div className="px-5 py-4 border-b border-gray-100 flex flex-wrap items-center justify-between gap-3">
             <span className="font-semibold text-gray-700">{data.count} صنف مرشح</span>
             <ColumnOrderReset isCustom={sugCo.isCustom} reset={sugCo.reset} />
@@ -3044,30 +3044,6 @@ export function SuggestionsTab({ selectedProgram }) {
               </span>
             )}
           </div>
-
-          <SelectionBar selection={sel} testId="incentives-suggest-bar">
-            {!selectedProgram ? (
-              <span className="text-xs text-amber-600">اختر برنامجاً لإضافة الأصناف لقاعدة</span>
-            ) : rules.length === 0 ? (
-              <span className="text-xs text-amber-600">لا توجد قواعد في البرنامج — أنشئ قاعدة أولاً</span>
-            ) : (
-              <>
-                <select className="input text-xs py-1"
-                  value={targetRuleId}
-                  onChange={e => setTargetRuleId(e.target.value)}>
-                  {rules.map(r => (
-                    <option key={r.id} value={r.id}>
-                      {r.rule_name || r.item_name || `قاعدة #${r.id}`}
-                    </option>
-                  ))}
-                </select>
-                <button data-tour="incentives-programs-suggest-add" className="btn-primary text-xs py-1"
-                  onClick={addSelectedToRule} disabled={adding || sel.count === 0}>
-                  {adding ? 'جارٍ الإضافة...' : `إضافة ${sel.count} للقاعدة`}
-                </button>
-              </>
-            )}
-          </SelectionBar>
 
           {data.items.length >= 50 && <div className="px-4 pt-2 text-[11px] text-gray-400">الترتيب يشمل أفضل 50 اقتراح فقط</div>}
           {data.items.length === 0 ? (
@@ -3097,6 +3073,30 @@ export function SuggestionsTab({ selectedProgram }) {
               </table>
             </div>
           )}
+
+          <SelectionBar selection={sel} testId="incentives-suggest-bar">
+            {!selectedProgram ? (
+              <span className="text-xs text-amber-600">اختر برنامجاً لإضافة الأصناف لقاعدة</span>
+            ) : rules.length === 0 ? (
+              <span className="text-xs text-amber-600">لا توجد قواعد في البرنامج — أنشئ قاعدة أولاً</span>
+            ) : (
+              <>
+                <select className="input text-xs py-1"
+                  value={targetRuleId}
+                  onChange={e => setTargetRuleId(e.target.value)}>
+                  {rules.map(r => (
+                    <option key={r.id} value={r.id}>
+                      {r.rule_name || r.item_name || `قاعدة #${r.id}`}
+                    </option>
+                  ))}
+                </select>
+                <button data-tour="incentives-programs-suggest-add" className="btn-primary text-xs py-1"
+                  onClick={addSelectedToRule} disabled={adding || sel.count === 0}>
+                  {adding ? 'جارٍ الإضافة...' : `إضافة ${sel.count} للقاعدة`}
+                </button>
+              </>
+            )}
+          </SelectionBar>
         </div>
       )}
     </div>
