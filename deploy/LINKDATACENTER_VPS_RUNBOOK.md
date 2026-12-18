@@ -2255,7 +2255,9 @@ $U $PY manage.py collectstatic --noinput
 $U $PY manage.py check --deploy
 echo "== restart"
 systemctl restart elrezeiky-web
-systemctl restart elrezeiky-scheduler
+# exactly ONE scheduler, ever: before cutover the VPS has the unit installed but NOT enabled (the office
+# runs the only one) - a plain restart would START it, so restart it only where it is enabled.
+if systemctl is-enabled --quiet elrezeiky-scheduler; then systemctl restart elrezeiky-scheduler; fi
 $U git diff --quiet $OLD $NEW -- ocr_sidecar || systemctl restart elrezeiky-ocr
 sleep 5; systemctl --no-pager status elrezeiky-web elrezeiky-scheduler elrezeiky-ocr | grep -E "●|Active"
 echo "== live: $($U git log -1 --oneline)   (previous: ${OLD:0:8})"

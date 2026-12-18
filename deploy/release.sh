@@ -47,7 +47,9 @@ systemctl restart elrezeiky-web
 for unit in $(systemctl list-units --all --plain --no-legend 'elrezeiky-web-extra@*' | awk '{print $1}'); do
   systemctl restart "$unit"
 done
-systemctl restart elrezeiky-scheduler
+# exactly ONE scheduler, ever: before cutover the VPS has the unit installed but NOT enabled (the office
+# runs the only one) - a plain restart would START it, so restart it only where it is enabled.
+if systemctl is-enabled --quiet elrezeiky-scheduler; then systemctl restart elrezeiky-scheduler; fi
 $U git diff --quiet $OLD $NEW -- ocr_sidecar || systemctl restart elrezeiky-ocr
 # the AMI bridge runs only after cutover (runbook §11); when it runs it is a Django process too
 if systemctl is-active --quiet elrezeiky-ami-bridge; then systemctl restart elrezeiky-ami-bridge; fi
@@ -63,5 +65,5 @@ if [[ ${ok:-0} != 1 ]]; then
   echo "   Rollback: sudo -u elrezeiky git checkout ${OLD:0:8}, rebuild the frontend if it changed, restart."
   exit 1
 fi
-systemctl --no-pager status elrezeiky-web elrezeiky-scheduler elrezeiky-ocr | grep -E "●|Active"
+systemctl --no-pager status elrezeiky-web elrezeiky-scheduler elrezeiky-ocr | grep -E "●|Active" || true   # status exits 3 for a stopped unit (scheduler before cutover)
 echo "== live: $($U git log -1 --oneline)   (previous: ${OLD:0:8})"

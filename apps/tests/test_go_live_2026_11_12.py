@@ -129,6 +129,16 @@ class ReleaseScriptOrderTests(SimpleTestCase):
         self.assertEqual(len(hits), 1, pattern)
         return hits[0]
 
+    def test_scheduler_restarted_only_where_enabled(self):
+        # Before cutover the VPS has the scheduler unit installed but not enabled; an unguarded
+        # `systemctl restart` would start a second scheduler next to the office's.
+        code = [line.strip() for line in self.lines if not line.lstrip().startswith('#')]
+        restarts = [line for line in code if 'restart elrezeiky-scheduler' in line]
+        self.assertEqual(len(restarts), 1, restarts)
+        self.assertIn('systemctl is-enabled --quiet elrezeiky-scheduler', restarts[0])
+        status = [line for line in code if 'status elrezeiky-web elrezeiky-scheduler' in line]
+        self.assertTrue(status and all('|| true' in line for line in status), status)
+
     def test_build_and_deploy_check_run_before_migrate(self):
         migrate = self._at(r'manage\.py migrate$')
         self.assertLess(self._at(r'npm run build'), migrate)
