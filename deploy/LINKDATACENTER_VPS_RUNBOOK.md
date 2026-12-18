@@ -863,7 +863,8 @@ sudo -u elrezeiky mkdir -p logs media backups
 ```
 This installs every in-app local OCR engine: Tesseract bindings, RapidOCR (ONNX), EasyOCR
 (torch, CPU) and the PDF renderer. PaddleOCR gets its own venv (section 8.4).
-`faster-whisper` installs too but stays off (`WHISPER_ENABLED=False`) on 8 GB.
+`faster-whisper` installs too; it stays off (`WHISPER_ENABLED=False`) until cutover W9, when call
+transcription moves here (section 11.7).
 
 ### 8.2 Production `.env` — FIRST BOOT IS READ-ONLY
 
@@ -1860,12 +1861,11 @@ with `SOFTECH_READ_ONLY=True` confirm a writer dry-run is refused. Then in the V
   Then `.env`: `PBX_WEBRTC_WSS_URL=wss://<issabel-name>:8089/ws`, `PBX_WEBRTC_SIP_DOMAIN=<issabel-name>`;
   in «⚙️ إعدادات السنترال» → «ربط» tick «🎧 هاتف المتصفح» and enter the extension's SIP secret.
   Agents' browsers reach Issabel directly (office LAN or VPN) — the VPS only hands out the settings.
-- Whisper (owner decision 2026-11-09): this server only queues (`WHISPER_ENABLED=True`,
-  `WHISPER_LAUNCH_RUNNER=False`). The office PC transcribes: Windows Task Scheduler, daily 02:00,
-  `venv\Scripts\python.exe manage.py run_whisper_queue`, «Run whether user is logged on or not»,
-  «Stop the task if it runs longer than 4 hours». Its `.env` points `PG_HOST` at this server's
-  database over the tunnel (a login with write access to the callcenter tables only), has
-  `WHISPER_ENABLED=True` + the SFTP lines, and it must **not** run `run_scheduler`.
+- Whisper (owner decision 2026-12-18, replaces the 2026-11-09 "office PC transcribes" plan): the VPS
+  transcribes itself. `.env`: `WHISPER_ENABLED=True`, `WHISPER_LAUNCH_RUNNER=True` + the SFTP lines above;
+  restart. First week: model `small`, 2 CPU threads, window 02:00–06:00 (8 GB RAM; the 02:30 backup
+  runs in the same window). Each morning check transcripts arrived and `free -h` / Cockpit showed no
+  swap storm; raise to `medium` only if the RAM allows. The office runs no transcription after W4.
 - Web Push: users may need to re-enable notifications once (new origin = new subscription).
 - `FRONTEND_BASE_URL` makes WhatsApp/portal links point at the new domain.
 
