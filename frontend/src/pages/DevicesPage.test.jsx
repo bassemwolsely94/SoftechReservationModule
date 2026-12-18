@@ -95,4 +95,14 @@ describe('DevicesPage selection', () => {
     expect(screen.queryByText(/اعتماد المحدد/)).toBeNull()
     expect(accessApi.bulkApproveDevices).not.toHaveBeenCalled()
   })
+
+  it('the header box is not inside a sort button: a click ticks all pending and sorts nothing', async () => {
+    renderPage()
+    await screen.findByDisplayValue('جهاز 1')
+    expect(header().closest('button')).toBeNull()
+    fireEvent.click(header())
+    const th = header().closest('th')
+    expect(th.getAttribute('aria-sort')).toBeNull()
+    expect(bar().textContent).toContain('3 محدد من 3')
+  })
 })

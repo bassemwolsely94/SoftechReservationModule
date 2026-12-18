@@ -305,7 +305,7 @@ export default function DevicesPage() {
           <thead>
             <tr className="text-muted border-b border-line">
               {co.ordered.map(c => (
-                <SortTh key={c.key} {...(c.label ? headerProps(c.key, c.type) : {})} className={c.th}
+                <SortTh key={c.key} {...(c.label && c.key !== 'sel' ? headerProps(c.key, c.type) : {})} className={c.th}
                         colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>))}
             </tr>
           </thead>

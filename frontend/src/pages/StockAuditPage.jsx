@@ -402,7 +402,11 @@ function FindingsGrid({ f, rules, access }) {
       const s = r.data.skipped.length
       setMsg(s ? `تم ${r.data.done} — وتُرك ${s}: ${r.data.skipped[0].reason}` : '')
       const skippedIds = new Set(r.data.skipped.map(x => x.id))
-      const result = resultOf(vars.ids, vars.ids.filter(id => !skippedIds.has(id)), r.data.skipped)
+      const handled = vars.ids.filter(id => !skippedIds.has(id))
+      // a finding that vanished is in neither list: trust the per-row answer only if the server's own count agrees
+      const result = r.data.done === handled.length
+        ? resultOf(vars.ids, handled, r.data.skipped)
+        : { done: [], failed: [], partial: { ok: r.data.done, skipped: vars.ids.length - r.data.done } }
       const map = settleBulk(result, {
         selection: sel, acted, rowOf: id => rows.find(x => x.id === id),
         doneResult: vars.status, doneRow: x => ({ ...x, status: vars.status, next_statuses: [] }),
