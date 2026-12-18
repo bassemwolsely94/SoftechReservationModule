@@ -9,7 +9,7 @@
  * Batch S4: a decided row shows its latest production code request; «جهّز الطلب» drafts one from the decision and
  * «جرّب GS1» takes the offer after an EGS rejection. «طلبات الإنتاج» (ProductionRequestsPanel) sends and follows them.
  */
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { taxInvoicingApi } from '../../api/client'
 import EgsSheetPanel from './EgsSheetPanel'
@@ -19,6 +19,12 @@ import ColumnOrderReset from '../../components/ColumnOrderReset'
 import useColumnOrder from '../../hooks/useColumnOrder'
 import useGridKeyboard from '../../hooks/useGridKeyboard'
 import useServerSort from '../../hooks/useServerSort'
+import useRowSelection from '../../hooks/useRowSelection'
+import useActedRows from '../../hooks/useActedRows'
+import SelectionBar from '../../components/SelectionBar'
+import SelectAllBox from '../../components/SelectAllBox'
+import { settleBulk } from '../../utils/bulkSettle'
+import { settleDecided } from './codeSelection'
 import { ActionMsg, Badge, Btn, errText, Failed, fmt, fmtDate, fmtInt, fmtTime, Grid, INPUT, Loading, Section, useAction } from './ui'
 
 const SORT = ['value', 'docs', 'last_day', 'itemcode', 'premark']
@@ -51,11 +57,12 @@ const CONFIDENCE = { high: 'عالية', medium: 'متوسطة', low: 'منخف�
 const SUGGEST_MAX = 5      // each AI call can take tens of seconds (server: views.SUGGEST_MAX)
 const needsBrickCheck = r => r.brick_source === 'ai' && r.brick_confidence !== 'high'
 const brickLabel = b => `${b.name_ar || b.name_en || b.name || ''}`.trim()
-const KEYS_HINT = '⌨ ↑↓ تنقل · مسافة تحديد · Enter قبول المقترح · C كوّد · K استبعد · M التفاصيل · Ctrl+A تحديد الكل'
+const KEYS_HINT = '⌨ ↑↓ تنقل · مسافة تحديد · Enter قبول المقترح · C كوّد · K استبعد · M التفاصيل · Shift+↑/↓ مدى · Ctrl+A تحديد الكل'
 
 const sourcesText = s => Object.entries(s || {}).sort((a, b) => b[1] - a[1])
   .map(([k, q]) => `${SOURCE[k] || k} ${fmtInt(Math.round(q))}`).join(' · ') || 'لا مشتريات'
 const QUEUE_KEY = ['tax-invoicing', 'coding-queue']
+const getKey = r => r.itemcode
 // useAction reloads only on success; a refused decision (409, a rule) may still mean the list moved, so reload then too
 function useReloadOnError() {
   const qc = useQueryClient()
@@ -223,9 +230,8 @@ export default function QueueTab({ me }) {
   const [page, setPageRaw] = useState(1)
   const [ordering, setOrdering] = useState('-value')
   const [f, setF] = useState({ premark: '', decided: 'no', recent: false, q: '' })
-  const [picked, setPicked] = useState([])
-  // a new page, sort or filter shows other rows: the ticks go with the old ones
-  const setPage = v => { setPageRaw(v); setPicked([]) }
+  const [failedBy, setFailedBy] = useState({ key: '', map: {} })
+  const setPage = setPageRaw
   const [rates, setRates] = useState({})
   const [bricks, setBricks] = useState({})       // itemcode → brick picked here for an undecided row
   const [picker, setPicker] = useState(null)     // itemcode whose brick picker is open
@@ -236,11 +242,20 @@ export default function QueueTab({ me }) {
     ...(f.recent ? { recent: 90 } : {}), ...(f.q.trim() ? { q: f.q.trim() } : {}) }
   const q = useQuery({ queryKey: ['tax-invoicing', 'coding-queue', params],
     queryFn: () => taxInvoicingApi.codingQueue(params).then(r => r.data), placeholderData: keepPreviousData })
-  const rows = q.data?.rows || []
+  const serverRows = useMemo(() => q.data?.rows || [], [q.data])
   const set = (k, v) => { setF(x => ({ ...x, [k]: v })); setPage(1) }
+  // a new page, sort or filter shows other rows: the ticks and the faded rows go with the old ones
+  const resetKey = `${page}|${ordering}|${f.premark}|${f.decided}|${f.recent}|${f.q.trim()}`
+  // a row just decided stays listed, faded, with its decision, until the list changes
+  const acted = useActedRows({ rows: serverRows, getKey, resetKey })
+  const { actedOf } = acted
+  const rows = useMemo(() => acted.rows.map(r => (actedOf(r.itemcode) ? { ...r, _done: true } : r)), [acted.rows, actedOf])
+  const isSelectable = useCallback(r => canDecide && !r.decision && !r._done, [canDecide])
+  const sel = useRowSelection({ rows, getKey, isSelectable, resetKey })
+  const failures = failedBy.key === resetKey ? failedBy.map : {}
 
-  const toggle = r => { if (canDecide && !r.decision) setPicked(p => (p.includes(r.itemcode) ? p.filter(x => x !== r.itemcode) : [...p, r.itemcode])) }
-  const selection = row => (picked.length ? rows.filter(r => picked.includes(r.itemcode)) : row ? [row] : []).filter(r => !r.decision)
+  // ticked rows, else the focused row alone (Enter / C / K on a row with no ticks act on that row, never on all)
+  const selection = row => (sel.count ? rows.filter(r => sel.selected.has(r.itemcode)) : row ? [row] : []).filter(r => !r.decision)
   const chosen = selection(null)
   const rateOf = r => (r.vat_flagged ? rates[r.itemcode] : r.vat_rate)
   // a flagged row, or one whose brick is an AI suggestion that is not high-confidence, is decided on its own.
@@ -281,14 +296,29 @@ export default function QueueTab({ me }) {
   }
   const summary = d => `قُرر ${fmtInt(d.decided.length)}${d.skipped.length
     ? ` — تُرك ${fmtInt(d.skipped.length)}: ${d.skipped.slice(0, 3).map(s => `${s.itemcode} (${s.why})`).join('، ')}` : ''}`
-  const done = () => { setPicked([]); setNote(''); setBricks({}) }
+  // decide's answer is per row: decided → done (faded, with its decision), skipped → stays ticked with the reason.
+  // Ticks on rows this action did not touch are kept.
+  const settle = (list, d, decisionOf) => {
+    const sent = list.map(r => r.itemcode)
+    const sentSet = new Set(sent)
+    const keep = [...sel.selected].filter(k => !sentSet.has(k))
+    const result = settleDecided(sent, d)
+    const map = settleBulk(result, {
+      selection: { clear: () => sel.setOnly(keep), setOnly: ids => sel.setOnly([...keep, ...ids]) }, acted,
+      rowOf: key => { const r = rows.find(x => x.itemcode === key); return { ...r, decision: decisionOf(r) } },
+      doneResult: 'decided',
+    })
+    setFailedBy(x => ({ key: resetKey, map: { ...(x.key === resetKey ? x.map : {}), ...map } }))
+    setNote('')
+    setBricks({})
+  }
 
   const decide = (decision, list) => {
     if (!canDecide || act.pending) return
     const why = decision === 'code' ? codeBlock(list) : list.length ? '' : 'اختر صنفاً'
     if (why) { setNote(why); return }
     setNote('')
-    act.run(guard(() => taxInvoicingApi.codingDecide(payload(list, decision))), summary, done)
+    act.run(guard(() => taxInvoicingApi.codingDecide(payload(list, decision))), summary, d => settle(list, d, () => decision))
   }
   // Enter: each row takes its own pre-mark; rows with no pre-mark are left
   const acceptBlock = list => {
@@ -318,15 +348,13 @@ export default function QueueTab({ me }) {
         }
       }
       return { data: out }
-    }, summary, done)
+    }, summary, d => settle(list, d, r => r.premark))
   }
 
   const kb = useGridKeyboard({
-    rows, getKey: r => r.itemcode, enabled: !!rows.length,
-    onToggle: toggle,
+    rows, getKey, enabled: !!rows.length, ...sel.kbProps,
     onConfirm: r => accept(selection(r)),
     onOpen: r => setOpen(o => (o === r.itemcode ? null : r.itemcode)),
-    onSelectAll: () => canDecide && setPicked(rows.filter(r => !r.decision).map(r => r.itemcode)),
   })
   const activeRow = rows.find(r => r.itemcode === kb.active) || null
   // C / K act before the shared hook, which reads K as "up"
@@ -343,15 +371,17 @@ export default function QueueTab({ me }) {
 
   // the queue's columns; each user may drag their own order (selection + decision stay put)
   const columns = [
-    ...(canDecide ? [{ key: 'sel', pinned: true, thProps: { 'aria-label': 'تحديد' }, cell: r => (
+    ...(canDecide ? [{ key: 'sel', pinned: true, thProps: { 'aria-label': 'تحديد' }, label: <SelectAllBox selection={sel} />, cell: r => (
       <td className={TD}>
-        {!r.decision && <input type="checkbox" checked={picked.includes(r.itemcode)} onChange={() => toggle(r)} aria-label={`اختيار ${r.itemcode}`} />}
+        {!r.decision && <input type="checkbox" {...sel.boxProps(r)} aria-label={`اختيار ${r.itemcode}`} />}
       </td>
     ) }] : []),
     { key: 'item', label: 'الصنف', sort: ['itemcode'], cell: r => (
       <td className={`${TD} max-w-[260px]`}>
         <div className="truncate">{r.name || r.name_ar || '—'}</div>
         <div className="text-[11px] text-gray-400">{r.itemcode}</div>
+        {actedOf(r.itemcode) && <div className="text-[11px] text-emerald-700">✓ قُرر</div>}
+        {failures[r.itemcode] && <div className="text-[11px] text-amber-700">{failures[r.itemcode]}</div>}
       </td>
     ) },
     { key: 'value', label: 'المبيعات بلا كود', sort: ['value', 'number'], cell: r => (
@@ -453,17 +483,6 @@ export default function QueueTab({ me }) {
                 إضافة أصناف الكتالوج الجديدة
               </Btn>
             )}
-            {canDecide && (
-              <>
-                <Btn variant="primary" disabled={act.pending || !!acceptBlock(chosen)} title={acceptBlock(chosen)}
-                  onClick={() => accept(chosen)}>قبول المقترح ({fmtInt(chosen.length)})</Btn>
-                <Btn variant="success" disabled={act.pending || !!codeBlock(chosen)} title={codeBlock(chosen)}
-                  onClick={() => decide('code', chosen)}>كوّد</Btn>
-                <Btn disabled={act.pending || !chosen.length} onClick={() => decide('keep_out', chosen)}>استبعد</Btn>
-                <Btn disabled={act.pending || !!askBlock(chosen)} title={askBlock(chosen) || 'يسأل الذكاء الاصطناعي عن فئة المختار — اقتراح فقط'}
-                  onClick={() => ask(chosen)}>اقترح مرة أخرى</Btn>
-              </>
-            )}
           </>
         )}>
         <div className="flex flex-wrap items-center gap-2 mb-2 text-sm">
@@ -507,7 +526,7 @@ export default function QueueTab({ me }) {
                     return [
                       <tr key={r.itemcode} {...rp}
                         onClick={e => { if (!e.target.closest('button,a,input,select,textarea,label,[role=listbox]')) setOpen(o => (o === r.itemcode ? null : r.itemcode)) }}
-                        className={`border-b border-gray-100 cursor-pointer hover:bg-gray-50 ${picked.includes(r.itemcode) ? 'bg-primary/5' : ''} ${rp.className}`}>
+                        className={`border-b border-gray-100 cursor-pointer hover:bg-gray-50 ${actedOf(r.itemcode) ? 'opacity-50' : ''} ${sel.isSelected(r.itemcode) ? 'bg-primary/5' : ''} ${rp.className}`}>
                         {co.ordered.map(c => <Fragment key={c.key}>{c.cell(r)}</Fragment>)}
                       </tr>,
                       open === r.itemcode && (
@@ -520,6 +539,17 @@ export default function QueueTab({ me }) {
                 </tbody>
               </table>
             </div>
+            {canDecide && (
+              <SelectionBar selection={sel} testId="queue-bulk-bar">
+                <Btn variant="primary" disabled={act.pending || !!acceptBlock(chosen)} title={acceptBlock(chosen)}
+                  onClick={() => accept(chosen)}>قبول المقترح ({fmtInt(chosen.length)})</Btn>
+                <Btn variant="success" disabled={act.pending || !!codeBlock(chosen)} title={codeBlock(chosen)}
+                  onClick={() => decide('code', chosen)}>كوّد</Btn>
+                <Btn disabled={act.pending || !chosen.length} onClick={() => decide('keep_out', chosen)}>استبعد</Btn>
+                <Btn disabled={act.pending || !!askBlock(chosen)} title={askBlock(chosen) || 'يسأل الذكاء الاصطناعي عن فئة المختار — اقتراح فقط'}
+                  onClick={() => ask(chosen)}>اقترح مرة أخرى</Btn>
+              </SelectionBar>
+            )}
             <div className="flex flex-wrap items-center gap-2 text-xs mt-2">
               <Btn disabled={page <= 1} onClick={() => setPage(p => p - 1)}>السابق</Btn>
               <span>صفحة {fmtInt(d.page)} من {fmtInt(d.pages)}</span>

@@ -156,14 +156,18 @@ export function ActionMsg({ msg }) {
  *   columns: [{ key, label, type: 'text'|'number'|'date', value(row), render(row), className, sortable }]
  *   onOpen(row) runs on a row click or Enter; renderOpen(row) draws under the row whose key is openKey.
  *   gridKey (opt-in): movable columns saved per user (useColumnOrder); a column with `pinned: true` stays put.
+ *   onToggle / onExtend / onSelectAll (opt-in): spread `sel.kbProps` of useRowSelection for Space, Shift+↑/↓, Ctrl+A.
+ *   rowClass(row) (opt-in): extra classes per row (ticked / faded). Rows sort here, so selection ranges follow the
+ *   order the rows are passed in, which is the default order.
  */
-export function Grid({ columns, rows, getKey = r => r.id, defaultSort = null, onOpen, openKey = null, renderOpen, empty = 'لا توجد بيانات', gridKey, ...rest }) {
+export function Grid({ columns, rows, getKey = r => r.id, defaultSort = null, onOpen, openKey = null, renderOpen, empty = 'لا توجد بيانات', gridKey, onToggle, onSelectAll, onExtend, rowClass, ...rest }) {
   const getValue = useCallback((row, key) => {
     const col = columns.find(c => c.key === key)
     return col?.value ? col.value(row) : row?.[key]
   }, [columns])
   const { sorted, headerProps } = useSortableRows(rows, { defaultSort, getValue })
-  const kb = useGridKeyboard({ rows: sorted, getKey, onConfirm: onOpen })
+  // onToggle / onSelectAll / onExtend (opt-in, from useRowSelection's kbProps): Space, Ctrl+A, Shift+↑/↓
+  const kb = useGridKeyboard({ rows: sorted, getKey, onConfirm: onOpen, onToggle, onSelectAll, onExtend })
   const co = useColumnOrder(gridKey, columns)
   const shown = gridKey ? co.ordered : columns
   const click = (e, row) => {
@@ -194,7 +198,7 @@ export function Grid({ columns, rows, getKey = r => r.id, defaultSort = null, on
             const rp = kb.rowProps(row)
             return [
               <tr key={key} {...rp} onClick={e => click(e, row)}
-                className={`border-b border-gray-100 ${onOpen ? 'cursor-pointer hover:bg-gray-50' : ''} ${rp.className}`}>
+                className={`border-b border-gray-100 ${onOpen ? 'cursor-pointer hover:bg-gray-50' : ''} ${rowClass ? rowClass(row) : ''} ${rp.className}`}>
                 {shown.map(c => (
                   <td key={c.key} className={`px-2 py-2 align-top ${c.className || ''}`}>
                     {c.render ? c.render(row) : (row[c.key] ?? '—')}

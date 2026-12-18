@@ -8,11 +8,8 @@ frontend/src/pages/InsuranceClaimDetailPage.jsx
 # reason: not plain row selection — unticked mixed groups are parked (inverse); one-off cutover import
 frontend/src/pages/finance/gl/PeriodClosePage.jsx
 # reason: wave 2b — ETA tax authority
-frontend/src/pages/taxinvoicing/CodesTab.jsx
 # reason: wave 2b — ETA tax authority
-frontend/src/pages/taxinvoicing/ProductionRequestsPanel.jsx
 # reason: wave 2b — ETA tax authority
-frontend/src/pages/taxinvoicing/QueueTab.jsx
 # reason: not row selection (multi-pick tick shown on item-search results)
 frontend/src/components/ItemSearchWidget.jsx
 # reason: not row selection (form options: which guidance lines go on the card, resend toggle)
