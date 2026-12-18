@@ -248,6 +248,10 @@ export default function WriterGatesTab() {
   const isAdmin = useAuthStore(s => s.user?.role) === 'admin'
   return (
     <div className="page-body space-y-5" data-tour="admin-sync-writer-gates">
+      <div role="note" className="text-sm bg-amber-50 border border-amber-200 text-amber-900 rounded-xl px-3 py-2">
+        البوابات دي لسه مش بتتحكم في الكتابة الحالية على SOFTECH. «مغلقة» هنا مش معناها إن الكتابة واقفة، وإيقاف البوابة مش بيوقفها.
+        لإيقاف أي كتابة شغّالة دلوقتي استخدم المفتاح العام فقط.
+      </div>
       <div className="text-xs text-gray-500">
         كل بوابة مغلقة افتراضياً، والمفتاح العام هو الأصل: لا تعمل البوابة إلا إذا كان المفتاح العام شغّالاً.
       </div>
