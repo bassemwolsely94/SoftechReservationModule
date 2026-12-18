@@ -169,3 +169,46 @@ describe('useRowSelection', () => {
     expect(ids(result)).toEqual([1, 3, 4])
   })
 })
+
+describe('useRowSelection visibleRows', () => {
+  const ALL = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }, { id: 5 }]
+  const setupVis = (visible) =>
+    renderHook(p => useRowSelection({ rows: ALL, visibleRows: p.visible, getKey, resetKey: 'a' }), {
+      initialProps: { visible },
+    })
+
+  it('a tick on a row the view hides stays in selected and count', () => {
+    const { result, rerender } = setupVis([{ id: 1 }, { id: 2 }])
+    act(() => result.current.toggle(1))
+    rerender({ visible: [{ id: 3 }, { id: 4 }] })
+    act(() => result.current.toggle(3))
+    expect(ids(result)).toEqual([1, 3])
+    expect(result.current.count).toBe(2)
+    expect(result.current.total).toBe(3)   // visible 3,4 plus the hidden tick 1
+  })
+
+  it('selectVisible ticks only the visible rows and toggles off only them', () => {
+    const { result } = setupVis([{ id: 2 }, { id: 3 }])
+    act(() => result.current.toggle(5))
+    act(() => result.current.selectVisible())
+    expect(ids(result)).toEqual([2, 3, 5])
+    expect(result.current.headerState).toBe('all')
+    act(() => result.current.selectVisible())
+    expect(ids(result)).toEqual([5])
+    expect(result.current.headerState).toBe('none')
+  })
+
+  it('a shift range follows the visibleRows order', () => {
+    const { result } = setupVis([{ id: 5 }, { id: 1 }, { id: 3 }, { id: 2 }])
+    act(() => result.current.toggle(5))
+    act(() => result.current.toggle(3, { shift: true }))
+    expect(ids(result)).toEqual([1, 3, 5])
+  })
+
+  it('omitting visibleRows behaves as before', () => {
+    const { result } = setup()
+    act(() => result.current.selectVisible())
+    expect(ids(result)).toEqual([1, 3, 4])
+    expect(result.current.total).toBe(3)
+  })
+})

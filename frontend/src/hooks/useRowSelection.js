@@ -12,6 +12,10 @@
  *   selected     always pruned to keys present in `rows` and selectable, so a vanished row is never sent.
  *   anchor       the last row toggled WITHOUT Shift; a Shift toggle doesn't move it. If it left `rows`,
  *                Shift+click is a plain toggle and the clicked row becomes the anchor.
+ *   visibleRows  optional (default `rows`): the rows a client-side view shows, in their shown order. The header box,
+ *                selectVisible, Shift ranges and `total` act on these; `rows` still governs pruning, `selected` and
+ *                `count`, so ticks on lines the view hides survive. `total` = visible selectable ∪ ticked, so
+ *                «count من total» never reads «5 من 3». Needs a stable identity (useMemo) like `rows`.
  *   resetKey     change it (filters, search, page) to clear every tick; if any were ticked `clearedNote`
  *                shows for 4 s.
  */
@@ -23,13 +27,15 @@ const EMPTY = new Set()
 const noop = () => {}
 const always = () => true
 
-export default function useRowSelection({ rows, getKey, isSelectable = always, resetKey }) {
+export default function useRowSelection({ rows, visibleRows, getKey, isSelectable = always, resetKey }) {
   const list = useMemo(() => rows || [], [rows])
+  const vis = useMemo(() => visibleRows || list, [visibleRows, list])
   const [state, setState] = useState({ resetKey, keys: EMPTY, anchor: null, note: false })
 
   // selectable keys in the current row order
   const order = useMemo(() => list.filter(isSelectable).map(getKey), [list, getKey, isSelectable])
   const orderSet = useMemo(() => new Set(order), [order])
+  const visOrder = useMemo(() => (visibleRows ? vis.filter(isSelectable).map(getKey) : order), [visibleRows, vis, order, getKey, isSelectable])
 
   const fresh = state.resetKey === resetKey
   const selected = useMemo(() => {
@@ -57,18 +63,19 @@ export default function useRowSelection({ rows, getKey, isSelectable = always, r
   }, [note, resetKey])
 
   // latest rows for the callbacks, so they stay stable between renders
-  const live = useRef({ list, getKey, isSelectable })
-  live.current = { list, getKey, isSelectable }
+  const live = useRef({ list, vis, getKey, isSelectable })
+  live.current = { list, vis, getKey, isSelectable }
 
   // apply fn(set, order, indexOf) to the pruned selection
   const update = useCallback(fn => setState(s => {
-    const { list: l, getKey: gk, isSelectable: sel } = live.current
+    const { list: l, vis: v, getKey: gk, isSelectable: sel } = live.current
     const ord = l.filter(sel).map(gk)
     const ordSet = new Set(ord)
     const base = new Set()
     if (s.resetKey === resetKey) s.keys.forEach(k => { if (ordSet.has(k)) base.add(k) })
     const anchor = s.resetKey === resetKey ? s.anchor : null
-    const next = fn(base, anchor, l.map(gk), ordSet)
+    const visKeys = v.map(gk)
+    const next = fn(base, anchor, visKeys, ordSet, visKeys.filter(k => ordSet.has(k)))
     return { resetKey, keys: next.keys, anchor: next.anchor, note: false }
   }), [resetKey])
 
@@ -105,9 +112,13 @@ export default function useRowSelection({ rows, getKey, isSelectable = always, r
     return { keys: set, anchor: key }
   }), [update])
 
-  const selectVisible = useCallback(() => update((set, anchor, _all, ordSet) => {
-    if (ordSet.size > 0 && set.size === ordSet.size) return { keys: new Set(), anchor: null }
-    return { keys: new Set(ordSet), anchor }
+  const selectVisible = useCallback(() => update((set, anchor, _all, _ord, visSel) => {
+    if (visSel.length > 0 && visSel.every(k => set.has(k))) {
+      visSel.forEach(k => set.delete(k))
+      return { keys: set, anchor: null }
+    }
+    visSel.forEach(k => set.add(k))
+    return { keys: set, anchor }
   }), [update])
 
   const clear = useCallback(() => update(() => ({ keys: new Set(), anchor: null })), [update])
@@ -121,15 +132,17 @@ export default function useRowSelection({ rows, getKey, isSelectable = always, r
   const isSelected = useCallback(key => selected.has(key), [selected])
 
   const count = selected.size
-  const total = order.length
-  const headerState = count === 0 ? 'none' : count === total ? 'all' : 'some'
+  // visible selectable rows plus ticks the view hides (equals the selectable rows when visibleRows is omitted)
+  const total = visibleRows ? new Set([...visOrder, ...selected]).size : order.length
+  const visTicked = visOrder.filter(k => selected.has(k)).length
+  const headerState = visTicked === 0 ? 'none' : visTicked === visOrder.length ? 'all' : 'some'
 
   const headerRef = useCallback(el => { if (el) el.indeterminate = headerState === 'some' }, [headerState])
   const headerProps = {
     checked: headerState === 'all',
     ref: headerRef,
     onChange: selectVisible,
-    disabled: total === 0,
+    disabled: visOrder.length === 0,
     'aria-checked': headerState === 'some' ? 'mixed' : headerState === 'all',
   }
 

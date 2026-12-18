@@ -105,11 +105,47 @@ describe('AvailabilityInboxTab selection', () => {
     expect(screen.getByTestId('order-lines').textContent).toBe('2')
   })
 
-  it('a search change clears the ticks with the note and shows no actions', async () => {
+  const chip = name => fireEvent.click(screen.getByText(new RegExp(`^${name}`), { selector: 'button *, button' }))
+
+  it('ticks survive switching the filter view: tick under one, tick more under another, the order gets both', async () => {
+    await openBatch()
+    chip('مطلوب شراؤه')
+    fireEvent.click(box(1))
+    chip('غير مطلوب')
+    fireEvent.click(box(4))
+    chip('الكل')
+    expect(box(1).checked).toBe(true)
+    expect(box(4).checked).toBe(true)
+    expect(bar().textContent).toContain('2 محدد من 3')
+    fireEvent.click(screen.getByText(/بناء طلب الشراء/))
+    expect(screen.getByTestId('order-lines').textContent).toBe('1,4')
+  })
+
+  it('«تحديد المطلوب فقط» under a narrowed view ticks every required line in the batch', async () => {
+    await openBatch()
+    chip('غير مطلوب')
+    fireEvent.click(screen.getByText('تحديد المطلوب فقط'))
+    chip('الكل')
+    expect(box(1).checked).toBe(true)
+    expect(box(2).checked).toBe(true)
+    expect(box(4).checked).toBe(false)
+  })
+
+  it('the header box ticks only the visible lines', async () => {
+    await openBatch()
+    chip('مطلوب شراؤه')
+    fireEvent.click(header())
+    chip('الكل')
+    expect(box(1).checked).toBe(true)
+    expect(box(2).checked).toBe(true)
+    expect(box(4).checked).toBe(false)
+  })
+
+  it('a search keeps the ticks', async () => {
     await openBatch()
     fireEvent.click(box(1))
-    fireEvent.change(screen.getByPlaceholderText('بحث…'), { target: { value: 'سطر' } })
-    await waitFor(() => expect(bar().textContent).toContain('تم إلغاء التحديد بعد تغيير الفلتر'))
-    expect(screen.queryByText(/بناء طلب الشراء/)).toBeNull()
+    fireEvent.change(screen.getByPlaceholderText('بحث…'), { target: { value: 'سطر 2' } })
+    fireEvent.change(screen.getByPlaceholderText('بحث…'), { target: { value: '' } })
+    expect(box(1).checked).toBe(true)
   })
 })

@@ -393,8 +393,9 @@ function BatchReview({ batchId }) {
     return now.length !== frozen.current.ids.length || now.some((id, i) => id !== frozen.current.ids[i])
   }, [liveOrder, stamp]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ticks: the matched rows in view; a new filter / search clears them
-  const sel = useRowSelection({ rows: visible, getKey: lineKey, isSelectable: hasItem, resetKey: `${filter}|${search.trim()}` })
+  // ticks live on the batch's lines, so they survive the filter chips and search; the header box, ranges and
+  // «تحديد الكل» act on the lines in view. Only another batch resets them.
+  const sel = useRowSelection({ rows: all, visibleRows: visible, getKey: lineKey, isSelectable: hasItem, resetKey: batchId })
   const pickedRows = all.filter(r => sel.selected.has(r.line_id))
   const pickedUnconfirmed = pickedRows.filter(r => !r.is_confirmed).map(r => r.line_id)
   const lockedNow = !!anQ.data?.locked
