@@ -9,7 +9,7 @@
  * C13: «📋 مهمة + جرد» turns a finding (or the ticked ones) into a task for the branch and a count of
  * just its items; closing that count closes the finding. The server picks the owner and enforces it all.
  */
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { exportJobsApi, stockAuditApi } from '../api/client'
@@ -25,6 +25,21 @@ import useHelpTab from '../help/useHelpTab'
 import MultiSelectFilter from '../components/MultiSelectFilter'
 import BranchMultiSelect from '../components/BranchMultiSelect'
 import DiscountPolicyTab from '../components/stockAudit/DiscountPolicyTab'
+import useRowSelection from '../hooks/useRowSelection'
+import useActedRows from '../hooks/useActedRows'
+import SelectAllBox from '../components/SelectAllBox'
+import SelectionBar from '../components/SelectionBar'
+import { settleBulk } from '../utils/bulkSettle'
+
+const getKey = r => r.id
+// Both bulk endpoints name every refused finding ({id, reason}). If the answer does not add up to the
+// ids we sent, we cannot tell which rows went through: report counts only (settleBulk unticks all).
+function resultOf(sent, handled, skipped) {
+  if (handled.length + skipped.length !== sent.length) {
+    return { done: [], failed: [], partial: { ok: handled.length, skipped: sent.length - handled.length } }
+  }
+  return { done: handled, failed: skipped.map(x => ({ id: x.id, detail: x.reason })) }
+}
 
 const TABS = [
   { key: 'summary',     label: '📊 ملخص' },
@@ -329,9 +344,10 @@ const FINDING_COLUMNS = [
       : <span className="text-gray-300">{r.sales ? 'بدون PIC' : '—'}</span>}</td>) },
   { key: 'value', label: 'القيمة (ج.م)', align: 'text-left', firstDesc: true,
     cell: r => <td className="px-2 py-2 text-left font-bold whitespace-nowrap">{fmt(r.value_egp)}</td> },
-  { key: 'status', label: 'الحالة', cell: r => (
+  { key: 'status', label: 'الحالة', cell: (r, x) => (
     <td className="px-2 py-2 whitespace-nowrap"><span className={`px-2 py-0.5 rounded-full border text-[11px] ${STATUS[r.status]?.cls}`}>{STATUS[r.status]?.label}</span>
-      {r.task?.status === 'open' && <span className="ms-1" title={`مهمة ${r.task.task_number} — ${r.task.assigned_to || 'بدون مسؤول'}`}>📋</span>}</td>) },
+      {r.task?.status === 'open' && <span className="ms-1" title={`مهمة ${r.task.task_number} — ${r.task.assigned_to || 'بدون مسؤول'}`}>📋</span>}
+      {x?.acted && <div className="text-[11px] font-semibold text-gray-600">✓ {STATUS[x.acted.result]?.label}</div>}</td>) },
   { key: 'doc', label: 'المستند', cell: r => <td className="px-2 py-2 whitespace-nowrap">{DOC[r.doccode] || r.doccode} {r.docnumber}</td> },
   { key: 'date', label: 'الوقت', firstDesc: true, cell: r => <td className="px-2 py-2 whitespace-nowrap">{fmtTime(r.occurred_at)}</td> },
   { key: 'user', label: 'المستخدم', cell: r => <td className="px-2 py-2 whitespace-nowrap">{r.user_name || r.softech_user || '—'}</td> },
@@ -353,7 +369,7 @@ function SortTh({ col, label, align = 'text-right', firstDesc, sortable = true, 
 function FindingsGrid({ f, rules, access }) {
   const qc = useQueryClient()
   const [page, setPage] = useState(1)
-  const [picked, setPicked] = useState(new Set())
+  const [failedBy, setFailedBy] = useState({ key: null, map: {} })
   const [open, setOpen] = useState(null)
   const [msg, setMsg] = useState('')
   const params = { from: f.from, to: f.to, branch: csv(f.branch), status: csv(f.status),
@@ -361,11 +377,20 @@ function FindingsGrid({ f, rules, access }) {
                    q: f.q || undefined, rule: rules.join(','),
                    sort: f.sort, page }
   const filterKey = [f.from, f.to, csv(f.branch), csv(f.status), csv(f.severity), csv(f.channel), f.q, f.sort, rules.join(',')].join('|')
-  useEffect(() => { setPage(1); setPicked(new Set()) }, [filterKey])
+  useEffect(() => { setPage(1) }, [filterKey])
+  // every query parameter that changes which findings are listed clears the ticks and the faded rows
+  const resetKey = `${filterKey}|${page}`
   const { data, isLoading, error } = useQuery({
     queryKey: ['stock-audit', 'findings', params], queryFn: () => stockAuditApi.findings(params).then(r => r.data),
     placeholderData: prev => prev })
-  const rows = data?.results || []
+  // a finding we just moved stays listed, faded, until the list changes
+  const acted = useActedRows({ rows: data?.results, getKey, resetKey })
+  const rows = acted.rows
+  const { actedOf } = acted
+  const canReview = !!access.can_review
+  const isSelectable = useCallback(r => canReview && !actedOf(r.id), [canReview, actedOf])
+  const sel = useRowSelection({ rows, getKey, isSelectable, resetKey })
+  const failures = failedBy.key === resetKey ? failedBy.map : {}
   const refresh = () => qc.invalidateQueries({ queryKey: ['stock-audit'] })
 
   const one = useMutation({
@@ -373,10 +398,17 @@ function FindingsGrid({ f, rules, access }) {
     onSuccess: () => { setMsg(''); refresh() }, onError: e => setMsg(errText(e)) })
   const bulk = useMutation({
     mutationFn: d => stockAuditApi.bulkReview(d),
-    onSuccess: r => {
+    onSuccess: (r, vars) => {
       const s = r.data.skipped.length
       setMsg(s ? `تم ${r.data.done} — وتُرك ${s}: ${r.data.skipped[0].reason}` : '')
-      setPicked(new Set()); refresh()
+      const skippedIds = new Set(r.data.skipped.map(x => x.id))
+      const result = resultOf(vars.ids, vars.ids.filter(id => !skippedIds.has(id)), r.data.skipped)
+      const map = settleBulk(result, {
+        selection: sel, acted, rowOf: id => rows.find(x => x.id === id),
+        doneResult: vars.status, doneRow: x => ({ ...x, status: vars.status, next_statuses: [] }),
+      })
+      setFailedBy({ key: resetKey, map })
+      refresh()
     },
     onError: e => setMsg(errText(e)) })
   const makeTask = useMutation({
@@ -384,22 +416,24 @@ function FindingsGrid({ f, rules, access }) {
     onSuccess: () => { setMsg(''); refresh() }, onError: e => setMsg(errText(e)) })
   const bulkTask = useMutation({
     mutationFn: ids => stockAuditApi.bulkTask(ids),
-    onSuccess: r => {
+    onSuccess: (r, ids) => {
       const { created, existing, skipped } = r.data
       setMsg(`📋 ${created.length} مهمة جديدة${existing.length ? ` · ${existing.length} لها مهمة بالفعل` : ''}`
         + (skipped.length ? ` · تُرك ${skipped.length}: ${skipped[0].reason}` : ''))
-      setPicked(new Set()); refresh()
+      // a task changes no finding status, so nothing is marked acted: done rows untick, refused ones stay
+      const handled = [...created, ...existing].map(x => x.finding)
+      const map = settleBulk(resultOf(ids, handled, skipped), { selection: sel })
+      setFailedBy({ key: resetKey, map })
+      refresh()
     },
     onError: e => setMsg(errText(e)) })
 
-  const toggle = r => setPicked(p => { const n = new Set(p); n.has(r.id) ? n.delete(r.id) : n.add(r.id); return n })
   const kb = useGridKeyboard({
-    rows, getKey: r => r.id, onToggle: toggle,
+    rows, getKey, ...sel.kbProps,
     onConfirm: r => setOpen(o => (o === r.id ? null : r.id)),
-    onSelectAll: () => setPicked(p => (p.size === rows.length ? new Set() : new Set(rows.map(r => r.id)))),
   })
   const co = useColumnOrder('stock_audit.findings', FINDING_GRID)
-  const pickedRows = rows.filter(r => picked.has(r.id))
+  const pickedRows = rows.filter(r => sel.selected.has(r.id))
   const bulkMoves = pickedRows.length
     ? [...pickedRows.map(r => new Set(r.next_statuses)).reduce((a, b) => new Set([...a].filter(x => b.has(x))))]
     : []
@@ -426,20 +460,6 @@ function FindingsGrid({ f, rules, access }) {
         )}
       </div>
       <div className="flex justify-end mb-2"><ExportJobStatus exp={exp} /></div>
-      {pickedRows.length > 0 && access.can_review && (
-        <div className="mb-2 p-2 rounded-lg bg-primary/5 border border-primary/20 flex flex-wrap items-center gap-2" data-tour="stock-audit-main-bulk">
-          <span className="text-xs font-bold text-gray-700">{pickedRows.length} محددة</span>
-          <div className="grow"><ReviewBar compact statuses={bulkMoves} pending={bulk.isPending}
-            onMove={(s, note, done) => bulk.mutate({ ids: pickedRows.map(r => r.id), status: s, note }, { onSuccess: done })} /></div>
-          {pickedRows.some(r => TASKABLE.has(r.status) && r.task?.status !== 'open') && (
-            <button data-tour="stock-audit-main-bulk-task" disabled={bulkTask.isPending}
-              onClick={() => bulkTask.mutate(pickedRows.map(r => r.id))}
-              className="px-2.5 py-1 rounded-md text-xs font-bold border border-primary/40 bg-white text-primary disabled:opacity-50">
-              📋 مهمة + جرد للمحددة
-            </button>
-          )}
-        </div>
-      )}
       {msg && <div className="mb-2 text-xs text-red-600">{msg}</div>}
       <div {...kb.containerProps} data-tour="stock-audit-main-grid"
         className={`bg-white rounded-xl border border-gray-200 overflow-x-auto ${kb.containerProps.className}`}>
@@ -447,7 +467,7 @@ function FindingsGrid({ f, rules, access }) {
           <thead>
             <tr className="bg-gray-50 border-b border-gray-200 text-gray-600 text-xs">
               {co.ordered.map(c => (c.key === 'sel'
-                ? <th key="sel" className="px-2 py-2 w-8" {...co.colProps('sel')}></th>
+                ? <th key="sel" className="px-2 py-2 w-8" {...co.colProps('sel')}>{canReview && <SelectAllBox selection={sel} />}</th>
                 : <SortTh key={c.key} col={c.key} label={c.label} align={c.align} firstDesc={c.firstDesc} sortable={c.sortable}
                     sort={f.sort} onSort={f.setSort} colProps={co.colProps(c.key)} dropTarget={co.dropTarget} />))}
             </tr>
@@ -462,13 +482,16 @@ function FindingsGrid({ f, rules, access }) {
               const rp = kb.rowProps(r)
               return [
                 <tr key={r.id} {...rp} onClick={() => setOpen(o => (o === r.id ? null : r.id))}
-                  className={`border-b border-gray-100 cursor-pointer hover:bg-gray-50 ${rp.className}`}>
+                  className={`border-b border-gray-100 cursor-pointer hover:bg-gray-50 ${actedOf(r.id) ? 'opacity-50' : ''} ${rp.className}`}>
                   {co.ordered.map(c => (c.key === 'sel'
                     ? <td key="sel" className="px-2 py-2" onClick={e => e.stopPropagation()}>
-                        {access.can_review && <input type="checkbox" checked={picked.has(r.id)} onChange={() => toggle(r)} />}
+                        {canReview && <input type="checkbox" aria-label="تحديد" {...sel.boxProps(r)} />}
                       </td>
-                    : <Fragment key={c.key}>{c.cell(r)}</Fragment>))}
+                    : <Fragment key={c.key}>{c.cell(r, { acted: actedOf(r.id) })}</Fragment>))}
                 </tr>,
+                failures[r.id] && (
+                  <tr key={`${r.id}-f`}><td></td><td colSpan={co.ordered.length - 1} className="px-2 pb-1 text-[11px] text-amber-700">{failures[r.id]}</td></tr>
+                ),
                 open === r.id && (
                   <tr key={`${r.id}-d`} className="bg-gray-50/60 border-b border-gray-100">
                     <td></td>
@@ -490,6 +513,19 @@ function FindingsGrid({ f, rules, access }) {
           </tbody>
         </table>
       </div>
+      <SelectionBar selection={sel} testId="stock-audit-bulk-bar">
+        <div className="flex flex-1 flex-wrap items-center gap-2" data-tour="stock-audit-main-bulk">
+          <div className="grow"><ReviewBar compact statuses={bulkMoves} pending={bulk.isPending}
+            onMove={(s, note, done) => bulk.mutate({ ids: pickedRows.map(r => r.id), status: s, note }, { onSuccess: done })} /></div>
+          {pickedRows.some(r => TASKABLE.has(r.status) && r.task?.status !== 'open') && (
+            <button data-tour="stock-audit-main-bulk-task" disabled={bulkTask.isPending}
+              onClick={() => bulkTask.mutate(pickedRows.map(r => r.id))}
+              className="px-2.5 py-1 rounded-md text-xs font-bold border border-primary/40 bg-white text-primary disabled:opacity-50">
+              📋 مهمة + جرد للمحددة
+            </button>
+          )}
+        </div>
+      </SelectionBar>
       {data && (data.next || data.previous) && (
         <div className="flex justify-center gap-2 mt-3 text-xs">
           <button disabled={!data.previous} onClick={() => setPage(p => p - 1)} className="px-3 py-1 border rounded-md disabled:opacity-40">السابق</button>

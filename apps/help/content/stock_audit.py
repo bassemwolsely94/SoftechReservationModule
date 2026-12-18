@@ -191,6 +191,7 @@ SCREENS = [
                        'Admin and quality edit them, and every change is logged before and after. Only admin grants or removes named branch managers.')},
         ],
         'tips': [
+            T('علّم الملاحظات بالمربع أو مسافة، وShift+نقر (أو Shift+↑/↓) يعلّم مدى كامل، والمربع في العنوان يعلّم كل الصفحة. شريط القرار و«📋 مهمة + جرد للمحددة» تحت الجدول. الملاحظة اللي اتنقلت بتفضل باهتة مكانها، واللي اتعذّر عليها القرار بتفضل معلّمة ومعاها السبب تحتها؛ تغيير الفلتر أو الصفحة بيفك التحديد.', 'Tick findings with the box or Space; Shift+click (or Shift+↑/↓) ticks a range and the header box ticks the page. The decision bar and "📋 Task + count for selected" sit under the table. A finding that moved stays in place, faded; a refused one stays ticked with its reason underneath; changing the filter or the page clears the ticks.'),
             _COLUMN_DRAG_TIP,
             T('القيم بالتكلفة قبل الضريبة. سعر البيع في SOFTECH يشمل الضريبة، فيُخصم قبل المقارنة.',
               'Values are at cost before VAT. The SOFTECH sale price includes VAT, so it is removed before comparing.'),
@@ -262,7 +263,7 @@ SCREENS = [
              'open_hint': T('حدد ملاحظات مفتوحة (حتى 100 في المرة).', 'Tick open findings (up to 100 at a time).')},
             {'target': 'stock-audit-main-bulk', 'label': T('محددة', 'Selected'),
              'text': T('نفس القرار والملاحظة لكل الملاحظات المحددة مرة واحدة.', 'The same decision and note for all selected findings at once.'),
-             'open_hint': T('حدد سطراً أو أكثر.', 'Tick one or more rows.')},
+             'open_hint': T('حدد سطراً أو أكثر؛ الشريط يظهر تحت الجدول.', 'Tick one or more rows; the bar shows under the table.')},
             {'target': 'stock-audit-main-export', 'label': T('⬇️ تصدير Excel', '⬇️ Export Excel'),
              'text': T('ينزّل الملاحظات بالفلاتر الحالية (بأسماء الفروع).', 'Downloads the findings with the current filters (with branch names).'),
              'more': T('الملف بيتجهّز في الخلفية بشريط تقدّم وبينزل لوحده — تقدر تكمّل شغلك.', 'The file is built in the background with a progress bar and downloads by itself — you can keep working.')},
@@ -316,7 +317,7 @@ SCREENS = [
              'when': T('لمدير الفرع اللي عايزه يتابع ملاحظات فرعه بنفسه.', 'For a branch manager who should follow up his branch’s findings himself.'),
              'open_hint': T('ابحث عن الموظف بالاسم أو الكود (حرفين على الأقل). للإدارة.', 'Search the employee by name or code (2+ letters). Admin.')},
         ],
-        'updated': '2026-12-17',
+        'updated': '2026-12-18',
         'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
 ]

@@ -2,7 +2,7 @@
  * DemandPage.jsx  —  /demand
  * Demand & Lost Sales Engine — list view + create modal
  */
-import { Fragment, useState, useEffect } from 'react'
+import { Fragment, useCallback, useMemo, useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { demandApi, branchesApi, usersApi } from '../api/client'
@@ -24,6 +24,20 @@ import useColumnOrder from '../hooks/useColumnOrder'
 import ColumnOrderReset from '../components/ColumnOrderReset'
 import { useToast } from '../components/ui'
 import { ConfirmButton } from '../components/InlineConfirm'
+import useRowSelection from '../hooks/useRowSelection'
+import useActedRows from '../hooks/useActedRows'
+import SelectAllBox from '../components/SelectAllBox'
+import SelectionBar from '../components/SelectionBar'
+import { countsToResult, settleBulk } from '../utils/bulkSettle'
+
+const getKey = d => d.id
+// bulk action → the word we remember and the status the row now has
+const ACTED = {
+  assign:          { result: 'assigned',  status: 'assigned' },
+  flag_purchasing: { result: 'sent',      status: 'purchasing_flagged' },
+  cancel:          { result: 'cancelled', status: 'cancelled' },
+}
+const CHIP = { assigned: '✓ تم التعيين', sent: '✓ أُرسل للمشتريات', cancelled: '✕ أُلغي' }
 
 const toLatinDigits = s => s ? s.replace(/[٠-٩]/g, d => String.fromCharCode(d.charCodeAt(0) - 0x660)) : s
 
@@ -447,12 +461,12 @@ function CreateDemandModal({ branches, userBranchId, onClose, onCreated }) {
 
 // ── Demand Row ────────────────────────────────────────────────────────────────
 
-// cells get (demand, { selected, onToggle }); the checkbox column stays first (pinned)
+// cells get (demand, { boxProps, acted }); the checkbox column stays first (pinned)
 const DEMAND_COLS = [
   { key: 'sel', pinned: true, cell: (demand, x) => (
     <td className="px-3 py-3" onClick={e => e.stopPropagation()}>
-      <input type="checkbox" className="w-4 h-4 accent-brand-600 cursor-pointer"
-        checked={x.selected} onChange={() => x.onToggle(demand.id)} />
+      <input type="checkbox" className="w-4 h-4 accent-brand-600 cursor-pointer" aria-label="تحديد"
+        {...x.boxProps(demand)} />
     </td>) },
   { key: 'demand_number', label: 'رقم الطلب', type: 'text', cell: demand => (
     <td className="px-4 py-3">
@@ -469,9 +483,10 @@ const DEMAND_COLS = [
     </td>) },
   { key: 'branch_sort', label: 'الفرع', type: 'text', cell: demand => <td className="px-4 py-3 text-xs text-gray-600">{demand.branch_name}</td> },
   { key: 'items_count', label: 'الأصناف', type: 'number', cell: demand => <td className="px-4 py-3 text-xs text-gray-500 tabular-nums">{demand.total_items} صنف</td> },
-  { key: 'status_rank', label: 'الحالة', type: 'number', cell: demand => (
+  { key: 'status_rank', label: 'الحالة', type: 'number', cell: (demand, x) => (
     <td className="px-4 py-3">
       <StatusBadge status={demand.status} />
+      {x.acted && <div className="mt-1 text-[11px] font-semibold text-gray-600">{CHIP[x.acted.result]}</div>}
     </td>) },
   { key: 'priority_rank', label: 'الأولوية', type: 'number', cell: demand => {
     const p = PRIORITY_CFG[demand.priority] || PRIORITY_CFG.normal
@@ -488,23 +503,21 @@ const DEMAND_COLS = [
   { key: 'assignee_sort', label: 'مُعيَّن لـ', type: 'text', cell: demand => <td className="px-4 py-3 text-xs text-gray-500">{demand.assigned_name || '—'}</td> },
 ]
 
-function DemandRow({ demand, onClick, selected, onToggle, co }) {
+function DemandRow({ demand, onClick, selected, boxProps, acted, co }) {
   return (
     <tr onClick={onClick}
-      className={`cursor-pointer hover:bg-brand-50 transition-colors border-b border-gray-50 last:border-0 ${selected ? 'bg-brand-50/60' : ''}`}>
-      {co.ordered.map(c => <Fragment key={c.key}>{c.cell(demand, { selected, onToggle })}</Fragment>)}
+      className={`cursor-pointer hover:bg-brand-50 transition-colors border-b border-gray-50 last:border-0 ${selected ? 'bg-brand-50/60' : ''} ${acted ? 'opacity-50' : ''}`}>
+      {co.ordered.map(c => <Fragment key={c.key}>{c.cell(demand, { boxProps, acted })}</Fragment>)}
     </tr>
   )
 }
 
 // ── Bulk action bar ────────────────────────────────────────────────────────────
 
-function BulkBar({ count, staff, busy, onAssign, onFlag, onCancel, onClear }) {
+function BulkActions({ count, staff, busy, onAssign, onFlag, onCancel }) {
   const [assignee, setAssignee] = useState('')
   return (
-    <div className="flex items-center gap-2 bg-brand-50 border border-brand-200 rounded-xl px-4 py-2.5 mb-3 flex-wrap">
-      <span className="text-sm font-bold text-brand-700">{count} طلب محدد</span>
-      <div className="flex-1" />
+    <div className="flex flex-1 items-center gap-2 flex-wrap">
       <CanDo module="demand" action="assign">
         <select className="input-field text-xs w-44" data-tour="demand-list-bulk-assign" value={assignee} onChange={e => setAssignee(e.target.value)}>
           <option value="">تعيين إلى...</option>
@@ -525,7 +538,6 @@ function BulkBar({ count, staff, busy, onAssign, onFlag, onCancel, onClear }) {
           armedClassName="text-xs px-3 py-1.5 rounded-lg bg-red-600 text-white font-bold"
           className="text-xs px-3 py-1.5 rounded-lg bg-red-50 text-red-600 hover:bg-red-100 disabled:opacity-50">إلغاء</ConfirmButton>
       </CanDo>
-      <button onClick={onClear} data-tour="demand-list-bulk-clear" className="text-xs text-gray-400 hover:text-gray-600 px-2">مسح التحديد</button>
     </div>
   )
 }
@@ -604,17 +616,22 @@ useEffect(() => {
   })
 
   // sla_breached is a computed property, not a DB filter — apply it client-side.
-  const visibleDemands = filters.sla_breached === 'true'
-    ? demands.filter(d => d.sla_breached)
-    : demands
+  const visibleServer = useMemo(
+    () => (filters.sla_breached === 'true' ? demands.filter(d => d.sla_breached) : demands),
+    [demands, filters.sla_breached],
+  )
 
   // ── Bulk selection ──────────────────────────────────────────────────────────
-  const [selectedIds, setSelectedIds] = useState([])
   const [bulkBusy, setBulkBusy] = useState(false)
-  const toggleId  = id => setSelectedIds(s => s.includes(id) ? s.filter(x => x !== id) : [...s, id])
-  const allVisibleIds = visibleDemands.map(d => d.id)
-  const allSelected = allVisibleIds.length > 0 && allVisibleIds.every(id => selectedIds.includes(id))
-  const toggleAll = () => setSelectedIds(allSelected ? [] : allVisibleIds)
+  // everything that changes which rows are listed clears the ticks and the faded rows
+  const resetKey = [filters.status, filters.priority.join(','), filters.branch.join(','), filters.search,
+    filters.sla_breached, ordering].join('|')
+  // a row we just acted on stays listed, faded, until the filter changes
+  const acted = useActedRows({ rows: visibleServer, getKey, resetKey })
+  const visibleDemands = acted.rows
+  const { actedOf } = acted
+  const isSelectable = useCallback(d => !actedOf(d.id), [actedOf])
+  const sel = useRowSelection({ rows: visibleDemands, getKey, isSelectable, resetKey })
 
   const { data: staffList = [] } = useQuery({
     queryKey: ['assignable-staff'],
@@ -626,9 +643,16 @@ useEffect(() => {
     // bulk cancel is confirmed by the two-step «إلغاء» button in BulkBar
     setBulkBusy(true)
     try {
-      const { data } = await demandApi.bulkAction({ ids: selectedIds, action, assigned_to })
+      const sentKeys = [...sel.selected]
+      const { data } = await demandApi.bulkAction({ ids: sentKeys, action, assigned_to })
       qc.invalidateQueries({ queryKey: ['demands'] })
-      setSelectedIds([])
+      // counts only: all done when nothing was skipped, otherwise untick all and show the counts
+      const a = ACTED[action]
+      settleBulk(countsToResult(sentKeys, data), {
+        selection: sel, acted, rowOf: id => visibleDemands.find(d => d.id === id),
+        doneResult: a.result,
+        doneRow: r => ({ ...r, status: a.status, ...(action === 'assign' ? { assigned_to } : {}) }),
+      })
       if (data.skipped) toast.warning(`تم: ${data.ok} · تم تخطّي ${data.skipped} (حالة غير صالحة للإجراء)`)
     } catch (e) {
       toast.error(e.response?.data?.detail || 'تعذّر تنفيذ الإجراء')
@@ -768,17 +792,6 @@ useEffect(() => {
           </div>
         ) : (
           <>
-            {selectedIds.length > 0 && (
-              <BulkBar
-                count={selectedIds.length}
-                staff={staffList}
-                busy={bulkBusy}
-                onAssign={(id) => doBulk('assign', id)}
-                onFlag={() => doBulk('flag_purchasing')}
-                onCancel={() => doBulk('cancel')}
-                onClear={() => setSelectedIds([])}
-              />
-            )}
           <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} className="mb-2" />
           <div className="card p-0 overflow-hidden">
             <div className="overflow-x-auto">
@@ -786,9 +799,8 @@ useEffect(() => {
                 <thead className="bg-gray-50 border-b border-gray-100">
                   <tr>
                     {co.ordered.map(c => (c.key === 'sel' ? (
-                      <th key={c.key} className="px-3 py-3 w-10" data-col={c.key}>
-                        <input type="checkbox" className="w-4 h-4 accent-brand-600 cursor-pointer" data-tour="demand-list-select"
-                          checked={allSelected} onChange={toggleAll} />
+                      <th key={c.key} className="px-3 py-3 w-10" data-col={c.key} data-tour="demand-list-select">
+                        <SelectAllBox selection={sel} className="w-4 h-4 accent-brand-600 cursor-pointer" />
                       </th>
                     ) : (
                       <SortTh key={c.key} {...headerProps(c.key, c.type)} className="text-right px-4 py-3 text-xs font-semibold text-gray-500"
@@ -799,14 +811,25 @@ useEffect(() => {
                 <tbody>
                   {visibleDemands.map(d => (
                     <DemandRow key={d.id} demand={d} co={co}
-                      selected={selectedIds.includes(d.id)}
-                      onToggle={toggleId}
+                      selected={sel.selected.has(d.id)}
+                      boxProps={sel.boxProps}
+                      acted={actedOf(d.id)}
                       onClick={() => navigate(`/demand/${d.id}`)} />
                   ))}
                 </tbody>
               </table>
             </div>
           </div>
+          <SelectionBar selection={sel} testId="demand-bulk-bar">
+            <BulkActions
+              count={sel.count}
+              staff={staffList}
+              busy={bulkBusy}
+              onAssign={(id) => doBulk('assign', id)}
+              onFlag={() => doBulk('flag_purchasing')}
+              onCancel={() => doBulk('cancel')}
+            />
+          </SelectionBar>
           </>
         )}
       </div>

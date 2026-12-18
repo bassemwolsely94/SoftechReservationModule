@@ -20,6 +20,13 @@ import ColumnOrderReset from '../components/ColumnOrderReset'
 import useHelpTab from '../help/useHelpTab'
 import MultiSelectFilter from '../components/MultiSelectFilter'
 import BranchMultiSelect from '../components/BranchMultiSelect'
+import useRowSelection from '../hooks/useRowSelection'
+import useActedRows from '../hooks/useActedRows'
+import SelectAllBox from '../components/SelectAllBox'
+import SelectionBar from '../components/SelectionBar'
+import { countsToResult, settleBulk } from '../utils/bulkSettle'
+
+const getKey = r => r.id
 
 const KINDS = [
   { value: 'branch_pc', label: 'جهاز فرع' },
@@ -58,7 +65,6 @@ export default function DevicesPage() {
   const [branch, setBranch] = useState([])     // branch ids, multi-select (none = all)
   const [kind, setKind] = useState([])         // device kinds, multi-select (none = all)
   const [q, setQ] = useState('')
-  const [selected, setSelected] = useState(() => new Set())
   const [retireArm, setRetireArm] = useState(null)   // device id waiting for the second click on تقاعد
   const [notes, setNotes] = useState({})            // device id -> block reason being typed
   const [errors, setErrors] = useState({})          // device id -> message
@@ -93,7 +99,16 @@ export default function DevicesPage() {
           : k === 'network' ? (r.last_network_label || r.last_ip)
             : r[k]
   ), [kindLabel, branchName])
-  const { sorted: rows, headerProps } = useSortableRows(filtered, { getValue: getSortValue })
+  const { sorted, headerProps } = useSortableRows(filtered, { getValue: getSortValue })
+
+  // everything that changes which devices are listed clears the ticks and the faded rows
+  const resetKey = `${tab}|${branch.join(',')}|${kind.join(',')}|${q.trim()}`
+  // a device we just approved stays listed, faded, until the filter or tab changes
+  const acted = useActedRows({ rows: sorted, getKey, resetKey })
+  const rows = acted.rows
+  const { actedOf } = acted
+  const isSelectable = useCallback(r => r.status === 'pending' && !actedOf(r.id), [actedOf])
+  const sel = useRowSelection({ rows, getKey, isSelectable, resetKey })
 
   const refresh = useCallback(() => {
     qc.invalidateQueries({ queryKey: ['access-devices'] })
@@ -109,7 +124,6 @@ export default function DevicesPage() {
     ),
     onSuccess: (_r, v) => {
       setErr(v.id, '')
-      setSelected(s => { const n = new Set(s); n.delete(v.id); return n })
       setNotes(n => ({ ...n, [v.id]: '' }))
       refresh()
     },
@@ -117,9 +131,13 @@ export default function DevicesPage() {
   })
   const bulk = useMutation({
     mutationFn: ids => accessApi.bulkApproveDevices(ids).then(r => r.data),
-    onSuccess: r => {
+    onSuccess: (r, ids) => {
       setBanner(`تم اعتماد ${r.approved} جهاز${r.skipped ? ` · تخطّي ${r.skipped}` : ''}`)
-      setSelected(new Set())
+      // counts only: all approved when nothing was skipped, otherwise untick all and keep the counts line
+      settleBulk(countsToResult(ids, { ok: r.approved, skipped: r.skipped }), {
+        selection: sel, acted, rowOf: id => rows.find(d => d.id === id),
+        doneResult: 'approved', doneRow: d => ({ ...d, status: 'approved', status_label: 'معتمد' }),
+      })
       refresh()
     },
     onError: e => setBanner(errText(e)),
@@ -130,10 +148,6 @@ export default function DevicesPage() {
     onError: (e, v) => { setErr(v.id, errText(e)); refresh() },
   })
 
-  const toggle = useCallback(r => setSelected(s => {
-    if (r.status !== 'pending') return s
-    const n = new Set(s); if (n.has(r.id)) n.delete(r.id); else n.add(r.id); return n
-  }), [])
   // M: jump into the focused row's inline editor (its name field)
   const editRow = useCallback(r => {
     document.querySelector(`[data-device-name="${r.id}"]`)?.focus()
@@ -148,22 +162,17 @@ export default function DevicesPage() {
     if (document.activeElement?.tagName === 'BUTTON') return
     if (r.status === 'pending') act.mutate({ id: r.id, kind: 'approve' })
   }, [act])
-  const selectAll = useCallback(() => setSelected(s => {
-    const ids = rows.filter(r => r.status === 'pending').map(r => r.id)
-    return ids.every(i => s.has(i)) ? new Set() : new Set(ids)
-  }), [rows])
 
   const kb = useGridKeyboard({
-    rows, getKey: r => r.id, onToggle: toggle, onConfirm: approveRow, onOpen: editRow, onSelectAll: selectAll,
+    rows, getKey, ...sel.kbProps, onConfirm: approveRow, onOpen: editRow,
   })
 
   // movable columns (the checkbox and the action buttons stay put); cells are the same inline editors
   const columns = [
-    { key: 'sel', pinned: true, th: 'p-2 w-8', cell: r => (
+    { key: 'sel', pinned: true, th: 'p-2 w-8', label: <SelectAllBox selection={sel} className="accent-brand-600" />, cell: r => (
       <td className="p-2">
         {r.status === 'pending' && (
-          <input type="checkbox" className="accent-brand-600"
-                 checked={selected.has(r.id)} onChange={() => toggle(r)} aria-label="تحديد" />
+          <input type="checkbox" className="accent-brand-600" aria-label="تحديد" {...sel.boxProps(r)} />
         )}
       </td>) },
     { key: 'name', label: 'الجهاز', th: 'p-2 text-start',
@@ -177,6 +186,7 @@ export default function DevicesPage() {
                      onBlur={e => { const v = e.target.value.trim(); if (v && v !== r.name) edit.mutate({ id: r.id, data: { name: v } }) }} />
             </div>
             <span className={`inline-block mt-1 text-xs rounded px-1.5 py-0.5 ${STATUS_TONE[r.status]}`}>{r.status_label}</span>
+            {actedOf(r.id) && <span className="text-xs font-semibold text-muted ms-2">✓ تم الاعتماد</span>}
             {r.status_note && <span className="text-xs text-muted ms-2">{r.status_note}</span>}
           </td>)
       } },
@@ -255,9 +265,9 @@ export default function DevicesPage() {
   ]
   const co = useColumnOrder('admin.devices', columns)
 
-  const pickedPending = rows.filter(r => selected.has(r.id) && r.status === 'pending').map(r => r.id)
+  const pickedPending = [...sel.selected]
 
-  function switchTab(k) { setTab(k); setSelected(new Set()); setBanner('') }
+  function switchTab(k) { setTab(k); setBanner('') }
 
   return (
     <div className="space-y-4">
@@ -286,13 +296,6 @@ export default function DevicesPage() {
         <BranchMultiSelect branches={branches} selected={branch} onChange={setBranch} />
         <MultiSelectFilter className="w-[160px]" showCode={false} allLabel="كل الأنواع"
           options={KIND_OPTIONS} selected={kind} onChange={setKind} />
-        {tab === 'pending' && (
-          <button data-tour="admin-devices-approve" className="btn-primary text-sm"
-                  disabled={!pickedPending.length || bulk.isPending}
-                  onClick={() => bulk.mutate(pickedPending)}>
-            ✓ اعتماد المحدد ({pickedPending.length})
-          </button>
-        )}
         {banner && <span className="text-sm text-muted">{banner}</span>}
         <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       </div>
@@ -311,7 +314,7 @@ export default function DevicesPage() {
               const rp = kb.rowProps(r)
               return (
                 <RowFragment key={r.id}>
-                  <tr {...rp} className={`border-b border-line align-top ${rp.className} ${r.status === 'retired' ? 'opacity-60' : ''}`}>
+                  <tr {...rp} className={`border-b border-line align-top ${rp.className} ${r.status === 'retired' ? 'opacity-60' : ''} ${actedOf(r.id) ? 'opacity-50' : ''}`}>
                     {co.ordered.map(c => <Fragment key={c.key}>{c.cell(r)}</Fragment>)}
                   </tr>
                   {errors[r.id] && (
@@ -328,6 +331,13 @@ export default function DevicesPage() {
           </tbody>
         </table>
       </div>
+      <SelectionBar selection={sel} testId="devices-bulk-bar">
+        <button data-tour="admin-devices-approve" className="btn-primary text-sm"
+                disabled={!pickedPending.length || bulk.isPending}
+                onClick={() => bulk.mutate(pickedPending)}>
+          ✓ اعتماد المحدد ({pickedPending.length})
+        </button>
+      </SelectionBar>
       <div className="text-xs text-faint">{HINT}</div>
     </div>
   )
