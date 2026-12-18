@@ -3060,6 +3060,11 @@ def _run_stock_ledger_sync(days=3):
         call_command('sync_stock_ledger', days=days, verbosity=0,
                      triggered_by='scheduler' if days <= 3 else 'scheduler-catchup')
         logger.info('[APScheduler] stock-ledger sync done (%s days)', days)
+        # F4: monthly stock losses under gross profit (our tables only); a failure never stops the audit checks
+        try:
+            call_command('refresh_stock_losses', days=days, verbosity=0)
+        except Exception as exc:
+            logger.error('[APScheduler] stock-loss refresh error: %s', exc)
         # checks run right after the mirror refresh (our tables only)
         from apps.stock_audit.engine import run_stock_audit
         run_stock_audit(triggered_by='scheduler')

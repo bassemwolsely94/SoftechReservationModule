@@ -22,6 +22,7 @@ from core.threads import start_thread
 FINANCE = matrix_permission('finance')        # every finance view checks the matrix (Batch 4, Z-3)
 from rest_framework.response import Response
 
+from . import loss_bridge
 from .models import (
     Account,
     AccountBalance,
@@ -287,6 +288,12 @@ def profit_and_loss(request):
     def cost(value):   # FRD-1: blank, never revenue − purchases or revenue − 0
         return value if on_cost else None
 
+    losses = None      # F4: stock losses under gross profit, same branch scope as the snapshot
+    if period.period_type == 'month' and period.month:
+        losses = loss_bridge.month_bridge(
+            period.year, period.month, (snap.branch.softech_branch_id or '') if snap.branch else None,
+            cost(snap.gross_profit), snap.net_revenue)
+
     return Response({
         'period':       period.label,
         'branch':       snap.branch.name if snap.branch else 'موحد',
@@ -303,6 +310,7 @@ def profit_and_loss(request):
         },
         'gross_profit':    cost(snap.gross_profit),
         'gross_margin_pct': cost(float(snap.gross_margin_pct)),
+        'losses':          losses,
         'expenses': {
             'payroll':    snap.payroll_expenses,
             'rent':       snap.rent_expenses,

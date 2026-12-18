@@ -86,12 +86,12 @@ SCREENS = [
                        'الشهر غير المكتمل عليه شارة «مبدئي». البنود الإجمالية (مجمل الربح، صافي الأرباح) بخط عريض لأن السيرفر يحسبها. '
                        'في عرض «الرسمي» تظهر تحت البنود صفوف «فرق التسوية»: الرسمي − النظام موزّعاً على الأشهر، بجانب الأرقام ولا يُضاف إليها. '
                        'سنة لا توجد لها بيانات في SOFTECH تُعرض في «الرسمي» من القوائم الرسمية موزّعة بالتساوي على الأشهر (النصف الأول على 6 أشهر) وعليها شارة «رسمي»؛ عرض «النظام» يبقى فارغاً لها. '
-                       '«تصدير Excel» ينزّل الجدول بنفس الفرع المختار. سطر صغير يبيّن تقدّم الاسترجاع التاريخي للأشهر القديمة.',
+                       '«تصدير Excel» ينزّل الجدول بنفس الفرع المختار. سطر صغير يبيّن تقدّم الاسترجاع التاريخي للأشهر القديمة. وتحت جدول «النظام» جدول «مجمل الربح بعد خسائر المخزون».',
                        'A 12-month grid of the income-statement lines. Pick the year, switch between "System" (from SOFTECH and the ledger) and "Official", and filter by branch or "Whole company". '
                        'A month that is not complete carries a "Provisional" badge. The total lines (gross profit, net profit) are bold because the server calculates them. '
                        'In the "Official" view, "Reconciliation difference" rows show under the lines: official − system spread over the months, next to the figures and never added to them. '
                        'A year SOFTECH holds no data for is shown in "Official" from the official statements, spread evenly over the months (a first half over 6 months), with an "Official" badge; the "System" view stays empty for it. '
-                       '"Export Excel" downloads the grid for the branch you picked. A small line shows the progress of the historical back-fill of old months.')},
+                       '"Export Excel" downloads the grid for the branch you picked. A small line shows the progress of the historical back-fill of old months. Under the "System" grid, a second grid shows gross profit after stock losses.')},
             {'key': 'debt', 'title': T('الديون والنقدية', 'Debt & cash'),
              'body': T('ثلاثة أقسام لسنة واحدة. «التسهيلات البنكية»: جدول بالجهة والنوع والحد والمسحوب والسعر والحالة؛ اضغط أي صف لتفتح لوحة جانبية فيها الشروط وأسعار الفائدة المرجعية وأرقام البنك الشهرية (تُحفظ كل خانة عند الخروج منها) والجدول المتوقع. '
                        'الفائدة الشهرية المتوقعة = الرصيد × السعر السنوي ÷ 12؛ والجدول توقّع فقط، أما الحساب الفعلي فبأرقام البنك التي تدخلها. «تنزيل القالب» و«رفع ملف» لإدخال عدة أشهر دفعة واحدة؛ الرفع يستبدل الصف كله مثل الحفظ اليدوي (الخانة الفارغة = 0)؛ لو فيه أخطاء تظهر السطور المرفوضة ولا يُحفظ شيء. '
@@ -206,6 +206,18 @@ SCREENS = [
              'text': T('أشهر «بلا تكلفة»: مجمل الربح وصافي الربح فاضيين لحد ما تكلفة المبيعات من سوفتيك تتزامن ويتعاد بناء الشهر.',
                        '"No cost" months: gross and net profit stay blank until the SOFTECH cost of sales is synced and the month is rebuilt.'),
              'open_hint': T('يظهر تحت الجدول لما يكون فيه شهر من غير تكلفة.', 'Shown under the grid when a month has no cost.')},
+            {'target': 'bi-losses-grid', 'label': T('مجمل الربح بعد خسائر المخزون', 'Gross profit after stock losses'),
+             'text': T('ينزل من مجمل الربح للي بقي فعلاً: كوبونات النقاط والمصروفات، فرق الجرد، الهالك، ومرتجع الموردين. السالب خسارة.',
+                       'From gross profit to what was really kept: points coupons and expenses, count differences, write-offs and supplier returns. Negative is a loss.'),
+             'more': T('• شهر فاضي = حركات المخزون أو التكلفة مش متاحة له، أو الشهر مقفل من الدفاتر وتكلفته شاملة الخسائر بالفعل.\n'
+                       '• الإجمالي للأشهر المعروضة بس.\n'
+                       '• «منتهي الصلاحية ولسه على الدفاتر» رصيد بحد أدنى، مش مخصوم.\n'
+                       '• الجدول ده للعلم: مش بيغيّر «الفعلي» ولا الخطط، ومش داخل في ملف Excel.',
+                       '• An empty month has no stock movements or cost available, or it was closed from the books and its cost already includes the losses.\n'
+                       '• The total covers the months shown only.\n'
+                       '• "Expired and still on the books" is a balance and a minimum; it is not deducted.\n'
+                       '• For information: it changes neither the actuals nor the plans, and is not in the Excel file.'),
+             'open_hint': T('يظهر تحت الجدول في عرض «النظام».', 'Shown under the grid in the "System" view.')},
             {'target': 'bi-actuals-export', 'label': T('⬇ تصدير Excel', '⬇ Export Excel'),
              'text': T('ينزّل جدول السنة المعروض كملف Excel.', 'Downloads the year shown as an Excel file.')},
             {'target': 'bi-facilities-table', 'label': T('التسهيلات البنكية', 'Bank facilities'),
@@ -276,7 +288,7 @@ SCREENS = [
                        'Give an employee a grant in their name to open the screen. "Revoke" in the table removes it.'),
              'open_hint': _ACCESS_TAB},
         ],
-        'updated': '2026-12-17',
-        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
+        'updated': '2026-12-18',
+        'change_note': T('جديد في «الفعلي»: جدول «مجمل الربح بعد خسائر المخزون» تحت أرقام الأشهر.', 'New in "Actuals": a "Gross profit after stock losses" grid under the monthly figures.'),
     },
 ]

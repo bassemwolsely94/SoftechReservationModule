@@ -846,6 +846,7 @@ accountant GET /api/bi/facility-months/template/
 accountant GET /api/bi/grants/
 accountant GET /api/bi/lines/
 accountant GET /api/bi/loan-outflows/
+accountant GET /api/bi/losses/
 accountant GET /api/bi/official/
 accountant GET /api/bi/official/balance/
 accountant GET /api/bi/official/template/

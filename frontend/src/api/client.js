@@ -3603,6 +3603,7 @@ export const biApi = {
   lines:         ()              => api.get('/bi/lines/'),
   actuals:       (params)        => api.get('/bi/actuals/', { params }),    // { year, view, branch }
   exportActuals: (params)        => api.get('/bi/actuals/export/', { params, responseType: 'blob' }),
+  losses:        (params)        => api.get('/bi/losses/', { params }),     // { year, branch } stock losses under gross profit
   official:      (params)        => api.get('/bi/official/', { params }),   // { year, period }
   saveOfficial:  (year, data)    => api.put('/bi/official/', data, { params: { year } }), // { period, figures, note }
   officialTemplate: (years)      => api.get('/bi/official/template/', { params: { years }, responseType: 'blob' }),
