@@ -5,7 +5,7 @@
  * Tabs: المقترحات (candidates) · الاستثناءات (exceptions) · الحصر (parties + ledger).
  * Approve/Reject write only to our PostgreSQL mirror — never to SOFTECH.
  */
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { reconciliationApi } from '../api/client'
@@ -452,13 +452,15 @@ function CandidateRow({ c, onApprove, onReject, onWrite, onGroup, onReverse, bus
 // ── multi-select action bar (appears once rows are ticked) ────────────────────
 const SEL_LABEL = { approve: 'اعتُمد', reject: 'رُفض', review: 'أُرسل للمراجعة', reverse: 'عُكس من SOFTECH' }
 
-function SelectionBar({ sel, clear, done }) {
+// table UX 2b: own cross-page selection by design (see plan)
+function SelectionBar({ sel, clear, done, loadedIds }) {
   const [note, setNote] = useState('')
   const [confirm, setConfirm] = useState('')
   const [msg, setMsg] = useState(null)
   const [busy, setBusy] = useState(false)
   const rows = [...sel.values()]
   if (!rows.length && !msg) return null
+  const elsewhere = loadedIds ? rows.filter(r => !loadedIds.has(r.id)).length : 0
   const total = rows.reduce((s, r) => s + Number(r.proposed_amount || 0), 0)
   const count = (st) => rows.filter(r => r.status === st).length
   const nProp = count('proposed'), nAppr = count('approved'), nWrit = count('written'), nRej = count('rejected')
@@ -470,6 +472,7 @@ function SelectionBar({ sel, clear, done }) {
     try {
       if (action === 'write') {
         const cids = rows.filter(r => r.status === 'approved').map(r => r.id)
+        if (!cids.length) { setBusy(false); return }   // never send an empty list: the server would read it as no filter
         const t = { written: 0, skipped: 0, reasons: {} }
         const skip = []
         let remaining = Infinity, guard = 0
@@ -486,6 +489,7 @@ function SelectionBar({ sel, clear, done }) {
         setMsg({ ok: true, text: `كُتب في SOFTECH ${t.written}${t.skipped ? ` · مُتخطّى ${t.skipped}` : ''}`, errors: t.reasons })
       } else {
         const ids = action === 'reverse' ? rows.filter(r => r.status === 'written').map(r => r.id) : rows.map(r => r.id)
+        if (!ids.length) { setBusy(false); return }
         const agg = { done: 0, failed: 0, held_included: 0, errors: {} }
         for (let i = 0; i < ids.length; i += 200) {
           const { data: r } = await reconciliationApi.selectionAction({ action, ids: ids.slice(i, i + 200), note })
@@ -505,32 +509,18 @@ function SelectionBar({ sel, clear, done }) {
       setBusy(false)
     }
   }
-  const btn = (action, label, cls, show = true) => show && (
-    <button key={action} disabled={busy} onClick={() => run(action)}
+  const btn = (action, label, cls, show = true, enabled = true) => show && (
+    <button key={action} disabled={busy || !enabled} onClick={() => run(action)}
             className={`px-3 py-1 rounded-lg text-sm disabled:opacity-50 ${confirm === action ? 'bg-red-600 text-white' : cls}`}>
       {confirm === action ? `اضغط مرة أخرى للتأكيد — ${label}` : label}
     </button>
   )
+  const bar = { count: rows.length, total: rows.length, clear: () => { clear(); setConfirm('') }, clearedNote: null,
+                label: `${rows.length} محدد${elsewhere > 0 ? ` (منها ${elsewhere} في صفحات تانية)` : ''}` }
   return (
-    <div className="sticky top-0 z-20 mb-2 rounded-xl border border-[#022871]/30 bg-sky-50 p-2 shadow-sm" data-tour="finance-reconciliation-selection">
-      {rows.length > 0 && (
-        <div className="flex items-center gap-2 flex-wrap text-sm">
-          <span className="font-semibold text-[#022871]">محدد {rows.length}</span>
-          <span className="text-gray-600">· إجمالي المقترح {money(total)} ج.م</span>
-          {nHeld > 0 && <span className="text-[11px] text-orange-700">({nHeld} محجوزة للمراجعة — راجعها قبل الاعتماد)</span>}
-          <input value={note} onChange={e => setNote(e.target.value)} placeholder="ملاحظة (اختياري)"
-                 className="border border-gray-200 rounded px-2 py-0.5 text-xs w-48 bg-white" />
-          <span className="mr-auto" />
-          {btn('approve', `✓ اعتماد المحدد (${nProp})`, 'bg-green-600 text-white hover:bg-green-700', nProp > 0)}
-          {btn('reject', `✕ رفض المحدد (${nProp})`, 'bg-white border border-red-300 text-red-600 hover:bg-red-50', nProp > 0)}
-          {btn('write', `🖊 كتابة المحدد في SOFTECH (${nAppr})`, 'bg-[#022871] text-white hover:bg-[#03399e]', nAppr > 0)}
-          {btn('reverse', `↩ عكس المحدد من SOFTECH (${nWrit})`, 'bg-white border border-orange-300 text-orange-700 hover:bg-orange-50', nWrit > 0)}
-          {btn('review', nRej && !nProp && !nAppr && !nWrit ? '↺ إعادة فتح للمراجعة' : '⚠ إرسال للمراجعة', 'bg-white border border-amber-400 text-amber-800 hover:bg-amber-50')}
-          <button onClick={() => { clear(); setConfirm('') }} className="text-xs text-gray-500 hover:text-red-600">✕ إلغاء التحديد</button>
-        </div>
-      )}
+    <div data-tour="finance-reconciliation-selection">
       {msg && (
-        <div className={`text-sm mt-1 ${msg.ok ? 'text-green-800' : 'text-red-700'}`}>
+        <div className={`text-sm mb-1 ${msg.ok ? 'text-green-800' : 'text-red-700'}`}>
           {msg.text}
           {msg.errors && Object.keys(msg.errors).length > 0 && (
             <div className="text-xs text-gray-600">{Object.entries(msg.errors).map(([k, v]) => `${k} ×${v}`).join(' · ')}</div>
@@ -538,6 +528,17 @@ function SelectionBar({ sel, clear, done }) {
           <button onClick={() => setMsg(null)} className="text-xs text-gray-400 mr-2">إخفاء</button>
         </div>
       )}
+      <RowSelectionBar selection={bar} testId="recon-candidates-bar">
+        <span className="text-gray-600 text-xs">· إجمالي المقترح {money(total)} ج.م</span>
+        {nHeld > 0 && <span className="text-[11px] text-orange-700">({nHeld} محجوزة للمراجعة — راجعها قبل الاعتماد)</span>}
+        <input value={note} onChange={e => setNote(e.target.value)} placeholder="ملاحظة (اختياري)"
+               className="border border-gray-200 rounded px-2 py-0.5 text-xs w-48 bg-white" />
+        {btn('approve', `✓ اعتماد المحدد (${nProp})`, 'bg-green-600 text-white hover:bg-green-700', nProp > 0)}
+        {btn('reject', `✕ رفض المحدد (${nProp})`, 'bg-white border border-red-300 text-red-600 hover:bg-red-50', nProp > 0)}
+        {btn('write', `🖊 كتابة المحدد في SOFTECH (${nAppr})`, 'bg-[#022871] text-white hover:bg-[#03399e]', true, nAppr > 0)}
+        {btn('reverse', `↩ عكس المحدد من SOFTECH (${nWrit})`, 'bg-white border border-orange-300 text-orange-700 hover:bg-orange-50', true, nWrit > 0)}
+        {btn('review', nRej && !nProp && !nAppr && !nWrit ? '↺ إعادة فتح للمراجعة' : '⚠ إرسال للمراجعة', 'bg-white border border-amber-400 text-amber-800 hover:bg-amber-50')}
+      </RowSelectionBar>
     </div>
   )
 }
@@ -743,6 +744,19 @@ function CandidatesTab({ scope }) {
   const rows = data?.results || []
   const rowProps = { busy, writeState, onApprove: approve.mutate, onReject: reject.mutate, onWrite: write.mutate,
                      onGroup: (cand, action) => group.mutate({ c: cand, action }), onReverse: reverse.mutate }
+  // every loaded candidate (list rows, or the candidates inside the groups)
+  const loaded = grouped ? rows.flatMap(g => g.candidates || []) : rows
+  const loadedIds = new Set(loaded.map(c => c.id))
+  // on every refetch, ticked rows that are loaded take their fresh snapshot (status, amount, note) so the
+  // nProp/nAppr/nWrit counts and the write set never run on a status that changed elsewhere
+  useEffect(() => {
+    setSel(m => {
+      let changed = false
+      const n = new Map(m)
+      loaded.forEach(c => { if (n.has(c.id) && n.get(c.id) !== c) { n.set(c.id, c); changed = true } })
+      return changed ? n : m
+    })
+  }, [data])  // eslint-disable-line react-hooks/exhaustive-deps -- `loaded` derives from `data`
   const pageChecked = !grouped && rows.length > 0 && rows.every(c => sel.has(c.id))
   const pageSome = !grouped && rows.some(c => sel.has(c.id))
   const toggleAll = () => setSel(m => {
@@ -857,7 +871,7 @@ function CandidatesTab({ scope }) {
         </div>
       )}
       {(approve.isError || reject.isError || group.isError) && <div className="text-red-600 text-sm mb-2">{(approve.error || reject.error || group.error)?.response?.data?.detail || 'فشل الإجراء'}</div>}
-      <SelectionBar sel={sel} clear={() => setSel(new Map())} done={done} />
+      <SelectionBar sel={sel} clear={() => setSel(new Map())} done={done} loadedIds={loadedIds} />
       {isLoading ? <div className="text-gray-400 py-8 text-center">جارٍ التحميل…</div> : grouped ? (
         <div className="space-y-3">
           {rows.length === 0 && <div className="text-gray-400 py-8 text-center">لا توجد مجموعات في هذا النطاق</div>}
