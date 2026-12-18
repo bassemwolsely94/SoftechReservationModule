@@ -9,11 +9,7 @@ frontend/src/pages/IncentivesPage.jsx
 frontend/src/pages/InsuranceClaimDetailPage.jsx
 # reason: wave 2b — ERP push
 frontend/src/pages/InvoicePage.jsx
-# reason: wave 2b — GL posting
-frontend/src/pages/finance/gl/ExceptionsTab.jsx
-# reason: wave 2b — GL posting
-frontend/src/pages/finance/gl/JournalPage.jsx
-# reason: wave 2b — GL posting
+# reason: not plain row selection — unticked mixed groups are parked (inverse); one-off cutover import
 frontend/src/pages/finance/gl/PeriodClosePage.jsx
 # reason: wave 2b — SOFTECH restamp
 frontend/src/pages/pricing/ReplicationAuditPanel.jsx

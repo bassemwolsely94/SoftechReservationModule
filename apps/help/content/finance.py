@@ -748,7 +748,10 @@ SCREENS = [
     },
     {
         'key': 'finance.gl_journal',
-        'tips': [_COLUMN_DRAG_TIP],
+        'tips': [
+            T('علّم المسودات (أو الاستثناءات) بالمربع أو مسافة، وShift+نقر (أو Shift+↑/↓) يعلّم مدى كامل، والمربع في العنوان يعلّم كل الظاهر. شريط الاعتماد / إعادة الترحيل تحت الجدول. الاعتماد بيبعت القيود بترتيب التاريخ ثم الرقم مهما كان ترتيب التعليم، والقيد المرفوض بيفضل معلّم وسببه تحت سطره، والمعتمد بيفضل باهت بجنبه رقمه. إعادة الترحيل بتعيد الفترة كلها مش المحدد بس — الشريط بيكتب الفترة والمصادر. تغيير أي فلتر بيفك التحديد.',
+              'Tick drafts (or exceptions) with the box or Space; Shift+click (or Shift+↑/↓) ticks a range and the header box ticks everything shown. The approve / redraft bar sits under the table. Approve sends the entries by date then id whatever order you ticked them in; a refused entry stays ticked with its reason under the row, an approved one stays faded with its number. Redraft re-runs the whole period, not only the ticked rows — the bar writes the period and sources. Changing any filter clears the ticks.'),
+            _COLUMN_DRAG_TIP],
         'routes': ['/finance/journal'],
         'title': T('القيود', 'Journal'),
         'summary': T('قيود اليومية: مراجعة المسودات واعتمادها، قيد يدوي جديد، وعكس قيد معتمد. القيد المعتمد مبيتعدلش — بيتصحح بقيد عكسي. الاعتماد بيدي القيد رقم JV-سنة-مسلسل، والسيرفر هو اللي بيقرر التوازن.',
@@ -818,7 +821,7 @@ SCREENS = [
                        '• The default range is the start of this month to today, and it cannot start before 1-1-2026.\n• If a run is already going (the scheduler or someone else) you see "already running" and nothing is duplicated.\n• It creates drafts only — it never approves an entry.\n• The button is for users allowed to create (ledger.create).'),
              'open_hint': T('لمن له صلاحية الإنشاء (ledger.create).', 'For users allowed to create (ledger.create).')},
             {'target': 'finance-gl-exceptions-grid', 'label': T('الاستثناءات', 'Exceptions'),
-             'text': T('مجمّعة بالنوع. اضغط «معالجة» على الصف لتصلحه في مكانه، أو اتجاهله بسبب، أو حدّد عدة صفوف واضغط «إعادة الترحيل».', 'Grouped by kind. Press "Handle" on a row to fix it in place, ignore it with a reason, or tick several rows and press "Redraft".'),
+             'text': T('مجمّعة بالنوع. اضغط «معالجة» على الصف لتصلحه في مكانه، أو اتجاهله بسبب، أو حدّد عدة صفوف واضغط «إعادة الترحيل» في الشريط تحت الجدول.', 'Grouped by kind. Press "Handle" on a row to fix it in place, ignore it with a reason, or tick several rows and press "Redraft".'),
              'more': T('• طرف غير مربوط: أكّد الطرف المقترح أو أنشئ طرفاً جديداً.\n• حساب غير مربوط: اربط القيمة بحساب وفرع.\n• لا توجد قاعدة / قاعدتان: يفتح محرر القاعدة بشروط المستند.\n• تغيير في فترة مغلقة: افتح الصف، اكتب السبب واضغط «ترحيل التصحيح» والزرار بيقول التاريخ اللي هيتسجل بيه (مسودة بالفرق، واحدة لكل سطر). لو القيد الأصلي اتعكس، المجموعة تترحل كاملة كمستند متأخر. لو الشهر اتفتح تاني، مفيش زرار: حدد الصف واضغط «إعادة الترحيل». ولو للمجموعة مسودة، راجعها أو احذفها الأول.\n• قيد عدّله محاسب: النسختين جنب بعض و«اعتماد نسخة سوفتيك» أو «إبقاء تعديلي».\n• أسهم وSpace وEnter وCtrl+A للتنقل والتحديد.',
                        '• Unmapped party: confirm the proposed party or create one.\n• Unmapped account: map the value to an account and branch.\n• No rule / two rules: opens the rule editor with the document conditions.\n• Closed-period change: open the row, write the reason and press "Post the correction in the first open month" (a draft holding the difference, one per row).\n• Entry edited by an accountant: both versions side by side, then "Accept the SOFTECH version" or "Keep my edit".\n• Arrows, Space, Enter and Ctrl+A to move and select.'),
              'open_hint': T('تبويب «الاستثناءات».', 'The "Exceptions" tab.')},
@@ -827,9 +830,9 @@ SCREENS = [
              'more': T('• الحالة والدفتر والفرع والمصدر تقبل أكثر من اختيار معاً؛ لا شىء معلّم = الكل. الفرع والمصدر بيفلتروا تبويب الاستثناءات كمان.\n• اضغط أي صف يفتح القيد في لوحة جانبية.\n• في اللوحة: التاريخ، الدفتر، البيان، والأسطر (الحساب، الفرع، الطرف، مدين، دائن، البيان، رقم الشيك، الاستحقاق).\n• إجمالي المدين والدائن والفرق بيتحدثوا وإنت بتكتب — للعرض بس.\n• المبلغ موجب وبرقمين عشريين بالكتير، وإلا السيرفر يرفض.',
                        '• Status, book, branch and source take several choices at once; nothing ticked = all. Branch and source also filter the Exceptions tab.\n• Click any row to open the entry in a side panel.\n• In the panel: date, book, description and lines (account, branch, party, debit, credit, description, cheque no., due date).\n• Debit, credit and difference totals update as you type — display only.\n• Amounts must be positive with at most two decimals, or the server refuses.')},
             {'target': 'finance-gl-journal-approve', 'label': T('اعتماد المحدد', 'Approve selected'),
-             'text': T('اختار المسودات (مسافة أو Ctrl+A) واعتمدهم مرة واحدة؛ سبب رفض أي قيد بيظهر على سطره.', 'Tick drafts (Space or Ctrl+A) and approve them at once; the reason any entry is refused shows on its row.'),
+             'text': T('علّم المسودات (مسافة أو Ctrl+A) واضغط «اعتماد المحدد» في الشريط تحت الجدول (أقصى ٥٠٠ في المرة)؛ سبب رفض أي قيد بيظهر على سطره.', 'Tick drafts (Space or Ctrl+A) and press "Approve selected" in the bar under the table (at most 500 at a time); the reason any entry is refused shows on its row.'),
              'warn': T('القيد المعتمد مبيتعدلش ولا يتمسح — التصحيح بقيد عكسي بس.', 'An approved entry cannot be edited or deleted — only reversed.'),
-             'open_hint': T('لمن له صلاحية الاعتماد (ledger.approve).', 'For users allowed to approve (ledger.approve).')},
+             'open_hint': T('لمن له صلاحية الاعتماد (ledger.approve). علّم مسودة وهيظهر الشريط.', 'For users allowed to approve (ledger.approve). Tick a draft and the bar appears.')},
         ],
         'hints': [
             {'target': 'finance-gl-entry-source', 'label': T('مصدر القيد', 'Entry source'),
@@ -846,7 +849,7 @@ SCREENS = [
                        'A line with an amount but no account: "✓ Balanced" does not show, and the server refuses the entry until you choose one.'),
              'open_hint': T('افتح قيداً أو «+ قيد يدوي».', 'Open an entry or "+ Manual entry".')},
         ],
-        'updated': '2026-12-17',
+        'updated': '2026-12-18',
         'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
