@@ -773,7 +773,7 @@ def bulk_write_softech(request):
     if body_ids is not None:
         if not isinstance(body_ids, list):
             return Response({'detail': 'لا توجد صفوف محددة للكتابة'}, status=400)
-        cand_ids =[int(x) for x in (body_ids or []) if str(x).isdigit()]
+        cand_ids = [int(x) for x in (body_ids or []) if str(x).isdigit()]
         if not cand_ids:
             return Response({'detail': 'لا توجد صفوف محددة للكتابة'}, status=400)
     else:
