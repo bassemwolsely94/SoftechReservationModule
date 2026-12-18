@@ -34,6 +34,10 @@ class Softech:
         self.calls, self.fail = [], set()
         for n in (1, 2, 3):
             self.add(n, f'P{n}', phone=f'0101111111{n}')
+        # The newest row sets the watermarks an hour after P1..P3, so those are outside the 10-minute overlap and a
+        # delta run reads them only when something about them changed.
+        self.newest = self.t0 + datetime.timedelta(hours=1)
+        self.add(100, 'P100', phone='01012345678', at=self.newest)
 
     def add(self, num, pic, name='Ali', phone=None, at=None):
         at = at or self.t0
@@ -83,6 +87,7 @@ class Softech:
             return note('full phones', [(p['pic'], p['no'], p['pref'], p['at']) for p in live])
         if 'from softechdb9.dbo.localcustomers' in s:
             if ' in (' in s:
+                self.read_pics = list(params)
                 return note('by pic', [self.row(p) for p in self.cust if p in params])
             return note(FULL, [self.row(p) for p in self.cust])
         if 'from softechdb9.dbo.personsdata' in s:
@@ -152,6 +157,7 @@ class OnTests(TestCase):
         self.run_sync()
         self.assertDelta()
         self.assertTrue(SMALL <= set(self.db.calls))
+        self.assertEqual(self.db.read_pics, ['P100'])          # only the row inside the overlap, nobody else
 
     def test_switching_from_shadow_starts_with_a_full_read(self):
         SyncWatermark.objects.update(mode='shadow')
@@ -251,7 +257,7 @@ class OnTests(TestCase):
         self.db.edit('P1', self.t1, name='Ali Hassan')
         self.run_sync()
         self.assertEqual(self.mark('localcustomers.trans_time'), self.t1)
-        self.assertEqual(self.mark('personphones'), self.db.t0)
+        self.assertEqual(self.mark('personphones'), self.db.newest)
         self.run_sync()
         self.assertEqual(self.mark('localcustomers.trans_time'), self.t1)
 
@@ -260,7 +266,7 @@ class OnTests(TestCase):
         with mock.patch.object(tasks, '_write_customers', side_effect=RuntimeError('db')), \
                 self.assertRaises(RuntimeError):
             self.run_sync()
-        self.assertEqual(self.mark('localcustomers.trans_time'), self.db.t0)
+        self.assertEqual(self.mark('localcustomers.trans_time'), self.db.newest)
         self.run_sync()
         self.assertEqual(self.name('P1'), 'Ali Hassan')
 
