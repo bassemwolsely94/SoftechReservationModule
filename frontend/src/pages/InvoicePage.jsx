@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { invoicesApi, branchesApi } from '../api/client'
 import BranchSelect from '../components/BranchSelect'
 import BranchMultiSelect from '../components/BranchMultiSelect'
@@ -13,6 +13,25 @@ import ItemSearchWidget from '../components/ItemSearchWidget'
 import { fa } from '../utils/flowArrow'
 import RemovedFileNote from '../components/RemovedFileNote'
 import { ConfirmButton, useConfirm } from '../components/InlineConfirm'
+import useRowSelection from '../hooks/useRowSelection'
+import useActedRows from '../hooks/useActedRows'
+import SelectionBar from '../components/SelectionBar'
+import SelectAllBox from '../components/SelectAllBox'
+import { settleBulk } from '../utils/bulkSettle'
+
+// Batch push: only invoices in these statuses can be ticked and sent.
+const PUSHABLE = new Set(['confirmed', 'queued', 'push_failed'])
+const getInvoiceKey = inv => inv.id
+// SOFTECH issues docnumbers in the order the ids arrive, so they go by (invoice_date, id) — never by
+// tick order. `invoice_date` is the invoice's own date field (a missing one sorts first).
+export function pushOrder(rows, keys) {
+  const byId = new Map(rows.map(r => [r.id, r]))
+  return [...keys].sort((a, b) => {
+    const da = byId.get(a)?.invoice_date || ''
+    const db = byId.get(b)?.invoice_date || ''
+    return da < db ? -1 : da > db ? 1 : a - b
+  })
+}
 
 // ── Download helper ────────────────────────────────────────────────────────────
 function triggerDownload(data, filename, mime) {
@@ -1484,7 +1503,7 @@ export default function InvoicePage() {
   const [filterBranch, setFilterBranch] = useState([])   // multi-select branch ids (none = all)
   const [filterStatus, setFilterStatus] = useState([])   // multi-select statuses (none = all)
   const [filterAttention, setFilterAttention] = useState('')   // '' | '1' | 'clean'
-  const [selected,     setSelected]     = useState(() => new Set())  // batch push selection
+  const [failedBy,     setFailedBy]     = useState({ key: '', map: {} })  // per-invoice push failure reasons
   const [pushingBatch, setPushingBatch] = useState(false)
   const [batchResult,  setBatchResult]  = useState(null)
   const [batchTyped,   setBatchTyped]   = useState('')
@@ -1492,12 +1511,16 @@ export default function InvoicePage() {
   const [tab,          setTab]          = useState('invoices')       // 'invoices' | 'bundles'
   const [openBatchId,  setOpenBatchId]  = useState(null)               // a bundle to open on the bundles tab
 
-  const PUSHABLE = new Set(['confirmed', 'queued', 'push_failed'])
-  const toggleSelect = (id) => setSelected(s => {
-    const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n
-  })
+  // every list filter clears the ticks and the faded rows: a hidden invoice is never sent or counted
+  const resetKey = `${filterBranch.join(',')}|${filterStatus.join(',')}|${filterAttention}`
+  const acted = useActedRows({ rows: invoices, getKey: getInvoiceKey, resetKey })
+  const { actedOf } = acted
+  const listRows = acted.rows
+  const isSelectable = useCallback(inv => PUSHABLE.has(inv.status) && !actedOf(inv.id), [actedOf])
+  const sel = useRowSelection({ rows: listRows, getKey: getInvoiceKey, isSelectable, resetKey })
+  const failures = failedBy.key === resetKey ? failedBy.map : {}
   const runBatchPush = async () => {
-    const ids = [...selected]
+    const ids = pushOrder(listRows, sel.selected)
     if (!ids.length) return
     setPushingBatch(true); setBatchResult(null)
     try {
@@ -1506,15 +1529,28 @@ export default function InvoicePage() {
         ...(batchReason.trim() ? { acknowledge_warnings: true, warnings_reason: batchReason.trim() } : {}),
       })
       setBatchResult(r.data)
-      setSelected(new Set()); setBatchTyped(''); setBatchReason('')
-      loadInvoices()
+      // a pushed invoice fades in place; one that failed (or got no answer) stays ticked with its reason
+      const byId = new Map((r.data.results || []).map(x => [x.id, x]))
+      const done = ids.filter(id => byId.get(id)?.ok)
+      const failed = ids.filter(id => !byId.get(id)?.ok).map(id => {
+        const x = byId.get(id)
+        return { id, detail: x ? (x.error || x.detail || 'فشل') : 'لم يصل رد من السيرفر' }
+      })
+      const map = settleBulk({ done, failed }, {
+        selection: sel, acted,
+        rowOf: id => ({ ...listRows.find(inv => inv.id === id), status: 'finalized', softech_docnumber: byId.get(id)?.docnumber }),
+        doneResult: 'pushed',
+      })
+      setFailedBy({ key: resetKey, map })
+      setBatchTyped(''); setBatchReason('')
+      loadInvoices({ quiet: true })
     } catch (e) {
       setBatchResult({ error: e.response?.data?.detail || 'فشل ترحيل الدفعة' })
     } finally { setPushingBatch(false) }
   }
 
-  const loadInvoices = useCallback(async () => {
-    setLoading(true)
+  const loadInvoices = useCallback(async ({ quiet = false } = {}) => {
+    if (!quiet) setLoading(true)   // a refresh after a push keeps the cards (and the scroll) in place
     try {
       const params = {}
       if (filterBranch.length) params.branch = filterBranch.join(',')
@@ -1601,9 +1637,15 @@ export default function InvoicePage() {
 
       {/* List */}
       <div className="flex-1 overflow-auto p-6">
+        {!loading && listRows.some(isSelectable) && (
+          <label className="mb-3 flex items-center gap-2 text-xs text-gray-500 cursor-pointer w-fit">
+            <SelectAllBox selection={sel} label="تحديد الكل" className="w-4 h-4 accent-brand-600" />
+            تحديد الفواتير القابلة للترحيل
+          </label>
+        )}
         {loading ? (
           <div className="flex items-center justify-center h-40 text-gray-400 animate-pulse">جاري التحميل...</div>
-        ) : invoices.length === 0 ? (
+        ) : listRows.length === 0 ? (
           <div className="text-center py-16">
             <div className="text-5xl mb-4">🧾</div>
             <div className="text-gray-500 font-medium mb-2">لا توجد فواتير</div>
@@ -1614,7 +1656,7 @@ export default function InvoicePage() {
           </div>
         ) : (
           <div data-tour="invoices-main-list" className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {invoices.map(inv => {
+            {listRows.map(inv => {
               const cfg = STATUS_CONFIG[inv.status] || {}
               const matchPct = inv.line_count > 0
                 ? Math.round((inv.confirmed_count / inv.line_count) * 100)
@@ -1623,12 +1665,11 @@ export default function InvoicePage() {
                 <div key={inv.id} data-tour="invoices-main-card" role="button" tabIndex={0}
                   onClick={() => setActiveId(inv.id)}
                   onKeyDown={e => { if (e.key === 'Enter') setActiveId(inv.id) }}
-                  className={`relative bg-white rounded-2xl border p-5 text-right cursor-pointer hover:border-brand-300 hover:shadow-md transition-all ${selected.has(inv.id) ? 'border-brand-500 ring-2 ring-brand-200' : 'border-gray-200'}`}>
-                  {PUSHABLE.has(inv.status) && (
+                  className={`relative bg-white rounded-2xl border p-5 text-right cursor-pointer hover:border-brand-300 hover:shadow-md transition-all ${sel.isSelected(inv.id) ? 'border-brand-500 ring-2 ring-brand-200' : 'border-gray-200'} ${actedOf(inv.id) ? 'opacity-50' : ''}`}>
+                  {isSelectable(inv) && (
                     <label data-tour="invoices-main-batch-select" onClick={e => e.stopPropagation()}
                       className="absolute top-3 left-3 flex items-center cursor-pointer" title="تحديد للترحيل كدفعة">
-                      <input type="checkbox" checked={selected.has(inv.id)}
-                        onChange={() => toggleSelect(inv.id)} className="w-4 h-4 accent-brand-600" />
+                      <input type="checkbox" aria-label="تحديد" {...sel.boxProps(inv)} className="w-4 h-4 accent-brand-600" />
                     </label>
                   )}
                   <div className="flex items-start justify-between mb-3">
@@ -1667,6 +1708,8 @@ export default function InvoicePage() {
                       <div className="h-full bg-green-400 rounded-full" style={{ width: `${matchPct}%` }} />
                     </div>
                   )}
+                  {actedOf(inv.id) && <div className="mt-2 text-[11px] text-emerald-700">✓ اترحّلت</div>}
+                  {failures[inv.id] !== undefined && <div className="mt-2 text-[11px] text-amber-700">{failures[inv.id]}</div>}
                   <div className="mt-2 flex items-center justify-between gap-2">
                     <span className="text-xs text-gray-400">
                       {new Date(inv.created_at).toLocaleDateString('en-US')}
@@ -1690,30 +1733,24 @@ export default function InvoicePage() {
         )}
       </div>
 
-      {/* Batch push action bar */}
-      {selected.size > 0 && (
-        <div className="shrink-0 bg-white border-t border-gray-200 px-6 py-3 flex items-center justify-between gap-3">
-          <div className="text-sm text-gray-600">
-            تم تحديد <b>{selected.size}</b> فاتورة للترحيل
-            <button onClick={() => setSelected(new Set())} className="mr-3 text-xs text-gray-400 hover:text-gray-600">إلغاء التحديد</button>
-          </div>
-          <div className="flex items-end gap-2 flex-wrap">
-            <label className="text-[11px] text-gray-500">سبب تجاوز التحذيرات (اختيارى — لكل الدفعة)
-              <input value={batchReason} onChange={e => setBatchReason(e.target.value)} placeholder="اتركه فارغاً لرفض الفواتير ذات التحذيرات"
-                className="block mt-0.5 w-72 border border-gray-300 rounded px-2 py-1.5 text-xs" /></label>
-            <label className="text-[11px] text-gray-500">للتأكيد اكتب عدد الفواتير: <b className="font-mono">{selected.size}</b>
-              <input value={batchTyped} onChange={e => setBatchTyped(e.target.value)} inputMode="numeric" dir="ltr"
-                data-tour="invoices-main-batch-confirm-count"
-                className="block mt-0.5 w-24 border border-gray-300 rounded px-2 py-1.5 text-xs text-center font-mono" /></label>
+      {/* Batch push: the selection bar hosts the typed count and the warnings reason, unchanged */}
+      <SelectionBar selection={sel} testId="invoices-bulk-bar">
+        <div className="flex items-end gap-2 flex-wrap">
+          <label className="text-[11px] text-gray-500">سبب تجاوز التحذيرات (اختيارى — لكل الدفعة)
+            <input value={batchReason} onChange={e => setBatchReason(e.target.value)} placeholder="اتركه فارغاً لرفض الفواتير ذات التحذيرات"
+              className="block mt-0.5 w-72 border border-gray-300 rounded px-2 py-1.5 text-xs" /></label>
+          <label className="text-[11px] text-gray-500">للتأكيد اكتب عدد الفواتير: <b className="font-mono">{sel.count}</b>
+            <input value={batchTyped} onChange={e => setBatchTyped(e.target.value)} inputMode="numeric" dir="ltr"
+              data-tour="invoices-main-batch-confirm-count"
+              className="block mt-0.5 w-24 border border-gray-300 rounded px-2 py-1.5 text-xs text-center font-mono" /></label>
           <button data-tour="invoices-main-batch-push" onClick={runBatchPush}
-            disabled={pushingBatch || batchTyped.trim() !== String(selected.size)
+            disabled={pushingBatch || batchTyped.trim() !== String(sel.count)
                       || (batchReason.trim() !== '' && batchReason.trim().length < 10)}
             className="px-4 py-2 bg-brand-600 text-white rounded-xl font-medium text-sm hover:bg-brand-700 disabled:opacity-50">
-            {pushingBatch ? 'جارٍ الترحيل…' : `⇪ ترحيل المحدد (${selected.size})`}
+            {pushingBatch ? 'جارٍ الترحيل…' : `⇪ ترحيل المحدد (${sel.count})`}
           </button>
-          </div>
         </div>
-      )}
+      </SelectionBar>
 
       {/* Batch result panel */}
       {batchResult && (
