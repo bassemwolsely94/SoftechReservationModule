@@ -518,7 +518,7 @@ function SelectionBar({ sel, clear, done, loadedIds }) {
   const bar = { count: rows.length, total: rows.length, clear: () => { clear(); setConfirm('') }, clearedNote: null,
                 label: `${rows.length} محدد${elsewhere > 0 ? ` (منها ${elsewhere} في صفحات تانية)` : ''}` }
   return (
-    <div data-tour="finance-reconciliation-selection">
+    <div data-tour="finance-reconciliation-selection" className="contents">
       {msg && (
         <div className={`text-sm mb-1 ${msg.ok ? 'text-green-800' : 'text-red-700'}`}>
           {msg.text}

@@ -110,4 +110,14 @@ describe('ReconciliationPage candidates selection bar', () => {
     fireEvent.click(screen.getByText(/اضغط مرة أخرى للتأكيد/))
     await waitFor(() => expect(reconciliationApi.bulkWrite).toHaveBeenCalledWith({ candidate_ids: [1], skip_ids: [] }))
   })
+
+  it('the bar is not boxed in a wrapper that holds only the bar (a sticky bar cannot leave its parent)', async () => {
+    renderPage()
+    await screen.findByText(/مورد 1/)
+    fireEvent.click(boxes()[0])
+    let parent = bar().parentElement
+    while (parent && parent.className.split(' ').includes('contents')) parent = parent.parentElement
+    // the real parent is the tab root, which also holds the list rows
+    expect(parent.contains(document.querySelector('[data-tour="finance-reconciliation-row"]'))).toBe(true)
+  })
 })
