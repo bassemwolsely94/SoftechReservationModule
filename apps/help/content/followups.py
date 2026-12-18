@@ -249,6 +249,8 @@ SCREENS = [
               'The phone appears masked (●●●) if your role may not see it; then the WhatsApp button is hidden.'),
             T('لا تغلق المهمة «مكتمل» إلا لو العميل اشترى أو أكد فعلاً؛ لو اشترى من فرع آخر ستُغلق تلقائياً.',
               'Only mark a task "Done" if the customer bought or really confirmed; if they bought at another branch it closes automatically.'),
+            T('في عرض «☰ قائمة»: علّم المهام بالمربع أو مسافة، وShift+نقر (أو Shift+↑/↓) يعلّم مدى كامل، والمربع فوق القائمة يعلّم كل الظاهر. شريط الإجراءات يظهر أسفل الشاشة بعد التعليم؛ اللي تعذّر يفضل معلّماً وسببه تحت الكارت.',
+              'In "☰ List" view: tick tasks with the box or Space, Shift+click (or Shift+↑/↓) ticks a whole range, and the box above the list ticks everything shown. The action bar appears at the bottom once rows are ticked; a task that failed stays ticked with its reason under the card.'),
         ],
         'related': ['followups.reminders', 'customers.detail', 'chronic.classifier'],
         'tour': [
@@ -475,7 +477,7 @@ SCREENS = [
              'when': T('بعد ما تراجعها — بعدها مش هتظهر كجديدة.', 'After you have gone through them — they will no longer show as new.'),
              'open_hint': T('جوه قائمة جرس الإشعارات، لما يكون فيه غير مقروء.', 'Inside the bell list, when there are unread ones.')},
         ],
-        'updated': '2026-12-17',
+        'updated': '2026-12-18',
         'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {

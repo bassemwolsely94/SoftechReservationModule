@@ -7,7 +7,7 @@
  * The server decides the list, the suggestion, scope and permissions; this screen only shows them.
  * Nothing here writes to SOFTECH or changes a price — «بيع أولاً» is a shelf flag only.
  */
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, useCallback, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { batchesApi, transfersApi } from '../api/client'
 import DataFreshnessBar from './DataFreshnessBar'
@@ -20,6 +20,13 @@ import useColumnOrder from '../hooks/useColumnOrder'
 import MultiSelectFilter from './MultiSelectFilter'
 import SavedViewsMenu from './SavedViewsMenu'
 import useSavedViews from '../hooks/useSavedViews'
+import useRowSelection from '../hooks/useRowSelection'
+import useActedRows from '../hooks/useActedRows'
+import SelectAllBox from './SelectAllBox'
+import SelectionBar from './SelectionBar'
+import { settleBulk, countsToResult } from '../utils/bulkSettle'
+
+const lotKey = r => r.key
 
 const fmtNum = (n, d = 0) => Number(n ?? 0).toLocaleString('en-US', { maximumFractionDigits: d })
 const ACTIONS = [
@@ -43,7 +50,7 @@ const TH = 'px-2 py-2 text-right'
 const heads = (co, h) => co.ordered.map(c => (
   <SortTh key={c.key} {...(c.sort ? h(c.sort, c.type) : {})} className={c.th ?? TH}
           colProps={co.colProps(c.key)} dropTarget={co.dropTarget}>{c.label}</SortTh>))
-const cells = (co, row) => co.ordered.map(c => <Fragment key={c.key}>{c.cell(row)}</Fragment>)
+const cells = (co, row, x) => co.ordered.map(c => <Fragment key={c.key}>{c.cell(row, x)}</Fragment>)
 
 function Detail({ r }) {
   const d = r.detail || {}
@@ -144,7 +151,6 @@ export default function NearExpiryWorklistTab() {
     getFilters: () => ({ branch, action: actionF }),
     applyFilters: f => { setBranch(f.branch || []); setActionF(f.action || '') },
   })
-  const [ticked, setTicked] = useState({})
   const [bulk, setBulk] = useState('')
   const [note, setNote] = useState('')
   const [msg, setMsg] = useState(null)
@@ -154,20 +160,10 @@ export default function NearExpiryWorklistTab() {
     queryKey: ['batches', 'near-expiry', params],
     queryFn: () => batchesApi.nearExpiry(params).then(r => r.data),
   })
-  const reload = () => { setTicked({}); qc.invalidateQueries({ queryKey: ['batches'] }) }
+  const reload = () => { qc.invalidateQueries({ queryKey: ['batches'] }) }
   const fail = e => setErr(e.response?.data?.detail || 'تعذّر الحفظ')
   const done = text => { setErr(null); setMsg(text); reload() }
 
-  const choose = useMutation({
-    mutationFn: ({ lots, action, note: n }) => batchesApi.nearExpiryChoose({ lots, action, note: n }).then(r => r.data),
-    onSuccess: d => done(`سُجّل ${d.created} إجراء جديد · عُدّل ${d.updated}${d.skipped ? ` · تُخطّي ${d.skipped}` : ''}`),
-    onError: fail,
-  })
-  const ret = useMutation({
-    mutationFn: lots => batchesApi.nearExpiryRequestReturn(lots).then(r => r.data),
-    onSuccess: d => done(`طلبات مرتجع جديدة ${d.created} · مربوطة ${d.linked}`),
-    onError: fail,
-  })
   const move = useMutation({
     mutationFn: async (r) => {
       let id = r.open_transfer?.id
@@ -192,25 +188,46 @@ export default function NearExpiryWorklistTab() {
   }, [data, actionF])
   const { sorted: rows, headerProps: h } = useSortableRows(filtered, { getValue: rowVal })
   const canChoose = !!data?.can_choose
+  // acted lots stay in place, faded with the action chosen; the ticks and the faded rows reset with the branch / action filter
+  const resetKey = `${branch.join(',')}|${actionF}`
+  const acted = useActedRows({ rows, getKey: lotKey, resetKey })
+  const { actedOf } = acted
+  const isSelectable = useCallback(r => canChoose && !actedOf(r.key), [canChoose, actedOf])
+  const sel = useRowSelection({ rows: acted.rows, getKey: lotKey, isSelectable, resetKey })
+  // choose / request-return answer with counts only: nothing skipped = every sent lot is done, else partial
+  const settle = (d, lots, action) => settleBulk(
+    countsToResult(lots, { ok: (d.created || 0) + (d.updated || 0) + (d.linked || 0), skipped: d.skipped || 0 }),
+    { selection: sel, acted, rowOf: k => acted.rows.find(r => r.key === k),
+      doneResult: action, doneRow: r => ({ ...r, action: { ...(r.action || {}), chosen_action: action } }) })
+  const choose = useMutation({
+    mutationFn: ({ lots, action, note: n }) => batchesApi.nearExpiryChoose({ lots, action, note: n }).then(r => r.data),
+    onSuccess: (d, { lots, action }) => {
+      done(`سُجّل ${d.created} إجراء جديد · عُدّل ${d.updated}${d.skipped ? ` · تُخطّي ${d.skipped}` : ''}`)
+      settle(d, lots, action)
+    },
+    onError: fail,
+  })
+  const ret = useMutation({
+    mutationFn: lots => batchesApi.nearExpiryRequestReturn(lots).then(r => r.data),
+    onSuccess: (d, lots) => {
+      done(`طلبات مرتجع جديدة ${d.created} · مربوطة ${d.linked}`)
+      settle(d, lots, 'return')
+    },
+    onError: fail,
+  })
   const accept = (r) => {
     if (!canChoose) return
     if (r.suggested_action === 'return') ret.mutate([r.key])
     else if (r.suggested_action !== 'accept_loss') choose.mutate({ lots: [r.key], action: r.suggested_action, note: '' })
   }
-  const kb = useGridKeyboard({
-    rows, getKey: r => r.key,
-    onToggle: r => canChoose && setTicked(t => ({ ...t, [r.key]: !t[r.key] })),
-    onSelectAll: () => canChoose && setTicked(Object.fromEntries(rows.map(r => [r.key, true]))),
-    onConfirm: accept,
-  })
-  const tickedKeys = rows.filter(r => ticked[r.key]).map(r => r.key)
-  const tickedReturns = rows.filter(r => ticked[r.key] && r.detail?.return).map(r => r.key)
+  const kb = useGridKeyboard({ rows: acted.rows, getKey: lotKey, ...sel.kbProps, onConfirm: accept })
+  const tickedKeys = [...sel.selected]
+  const tickedReturns = acted.rows.filter(r => sel.selected.has(r.key) && r.detail?.return).map(r => r.key)
   const branchOpts = (data?.branches || []).map(b => ({ code: b.code, name: bl(b.code) }))
   const columns = [
-    { key: 'sel', pinned: true, th: 'px-2 py-2', label: null, cell: r => (
+    { key: 'sel', pinned: true, th: 'px-2 py-2', label: canChoose ? <SelectAllBox selection={sel} /> : null, cell: (r, x) => (
       <td className="px-2 py-1.5">
-        <input type="checkbox" disabled={!canChoose} checked={!!ticked[r.key]}
-               onChange={() => setTicked(t => ({ ...t, [r.key]: !t[r.key] }))} />
+        <input type="checkbox" aria-label="تحديد" {...x.boxProps} />
       </td>) },
     { key: 'item', sort: 'item', type: 'text', label: 'الصنف', cell: r => (
       <td className="px-2 py-1.5">{r.item_name}<div className="text-[11px] text-gray-400">{r.item_code} · {r.batch_no || '—'}</div>
@@ -309,23 +326,7 @@ export default function NearExpiryWorklistTab() {
             })}
           </div>
 
-          {canChoose && (
-            <div className="flex flex-wrap items-center gap-2 mb-2 text-sm">
-              <select data-tour="batches-main-near-expiry-bulk" value={bulk} onChange={e => setBulk(e.target.value)} className="border rounded-lg px-2 py-1.5">
-                <option value="">الإجراء للمحدد…</option>
-                {ACTIONS.filter(a => a.key !== 'return').map(a => <option key={a.key} value={a.key}>{a.label}</option>)}
-              </select>
-              <input value={note} onChange={e => setNote(e.target.value)} placeholder={bulk === 'accept_loss' ? 'السبب (مطلوب)' : 'ملاحظة'}
-                     className="border rounded-lg px-2 py-1.5 w-56" />
-              <button data-tour="batches-main-near-expiry-choose" onClick={() => choose.mutate({ lots: tickedKeys, action: bulk, note })}
-                      disabled={!bulk || !tickedKeys.length || choose.isPending || (bulk === 'accept_loss' && !note.trim())}
-                      className="px-4 py-1.5 bg-primary text-white rounded-lg disabled:opacity-40">تسجيل الإجراء ({tickedKeys.length})</button>
-              <button data-tour="batches-main-near-expiry-return" onClick={() => ret.mutate(tickedReturns)}
-                      disabled={!tickedReturns.length || ret.isPending}
-                      className="px-4 py-1.5 bg-white border border-gray-300 rounded-lg disabled:opacity-40">طلب مرتجع ({tickedReturns.length})</button>
-              <span className="text-xs text-gray-400">{GRID_KEYS_HINT.replace(' · M مطابقة', '')} (Enter = الإجراء المقترح)</span>
-            </div>
-          )}
+          {canChoose && <p className="text-xs text-gray-400 mb-2">{GRID_KEYS_HINT.replace(' · M مطابقة', '')} (Enter = الإجراء المقترح)</p>}
 
           {isLoading ? <div className="text-center py-10 text-gray-400">جاري حساب القائمة…</div> : !rows.length ? (
             <div className="text-center py-14 text-gray-400">لا توجد تشغيلات معرّضة للانتهاء قبل البيع لهذا الاختيار.</div>
@@ -335,15 +336,36 @@ export default function NearExpiryWorklistTab() {
               <table className="w-full text-sm whitespace-nowrap">
                 <thead><tr className="bg-gray-50 border-b text-gray-600">{heads(co, h)}</tr></thead>
                 <tbody>
-                  {rows.map(r => {
+                  {acted.rows.map(r => {
                     const rp = kb.rowProps(r)
+                    const a = actedOf(r.key)
                     return (
-                      <tr key={r.key} {...rp} className={`border-b border-gray-100 ${rp.className}`}>{cells(co, r)}</tr>
+                      <tr key={r.key} {...rp} className={`border-b border-gray-100 ${a ? 'opacity-50' : ''} ${rp.className}`}>
+                        {cells(co, r, { boxProps: sel.boxProps(r), acted: a })}
+                      </tr>
                     )
                   })}
                 </tbody>
               </table>
             </div>
+          )}
+          {canChoose && (
+            <SelectionBar selection={sel} testId="near-expiry-bulk-bar">
+              <div className="flex flex-1 flex-wrap items-center gap-2 text-sm">
+                <select data-tour="batches-main-near-expiry-bulk" value={bulk} onChange={e => setBulk(e.target.value)} className="border rounded-lg px-2 py-1">
+                  <option value="">الإجراء للمحدد…</option>
+                  {ACTIONS.filter(a => a.key !== 'return').map(a => <option key={a.key} value={a.key}>{a.label}</option>)}
+                </select>
+                <input value={note} onChange={e => setNote(e.target.value)} placeholder={bulk === 'accept_loss' ? 'السبب (مطلوب)' : 'ملاحظة'}
+                       className="border rounded-lg px-2 py-1 w-56" />
+                <button data-tour="batches-main-near-expiry-choose" onClick={() => choose.mutate({ lots: tickedKeys, action: bulk, note })}
+                        disabled={!bulk || !tickedKeys.length || choose.isPending || (bulk === 'accept_loss' && !note.trim())}
+                        className="px-4 py-1 bg-primary text-white rounded-lg disabled:opacity-40">تسجيل الإجراء ({tickedKeys.length})</button>
+                <button data-tour="batches-main-near-expiry-return" onClick={() => ret.mutate(tickedReturns)}
+                        disabled={!tickedReturns.length || ret.isPending}
+                        className="px-4 py-1 bg-white border border-gray-300 rounded-lg disabled:opacity-40">طلب مرتجع ({tickedReturns.length})</button>
+              </div>
+            </SelectionBar>
           )}
         </>
       )}

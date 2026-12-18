@@ -9,6 +9,10 @@ import QueryState from '../components/QueryState'
 import { describeQueryError } from '../utils/queryErrors'
 import { useModuleAction } from '../hooks/usePermission'
 import { legacyRolesFor } from '../components/navGroups'
+import useRowSelection from '../hooks/useRowSelection'
+import SelectAllBox from '../components/SelectAllBox'
+
+const orderKey = o => o.id
 
 const fmt = n => (Number(n) || 0).toLocaleString('en-US', { maximumFractionDigits: 0 })
 const RSTATUS = {
@@ -22,7 +26,6 @@ const UNASSIGNED = ['created', 'pending_review', 'preparing', 'ready']
 
 export default function DispatchBoard() {
   const qc = useQueryClient()
-  const [selected, setSelected] = useState(() => new Set())
   const [driverId, setDriverId] = useState('')
   // building / launching a route is delivery assign (apps/delivery/views.py guard); the board opens
   // on dispatch view, so a watch-only role (quality) sees the live status without them (I4)
@@ -39,6 +42,8 @@ export default function DispatchBoard() {
     refetchInterval: 20_000,
   })
   const orders = ordersQ.data ?? []
+  // the list has no filter: an order another dispatcher took simply drops out of the ticks
+  const sel = useRowSelection({ rows: orders, getKey: orderKey, resetKey: 'ready' })
   // drivers keep the page-level strip: a failed driver list must not look like "no drivers"
   const { data: drivers = [] } = useQuery({
     queryKey: ['drivers-active'],
@@ -53,20 +58,18 @@ export default function DispatchBoard() {
   const routes = routesQ.data ?? []
 
   const after = () => {
-    setSelected(new Set()); setDriverId('')
+    sel.clear(); setDriverId('')   // one route takes every ticked order: nothing is marked acted, the cards leave on refetch
     qc.invalidateQueries({ queryKey: ['dispatch-ready'] })
     qc.invalidateQueries({ queryKey: ['routes-today'] })
   }
   const createRoute = useMutation({
-    mutationFn: () => deliveryApi.createRoute({ driver_id: driverId, order_ids: [...selected] }),
+    mutationFn: () => deliveryApi.createRoute({ driver_id: driverId, order_ids: [...sel.selected] }),
     onSuccess: after,
   })
   const dispatchRoute = useMutation({
     mutationFn: (id) => deliveryApi.dispatchRoute(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['routes-today'] }),
   })
-
-  const toggle = (id) => setSelected(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n })
 
   return (
     <div className="p-6 max-w-6xl mx-auto" dir="rtl">
@@ -78,13 +81,16 @@ export default function DispatchBoard() {
         <div className="bg-white rounded-2xl border border-gray-100 p-4">
           <div className="flex items-center justify-between mb-2">
             <h2 className="font-bold text-gray-800 text-sm">📦 بانتظار سائق ({orders.length})</h2>
-            <span className="text-xs text-gray-400">{selected.size} محدد</span>
+            <span className="flex items-center gap-2 text-xs text-gray-400">
+              {orders.length > 0 && <label className="flex items-center gap-1 cursor-pointer"><SelectAllBox selection={sel} className="accent-brand-600" /> تحديد الكل</label>}
+              {sel.count} محدد
+            </span>
           </div>
           <div className="max-h-[55vh] overflow-y-auto divide-y divide-gray-50" data-tour="delivery-dispatch-ready">
             <QueryState q={ordersQ} isEmpty={orders.length === 0} empty="لا توجد طلبات بانتظار سائق">
               {orders.map(o => (
               <label key={o.id} className="flex items-center gap-2 py-2 cursor-pointer">
-                <input type="checkbox" checked={selected.has(o.id)} onChange={() => toggle(o.id)} className="accent-brand-600" />
+                <input type="checkbox" aria-label="تحديد" {...sel.boxProps(o)} className="accent-brand-600" />
                 <div className="flex-1 min-w-0">
                   <div className="text-sm font-medium text-gray-800 truncate">{o.customer_name} · {fmt(o.total_with_fees)} ج.م</div>
                   <div className="text-[11px] text-gray-400 truncate">{o.delivery_area || o.delivery_governorate || '—'} · {o.payment_method === 'cash' ? 'كاش' : o.payment_method}</div>
@@ -98,7 +104,7 @@ export default function DispatchBoard() {
               <option value="">اختر السائق…</option>
               {drivers.map(d => <option key={d.id} value={d.id}>{d.full_name} ({d.today_order_count})</option>)}
             </select>
-            <button data-tour="delivery-dispatch-create" onClick={() => createRoute.mutate()} disabled={!driverId || !selected.size || createRoute.isPending}
+            <button data-tour="delivery-dispatch-create" onClick={() => createRoute.mutate()} disabled={!driverId || !sel.count || createRoute.isPending}
               className="btn-primary text-sm disabled:opacity-40">إنشاء مسار</button>
           </div>}
           {createRoute.isError && (

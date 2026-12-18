@@ -1,13 +1,7 @@
 # Selection screens not yet on useRowSelection (table UX wave 2, spec docs/superpowers/specs/2026-12-17-table-ux-design.md). Only shrinks.
 # Lines with no reason are converted in this wave.
-# note: ReconciliationPage candidates grid stays wave 2b (SOFTECH write/reverse); the file leaves this list when its exceptions grid converts in Task 7, so track the candidates grid here until 2b.
-frontend/src/components/InTransitTab.jsx
-frontend/src/components/NearExpiryWorklistTab.jsx
-frontend/src/pages/DispatchBoard.jsx
-frontend/src/pages/FollowUpsPage.jsx
+# note: ReconciliationPage left this list when its exceptions grid converted (wave 2a, Task 7); its candidates grid stays wave 2b (SOFTECH write/reverse) and has NO guard coverage until then.
 frontend/src/pages/InsuranceClaimsPage.jsx
-frontend/src/pages/ReconciliationPage.jsx
-frontend/src/pages/supply/AvailabilityInboxTab.jsx
 # reason: wave 2b — SOFTECH write (item origin/discount class)
 frontend/src/pages/DiscountAlignmentPage.jsx
 # reason: wave 2b — incentive rules

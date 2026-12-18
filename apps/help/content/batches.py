@@ -184,6 +184,8 @@ SCREENS = [
               'The return calendar writes nothing to SOFTECH: the return (120) and the transfer to HQ are entered in SOFTECH as usual.'),
             T('فلاتر القوائم تقبل أكثر من اختيار: الفرع والمخزن والتصنيف العام والمنشأ والشكل والمنتج، وحالة الإتلاف/المرتجع، والمورد والموقع في تقويم المرتجع. لا شىء معلّم = الكل. «بدء جرد مادي» و«تصدير للمورد» يحتاجان فرعاً واحداً أو مورداً واحداً.',
               'List filters take several choices: branch, store, general class, origin, shape, producer, the disposal/return status, and supplier and location in the return calendar. Nothing ticked = all. "Start physical count" and "Export for supplier" need exactly one branch or one supplier.'),
+            T('في «🧭 قائمة عمل قرب الانتهاء»: علّم التشغيلات بالمربع أو مسافة، وShift+نقر (أو Shift+↑/↓) يعلّم مدى كامل، ومربع العنوان يعلّم كل المعروض. شريط الإجراء يظهر أسفل الشاشة بعد التعليم. بعد التسجيل تبقى السطور مكانها باهتة مع الإجراء المختار؛ تغيير الفرع أو الفلتر يرجّعها قابلة للتعليم.',
+              'In "🧭 Near-expiry worklist": tick lots with the box or Space, Shift+click (or Shift+↑/↓) ticks a whole range, and the header box ticks everything shown. The action bar appears at the bottom once lots are ticked. After recording, the lines stay in place, faded, with the chosen action; changing the branch or the filter makes them tickable again.'),
         ],
         'related': ['stockcount.sessions', 'transfers.new', 'catalog.inventory'],
         'tour': [
@@ -322,7 +324,7 @@ SCREENS = [
              'when': T('«قبول الخسارة» مابيتسجّلش بـ Enter — محتاج سبب.', '"Accept the loss" is never recorded by Enter — it needs a reason.')},
             {'target': 'batches-main-near-expiry-bulk', 'label': T('الإجراء للمحدد…', 'Action for ticked…'),
              'text': T('اختار إجراء للسطور المعلّمة: نقل، بيع أولاً، أو قبول الخسارة (بسبب).', 'Pick an action for the ticked lines: move, sell first, or accept the loss (with a reason).'),
-             'open_hint': T('للي عنده صلاحية «تعديل» في موديول «المخزون والتشغيلات».', 'For "edit" holders in the "Stock and batches" module.')},
+             'open_hint': T('للي عنده صلاحية «تعديل» في موديول «المخزون والتشغيلات». علّم سطر أو أكتر عشان الشريط يظهر أسفل الشاشة.', 'For "edit" holders in the "Stock and batches" module. Tick one or more lines and the bar appears at the bottom.')},
             {'target': 'batches-main-near-expiry-choose', 'label': T('تسجيل الإجراء', 'Record action'),
              'text': T('يسجّل الإجراء للسطور المعلّمة؛ لو للتشغيلة إجراء مفتوح بيتعدّل بدل ما يتكرر، وبيتسجّل في سجل المراجعة.', 'Records the action for the ticked lines; a lot with an open action is updated, never duplicated, and it is audited.')},
             {'target': 'batches-main-near-expiry-return', 'label': T('طلب مرتجع', 'Request return'),

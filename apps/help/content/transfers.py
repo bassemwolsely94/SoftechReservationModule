@@ -1093,6 +1093,8 @@ SCREENS = [
             T('الشحنة يجب أن تُستلم في SOFTECH قبل انتهاء مهلة الإلغاء، وإلا تظهر «انتهت مهلة الإلغاء — يجب الاستلام».',
               'The shipment must be received in SOFTECH before its cancellation window ends, otherwise "cancellation window over — must receive" appears.'),
             T('«بطاقة مساءلة الفروع» أسفل الصفحة تعرض أداء كل فرع في الاستلام والمخزون العائم.', 'The "branch accountability card" at the bottom shows each branch\'s receiving performance and floating stock.'),
+            T('علّم الشحنات بالمربع أو مسافة، وShift+نقر (أو Shift+↑/↓) يعلّم مدى كامل، ومربع العنوان يعلّم كل الظاهر. شريط ورقة التجميع/الترصيص يظهر أسفل الشاشة بعد التعليم، والتصدير ما بيلغيش التحديد عشان تطلّع الورقة التانية لنفس الشحنات. تغيير الفلتر أو الترتيب يلغي التحديد.',
+              'Tick shipments with the box or Space, Shift+click (or Shift+↑/↓) ticks a whole range, and the header box ticks everything shown. The picking/stocking sheet bar appears at the bottom once rows are ticked; exporting keeps the ticks so you can export the other sheet for the same shipments. Changing the filter or the sort clears the ticks.'),
         ],
         'related': ['transfers.list', 'transfers.pick_zones'],
         'tour': [
@@ -1182,7 +1184,7 @@ SCREENS = [
              'when': T('لتسجيل سبب تأخير أو فرق أو تنسيق مع المخزن.', 'To record a delay reason, a difference or coordination with the store.'),
              'open_hint': T('افتح إذن، ثم تبويب الملاحظات.', 'Open a transfer, then the notes tab.')},
         ],
-        'updated': '2026-12-17',
+        'updated': '2026-12-18',
         'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
