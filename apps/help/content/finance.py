@@ -1492,6 +1492,8 @@ SCREENS = [
             T('الشريط فوق بيقول آخر تشغيل للتسوية إمتى (بيشتغل كل يوم الصبح بعد سحب السداد من SOFTECH). لو أصفر يبقى المقترحات ممكن تكون قديمة.', 'The bar at the top says when reconciliation last ran (every morning after the payments are pulled from SOFTECH). Amber means the proposals may be out of date.'),
             T('«🖊 كتابة في SOFTECH» خطوة منفصلة بعد الاعتماد، للمدير فقط. وهي معطّلة بإعداد في السيرفر: تعرض «تشغيل تجريبي» ولا تكتب شيئاً.',
               '"🖊 Write to SOFTECH" is a separate step after approval, admins only. While a server setting keeps it off it shows a "dry run" and writes nothing.'),
+            T('في «الاستثناءات»: علّم الحالات بالمربع أو مسافة، وShift+نقر (أو Shift+↑/↓) يعلّم مدى كامل، والمربع «تحديد الكل» يعلّم كل الصفحة. شريط القرار يظهر أسفل الشاشة بعد التعليم؛ المقترحات (الاعتماد/الكتابة) ليها تحديدها المنفصل.',
+              'In "Exceptions": tick cases with the box or Space, Shift+click (or Shift+↑/↓) ticks a whole range, and "Select all" ticks the page. The decision bar appears at the bottom once rows are ticked; Proposals (approve/write) keep their own separate selection.'),
         ],
         'tour': [
             {'target': 'finance-reconciliation-freshness', 'label': T('آخر تشغيل للتسوية', 'Last reconciliation run'),
@@ -1638,7 +1640,7 @@ SCREENS = [
                        'Tick cases, write a note, then "🔍 Investigating", "✅ Resolved", "🚫 Not an error" or "↩️ Reopen".'),
              'warn': T('«تم الحل» و«ليس خطأ» محتاجين سبب. القرار لا يُفرج عن مطابقة موقوفة — اعتمدها يدوياً.',
                        '"Resolved" and "Not an error" need a reason. A decision does not release a held match — approve it by hand.'),
-             'open_hint': T('تبويب «الاستثناءات».', 'The "Exceptions" tab.')},
+             'open_hint': T('تبويب «الاستثناءات»، علّم حالة أو أكتر ليظهر شريط القرار أسفل الشاشة.', 'The "Exceptions" tab; tick one or more cases and the decision bar appears at the bottom.')},
             {'target': 'finance-reconciliation-unpaid-filter',
              'label': T('غير مسددة فعلياً · تحت المراجعة · …', 'Truly unpaid · Under review · …'),
              'text': T('اختر أي فواتير تُعرض: بلا سند، تحت المراجعة، كل المفتوح، أو المسددة جزئياً.', 'Choose which invoices show: no voucher, under review, all open, or partly paid.'),
@@ -1681,7 +1683,7 @@ SCREENS = [
              'when': T('قبل مطالبة المورد بمرتجع أو مراجعة سند اتصحّح.', 'Before claiming a return from a supplier or reviewing a corrected voucher.'),
              'open_hint': T('تبويب «غير المسددة (للمالية)».', 'The "Unpaid (for finance)" tab.')},
         ],
-        'updated': '2026-12-17',
+        'updated': '2026-12-18',
         'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {

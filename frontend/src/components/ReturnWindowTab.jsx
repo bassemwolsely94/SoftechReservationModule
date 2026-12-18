@@ -7,9 +7,14 @@
  * (doc 120) and any transfer to HQ are posted in SOFTECH; a doc 120 closes the line by itself.
  * The server decides scope, states, quantities and permissions; this screen shows them.
  */
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import BulkResultNote from './BulkResultNote'
-import { keepFailedTicked, runEach } from '../utils/bulkRun'
+import { runEach } from '../utils/bulkRun'
+import useRowSelection from '../hooks/useRowSelection'
+import useActedRows from '../hooks/useActedRows'
+import SelectAllBox from './SelectAllBox'
+import SelectionBar from './SelectionBar'
+import { settleBulk } from '../utils/bulkSettle'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { batchesApi, supplyApi } from '../api/client'
 import DataFreshnessBar from './DataFreshnessBar'
@@ -24,6 +29,8 @@ import MultiSelectFilter from './MultiSelectFilter'
 import SavedViewsMenu from './SavedViewsMenu'
 import useSavedViews from '../hooks/useSavedViews'
 
+const lineKey = l => l.key
+const ACTED_LABELS = { requested: '✓ طُلب', answered: '✓ سُجّل الرد' }
 const RW_SV_KEYS = ['supplier', 'location', 'state']
 
 const fmtNum = (n, d = 0) => Number(n ?? 0).toLocaleString('en-US', { maximumFractionDigits: d })
@@ -181,7 +188,7 @@ export default function ReturnWindowTab() {
     getFilters: () => ({ supplier, location, state: stateF }),
     applyFilters: f => { setSupplier(f.supplier || []); setLocation(f.location || []); setStateF(f.state || '') },
   })
-  const [ticked, setTicked] = useState({})
+  const [failedBy, setFailedBy] = useState({})
   const [pick, setPick] = useState({})               // line key → chosen supplier (ambiguous lines)
   const [msg, setMsg] = useState(null)
   const [since, setSince] = useState(null)
@@ -192,8 +199,13 @@ export default function ReturnWindowTab() {
     queryFn: () => batchesApi.returnWindow(params).then(r => r.data),
   })
   const allLines = data?.lines || []
-  const filteredLines = useMemo(() => allLines.filter(l => !stateF || l.state === stateF), [allLines, stateF])
-  const { sorted: lines, headerProps: lh } = useSortableRows(filteredLines, { getValue: lineVal })
+  // `status` is derived so a line's acted mark yields to the server once the request/answer is recorded
+  const filteredLines = useMemo(() => allLines.filter(l => !stateF || l.state === stateF)
+    .map(l => ({ ...l, status: l.record ? (l.record.answer ? 'answered' : 'requested') : 'open' })), [allLines, stateF])
+  const { sorted: sortedLines, headerProps: lh } = useSortableRows(filteredLines, { getValue: lineVal })
+  const resetKey = `${month}|${supplier.join(',')}|${location.join(',')}|${stateF}`
+  const acted = useActedRows({ rows: sortedLines, getKey: lineKey, resetKey })
+  const lines = acted.rows
   const reload = () => qc.invalidateQueries({ queryKey: ['batches', 'return-window'] })
   const supplierOf = (l) => l.supplier_code || pick[l.key] || ''
 
@@ -201,7 +213,15 @@ export default function ReturnWindowTab() {
     mutationFn: (rows) => batchesApi.returnWindowRequest(rows.map(l => ({
       branch_code: l.branch_code, store_code: l.store_code, item_code: l.item_code, batch_no: l.batch_no,
       expiry_date: l.expiry_date, supplier_code: supplierOf(l) }))),
-    onSuccess: (r) => { setMsg(r.data.detail); setTicked({}); reload() },
+    onSuccess: (r, rows) => {
+      setMsg(r.data.detail)
+      // one call for all lines: every sent line is requested; they untick and stay listed, faded
+      settleBulk({ done: rows.map(lineKey), failed: [] }, {
+        selection: sel, acted, rowOf: k => lines.find(l => l.key === k),
+        doneResult: 'requested', doneRow: l => ({ ...l, status: 'requested' }),
+      })
+      reload()
+    },
     onError: e => setMsg(e.response?.data?.detail || 'تعذّر إنشاء الطلب'),
   })
   const answerAccepted = useMutation({
@@ -238,19 +258,17 @@ export default function ReturnWindowTab() {
   })
 
   // C24: a line is tickable to REQUEST it (no record yet) or to ANSWER it (draft, no supplier answer yet).
-  const canAnswer = (l) => !!data?.can_request && !!l.record && !l.record.answer && l.record.status === 'draft'
-  const canRequest = (l) => data?.can_request && !l.record && !!supplierOf(l) && l.state !== 'missed'
-  const canTick = (l) => canRequest(l) || canAnswer(l)
+  const canAnswer = useCallback((l) => !!data?.can_request && !!l.record && !l.record.answer && l.record.status === 'draft', [data])
+  const canRequest = useCallback((l) => data?.can_request && !l.record && !!(l.supplier_code || pick[l.key]) && l.state !== 'missed', [data, pick])
+  const canTick = useCallback((l) => canRequest(l) || canAnswer(l), [canRequest, canAnswer])
+  const sel = useRowSelection({ rows: lines, getKey: lineKey, isSelectable: canTick, resetKey })
   const kb = useGridKeyboard({
-    rows: lines, getKey: l => l.key,
-    onToggle: (l) => canTick(l) && setTicked(t => ({ ...t, [l.key]: !t[l.key] })),
-    onSelectAll: () => setTicked(Object.fromEntries(lines.filter(canTick).map(l => [l.key, true]))),
+    rows: lines, getKey: lineKey, ...sel.kbProps,
     onConfirm: (l) => canAnswer(l) && answerAccepted.mutate(l),
   })
   const co = useColumnOrder('batches.return_window', [
-    { key: 'sel', label: '', pinned: true, cell: l => (
-      <input type="checkbox" disabled={!canTick(l)} checked={!!ticked[l.key]}
-             onChange={() => setTicked(t => ({ ...t, [l.key]: !t[l.key] }))} />) },
+    { key: 'sel', label: <SelectAllBox selection={sel} />, pinned: true, cell: l => (
+      <input type="checkbox" aria-label="تحديد" {...sel.boxProps(l)} />) },
     { key: 'item', label: 'الصنف', type: 'text', td: 'px-2 py-2 font-medium',
       cell: l => <>{l.item_name || l.item_code}<span className="text-xs text-gray-400"> {l.item_code}</span></> },
     { key: 'loc', label: 'الموقع', type: 'text', td: 'px-2 py-2 text-xs', cell: l => <>{bl(l.branch_code)} · {LOC_LABEL[l.location]}</> },
@@ -274,9 +292,13 @@ export default function ReturnWindowTab() {
       {' '}<span className={`px-1.5 py-0.5 rounded ${CONF_CLS[l.confidence]}`}>{l.confidence_label}</span>
     </>) },
     { key: 'history', label: 'سابقاً', type: 'text', td: 'px-2 py-2 text-xs text-gray-500', cell: l => l.history || '—' },
-    { key: 'answer', label: 'الطلب / رد المورد', cell: l => <AnswerCell line={l} onSaved={reload} /> },
+    { key: 'answer', label: 'الطلب / رد المورد', cell: l => (<>
+      <AnswerCell line={l} onSaved={reload} />
+      {acted.actedOf(l.key) && <div className="text-xs font-semibold text-gray-700">{ACTED_LABELS[acted.actedOf(l.key).result]}</div>}
+      {failedBy[l.key] && <div className="text-[11px] text-amber-700">{failedBy[l.key]}</div>}
+    </>) },
   ])
-  const tickedRows = lines.filter(l => ticked[l.key])
+  const tickedRows = lines.filter(l => sel.selected.has(l.key))
   const tickedRequest = tickedRows.filter(canRequest)
   const tickedAnswer = tickedRows.filter(canAnswer)
   // C24: the same supplier answer for every ticked draft — one call per row to the per-row endpoint
@@ -289,7 +311,10 @@ export default function ReturnWindowTab() {
     try {
       const res = await runEach(tickedAnswer, l => batchesApi.returnWindowAnswer(l.record.id, { answer }), l => l.key)
       setBulkResult({ ...res, answer })
-      setTicked(keepFailedTicked(res))
+      setFailedBy(settleBulk(res, {
+        selection: sel, acted, rowOf: k => lines.find(l => l.key === k),
+        doneResult: 'answered', doneRow: l => ({ ...l, status: 'answered' }),
+      }))
       reload()
     } finally { setBulkBusy(false) }
   }
@@ -347,18 +372,6 @@ export default function ReturnWindowTab() {
       </div>
 
       <div className="flex flex-wrap items-center gap-2 mb-2 text-sm">
-        <button data-tour="batches-main-return-request" onClick={() => request.mutate(tickedRequest)}
-                disabled={!tickedRequest.length || request.isPending}
-                className="px-4 py-2 bg-primary text-white rounded-lg disabled:opacity-40">طلب مرتجع ({tickedRequest.length})</button>
-        {tickedAnswer.length > 0 && (
-          <span data-tour="batches-main-return-bulk-answer" data-testid="return-bulk-answer" className="flex items-center gap-1">
-            <span className="text-xs text-gray-500">رد المورد للمحدد ({tickedAnswer.length}):</span>
-            <button onClick={() => answerMany('accepted')} disabled={bulkBusy}
-                    className="px-3 py-2 bg-green-600 text-white rounded-lg disabled:opacity-40">{bulkBusy ? 'جارٍ…' : 'مقبول'}</button>
-            <button onClick={() => answerMany('rejected')} disabled={bulkBusy}
-                    className="px-3 py-2 bg-white border border-red-300 text-red-700 rounded-lg disabled:opacity-40">مرفوض</button>
-          </span>
-        )}
         <button data-tour="batches-main-return-export" onClick={() => exportX.mutate('supplier')} disabled={supplier.length !== 1 || exportX.isPending}
                 title={supplier.length === 1 ? '' : 'اختر موردًا واحدًا أولاً'}
                 className="px-4 py-2 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-40">⬇️ تصدير للمورد</button>
@@ -369,7 +382,7 @@ export default function ReturnWindowTab() {
       </div>
 
       <BulkResultNote result={bulkResult} verb={bulkResult?.answer === 'accepted' ? 'سُجّل «مقبول» لـ' : 'سُجّل «مرفوض» لـ'}
-                      labelOf={lineLabel} onClose={() => setBulkResult(null)} testId="return-bulk-result" />
+                      labelOf={lineLabel} listFailures={false} onClose={() => setBulkResult(null)} testId="return-bulk-result" />
       {isLoading ? <div className="text-center py-10 text-gray-400">جارٍ التحميل…</div> : lines.length === 0 ? (
         <div className="text-center py-14 text-gray-400">لا توجد سطور في نوافذ المرتجع لهذا الاختيار.</div>
       ) : (
@@ -385,7 +398,7 @@ export default function ReturnWindowTab() {
               {lines.map(l => {
                 const rp = kb.rowProps(l)
                 return (
-                  <tr key={l.key} {...rp} className={`border-b border-gray-100 ${rp.className}`}>
+                  <tr key={l.key} {...rp} className={`border-b border-gray-100 ${sel.selected.has(l.key) ? 'bg-brand-50' : ''} ${acted.actedOf(l.key) ? 'opacity-50' : ''} ${rp.className}`}>
                     {co.ordered.map(c => <td key={c.key} className={c.td || 'px-2 py-2'}>{c.cell(l)}</td>)}
                   </tr>
                 )
@@ -394,6 +407,20 @@ export default function ReturnWindowTab() {
           </table>
         </div>
       )}
+      <SelectionBar selection={sel} testId="return-selection-bar">
+        <button data-tour="batches-main-return-request" onClick={() => request.mutate(tickedRequest)}
+                disabled={!tickedRequest.length || request.isPending}
+                className="px-4 py-1.5 bg-primary text-white rounded-lg disabled:opacity-40">طلب مرتجع ({tickedRequest.length})</button>
+        {tickedAnswer.length > 0 && (
+          <span data-tour="batches-main-return-bulk-answer" data-testid="return-bulk-answer" className="flex items-center gap-1">
+            <span className="text-xs text-gray-500">رد المورد للمحدد ({tickedAnswer.length}):</span>
+            <button onClick={() => answerMany('accepted')} disabled={bulkBusy}
+                    className="px-3 py-1.5 bg-green-600 text-white rounded-lg disabled:opacity-40">{bulkBusy ? 'جارٍ…' : 'مقبول'}</button>
+            <button onClick={() => answerMany('rejected')} disabled={bulkBusy}
+                    className="px-3 py-1.5 bg-white border border-red-300 text-red-700 rounded-lg disabled:opacity-40">مرفوض</button>
+          </span>
+        )}
+      </SelectionBar>
 
       {data?.no_policy?.length > 0 && (
         <div data-tour="batches-main-return-nopolicy" className="bg-amber-50 border border-amber-200 rounded-xl p-4 mt-6 text-sm">

@@ -10,7 +10,7 @@
  * The backend owns every number (need, internal cover, residual gap, effective cost,
  * scarcity). This screen displays them and sends the operator's decisions back.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { supplyApi } from '../../api/client'
 import ItemSearchWidget from '../../components/ItemSearchWidget'
@@ -24,6 +24,13 @@ import SharedSortTh from '../../components/SortTh'
 import useGridKeyboard, { GRID_KEYS_HINT } from '../../hooks/useGridKeyboard'
 import ColumnOrderReset from '../../components/ColumnOrderReset'
 import useColumnOrder from '../../hooks/useColumnOrder'
+import useRowSelection from '../../hooks/useRowSelection'
+import SelectAllBox from '../../components/SelectAllBox'
+import SelectionBar from '../../components/SelectionBar'
+
+// stable (they feed useRowSelection's memos): a line is tickable once it is matched to an item
+const lineKey = r => r.line_id
+const hasItem = r => !!r.item_id
 
 const SOURCES = [['whatsapp', 'واتساب'], ['text', 'نص'], ['email', 'بريد'], ['manual', 'يدوي']]
 const PLACEHOLDER = 'الصق رسالة/رسائل الواتساب هنا كما هي — سطر لكل صنف\nمثال:\nRecormon 4000 available 10\nكريون ٢٥٠٠٠ متاح ٢٠\nZinnat 250 10+2 @ 90'
@@ -270,7 +277,6 @@ function BatchReview({ batchId }) {
   const qc = useQueryClient()
   const [filter, setFilter] = useState('all')
   const [search, setSearch] = useState('')
-  const [picked, setPicked] = useState({})          // line_id → true
   const [open, setOpen] = useState(null)            // expanded line_id
   const [ordering, setOrdering] = useState(false)
 
@@ -295,7 +301,11 @@ function BatchReview({ batchId }) {
   const confirmAllM = useMutation({ mutationFn: () => supplyApi.availConfirm(batchId), onSuccess: refresh })
   // confirm exactly the ticked rows (each teaches the memory for this supplier)
   const confirmPickedM = useMutation({
-    mutationFn: (ids) => supplyApi.availConfirm(batchId, ids), onSuccess: refresh })
+    mutationFn: (ids) => supplyApi.availConfirm(batchId, ids),
+    // owner: the ticks stay after a confirm (full or partial) so the same lines can go into the order; nothing is marked acted
+    onSuccess: () => {
+      refresh()
+    } })
   const reanalyse = useCallback(() => {
     setOrderStamp(n => n + 1)
     qc.invalidateQueries({ queryKey: ['supply-avail-analysis', batchId] })
@@ -383,36 +393,25 @@ function BatchReview({ batchId }) {
     return now.length !== frozen.current.ids.length || now.some((id, i) => id !== frozen.current.ids[i])
   }, [liveOrder, stamp]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const pickedRows = all.filter(r => picked[r.line_id] && r.item_id)
-  // select-all works on what is VISIBLE (current filter + search), matched rows only
-  const selectable = visible.filter(r => r.item_id)
-  const allOn = selectable.length > 0 && selectable.every(r => picked[r.line_id])
-  const someOn = selectable.some(r => picked[r.line_id])
-  const headRef = useRef(null)
-  useEffect(() => { if (headRef.current) headRef.current.indeterminate = someOn && !allOn }, [someOn, allOn])
-  const toggleAll = () => setPicked(p => {
-    const n = { ...p }
-    for (const r of selectable) { if (allOn) delete n[r.line_id]; else n[r.line_id] = true }
-    return n
-  })
+  // ticks live on the batch's lines, so they survive the filter chips and search; the header box, ranges and
+  // «تحديد الكل» act on the lines in view. Only another batch resets them.
+  const sel = useRowSelection({ rows: all, visibleRows: visible, getKey: lineKey, isSelectable: hasItem, resetKey: batchId })
+  const pickedRows = all.filter(r => sel.selected.has(r.line_id))
   const pickedUnconfirmed = pickedRows.filter(r => !r.is_confirmed).map(r => r.line_id)
   const lockedNow = !!anQ.data?.locked
   // keyboard: ↑↓ move · Space tick · Enter confirm the match · M open the match picker
   const kb = useGridKeyboard({
     rows: visible, getKey: r => r.line_id, advanceOnConfirm: true,
-    onToggle: r => r.item_id && setPicked(p => { const n = { ...p }; if (n[r.line_id]) delete n[r.line_id]; else n[r.line_id] = true; return n }),
+    ...sel.kbProps,
     onConfirm: r => { if (!lockedNow && r.item_id && !r.is_confirmed) lineM.mutate({ lid: r.line_id, data: { item: r.item_id, is_confirmed: true } }) },
     onOpen: r => setOpen(o => (o === r.line_id ? null : r.line_id)),
     onClose: () => setOpen(null),
-    onSelectAll: toggleAll,
   })
   // review-grid columns: the tick box stays pinned first; every other header can be dragged (saved per user)
   const columns = [
-    { key: 'sel', pinned: true, label: (
-      <input ref={headRef} type="checkbox" checked={allOn} onChange={toggleAll}
-        disabled={!selectable.length} title="تحديد / إلغاء تحديد كل الأسطر الظاهرة" />), th: 'w-8 py-2', cell: (r, x) => (
+    { key: 'sel', pinned: true, label: <SelectAllBox selection={sel} />, th: 'w-8 py-2', cell: (r, x) => (
       <td className="text-center py-1.5">
-        <input type="checkbox" checked={x.picked} disabled={!r.item_id} onChange={e => x.onPick(e.target.checked)} />
+        <input type="checkbox" aria-label="تحديد" {...x.boxProps} />
       </td>) },
     ...REVIEW_COLS,
     { key: 'required', label: <>الاحتياج{anQ.data?.scope?.all ? '' : ' *'}</>,
@@ -421,8 +420,7 @@ function BatchReview({ batchId }) {
     ...REVIEW_COLS_TAIL,
   ]
   const co = useColumnOrder('supply.inbox.review', columns)
-  const pickNeeded = () => setPicked(Object.fromEntries(
-    all.filter(r => r.state === 'buy' && r.suggested_buy > 0).map(r => [r.line_id, true])))
+  const pickNeeded = () => sel.setOnly(all.filter(r => r.state === 'buy' && r.suggested_buy > 0).map(r => r.line_id))
 
   if (anQ.isLoading) return <div className="text-sm text-content/50 p-4">جارٍ تحليل القائمة…</div>
   if (anQ.isError) return <div className="text-sm text-rose-600 p-4">{errText(anQ.error)}</div>
@@ -475,11 +473,15 @@ function BatchReview({ batchId }) {
         <button data-tour="purchasing-supply-inbox-export" type="button" className={btnGhost} onClick={() => xlsM.mutate()} disabled={xlsM.isPending}
           title="كل أسطر القائمة مع التحليل و«بيانات الصنف» (التصنيف، المورد الرئيسي، الشركة المنتجة، الأسعار)">
           {xlsM.isPending ? '…' : '⬇ Excel'}</button>
-        {Object.keys(picked).length > 0 && (
-          <button type="button" className="text-content/50 hover:text-primary" onClick={() => setPicked({})}>إلغاء التحديد</button>)}
         <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
         {confirmAllM.data && <span className="text-emerald-700">أُكّد {confirmAllM.data.data.confirmed} سطر</span>}
-        {confirmPickedM.data && <span className="text-emerald-700">أُكّد {confirmPickedM.data.data.confirmed} سطر محدد</span>}
+        {confirmPickedM.data && (() => {
+          const n = confirmPickedM.data.data.confirmed
+          const sent = confirmPickedM.variables?.length ?? n
+          return n === sent
+            ? <span className="text-emerald-700">أُكّد {n} سطر محدد</span>
+            : <span className="text-amber-700">أُكّد {n} من {sent} سطر محدد — التحديد باقٍ</span>
+        })()}
         {locked && <span className="text-content/60">🔒 القائمة نهائية — العرض والطلب متاحان، التعديل بعد الفتح.</span>}
         {(confirmAllM.isError || confirmPickedM.isError || lineM.isError || itemsM.isError) && (
           <span className="text-rose-600">{errText(confirmAllM.error || confirmPickedM.error || lineM.error || itemsM.error)}</span>)}
@@ -502,9 +504,8 @@ function BatchReview({ batchId }) {
               // every row of the same supplier line (split into one row per item)
               const group = all.filter(x => x.group_id === r.group_id)
               return (
-                <Row key={r.line_id} r={r} co={co} picked={!!picked[r.line_id]} batchId={batchId}
+                <Row key={r.line_id} r={r} co={co} boxProps={sel.boxProps(r)} batchId={batchId}
                   group={group} saving={itemsM.isPending} locked={locked} kb={kb.rowProps(r)}
-                  onPick={v => setPicked(p => { const n = { ...p }; if (v) n[r.line_id] = true; else delete n[r.line_id]; return n })}
                   expanded={open === r.line_id} onToggle={() => setOpen(o => (o === r.line_id ? null : r.line_id))}
                   onConfirm={() => lineM.mutate({ lid: r.line_id, data: { item: r.item_id, is_confirmed: true } })}
                   onSetItems={(ids) => itemsM.mutate({ lid: r.group_id, ids })} />
@@ -518,10 +519,9 @@ function BatchReview({ batchId }) {
 
       <div className="text-[11px] text-content/45">{GRID_KEYS_HINT}</div>
 
-      {/* Sticky action bar */}
-      {pickedRows.length > 0 && !ordering && (
-        <div className="sticky bottom-2 z-10 rounded-lg border border-primary/40 bg-surface shadow-lg p-2 flex items-center gap-3">
-          <span className="text-sm text-content">{pickedRows.length} صنف محدد</span>
+      {/* Selection bar (wave 2a): only once rows are ticked, and not while the order panel is open */}
+      {!ordering && (
+        <SelectionBar selection={sel} testId="avail-selection-bar">
           <span className="text-xs text-content/60">
             إجمالي مقترح {q(pickedRows.reduce((s, r) => s + (r.suggested_buy || 0), 0))} وحدة
           </span>
@@ -530,17 +530,16 @@ function BatchReview({ batchId }) {
               onClick={() => confirmPickedM.mutate(pickedUnconfirmed)}
               title="تأكيد مطابقة الأسطر المحددة غير المؤكدة — يتعلّمها النظام لهذا المورد">
               ✓ تأكيد المحدد ({pickedUnconfirmed.length})</button>)}
-          <button type="button" className="text-content/50 hover:text-primary text-xs" onClick={() => setPicked({})}>إلغاء التحديد</button>
-          <button data-tour="purchasing-supply-build-order" type="button" className={`${btnPrimary} mr-auto`} onClick={() => setOrdering(true)}>
+          <button data-tour="purchasing-supply-build-order" type="button" className={btnPrimary} onClick={() => setOrdering(true)}>
             بناء طلب الشراء ←
           </button>
-        </div>
+        </SelectionBar>
       )}
 
       {ordering && (
         <OrderPanel lines={orderLines} supplierId={batch?.supplier} supplierName={batch?.supplier_display}
           onClose={() => setOrdering(false)}
-          onCommitted={() => { refresh(); setPicked({}) }} />
+          onCommitted={() => { refresh(); sel.clear() }} />
       )}
     </div>
   )
@@ -751,14 +750,14 @@ const REVIEW_COLS_TAIL = [
   { key: 'flags', label: 'إشارات', th: 'text-right min-w-[12rem]', cell: (r, x) => <FlagsCell r={r} group={x.group} /> },
 ]
 
-function Row({ r, co, picked, onPick, expanded, onToggle, onConfirm, onSetItems, batchId, group, saving, locked, kb }) {
+function Row({ r, co, boxProps, expanded, onToggle, onConfirm, onSetItems, batchId, group, saving, locked, kb }) {
   const muted = r.state === 'not_needed'
   const needsMatch = r.state === 'needs_match'
   return (
     <>
       <tr ref={kb?.ref} onMouseDown={kb?.onMouseDown} data-kb-active={kb?.['data-kb-active']}
         className={`border-b border-line/60 ${needsMatch ? 'bg-amber-50/60' : ''} ${muted ? 'opacity-60' : ''} ${kb?.className || ''}`}>
-        {orderedCells(co, r, { picked, onPick, onToggle, onConfirm, group, locked, needsMatch })}
+        {orderedCells(co, r, { boxProps, onToggle, onConfirm, group, locked, needsMatch })}
       </tr>
       {expanded && (
         <tr className="border-b border-line bg-primary/5">

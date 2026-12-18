@@ -5,7 +5,7 @@
  * Tabs: المقترحات (candidates) · الاستثناءات (exceptions) · الحصر (parties + ledger).
  * Approve/Reject write only to our PostgreSQL mirror — never to SOFTECH.
  */
-import { useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { reconciliationApi } from '../api/client'
@@ -19,6 +19,12 @@ import SortHeader from '../components/SortTh'   // shared client-sort header (th
 import useGridKeyboard from '../hooks/useGridKeyboard'
 import useColumnOrder from '../hooks/useColumnOrder'
 import ColumnOrderReset from '../components/ColumnOrderReset'
+import useRowSelection from '../hooks/useRowSelection'
+import useActedRows from '../hooks/useActedRows'
+import SelectAllBox from '../components/SelectAllBox'
+// the candidates grid (wave 2b) has its own SelectionBar in this file: ours is aliased
+import RowSelectionBar from '../components/SelectionBar'
+import { settleBulk, countsToResult } from '../utils/bulkSettle'
 
 const money = (v) => Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
@@ -902,6 +908,8 @@ const EXC_ACTIONS = [
   { action: 'open', label: '↩️ إعادة فتح', cls: 'border-blue-300 text-blue-800 hover:bg-blue-50' },
 ]
 
+const getExcKey = e => e.id
+
 function ExceptionsTab({ scope }) {
   const qc = useQueryClient()
   const [etype, setEtype] = useState('')
@@ -909,7 +917,6 @@ function ExceptionsTab({ scope }) {
   const [status, setStatus] = useState('open')
   const [page, setPage] = useState(1)
   const [ordering, setOrdering] = useState('-created_at')
-  const [sel, setSel] = useState(() => new Set())
   const [note, setNote] = useState('')
   const [result, setResult] = useState(null)
   const base = { ...scope, status, ordering, ...(etype ? { exception_type: etype } : {}), ...(sev ? { severity: sev } : {}) }
@@ -921,17 +928,24 @@ function ExceptionsTab({ scope }) {
     queryKey: ['recon', 'exceptions', params],
     queryFn: () => reconciliationApi.exceptions(params).then(r => r.data),
   })
-  const rows = data?.results || []
-  const pageIds = rows.map(e => e.id)
-  const picked = pageIds.filter(id => sel.has(id))
-  const allPicked = pageIds.length > 0 && picked.length === pageIds.length
-  const toggle = id => setSel(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
-  const toggleAll = () => setSel(allPicked ? new Set() : new Set(pageIds))
-  const kb = useGridKeyboard({ rows, getKey: e => e.id, onToggle: e => toggle(e.id), onSelectAll: toggleAll })
+  // every parameter that changes which exceptions are listed (scope, status, type, severity, ordering, page)
+  // clears the ticks and the faded rows
+  const resetKey = `${key}|${page}`
+  const acted = useActedRows({ rows: data?.results, getKey: getExcKey, resetKey })
+  const rows = acted.rows
+  const { actedOf } = acted
+  const isSelectable = useCallback(e => !actedOf(e.id), [actedOf])
+  const sel = useRowSelection({ rows, getKey: getExcKey, isSelectable, resetKey })
+  const kb = useGridKeyboard({ rows, getKey: getExcKey, ...sel.kbProps })
   const decide = useMutation({
-    mutationFn: ({ action }) => reconciliationApi.decideExceptions({ ids: picked, action, note: note.trim() }).then(r => r.data),
-    onSuccess: (res, { action }) => {
-      setResult({ ok: true, action, ...res }); setSel(new Set()); setNote('')
+    mutationFn: ({ action, ids }) => reconciliationApi.decideExceptions({ ids, action, note: note.trim() }).then(r => r.data),
+    onSuccess: (res, { action, ids }) => {
+      setResult({ ok: true, action, ...res }); setNote('')
+      // counts only: with nothing unchanged/missing every sent row is done, else we cannot tell which
+      settleBulk(countsToResult(ids, { ok: res.changed, skipped: (res.unchanged || 0) + (res.missing?.length || 0) }), {
+        selection: sel, acted, rowOf: id => rows.find(e => e.id === id),
+        doneResult: action, doneRow: e => ({ ...e, status: action }),
+      })
       qc.invalidateQueries({ queryKey: ['recon', 'exceptions'] })
       qc.invalidateQueries({ queryKey: ['recon', 'dashboard'] })
     },
@@ -942,7 +956,7 @@ function ExceptionsTab({ scope }) {
       <div className="flex items-center gap-1 mb-2 text-xs flex-wrap" data-tour="finance-reconciliation-exception-status">
         <span className="text-gray-500 ml-1">الحالة:</span>
         {EXC_STATUSES.map(([k, l]) => (
-          <button key={k} onClick={() => { setStatus(k); setSel(new Set()); setResult(null) }} className={`px-2 py-0.5 rounded-full border ${status === k ? 'bg-[#022871] text-white border-[#022871]' : 'bg-white border-gray-200 text-gray-600'}`}>{l}</button>
+          <button key={k} onClick={() => { setStatus(k); setResult(null) }} className={`px-2 py-0.5 rounded-full border ${status === k ? 'bg-[#022871] text-white border-[#022871]' : 'bg-white border-gray-200 text-gray-600'}`}>{l}</button>
         ))}
       </div>
       <div className="flex items-center gap-1 mb-2 text-xs flex-wrap">
@@ -966,27 +980,16 @@ function ExceptionsTab({ scope }) {
         </select>
         <span className="text-gray-400 mr-auto">{data?.count ?? 0}</span>
       </div>
-      <div className="flex items-center gap-2 mb-3 flex-wrap rounded-lg border border-gray-200 bg-white p-2 text-xs"
-           data-tour="finance-reconciliation-exception-decide" data-testid="recon-exception-bar">
-        <label className="flex items-center gap-1 text-gray-600">
-          <input type="checkbox" checked={allPicked} onChange={toggleAll} aria-label="تحديد كل الصفحة" /> الصفحة
+      {result && (
+        <div role="status" data-testid="recon-exception-result" className={`mb-2 text-xs ${result.ok ? 'text-green-700' : 'text-red-700'}`}>
+          {result.ok ? `تم: ${result.changed}${result.unchanged ? ` · بدون تغيير ${result.unchanged}` : ''}${result.missing?.length ? ` · غير متاح ${result.missing.length}` : ''}` : result.detail}
+        </div>
+      )}
+      {rows.length > 0 && (
+        <label className="mb-2 flex w-fit items-center gap-1 text-xs text-gray-600">
+          <SelectAllBox selection={sel} /> تحديد الكل
         </label>
-        <span className="text-gray-600 min-w-[4.5rem]">{picked.length ? `محدد: ${picked.length}` : 'لا شيء محدد'}</span>
-        <input value={note} onChange={e => setNote(e.target.value)} aria-label="ملاحظة القرار"
-               placeholder="ملاحظة (مطلوبة مع «تم الحل» و«ليس خطأ»)…"
-               className="flex-1 min-w-[14rem] border border-gray-200 rounded px-2 py-1" />
-        {EXC_ACTIONS.filter(a => a.action !== status).map(a => (
-          <button key={a.action} onClick={() => { setResult(null); decide.mutate({ action: a.action }) }}
-                  disabled={!picked.length || decide.isPending || (a.note && !note.trim())}
-                  title={a.note && !note.trim() ? 'اكتب السبب في الملاحظة' : undefined}
-                  className={`px-2 py-1 rounded border bg-white disabled:opacity-40 ${a.cls}`}>{a.label}</button>
-        ))}
-        {result && (
-          <span role="status" data-testid="recon-exception-result" className={`basis-full ${result.ok ? 'text-green-700' : 'text-red-700'}`}>
-            {result.ok ? `تم: ${result.changed}${result.unchanged ? ` · بدون تغيير ${result.unchanged}` : ''}${result.missing?.length ? ` · غير متاح ${result.missing.length}` : ''}` : result.detail}
-          </span>
-        )}
-      </div>
+      )}
       {isLoading ? <div className="text-gray-400 py-8 text-center">جارٍ التحميل…</div> : (
         <div className="space-y-2 focus:outline-none" {...kb.containerProps} data-testid="recon-exception-grid">
           {rows.length === 0 && <div className="text-gray-400 py-8 text-center">لا توجد استثناءات بهذه الحالة في هذا النطاق</div>}
@@ -994,10 +997,11 @@ function ExceptionsTab({ scope }) {
             const rp = kb.rowProps(e, { block: true })
             return (
             <div key={e.id} {...rp}
-                 className={`border rounded-lg p-3 text-sm ${EXC_SEV[e.severity] || EXC_SEV.warning} ${sel.has(e.id) ? 'outline outline-2 outline-[#022871]/40' : ''} ${rp.className}`}>
+                 className={`border rounded-lg p-3 text-sm ${EXC_SEV[e.severity] || EXC_SEV.warning} ${sel.isSelected(e.id) ? 'outline outline-2 outline-[#022871]/40' : ''} ${actedOf(e.id) ? 'opacity-50' : ''} ${rp.className}`}>
               <div className="flex items-center gap-2">
-                <input type="checkbox" checked={sel.has(e.id)} onChange={() => toggle(e.id)} aria-label={`تحديد ${e.exception_type_display} ${e.id}`} />
+                <input type="checkbox" aria-label={`تحديد ${e.exception_type_display} ${e.id}`} {...sel.boxProps(e)} />
                 <span className="font-semibold">{e.exception_type_display}</span>
+                {actedOf(e.id) && <span className="text-[11px] font-semibold text-gray-600">✓ {EXC_ACTIONS.find(a => a.action === actedOf(e.id).result)?.label}</span>}
                 <span className="text-xs opacity-70">{e.severity_display}</span>
                 <span className="text-xs mr-auto font-medium">{e.party_code} · {e.party_name}</span>
               </div>
@@ -1024,6 +1028,19 @@ function ExceptionsTab({ scope }) {
           <Pager page={page} setPage={setPage} count={data?.count} />
         </div>
       )}
+      <RowSelectionBar selection={sel} testId="recon-exception-bar">
+        <div className="flex flex-1 flex-wrap items-center gap-2 text-xs" data-tour="finance-reconciliation-exception-decide">
+          <input value={note} onChange={e => setNote(e.target.value)} aria-label="ملاحظة القرار"
+                 placeholder="ملاحظة (مطلوبة مع «تم الحل» و«ليس خطأ»)…"
+                 className="flex-1 min-w-[14rem] border border-gray-200 rounded px-2 py-1" />
+          {EXC_ACTIONS.filter(a => a.action !== status).map(a => (
+            <button key={a.action} onClick={() => { setResult(null); decide.mutate({ action: a.action, ids: [...sel.selected] }) }}
+                    disabled={!sel.count || decide.isPending || (a.note && !note.trim())}
+                    title={a.note && !note.trim() ? 'اكتب السبب في الملاحظة' : undefined}
+                    className={`px-2 py-1 rounded border bg-white disabled:opacity-40 ${a.cls}`}>{a.label}</button>
+          ))}
+        </div>
+      </RowSelectionBar>
     </div>
   )
 }

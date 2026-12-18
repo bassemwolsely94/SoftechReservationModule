@@ -41,6 +41,15 @@ import BranchMultiSelect from '../components/BranchMultiSelect'
 import useRoles, { roleOptions } from '../hooks/useRoles'
 import { useToast } from '../components/ui'
 import { useConfirm } from '../components/InlineConfirm'
+import useRowSelection from '../hooks/useRowSelection'
+import useActedRows from '../hooks/useActedRows'
+import SelectAllBox from '../components/SelectAllBox'
+import SelectionBar from '../components/SelectionBar'
+import { settleBulk } from '../utils/bulkSettle'
+
+const getTaskKey = t => t.id
+// bulk action → the status the task ends in (pin/unpin change no status, so nothing is marked acted; apply_preset ends in the chosen preset's result_status)
+const ACTED_STATUS = { mark_called: 'called', mark_done: 'done', mark_missed: 'missed', cancel: 'cancelled' }
 
 // ─────────────────────────────────────────────
 //  Constants / config
@@ -430,7 +439,7 @@ function PinButton({ task, onPinToggle }) {
   )
 }
 
-function TaskCard({ task, onSelect, onQuickAction, onPinToggle, isSelected, onSelect2 }) {
+function TaskCard({ task, onSelect, onQuickAction, onPinToggle, isSelected, boxProps, acted, failure }) {
   const c   = task.customer  || {}
   const p   = task.product   || {}
   const r   = task.refill    || {}
@@ -452,12 +461,11 @@ function TaskCard({ task, onSelect, onQuickAction, onPinToggle, isSelected, onSe
             : task.is_pinned
               ? 'border-amber-300 bg-amber-50/30'
               : 'border-gray-100 hover:border-brand-200'
-      } ${task.phone_invalid ? 'opacity-60' : ''}`}
+      } ${acted ? 'opacity-50' : task.phone_invalid ? 'opacity-60' : ''}`}
       onClick={() => onSelect(task)}>
       {/* Batch select checkbox */}
-      <div className="flex-shrink-0 flex items-start pt-0.5" onClick={e => { e.stopPropagation(); onSelect2?.(task.id) }}>
-        <input type="checkbox" className="w-4 h-4 accent-brand-600 cursor-pointer"
-          checked={!!isSelected} onChange={() => onSelect2?.(task.id)} />
+      <div className="flex-shrink-0 flex items-start pt-0.5" onClick={e => e.stopPropagation()}>
+        <input type="checkbox" className="w-4 h-4 accent-brand-600 cursor-pointer" aria-label="تحديد" {...boxProps} />
       </div>
 
       {/* Channel + priority indicator strip */}
@@ -470,6 +478,7 @@ function TaskCard({ task, onSelect, onQuickAction, onPinToggle, isSelected, onSe
       </div>
 
       <div className="flex-1 min-w-0 space-y-2">
+        {failure && <div className="text-[11px] text-amber-700">{failure}</div>}
         {/* Top row: customer name + badges */}
         <div className="flex items-center gap-2 flex-wrap">
           <span className={`font-bold text-sm ${c.name && c.name !== '—' ? 'text-gray-900' : 'text-gray-400 italic'}`}>
@@ -2118,19 +2127,13 @@ export default function FollowUpsPage() {
   const [selectedTask, setSelectedTask] = useState(null)   // opens drawer
   const [quickTask,    setQuickTask]    = useState(null)   // opens quick modal
   const [regenerating, setRegenerating] = useState(false)
-  const [selectedIds,  setSelectedIds]  = useState([])     // batch selection
+  const [failedBy,     setFailedBy]     = useState({ key: null, map: {} })  // per-task refusal reasons
   const [batchNote,       setBatchNote]       = useState('')
   const [batchRunning,    setBatchRunning]    = useState(false)
   const [showBatchPreset, setShowBatchPreset] = useState(false)
   const [batchPresetId,   setBatchPresetId]   = useState('')
   const [viewMode,        setViewMode]        = useState('grouped')  // 'list' | 'grouped'
   const [activeCallList,  setActiveCallList]  = useState(null)       // call list filter (📞 قوائم الاتصال)
-
-  const toggleSelect = (id) =>
-    setSelectedIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id])
-  const toggleAll = () =>
-    setSelectedIds(prev => prev.length === tasks.length ? [] : tasks.map(t => t.id))
-  const clearSelection = () => { setSelectedIds([]); setBatchNote(''); setShowBatchPreset(false) }
 
   // Build API params from filter state
   const apiParams = {
@@ -2190,6 +2193,45 @@ export default function FollowUpsPage() {
     refetchInterval: 60_000,
     enabled: viewMode === 'list',
   })
+
+  // Wave 2a — ticks + faded rows. Everything in apiParams changes which tasks are listed, so it resets both.
+  const resetKey = `${viewMode}|${JSON.stringify(apiParams)}`
+  const acted = useActedRows({ rows: tasks, getKey: getTaskKey, resetKey })
+  const { actedOf } = acted
+  const isSelectable = useCallback(t => !actedOf(t.id), [actedOf])
+  const sel = useRowSelection({ rows: acted.rows, getKey: getTaskKey, isSelectable, resetKey })
+  const failures = failedBy.key === resetKey ? failedBy.map : {}
+  const clearSelection = () => { sel.clear(); setBatchNote(''); setShowBatchPreset(false) }
+
+  // One bulk call (same client function, same payload). bulkAction answers {processed, errors:[{task_id, error}]};
+  // per-task results are trusted only when they add up to what we sent, else counts only.
+  const runBulk = async (action, opts) => {
+    const sent = [...sel.selected]
+    setBatchRunning(true)
+    try {
+      const res = await followupsApi.bulkAction(sent, action, opts)
+      const errors = res.data.errors || []
+      const processed = res.data.processed
+      if (errors.length > 0) toast.warning(`تم ${processed} · فشل ${errors.length}`)
+      const errIds = errors.map(e => e.task_id)
+      const sentSet = new Set(sent)
+      const addsUp = processed + errors.length === sent.length
+        && new Set(errIds).size === errIds.length && errIds.every(id => sentSet.has(id))
+      const result = addsUp
+        ? { done: sent.filter(id => !errIds.includes(id)), failed: errors.map(e => ({ id: e.task_id, detail: e.error })) }
+        : { done: [], failed: [], partial: { ok: processed, skipped: Math.max(sent.length - processed, 1) } }
+      const status = ACTED_STATUS[action]
+        ?? (action === 'apply_preset' ? LOCAL_PRESETS.find(p => p.id === opts?.preset_id)?.result_status : undefined)
+      const map = settleBulk(result, {
+        selection: sel, acted: status ? acted : undefined, rowOf: id => acted.rows.find(t => t.id === id),
+        doneResult: status, doneRow: t => ({ ...t, status }),
+      })
+      setFailedBy({ key: resetKey, map })
+      setShowBatchPreset(false)
+      if (result.failed.length === 0) setBatchNote('')
+      invalidate()
+    } catch { } finally { setBatchRunning(false) }
+  }
 
   const { data: groupedTasks = [], isLoading: isGroupedLoading } = useQuery({
     queryKey: ['followup-grouped', apiParams],
@@ -2450,14 +2492,12 @@ export default function FollowUpsPage() {
         {viewMode === 'list' && !isLoading && (
           <div className="flex items-center gap-3 px-1">
             <label className="flex items-center gap-1.5 text-xs text-gray-500 cursor-pointer">
-              <input type="checkbox" className="w-3.5 h-3.5 accent-brand-600"
-                checked={selectedIds.length === tasks.length && tasks.length > 0}
-                onChange={toggleAll} />
+              <SelectAllBox selection={sel} className="w-3.5 h-3.5 accent-brand-600" />
               تحديد الكل
             </label>
             <span className="text-xs text-gray-400">
               {tasks.length} نتيجة
-              {selectedIds.length > 0 && ` · ${selectedIds.length} محدد`}
+              {sel.count > 0 && ` · ${sel.count} محدد`}
               {filters.favoured_only && ' · المفضّلة'}
               {filters.overdue_only  && ' · المتأخرة'}
             </span>
@@ -2468,13 +2508,6 @@ export default function FollowUpsPage() {
         {viewMode === 'grouped' && !isGroupedLoading && (
           <div className="text-xs text-gray-400 px-1">
             {groupedTasks.length} عميل
-          </div>
-        )}
-
-        {/* Batch selection info — inline above list */}
-        {viewMode === 'list' && selectedIds.length > 0 && (
-          <div className="text-xs text-brand-700 font-semibold px-1 animate-pulse">
-            {selectedIds.length} مهمة محددة — شاهد شريط الإجراءات أسفل الشاشة
           </div>
         )}
 
@@ -2493,15 +2526,17 @@ export default function FollowUpsPage() {
           </div>
         ) : (
           <div className="space-y-2" data-tour="followups-tasks-list">
-            {tasks.map(task => (
+            {acted.rows.map(task => (
               <TaskCard
                 key={task.id}
                 task={task}
                 onSelect={setSelectedTask}
                 onQuickAction={setQuickTask}
                 onPinToggle={invalidate}
-                isSelected={selectedIds.includes(task.id)}
-                onSelect2={toggleSelect}
+                isSelected={sel.isSelected(task.id)}
+                boxProps={sel.boxProps(task)}
+                acted={!!actedOf(task.id)}
+                failure={failures[task.id]}
               />
             ))}
           </div>
@@ -2545,133 +2580,96 @@ export default function FollowUpsPage() {
         />
       )}
 
-      {/* ── Feature 10: Floating batch action bar ── */}
-      {viewMode === 'list' && selectedIds.length > 0 && (
-        <div className="fixed bottom-0 inset-x-0 z-40 pointer-events-none" dir="rtl">
-          <div className="max-w-7xl mx-auto px-4 pb-4 pointer-events-auto">
-            <div className="bg-gray-900 rounded-2xl shadow-2xl overflow-hidden" data-tour="followups-tasks-bulk">
+      {/* ── Feature 10: batch action bar (wave 2a: the shared SelectionBar, only once rows are ticked) ── */}
+      {viewMode === 'list' && (
+        <SelectionBar selection={sel} testId="followups-bulk-bar">
+          <div className="flex w-full flex-wrap items-center gap-2" data-tour="followups-tasks-bulk" dir="rtl">
 
-              {/* Inline preset picker — shown when apply_preset is active */}
-              {showBatchPreset && (
-                <div className="px-4 py-3 border-b border-gray-700 bg-gray-800">
-                  <div className="text-xs font-bold text-gray-300 mb-2">اختر نتيجة لتطبيقها على {selectedIds.length} مهمة:</div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {LOCAL_PRESETS.map(pr => (
-                      <button data-tour="followups-tasks-bulk-preset-apply" key={pr.id}
-                        disabled={batchRunning}
-                        onClick={async () => {
-                          setBatchRunning(true)
-                          try {
-                            const res = await followupsApi.bulkAction(
-                              selectedIds, 'apply_preset', { preset_id: pr.id, note: batchNote },
-                            )
-                            const errs = res.data.errors?.length || 0
-                            if (errs > 0) toast.warning(`تم ${res.data.processed} · فشل ${errs}`)
-                            invalidate(); clearSelection()
-                          } catch { } finally { setBatchRunning(false) }
-                        }}
-                        className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all disabled:opacity-40 ${
-                          batchPresetId === pr.id
-                            ? 'bg-brand-600 text-white border-brand-600'
-                            : 'bg-gray-700 border-gray-600 text-gray-200 hover:bg-gray-600'
-                        }`}>
-                        {pr.label}
-                      </button>
-                    ))}
-                    <button onClick={() => setShowBatchPreset(false)}
-                      className="px-2.5 py-1.5 rounded-lg text-xs text-gray-400 hover:text-white border border-gray-700 hover:border-gray-500">
-                      ✕ إلغاء
+            {/* Inline preset picker — shown when apply_preset is active */}
+            {showBatchPreset && (
+              <div className="w-full rounded-lg border border-gray-200 bg-gray-50 px-3 py-2">
+                <div className="text-xs font-bold text-gray-600 mb-2">اختر نتيجة لتطبيقها على {sel.count} مهمة:</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {LOCAL_PRESETS.map(pr => (
+                    <button data-tour="followups-tasks-bulk-preset-apply" key={pr.id}
+                      disabled={batchRunning}
+                      onClick={() => runBulk('apply_preset', { preset_id: pr.id, note: batchNote })}
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all disabled:opacity-40 ${
+                        batchPresetId === pr.id
+                          ? 'bg-brand-600 text-white border-brand-600'
+                          : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-100'
+                      }`}>
+                      {pr.label}
                     </button>
-                  </div>
-                </div>
-              )}
-
-              <div className="p-3 flex items-center gap-2 flex-wrap">
-                {/* Count + clear */}
-                <div className="flex items-center gap-2">
-                  <span className="text-white font-bold text-sm whitespace-nowrap">
-                    {selectedIds.length} محدد
-                  </span>
-                  <button onClick={clearSelection}
-                    className="text-gray-400 hover:text-white text-xs px-2 py-1 rounded-lg hover:bg-gray-700 transition-colors">
+                  ))}
+                  <button onClick={() => setShowBatchPreset(false)}
+                    className="px-2.5 py-1.5 rounded-lg text-xs text-gray-500 hover:text-gray-800 border border-gray-300 hover:border-gray-500">
                     ✕ إلغاء
                   </button>
                 </div>
-
-                <div className="w-px h-6 bg-gray-700 flex-shrink-0" />
-
-                {/* Status actions */}
-                <div className="flex gap-1.5 flex-wrap">
-                  {[
-                    { action: 'mark_called', label: '📞 اتصلت',  bg: 'bg-blue-600  hover:bg-blue-500'  },
-                    { action: 'mark_done',   label: '✅ اشتروا', bg: 'bg-green-600 hover:bg-green-500' },
-                    { action: 'mark_missed', label: '❌ لا رد',   bg: 'bg-red-700   hover:bg-red-600'   },
-                    { action: 'pin',         label: '📌 تثبيت',   bg: 'bg-amber-600 hover:bg-amber-500' },
-                    { action: 'unpin',       label: '📌 إلغاء التثبيت',   bg: 'bg-gray-600  hover:bg-gray-500'  },
-                    { action: 'cancel',      label: '🗑 إلغاء مهمة', bg: 'bg-rose-800 hover:bg-rose-700' },
-                  ].map(b => (
-                    <button data-tour="followups-tasks-bulk-status" key={b.action} disabled={batchRunning}
-                      onClick={async () => {
-                        if (b.action === 'cancel' && !await confirmInline(`إلغاء ${selectedIds.length} مهمة؟`, { tone: 'danger', confirmLabel: 'إلغاء المهام' })) return
-                        setBatchRunning(true)
-                        try {
-                          const res = await followupsApi.bulkAction(
-                            selectedIds, b.action, { note: batchNote },
-                          )
-                          const errs = res.data.errors?.length || 0
-                          if (errs > 0) toast.warning(`تم ${res.data.processed} · فشل ${errs}`)
-                          invalidate(); clearSelection()
-                        } catch { } finally { setBatchRunning(false) }
-                      }}
-                      className={`px-3 py-2 rounded-xl text-xs font-bold text-white transition-all disabled:opacity-40 ${b.bg}`}>
-                      {b.label}
-                    </button>
-                  ))}
-
-                  {/* Apply preset — opens inline picker */}
-                  <button data-tour="followups-tasks-bulk-preset" disabled={batchRunning}
-                    onClick={() => setShowBatchPreset(p => !p)}
-                    className={`px-3 py-2 rounded-xl text-xs font-bold text-white transition-all disabled:opacity-40 ${
-                      showBatchPreset
-                        ? 'bg-brand-700 ring-1 ring-brand-400'
-                        : 'bg-brand-600 hover:bg-brand-500'
-                    }`}>
-                    ⚡ تطبيق نتيجة
-                  </button>
-                </div>
-
-                <div className="w-px h-6 bg-gray-700 flex-shrink-0" />
-
-                {/* Campaign button */}
-                <button data-tour="followups-tasks-bulk-campaign" disabled={batchRunning}
-                  onClick={async () => {
-                    const campName = await ask('اسم الحملة:', { confirmLabel: 'إنشاء الحملة', input: { required: true } })
-                    if (!campName) return
-                    const template = `أهلا بحضرتك يا فندم،\n{{customer_name}} 🌿\n\nنتواصل معكم من صيدلية الرزيقي للتذكير بدواء/منتج (*{{item_name}}*) يقترب موعد نفاده.\n\nصيدليات الرزيقي — نهتم بصحتكم 💙`
-                    setBatchRunning(true)
-                    try {
-                      const res = await followupsApi.createCampaign({
-                        task_ids: selectedIds, name: campName, message_template: template,
-                      })
-                      toast.success(`حملة "${campName}" أُنشئت — ${res.data.estimated_reach} رسالة`)
-                      clearSelection()
-                    } catch (e) {
-                      toast.error('فشل: ' + (e?.response?.data?.detail || e.message))
-                    } finally { setBatchRunning(false) }
-                  }}
-                  className="px-3 py-2 rounded-xl text-xs font-bold text-white bg-purple-600 hover:bg-purple-500 transition-all disabled:opacity-40">
-                  📣 حملة واتساب
-                </button>
-
-                {/* Note field */}
-                <input type="text" dir="rtl"
-                  className="flex-1 min-w-32 bg-gray-800 border border-gray-700 text-white text-xs rounded-xl px-3 py-2 placeholder-gray-500 focus:outline-none focus:border-gray-500"
-                  placeholder="ملاحظة للإجراء..."
-                  value={batchNote} onChange={e => setBatchNote(e.target.value)} />
               </div>
+            )}
+
+            {/* Status actions */}
+            <div className="flex gap-1.5 flex-wrap">
+              {[
+                { action: 'mark_called', label: '📞 اتصلت',  bg: 'bg-blue-600  hover:bg-blue-500'  },
+                { action: 'mark_done',   label: '✅ اشتروا', bg: 'bg-green-600 hover:bg-green-500' },
+                { action: 'mark_missed', label: '❌ لا رد',   bg: 'bg-red-700   hover:bg-red-600'   },
+                { action: 'pin',         label: '📌 تثبيت',   bg: 'bg-amber-600 hover:bg-amber-500' },
+                { action: 'unpin',       label: '📌 إلغاء التثبيت',   bg: 'bg-gray-600  hover:bg-gray-500'  },
+                { action: 'cancel',      label: '🗑 إلغاء مهمة', bg: 'bg-rose-800 hover:bg-rose-700' },
+              ].map(b => (
+                <button data-tour="followups-tasks-bulk-status" key={b.action} disabled={batchRunning}
+                  onClick={async () => {
+                    if (b.action === 'cancel' && !await confirmInline(`إلغاء ${sel.count} مهمة؟`, { tone: 'danger', confirmLabel: 'إلغاء المهام' })) return
+                    runBulk(b.action, { note: batchNote })
+                  }}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold text-white transition-all disabled:opacity-40 ${b.bg}`}>
+                  {b.label}
+                </button>
+              ))}
+
+              {/* Apply preset — opens inline picker */}
+              <button data-tour="followups-tasks-bulk-preset" disabled={batchRunning}
+                onClick={() => setShowBatchPreset(p => !p)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold text-white transition-all disabled:opacity-40 ${
+                  showBatchPreset
+                    ? 'bg-brand-700 ring-1 ring-brand-400'
+                    : 'bg-brand-600 hover:bg-brand-500'
+                }`}>
+                ⚡ تطبيق نتيجة
+              </button>
             </div>
+
+            {/* Campaign button (sends WhatsApp messages: keeps its name prompt) */}
+            <button data-tour="followups-tasks-bulk-campaign" disabled={batchRunning}
+              onClick={async () => {
+                const campName = await ask('اسم الحملة:', { confirmLabel: 'إنشاء الحملة', input: { required: true } })
+                if (!campName) return
+                const template = `أهلا بحضرتك يا فندم،\n{{customer_name}} 🌿\n\nنتواصل معكم من صيدلية الرزيقي للتذكير بدواء/منتج (*{{item_name}}*) يقترب موعد نفاده.\n\nصيدليات الرزيقي — نهتم بصحتكم 💙`
+                setBatchRunning(true)
+                try {
+                  const res = await followupsApi.createCampaign({
+                    task_ids: [...sel.selected], name: campName, message_template: template,
+                  })
+                  toast.success(`حملة "${campName}" أُنشئت — ${res.data.estimated_reach} رسالة`)
+                  clearSelection()
+                } catch (e) {
+                  toast.error('فشل: ' + (e?.response?.data?.detail || e.message))
+                } finally { setBatchRunning(false) }
+              }}
+              className="px-3 py-1.5 rounded-xl text-xs font-bold text-white bg-purple-600 hover:bg-purple-500 transition-all disabled:opacity-40">
+              📣 حملة واتساب
+            </button>
+
+            {/* Note field */}
+            <input type="text" dir="rtl"
+              className="flex-1 min-w-32 bg-white border border-gray-300 text-gray-800 text-xs rounded-xl px-3 py-1.5 placeholder-gray-400 focus:outline-none focus:border-gray-500"
+              placeholder="ملاحظة للإجراء..."
+              value={batchNote} onChange={e => setBatchNote(e.target.value)} />
           </div>
-        </div>
+        </SelectionBar>
       )}
 
       {/* Quick action modal — keyed by task id so state resets per task */}

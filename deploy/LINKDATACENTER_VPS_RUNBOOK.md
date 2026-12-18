@@ -857,13 +857,14 @@ sudo -u elrezeiky git checkout main
 sudo -u elrezeiky python3.12 -m venv /opt/elrezeiky/venv
 sudo -u elrezeiky /opt/elrezeiky/venv/bin/pip install --upgrade pip wheel
 # CPU-only torch first, or easyocr drags in ~3 GB of CUDA libraries:
-sudo -u elrezeiky /opt/elrezeiky/venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
+sudo -u elrezeiky /opt/elrezeiky/venv/bin/pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
 sudo -u elrezeiky /opt/elrezeiky/venv/bin/pip install -r requirements.txt
 sudo -u elrezeiky mkdir -p logs media backups
 ```
 This installs every in-app local OCR engine: Tesseract bindings, RapidOCR (ONNX), EasyOCR
 (torch, CPU) and the PDF renderer. PaddleOCR gets its own venv (section 8.4).
-`faster-whisper` installs too but stays off (`WHISPER_ENABLED=False`) on 8 GB.
+`faster-whisper` installs too; it stays off (`WHISPER_ENABLED=False`) until cutover W9, when call
+transcription moves here (section 11.7).
 
 ### 8.2 Production `.env` — FIRST BOOT IS READ-ONLY
 
@@ -1860,12 +1861,11 @@ with `SOFTECH_READ_ONLY=True` confirm a writer dry-run is refused. Then in the V
   Then `.env`: `PBX_WEBRTC_WSS_URL=wss://<issabel-name>:8089/ws`, `PBX_WEBRTC_SIP_DOMAIN=<issabel-name>`;
   in «⚙️ إعدادات السنترال» → «ربط» tick «🎧 هاتف المتصفح» and enter the extension's SIP secret.
   Agents' browsers reach Issabel directly (office LAN or VPN) — the VPS only hands out the settings.
-- Whisper (owner decision 2026-11-09): this server only queues (`WHISPER_ENABLED=True`,
-  `WHISPER_LAUNCH_RUNNER=False`). The office PC transcribes: Windows Task Scheduler, daily 02:00,
-  `venv\Scripts\python.exe manage.py run_whisper_queue`, «Run whether user is logged on or not»,
-  «Stop the task if it runs longer than 4 hours». Its `.env` points `PG_HOST` at this server's
-  database over the tunnel (a login with write access to the callcenter tables only), has
-  `WHISPER_ENABLED=True` + the SFTP lines, and it must **not** run `run_scheduler`.
+- Whisper (owner decision 2026-12-18, replaces the 2026-11-09 "office PC transcribes" plan): the VPS
+  transcribes itself. `.env`: `WHISPER_ENABLED=True`, `WHISPER_LAUNCH_RUNNER=True` + the SFTP lines above;
+  restart. First week: model `small`, 2 CPU threads, window 02:00–06:00 (8 GB RAM; the 02:30 backup
+  runs in the same window). Each morning check transcripts arrived and `free -h` / Cockpit showed no
+  swap storm; raise to `medium` only if the RAM allows. The office runs no transcription after W4.
 - Web Push: users may need to re-enable notifications once (new origin = new subscription).
 - `FRONTEND_BASE_URL` makes WhatsApp/portal links point at the new domain.
 
@@ -2101,7 +2101,7 @@ ssh-keygen -t ed25519 -C "bassemwolsely94@erp workbench"     # add the .pub to Y
 mkdir -p /home/bassemwolsely94/work && cd /home/bassemwolsely94/work
 git clone git@github.com:bassemwolsely94/SoftechReservationModule.git app
 python3.12 -m venv /home/bassemwolsely94/work/venv
-/home/bassemwolsely94/work/venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
+/home/bassemwolsely94/work/venv/bin/pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
 cd app
 /home/bassemwolsely94/work/venv/bin/pip install -r requirements.txt -r requirements-ci.txt
 sudo cp -r /opt/elrezeiky/app/ocr_tessdata ./ocr_tessdata && sudo chown -R bassemwolsely94:bassemwolsely94 ocr_tessdata   # git-ignored OCR language data
@@ -2237,7 +2237,9 @@ if [[ $OLD == "$NEW" ]]; then echo "Nothing new on main."; exit 0; fi
 $U git log --oneline $OLD..$NEW
 # torch from the CPU index first: requirements.txt has a torch security floor, and if pip had to
 # satisfy it from PyPI it would pull the ~3 GB CUDA build. No-op when the installed torch is new enough.
-echo "== python deps (app)";  $U /opt/elrezeiky/venv/bin/pip install -q "torch>=2.13.0" --index-url https://download.pytorch.org/whl/cpu
+# torchvision from the same index: a PyPI torchvision does not match a +cpu torch (easyocr fails with
+# "operator torchvision::nms does not exist" — seen on the VPS 2026-12-18).
+echo "== python deps (app)";  $U /opt/elrezeiky/venv/bin/pip install -q "torch>=2.13.0" torchvision --index-url https://download.pytorch.org/whl/cpu
 $U /opt/elrezeiky/venv/bin/pip install -q -r requirements.txt
 if ! $U git diff --quiet $OLD $NEW -- ocr_sidecar/requirements.txt; then
   echo "== python deps (OCR sidecar)"; $U /opt/elrezeiky/ocr-venv/bin/pip install -q -r ocr_sidecar/requirements.txt
@@ -2253,7 +2255,9 @@ $U $PY manage.py collectstatic --noinput
 $U $PY manage.py check --deploy
 echo "== restart"
 systemctl restart elrezeiky-web
-systemctl restart elrezeiky-scheduler
+# exactly ONE scheduler, ever: before cutover the VPS has the unit installed but NOT enabled (the office
+# runs the only one) - a plain restart would START it, so restart it only where it is enabled.
+if systemctl is-enabled --quiet elrezeiky-scheduler; then systemctl restart elrezeiky-scheduler; fi
 $U git diff --quiet $OLD $NEW -- ocr_sidecar || systemctl restart elrezeiky-ocr
 sleep 5; systemctl --no-pager status elrezeiky-web elrezeiky-scheduler elrezeiky-ocr | grep -E "●|Active"
 echo "== live: $($U git log -1 --oneline)   (previous: ${OLD:0:8})"

@@ -23,13 +23,18 @@ test.describe('approvals inbox', () => {
     await boxes[0].check()
     await boxes[1].check()
     await boxes[2].check()
-    await expect(page.getByTestId('approvals-bulk-bar')).toContainText('محدد: 3')
+    await expect(page.getByTestId('approvals-bulk-bar')).toContainText('3 محدد من 3')
 
     await page.getByRole('button', { name: /موافقة على المحدد \(3\)/ }).click()
     await expect(page.getByTestId('approvals-bulk-result')).toContainText('تمت الموافقة على 3')
     expect(decided).toEqual([200, 200, 200])
     expect(await page.getByRole('dialog').count()).toBe(0)                    // no window per request
 
-    for (const n of [1, 2, 3]) await expect(grid.getByText(`E2E طلب للموافقة ${n}`)).toHaveCount(0)
+    // decided rows stay listed in place, faded, with the approved chip, and are unticked
+    for (const n of [1, 2, 3]) {
+      await expect(grid.getByText(`E2E طلب للموافقة ${n}`)).toBeVisible()
+      await expect(boxes[n - 1]).not.toBeChecked()
+    }
+    await expect(grid.getByText('✓ تمت الموافقة')).toHaveCount(3)
   })
 })

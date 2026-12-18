@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { reservationsApi, branchesApi } from '../api/client'
@@ -14,6 +14,13 @@ import SortTh from '../components/SortTh'
 import useServerSort from '../hooks/useServerSort'
 import useColumnOrder from '../hooks/useColumnOrder'
 import ColumnOrderReset from '../components/ColumnOrderReset'
+import useRowSelection from '../hooks/useRowSelection'
+import useActedRows from '../hooks/useActedRows'
+import SelectAllBox from '../components/SelectAllBox'
+import SelectionBar from '../components/SelectionBar'
+import { countsToResult, settleBulk } from '../utils/bulkSettle'
+
+const getKey = r => r.id
 
 const toLatinDigits = s => s ? s.replace(/[٠-٩]/g, d => String.fromCharCode(d.charCodeAt(0) - 0x660)) : s
 
@@ -76,7 +83,7 @@ function FilterBar({ filters, onChange, branches }) {
 }
 
 // ── Bulk action toolbar ────────────────────────────────────────────────────────
-function BulkToolbar({ selectedIds, selectedReservations, onClear, onAction }) {
+function BulkActions({ selectedIds, selectedReservations, onAction }) {
   const [bulkStatus, setBulkStatus] = useState('')
   const [bulkCancel, setBulkCancel] = useState(EMPTY_CANCEL)
   const bulkNote = bulkStatus === 'cancelled' ? cancelNote(bulkCancel) : ''
@@ -137,10 +144,8 @@ function BulkToolbar({ selectedIds, selectedReservations, onClear, onAction }) {
   }
 
   return (
-    <div className="mb-3 space-y-2" dir="rtl">
-      <div className="flex flex-wrap items-center gap-3 bg-brand-50 border border-brand-200 rounded-xl px-4 py-2.5 text-sm">
-        <span className="font-semibold text-brand-700">{selectedIds.length} محدد</span>
-        <div className="h-4 border-r border-brand-200" />
+    <div className="flex flex-1 flex-wrap items-center gap-3" dir="rtl">
+      <div className="flex flex-wrap items-center gap-3 text-sm">
 
         {/* Change status — only valid forward transitions */}
         <div className="flex items-center gap-2" data-tour="reservations-list-bulk-status">
@@ -180,11 +185,6 @@ function BulkToolbar({ selectedIds, selectedReservations, onClear, onAction }) {
         >
           📥 تصدير Excel
         </button>
-
-        <div className="flex-1" />
-        <button onClick={onClear} className="text-gray-400 hover:text-red-500 text-xs">
-          ✕ إلغاء التحديد
-        </button>
       </div>
 
       {/* Preview: show update/skip counts before confirming */}
@@ -205,7 +205,6 @@ export default function ReservationsPage() {
   const qc = useQueryClient()
   const { user } = useAuthStore()
   const [searchParams] = useSearchParams()
-  const [selectedIds, setSelectedIds] = useState([])
   const [bulkMsg, setBulkMsg] = useState('')
 
   const [filters, setFilters] = useState({
@@ -237,33 +236,34 @@ export default function ReservationsPage() {
     queryFn: () => branchesApi.list().then(r => r.data.results || r.data),
   })
 
-  const reservations = data?.results || []
+  // every query parameter that changes which rows are listed clears the ticks and the faded rows
+  const resetKey = [filters.search, filters.status.join(','), filters.priority.join(','), filters.branch.join(','),
+    filters.ordering, filters.page].join('|')
+  // a row we just changed stays listed, faded, until the list changes
+  const acted = useActedRows({ rows: data?.results, getKey, resetKey })
+  const reservations = acted.rows
+  const { actedOf } = acted
+  const isSelectable = useCallback(r => !actedOf(r.id), [actedOf])
+  const sel = useRowSelection({ rows: reservations, getKey, isSelectable, resetKey })
   // paged list → the server sorts every reservation, not just this page
   const { headerProps } = useServerSort(filters.ordering, o => setFilters(f => ({ ...f, ordering: o, page: 1 })), {
     allowed: ['id', 'customer_sort', 'item_sort', 'branch__name', 'status_rank', 'priority_rank', 'follow_up_date', 'created_at'],
   })
   const totalCount = data?.count || 0
   const totalPages = Math.ceil(totalCount / 50)
-  const allPageIds = reservations.map(r => r.id)
-  const allSelected = allPageIds.length > 0 && allPageIds.every(id => selectedIds.includes(id))
   // every column but the checkbox opens the reservation (built here: selection + navigation)
   const columns = [
     { key: 'select', pinned: true, th: 'px-3 py-3', td: 'px-3 py-3', noLink: true,
       label: (
         <span data-tour="reservations-list-select">
-          <input
-            type="checkbox"
-            checked={allSelected}
-            onChange={toggleAll}
-            className="rounded border-gray-300 text-brand-600 focus:ring-brand-500"
-          />
+          <SelectAllBox selection={sel} className="rounded border-gray-300 text-brand-600 focus:ring-brand-500" />
         </span>
       ),
       cell: r => (
         <input
           type="checkbox"
-          checked={selectedIds.includes(r.id)}
-          onChange={() => toggleSelect(r.id)}
+          aria-label="تحديد"
+          {...sel.boxProps(r)}
           className="rounded border-gray-300 text-brand-600 focus:ring-brand-500"
         />
       ) },
@@ -291,7 +291,10 @@ export default function ReservationsPage() {
       )
     } },
     { key: 'branch__name', sort: 'text', label: 'الفرع', td: 'px-4 py-3 text-gray-600 text-xs cursor-pointer', cell: r => r.branch_name },
-    { key: 'status_rank', sort: 'number', label: 'الحالة', td: 'px-4 py-3 cursor-pointer', cell: r => <StatusBadge status={r.status} /> },
+    { key: 'status_rank', sort: 'number', label: 'الحالة', td: 'px-4 py-3 cursor-pointer', cell: r => (<>
+      <StatusBadge status={r.status} />
+      {actedOf(r.id) && <div className="mt-1 text-[11px] font-semibold text-gray-600">✓ {STATUS_LABELS[actedOf(r.id).result] || 'تم التحديث'}</div>}
+    </>) },
     { key: 'priority_rank', sort: 'number', label: 'الأولوية', td: 'px-4 py-3 cursor-pointer', cell: r => <PriorityBadge priority={r.priority} /> },
     { key: 'follow_up_date', sort: 'date', label: 'المتابعة', td: 'px-4 py-3 text-xs text-gray-500 cursor-pointer', cell: r => (
       r.follow_up_date
@@ -303,27 +306,23 @@ export default function ReservationsPage() {
   ]
   const co = useColumnOrder('reservations.list', columns)
 
-  function toggleSelect(id) {
-    setSelectedIds(prev =>
-      prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]
-    )
-  }
-
-  function toggleAll() {
-    setSelectedIds(allSelected ? [] : allPageIds)
-  }
-
   async function handleBulkAction(action, params) {
     setBulkMsg('')
     try {
-      const res = await reservationsApi.bulk({ action, ids: selectedIds, ...params })
+      const sentKeys = [...sel.selected]
+      const res = await reservationsApi.bulk({ action, ids: sentKeys, ...params })
       if (action !== 'export') {
         const d = res.data
         setBulkMsg(
           `✅ تم تحديث ${d.updated} حجز` +
           (d.skipped ? ` — تم تخطي ${d.skipped} بسبب قيود الحالة` : '')
         )
-        setSelectedIds([])
+        // counts only: all done when nothing was skipped, otherwise untick all and show the counts
+        settleBulk(countsToResult(sentKeys, d), {
+          selection: sel, acted, rowOf: id => reservations.find(r => r.id === id),
+          doneResult: params?.status || 'updated',
+          doneRow: r => (params?.status ? { ...r, status: params.status } : r),
+        })
         qc.invalidateQueries({ queryKey: ['reservations'] })
       }
     } catch (e) {
@@ -359,17 +358,8 @@ export default function ReservationsPage() {
       {/* Stock freshness — reservations depend on up-to-date stock availability */}
       <DataFreshnessBar domains={['stock']} canEdit={user?.is_staff || user?.role === 'admin'} />
 
-      <FilterBar filters={filters} onChange={f => { setFilters(f); setSelectedIds([]) }} branches={branches} />
+      <FilterBar filters={filters} onChange={setFilters} branches={branches} />
 
-      {/* Bulk toolbar */}
-      {selectedIds.length > 0 && (
-        <BulkToolbar
-          selectedIds={selectedIds}
-          selectedReservations={reservations.filter(r => selectedIds.includes(r.id))}
-          onClear={() => setSelectedIds([])}
-          onAction={handleBulkAction}
-        />
-      )}
       {bulkMsg && (
         <div className="mb-3 text-sm px-4 py-2 rounded-lg bg-green-50 border border-green-200 text-green-700">
           {bulkMsg}
@@ -407,7 +397,7 @@ export default function ReservationsPage() {
               {reservations.map(r => (
                 <tr
                   key={r.id}
-                  className={`hover:bg-brand-50 transition-colors duration-100 ${selectedIds.includes(r.id) ? 'bg-brand-50' : ''}`}
+                  className={`hover:bg-brand-50 transition-colors duration-100 ${sel.selected.has(r.id) ? 'bg-brand-50' : ''} ${actedOf(r.id) ? 'opacity-50' : ''}`}
                 >
                   {co.ordered.map(c => (
                     <td key={c.key} className={c.td}
@@ -442,6 +432,15 @@ export default function ReservationsPage() {
           </div>
         )}
       </div>
+
+      {/* Bulk actions: a slim strip under the table, only while rows are ticked */}
+      <SelectionBar selection={sel} testId="reservations-bulk-bar">
+        <BulkActions
+          selectedIds={[...sel.selected]}
+          selectedReservations={reservations.filter(r => sel.selected.has(r.id))}
+          onAction={handleBulkAction}
+        />
+      </SelectionBar>
     </div>
   )
 }

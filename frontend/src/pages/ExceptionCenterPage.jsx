@@ -9,7 +9,7 @@
  * writes to SOFTECH and never mutates a status on its own — every action goes through the
  * server-authoritative endpoints (CLAUDE.md §1/§7/§9).
  */
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api, { branchesApi } from '../api/client'
 import { Badge, MetricChip, ErrorState, Icon } from '../pos/design'
@@ -20,10 +20,16 @@ import useColumnOrder from '../hooks/useColumnOrder'
 import useSortableRows from '../hooks/useSortableRows'
 import useGridKeyboard from '../hooks/useGridKeyboard'
 import BulkResultNote from '../components/BulkResultNote'
-import { keepFailedTicked, runEach } from '../utils/bulkRun'
+import { runEach } from '../utils/bulkRun'
+import useRowSelection from '../hooks/useRowSelection'
+import useActedRows from '../hooks/useActedRows'
+import SelectAllBox from '../components/SelectAllBox'
+import SelectionBar from '../components/SelectionBar'
+import { settleBulk } from '../utils/bulkSettle'
 import BranchMultiSelect from '../components/BranchMultiSelect'
 import { confirmBar, notify } from '../components/ui'
 
+const gapKey = g => g.id
 const money = (v) => `${Number(v || 0).toLocaleString('en-EG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ج.م`
 const fmtAge = (min) => {
   if (min == null) return '—'
@@ -255,7 +261,7 @@ export default function ExceptionCenterPage() {
  *  Supervisors only (the server answers 403 to everyone else, and the panel then stays hidden). The
  *  server decides everything: closing needs a note; «إضافة النقاط» first shows the server's dry run,
  *  then a second press confirms (credited once — the server guards retries). */
-function LiveCheckGapsPanel({ branchIds }) {
+export function LiveCheckGapsPanel({ branchIds }) {
   const qc = useQueryClient()
   const [notes, setNotes] = useState({})
   const [preview, setPreview] = useState({})       // gap id → points from the server's dry run
@@ -267,28 +273,34 @@ function LiveCheckGapsPanel({ branchIds }) {
     refetchInterval: 30000,
     retry: false,
   })
-  const rows = data?.results || []
-  const sorter = useSortableRows(rows, { getValue: (g, k) => (k === 'branch' ? (g.branch_name || g.branch) : g[k]) })
+  const serverRows = data?.results || []
+  const sorter = useSortableRows(serverRows, { getValue: (g, k) => (k === 'branch' ? (g.branch_name || g.branch) : g[k]) })
   const done = () => qc.invalidateQueries({ queryKey: ['pos-live-check-gaps'] })
   // C24: close several open gaps with one review note — one POST …/<id>/review/ per row, so the
   // server checks each gap's state (409 if already closed) and records each review on its own.
-  const [ticked, setTicked] = useState({})
   const [bulkNote, setBulkNote] = useState('')
   const [bulkBusy, setBulkBusy] = useState(false)
   const [bulkResult, setBulkResult] = useState(null)
-  const openRows = sorter.sorted.filter(g => g.status === 'open')
-  const tickedRows = openRows.filter(g => ticked[g.id])
-  const allTicked = !!openRows.length && tickedRows.length === openRows.length
-  const toggle = g => g.status === 'open' && setTicked(t => ({ ...t, [g.id]: !t[g.id] }))
-  const tickAll = () => setTicked(allTicked ? {} : Object.fromEntries(openRows.map(g => [g.id, true])))
-  const kb = useGridKeyboard({ rows: sorter.sorted, getKey: g => g.id, onToggle: toggle, onSelectAll: tickAll })
+  const [failedBy, setFailedBy] = useState({})
+  const resetKey = branchIds.join(',')
+  // a gap we just closed stays listed, faded, with its result, until the branch filter changes
+  const acted = useActedRows({ rows: sorter.sorted, getKey: gapKey, resetKey })
+  const rows = acted.rows
+  const { actedOf } = acted
+  const isSelectable = useCallback(g => g.status === 'open' && !actedOf(g.id), [actedOf])
+  const sel = useRowSelection({ rows, getKey: gapKey, isSelectable, resetKey })
+  const tickedRows = rows.filter(g => sel.selected.has(g.id))
+  const kb = useGridKeyboard({ rows, getKey: gapKey, ...sel.kbProps })
   const reviewMany = async () => {
     if (!tickedRows.length || !bulkNote.trim() || bulkBusy) return
     setBulkBusy(true); setBulkResult(null)
     try {
       const res = await runEach(tickedRows, g => api.post(`/pos-orders/live-check-gaps/${g.id}/review/`, { note: bulkNote.trim() }))
       setBulkResult(res)
-      setTicked(keepFailedTicked(res))
+      setFailedBy(settleBulk(res, {
+        selection: sel, acted, rowOf: id => rows.find(g => g.id === id),
+        doneResult: 'reviewed', doneRow: g => ({ ...g, status: 'reviewed' }),
+      }))
       if (!res.failed.length) setBulkNote('')
       done()
     } finally { setBulkBusy(false) }
@@ -310,8 +322,7 @@ function LiveCheckGapsPanel({ branchIds }) {
   })
   const gapCo = useColumnOrder('pos.exceptions.live_gaps', [
     { key: 'sel', label: '', pinned: true, th: 'px-2 py-1.5 w-8', td: 'px-2 py-1.5',
-      cell: g => (<><input type="checkbox" checked={!!ticked[g.id]} disabled={g.status !== 'open'}
-                                       onChange={() => toggle(g)} aria-label="تحديد" /></>) },
+      cell: g => (<><input type="checkbox" aria-label="تحديد" {...sel.boxProps(g)} /></>) },
     { key: 'order_id', label: 'أمر', type: 'number', td: 'px-3 py-1.5 font-mono',
       cell: g => (<>POS-{g.order_id}
       <div className="text-xs text-gray-400">{g.status_display}</div></>) },
@@ -330,7 +341,9 @@ function LiveCheckGapsPanel({ branchIds }) {
       cell: g => (<>{g.created_at ? new Date(g.created_at).toLocaleString('ar-EG') : '—'}</>) },
     { key: 'action', label: 'إجراء', pinned: true, td: 'px-3 py-1.5 space-y-1 min-w-[14rem]',
       cell: g => (<>
-      {g.status === 'open' && (
+      {acted.actedOf(g.id) && <span className="text-xs font-semibold text-gray-700">✓ تمت المراجعة</span>}
+      {failedBy[g.id] && <div className="text-[11px] text-amber-700">{failedBy[g.id]}</div>}
+      {g.status === 'open' && !acted.actedOf(g.id) && (
         <div className="flex items-center gap-1">
           <input value={notes[g.id] || ''} placeholder="ملاحظة المراجعة"
                  onChange={e => setNotes(n => ({ ...n, [g.id]: e.target.value }))}
@@ -367,19 +380,8 @@ function LiveCheckGapsPanel({ branchIds }) {
       </header>
       {msg && <div className="px-3 py-1.5 text-xs text-amber-700 bg-amber-50 border-b">{msg}</div>}
       {bulkResult && <div className="px-3 pt-2"><BulkResultNote result={bulkResult} verb="تمت مراجعة"
-        labelOf={id => `POS-${rows.find(g => g.id === id)?.order_id ?? id}`} onClose={() => setBulkResult(null)}
+        labelOf={id => `POS-${rows.find(g => g.id === id)?.order_id ?? id}`} listFailures={false} onClose={() => setBulkResult(null)}
         testId="live-gaps-bulk-result" /></div>}
-      {tickedRows.length > 0 && (
-        <div data-tour="pos-exceptions-unchecked-bulk" data-testid="live-gaps-bulk-bar"
-             className="flex flex-wrap items-center gap-2 px-3 py-2 bg-blue-50/50 border-b text-xs">
-          <span>المحدد: <b>{tickedRows.length}</b></span>
-          <input value={bulkNote} onChange={e => setBulkNote(e.target.value)} disabled={bulkBusy}
-                 placeholder="ملاحظة المراجعة (مطلوبة)" className="border rounded px-2 py-0.5 flex-1 min-w-[12rem]" />
-          <button disabled={!bulkNote.trim() || bulkBusy} onClick={reviewMany}
-                  className="px-2 py-0.5 rounded border bg-white disabled:opacity-50">
-            {bulkBusy ? 'جاري…' : `تمت مراجعة المحدد (${tickedRows.length})`}</button>
-        </div>
-      )}
       {rows.length === 0
         ? <div className="px-3 py-3 text-sm text-gray-500">لا توجد مبيعات مفتوحة بدون فحص.</div>
         : (
@@ -388,17 +390,16 @@ function LiveCheckGapsPanel({ branchIds }) {
             <thead className="text-gray-500 text-xs border-b">
               <tr>
                 {gapCo.ordered.map(c => (c.key === 'sel'
-                  ? <th key={c.key} {...gapCo.colProps(c.key)} className={c.th}><input type="checkbox" checked={allTicked} onChange={tickAll}
-                      disabled={!openRows.length} title="تحديد الكل" aria-label="تحديد الكل" /></th>
+                  ? <th key={c.key} {...gapCo.colProps(c.key)} className={c.th}><SelectAllBox selection={sel} /></th>
                   : <SortTh key={c.key} {...(c.type ? sorter.headerProps(c.key, c.type) : {})} colProps={gapCo.colProps(c.key)} dropTarget={gapCo.dropTarget}
                       className="text-right px-3 py-1.5">{c.label}</SortTh>))}
               </tr>
             </thead>
             <tbody>
-              {sorter.sorted.map(g => {
+              {rows.map(g => {
                 const rp = kb.rowProps(g)
                 return (
-                <tr key={g.id} {...rp} className={`border-b last:border-0 hover:bg-gray-50 align-top ${ticked[g.id] ? 'bg-blue-50/40' : ''} ${rp.className}`}>
+                <tr key={g.id} {...rp} className={`border-b last:border-0 hover:bg-gray-50 align-top ${sel.selected.has(g.id) ? 'bg-blue-50/40' : ''} ${acted.actedOf(g.id) ? 'opacity-50' : ''} ${rp.className}`}>
                   {gapCo.ordered.map(c => <td key={c.key} className={c.td}>{c.cell(g)}</td>)}
                 </tr>
                 )
@@ -407,6 +408,17 @@ function LiveCheckGapsPanel({ branchIds }) {
           </table>
         </div>
       )}
+      <SelectionBar selection={sel} testId="live-gaps-bulk-bar">
+        {tickedRows.length > 0 && (
+          <div data-tour="pos-exceptions-unchecked-bulk" className="flex flex-1 flex-wrap items-center gap-2 text-xs">
+            <input value={bulkNote} onChange={e => setBulkNote(e.target.value)} disabled={bulkBusy}
+                   placeholder="ملاحظة المراجعة (مطلوبة)" className="border rounded px-2 py-0.5 flex-1 min-w-[12rem]" />
+            <button disabled={!bulkNote.trim() || bulkBusy} onClick={reviewMany}
+                    className="px-2 py-0.5 rounded border bg-white disabled:opacity-50">
+              {bulkBusy ? 'جاري…' : `تمت مراجعة المحدد (${tickedRows.length})`}</button>
+          </div>
+        )}
+      </SelectionBar>
     </section>
   )
 }

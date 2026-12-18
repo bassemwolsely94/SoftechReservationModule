@@ -30,10 +30,10 @@ DM_MORE_SEARCH = T(
 DM_MORE_TABLE = T(
     'كل صف: رقم الطلب، العميل، الفرع، الأصناف، الحالة، الأولوية، وقت الـ SLA، ومين مسؤول.\n'
     '• اضغط الصف عشان تفتح الطلب وتتابعه.\n'
-    '• علّم أكتر من طلب بمربع الاختيار فيظهر شريط تعيين جماعي لموظف، أو إرسال للمشتريات، أو إلغاء.',
+    '• علّم أكتر من طلب بمربع الاختيار فيظهر شريط تحت الجدول لتعيين جماعي لموظف، أو إرسال للمشتريات، أو إلغاء.',
     'Each row: request number, customer, branch, items, status, priority, SLA time and owner.\n'
     '• Click a row to open the request and follow it.\n'
-    '• Tick several requests and a bar appears to assign them to an employee, send them to purchasing, or cancel them.')
+    '• Tick several requests and a bar appears under the table to assign them to an employee, send them to purchasing, or cancel them.')
 DM_MORE_OPEN = T(
     'افتح أي طلب عشان تكمّل الجولة على صفحة تفاصيله (العميل، الأصناف، المتابعات، والسجلات).\n'
     '• لو القائمة فاضية اضغط «إنهاء».',
@@ -554,7 +554,9 @@ SCREENS = [
             T('حدد عدة طلبات ثم «تعيين إلى…» لموظف أو «إرسال للمشتريات».', 'Select several requests, then "Assign to…" an employee or "Send to purchasing".'),
             T('اضغط أي طلب لفتح تفاصيله ومتابعته.', 'Click a request to open and follow it.'),
         ],
-        'tips': [_COLUMN_DRAG_TIP, T('بعد ما تختار صنف، خانة البحث بتفضى وتفضل جاهزة — اكتب الصنف اللي بعده على طول من غير ما تدوس على حاجة.', 'After you pick an item the search box clears and stays ready — type the next item right away, no extra click.'),
+        'tips': [_COLUMN_DRAG_TIP,
+                 T('علّم الطلبات بالمربع، والمربع في العنوان يعلّم الكل. الشريط تحت الجدول فيه «تعيين» و«إرسال للمشتريات» و«إلغاء». لو الخادم تخطّى بعض الطلبات بيتفك التحديد كله ويظهر العدّ؛ الطلب اللي اتنفّذ عليه الإجراء بيفضل باهت مكانه لحد ما تغيّر الفلتر.', 'Tick requests with the box; the header box ticks all. The bar under the table holds "Assign", "Send to purchasing" and "Cancel". If the server skipped some, every tick is cleared and the counts show; a request that was acted on stays in place, faded, until you change the filter.'),
+                 T('بعد ما تختار صنف، خانة البحث بتفضى وتفضل جاهزة — اكتب الصنف اللي بعده على طول من غير ما تدوس على حاجة.', 'After you pick an item the search box clears and stays ready — type the next item right away, no extra click.'),
                  T('موظف الفرع بيشوف طلبات فرعه (وأي فرع إضافي متاح له) بس، ومينفعش يسجّل طلب على فرع تاني. المشرف ومدير الجودة بيشوفوا كل الفروع.', "Branch staff see their branch's requests (and any extra branch they are given) only, and cannot record a request for another branch. Supervisors and the quality manager see every branch."),
             T('علامة «تجاوز» تعني أن الطلب تخطى زمن SLA — عالجه فوراً.', 'The "breached" mark means the request passed its SLA time — handle it now.'),
             T('سجّل الطلب حتى لو العميل سيمشي؛ الطلب المسجّل باسم عميل حقيقي هو «خسارة مؤكدة» وهي أقوى إشارة للمشتريات.',
@@ -614,12 +616,12 @@ SCREENS = [
                        'Click a row to open the request. The SLA column shows if it is late.'),
              'when': T('علّم المربع على يمين السطر عشان تعمل إجراء جماعي.', 'Tick the box on the row to run a bulk action.'),
              'more': T(
-                 'كل صف: رقم الطلب، العميل، الفرع، الأصناف، الحالة، الأولوية، وقت الـ SLA، ومين مسؤول.\n• اضغط الصف عشان تفتح الطلب وتتابعه.\n• علّم أكتر من طلب بمربع الاختيار فيظهر شريط تعيين جماعي لموظف، أو إرسال للمشتريات، أو إلغاء.',
-                 'Each row: request number, customer, branch, items, status, priority, SLA time and owner.\n• Click a row to open the request and follow it.\n• Tick several requests and a bar appears to assign them to an employee, send them to purchasing, or cancel them.')},
+                 'كل صف: رقم الطلب، العميل، الفرع، الأصناف، الحالة، الأولوية، وقت الـ SLA، ومين مسؤول.\n• اضغط الصف عشان تفتح الطلب وتتابعه.\n• علّم أكتر من طلب بمربع الاختيار فيظهر شريط تحت الجدول لتعيين جماعي لموظف، أو إرسال للمشتريات، أو إلغاء.',
+                 'Each row: request number, customer, branch, items, status, priority, SLA time and owner.\n• Click a row to open the request and follow it.\n• Tick several requests and a bar appears under the table to assign them to an employee, send them to purchasing, or cancel them.')},
             {'target': 'demand-list-bulk-assign', 'label': T('تعيين إلى... ← تعيين', 'Assign to... → Assign'),
              'text': T('يعيّن كل الطلبات المحددة لموظف واحد. الطلبات «الجديدة» بس اللي بتتعيّن، والباقي يتخطّى.',
                        'Assigns all selected requests to one employee. Only "New" requests are assigned; the rest are skipped.'),
-             'open_hint': T('حدد طلب واحد على الأقل من الجدول؛ يظهر لمن له صلاحية «تعيين».', 'Select at least one request; shows for users with "assign" permission.')},
+             'open_hint': T('حدد طلب واحد على الأقل من الجدول؛ يظهر الشريط تحت الجدول لمن له صلاحية «تعيين».', 'Select at least one request; the bar under the table shows for users with "assign" permission.')},
             {'target': 'demand-list-bulk-send-purchasing', 'label': T('📦 إرسال للمشتريات', '📦 Send to purchasing'),
              'text': T('ينقل الطلبات المحددة لحالة «للمشتريات» عشان المشتريات تشوف إن الصنف مطلوب.',
                        'Moves the selected requests to "Sent to purchasing" so purchasing sees the item is wanted.'),
@@ -647,9 +649,6 @@ SCREENS = [
             {'target': 'demand-list-select', 'label': T('مربع تحديد الكل', 'Select-all box'),
              'text': T('يحدد كل الطلبات الظاهرة في الصفحة مرة واحدة، فيظهر شريط الإجراءات الجماعية.', 'Ticks every request shown on the page at once, and the bulk-action bar appears.'),
              'when': T('لما عايز تعيّن أو ترسل أو تلغي كذا طلب مرة واحدة.', 'When you want to assign, send or cancel several requests at once.')},
-            {'target': 'demand-list-bulk-clear', 'label': T('مسح التحديد', 'Clear selection'),
-             'text': T('يشيل التحديد من كل الطلبات ويخفي الشريط — من غير ما يغيّر أي طلب.', 'Unticks every request and hides the bar — no request is changed.'),
-             'open_hint': T('حدد طلب واحد على الأقل من الجدول.', 'Select at least one request in the table.')},
             {'target': 'demand-list-empty-new', 'label': T('+ تسجيل طلب جديد', '+ Record new request'),
              'text': T('نفس زرار التسجيل فوق، بيظهر لما القائمة فاضية.', 'The same record button as at the top, shown when the list is empty.'),
              'open_hint': T('بيظهر لما مفيش طلبات ومفيش فلتر حالة أو بحث.', 'Shows when there are no requests and no status filter or search.')},
@@ -694,7 +693,7 @@ SCREENS = [
              'when': T('بعد ما تراجعها — بعدها مش هتظهر كجديدة.', 'After you have gone through them — they will no longer show as new.'),
              'open_hint': T('جوه قائمة جرس الإشعارات، لما يكون فيه غير مقروء.', 'Inside the bell list, when there are unread ones.')},
         ],
-        'updated': '2026-12-17',
+        'updated': '2026-12-18',
         'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
     },
     {
