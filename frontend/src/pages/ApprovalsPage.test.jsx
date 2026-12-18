@@ -145,7 +145,9 @@ describe('ApprovalsPage bulk + keyboard', () => {
     fireEvent.click(screen.getByRole('button', { name: /موافقة على المحدد \(3\)/ }))
     const result = await screen.findByTestId('approvals-bulk-result')
     expect(result.textContent).toContain('تعذّر 1')
-    expect(result.textContent).toContain('سلفة منى — لا يمكن اعتماد طلبك بنفسك.')
+    // the reason shows once, on the row — not again in the result line
+    expect(result.textContent).not.toContain('لا يمكن اعتماد طلبك بنفسك.')
+    expect(screen.getAllByText('لا يمكن اعتماد طلبك بنفسك.')).toHaveLength(1)
     expect(screen.getByLabelText('تحديد سلفة منى').checked).toBe(true)
     expect(screen.getByLabelText('تحديد إجازة أحمد').checked).toBe(false)
   })

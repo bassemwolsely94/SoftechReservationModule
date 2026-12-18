@@ -57,7 +57,7 @@ export default function DeadStockTab() {
                     q: q || undefined, show_decided: showDecided ? 1 : undefined }
   const params = { ...filters, ...(ordering ? { ordering } : {}), page }
   useEffect(() => { setPage(1) }, [lane, location, branch, q, showDecided])
-  const resetKey = `${lane}|${location.join(',')}|${branch.join(',')}|${q}|${showDecided}`
+  const resetKey = `${lane}|${location.join(',')}|${branch.join(',')}|${q}|${showDecided}|${ordering}|${page}`
   // C23 saved views: lane / location / branch / search / show-excluded
   const sv = useSavedViews('cash.dead_stock', {
     keys: SV_KEYS,

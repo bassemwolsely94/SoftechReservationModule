@@ -143,7 +143,7 @@ export default function MissedSalesPage() {
   const isNew = status === 'new'
   const [bulkResult, setBulkResult] = useState(null)
   const [failedBy, setFailedBy] = useState({})
-  const resetKey = `${status}|${page}|${ordering}`
+  const resetKey = `${status}|${page}|${ordering}|${source}`
   useEffect(() => { setBulkResult(null); setFailedBy({}) }, [resetKey])
   // a row we just rejected stays listed, faded, until the filter changes
   const acted = useActedRows({ rows: data?.results, getKey, resetKey })
@@ -280,7 +280,7 @@ export default function MissedSalesPage() {
       )}
       {isLoading && <div className="text-center py-8 text-gray-400">جاري التحميل…</div>}
 
-      <BulkResultNote result={bulkResult} verb="تم رفض" labelOf={labelOf} onClose={() => setBulkResult(null)}
+      <BulkResultNote result={bulkResult} verb="تم رفض" labelOf={labelOf} listFailures={false} onClose={() => setBulkResult(null)}
                       testId="missed-sales-bulk-result" />
 
       {!isLoading && !isError && (

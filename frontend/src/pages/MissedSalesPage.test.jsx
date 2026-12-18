@@ -53,7 +53,8 @@ describe('MissedSalesPage bulk reject', () => {
     expect(missedSalesApi.reject.mock.calls).toEqual([[11, 'not_wanted', ''], [12, 'not_wanted', '']])
     const note = await screen.findByTestId('missed-sales-bulk-result')
     expect(note.textContent).toContain('تم رفض 1')
-    expect(note.textContent).toContain('تم البت فيه بالفعل.')
+    expect(note.textContent).not.toContain('تم البت فيه بالفعل.')
+    expect(screen.getAllByText('تم البت فيه بالفعل.')).toHaveLength(1)
   })
 })
 
@@ -98,6 +99,7 @@ describe('MissedSalesPage selection', () => {
     expect(rowOf('كونجستال').className).not.toContain('opacity-50')
     expect(rowOf('كونجستال').querySelector('input[type=checkbox]').checked).toBe(true)
     expect(rowOf('كونجستال').textContent).toContain('تم البت فيه بالفعل.')
+    expect(screen.getAllByText('تم البت فيه بالفعل.')).toHaveLength(1)
     expect(screen.getByTestId('missed-sales-bulk-bar').textContent).toContain('1 محدد من 1')
   })
 })

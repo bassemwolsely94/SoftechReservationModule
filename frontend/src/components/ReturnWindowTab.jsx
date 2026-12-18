@@ -382,7 +382,7 @@ export default function ReturnWindowTab() {
       </div>
 
       <BulkResultNote result={bulkResult} verb={bulkResult?.answer === 'accepted' ? 'سُجّل «مقبول» لـ' : 'سُجّل «مرفوض» لـ'}
-                      labelOf={lineLabel} onClose={() => setBulkResult(null)} testId="return-bulk-result" />
+                      labelOf={lineLabel} listFailures={false} onClose={() => setBulkResult(null)} testId="return-bulk-result" />
       {isLoading ? <div className="text-center py-10 text-gray-400">جارٍ التحميل…</div> : lines.length === 0 ? (
         <div className="text-center py-14 text-gray-400">لا توجد سطور في نوافذ المرتجع لهذا الاختيار.</div>
       ) : (

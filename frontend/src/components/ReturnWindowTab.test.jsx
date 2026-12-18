@@ -91,6 +91,7 @@ describe('ReturnWindowTab selection', () => {
     expect(box(3).checked).toBe(false)
     expect(box(4).checked).toBe(true)
     expect(screen.getByText('صنف 4').closest('tr').textContent).toContain('الطلب مغلق.')
+    expect(screen.getAllByText('الطلب مغلق.')).toHaveLength(1)
     expect(screen.getByText('صنف 4').closest('tr').className).not.toContain('opacity-50')
   })
 })

@@ -77,6 +77,7 @@ describe('LiveCheckGapsPanel selection', () => {
     expect(rowOf('POS-101').querySelector('input[type=checkbox]').checked).toBe(false)
     expect(rowOf('POS-102').querySelector('input[type=checkbox]').checked).toBe(true)
     expect(rowOf('POS-102').textContent).toContain('أُغلق من مشرف آخر.')
+    expect(screen.getAllByText('أُغلق من مشرف آخر.')).toHaveLength(1)
     await waitFor(() => expect(screen.getByTestId('live-gaps-bulk-bar').textContent).toContain('1 محدد من 1'))
   })
 })

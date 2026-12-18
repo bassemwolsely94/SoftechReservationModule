@@ -94,3 +94,21 @@ describe('DeadStockTab selection', () => {
     expect(rowOf(12).textContent).toContain('✓ احتفاظ')
   })
 })
+
+describe('DeadStockTab pages', () => {
+  it('a line excluded on page 1 is not spliced into page 2, and ticks clear on the page change', async () => {
+    purchasingApi.deadStockLines.mockImplementation(({ page }) => Promise.resolve({
+      data: page === 2 ? { lines: [mkRow(21, 5)], pages: 2, page: 2, count: 4 } : { lines: ROWS, pages: 2, page: 1, count: 4 } }))
+    renderTab()
+    await screen.findByText(/راكد 11/)
+    fireEvent.click(box(11))
+    fireEvent.change(screen.getByTestId('dead-stock-bar').querySelector('select'), { target: { value: 'ثابت' } })
+    fireEvent.click(within(screen.getByTestId('dead-stock-bar')).getByText('استبعاد'))
+    await waitFor(() => expect(rowOf(11).textContent).toContain('✓ استُبعد'))
+    fireEvent.click(box(12))
+    fireEvent.click(screen.getByText('التالي'))
+    await screen.findByText(/راكد 21/)
+    expect(screen.queryByText(/راكد 11/)).toBeNull()
+    expect(screen.getByTestId('dead-stock-bar').textContent).toContain('تم إلغاء التحديد بعد تغيير الفلتر')
+  })
+})

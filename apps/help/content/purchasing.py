@@ -550,7 +550,7 @@ SCREENS = [
             {'target': 'purchasing-cash-dead-actions', 'label': T('استبعاد · احتفاظ استراتيجي', 'Exclude · Strategic hold'),
              'text': T('للصفوف المحددة: استبعاد بسبب (يختفي لحد التاريخ)، أو احتفاظ استراتيجي للصنف (ميتحسبش راكد).',
                        'For ticked rows: exclude with a reason (hidden until its date), or a strategic hold on the item (never counted as dead).'),
-             'open_hint': T('في تبويب «🧊 مخزون راكد».', 'In the «🧊 Dead stock» tab.')},
+             'open_hint': T('في تبويب «🧊 مخزون راكد»: الشريط يظهر أسفل الجدول لما تعلّم سطر أو أكتر.', 'In the «🧊 Dead stock» tab: the bar appears at the bottom of the table once you tick one or more lines.')},
             {'target': 'purchasing-cash-dead-export', 'label': T('⬇️ تصدير Excel', '⬇️ Export Excel'),
              'text': T('ورقة لكل مسار وملخص، بنفس الفلاتر.', 'One sheet per lane plus a summary, with the same filters.'),
              'open_hint': T('في تبويب «🧊 مخزون راكد».', 'In the «🧊 Dead stock» tab.')},

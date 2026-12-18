@@ -211,11 +211,9 @@ export default function ApprovalsPage() {
     const ids = [...sel.selected]
     if (!canBulkDecide(decision, ids.length, bulkNote) || bulkBusy) return
     setBulkBusy(true); setBulkResult(null)
-    // titles kept now: decided rows leave the list when it refreshes
-    const titles = Object.fromEntries(ids.map(id => [id, rows.find(r => r.id === id)?.title]))
     try {
       const res = await decideMany(ids, { decision, notes: bulkNote.trim() }, approvalsApi.decide)
-      setBulkResult({ decision, titles, ...res })
+      setBulkResult({ decision, ...res })
       // failed rows stay ticked with their reason; done rows untick and stay listed, faded
       setFailedBy(settleBulk(res, {
         selection: sel, acted, rowOf: id => rows.find(r => r.id === id),
@@ -259,11 +257,6 @@ export default function ApprovalsPage() {
             {bulkResult.decision === 'approved' ? 'تمت الموافقة على' : 'تم رفض'} {bulkResult.done.length}
             {bulkResult.failed.length ? ` · تعذّر ${bulkResult.failed.length} (ما زالت محددة):` : ''}
           </span>
-          {bulkResult.failed.length > 0 && (
-            <ul className="mt-1 list-disc pr-5 text-red-700">
-              {bulkResult.failed.map(f => <li key={f.id}>{bulkResult.titles[f.id] || `#${f.id}`} — {f.detail}</li>)}
-            </ul>
-          )}
         </div>
       )}
 

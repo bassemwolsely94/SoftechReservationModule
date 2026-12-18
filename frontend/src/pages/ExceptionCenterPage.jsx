@@ -380,7 +380,7 @@ export function LiveCheckGapsPanel({ branchIds }) {
       </header>
       {msg && <div className="px-3 py-1.5 text-xs text-amber-700 bg-amber-50 border-b">{msg}</div>}
       {bulkResult && <div className="px-3 pt-2"><BulkResultNote result={bulkResult} verb="تمت مراجعة"
-        labelOf={id => `POS-${rows.find(g => g.id === id)?.order_id ?? id}`} onClose={() => setBulkResult(null)}
+        labelOf={id => `POS-${rows.find(g => g.id === id)?.order_id ?? id}`} listFailures={false} onClose={() => setBulkResult(null)}
         testId="live-gaps-bulk-result" /></div>}
       {rows.length === 0
         ? <div className="px-3 py-3 text-sm text-gray-500">لا توجد مبيعات مفتوحة بدون فحص.</div>
