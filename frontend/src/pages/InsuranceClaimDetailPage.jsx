@@ -31,6 +31,7 @@ import { useConfirm } from '../components/InlineConfirm'
 import useRowSelection from '../hooks/useRowSelection'
 import SelectionBar from '../components/SelectionBar'
 import SelectAllBox from '../components/SelectAllBox'
+import useActedRows from '../hooks/useActedRows'
 import { settleBulk } from '../utils/bulkSettle'
 
 const DANGER_DELETE = { tone: 'danger', confirmLabel: 'حذف نهائياً' }
@@ -45,6 +46,24 @@ const _NOT_EXCLUDED = (r) => !r.is_excluded
 const _rxKey = (r) => r.id
 const _READ_FAILED = 'تعذر قراءة الحالة بعد الإرسال — حدّث الصفحة'
 const _NOT_EXCLUDED_WHY = 'لم يُستبعد'
+// done rows stay in place (faded, with a chip) after the re-read drops them: useActedRows on B, C, E and I
+const _ACTED_LABEL = { assigned: 'خُصّصت', unassigned: 'أُلغي تخصيصها', excluded: 'استُبعدت', follows: 'يتبع الجهة',
+  not_follows: 'لا يتبع الجهة', applied: 'طُبِّق' }
+const _chip = (acted) => (acted ? <span className="block text-[10px] text-green-700">✓ {_ACTED_LABEL[acted.result] || acted.result}</span> : null)
+const _FADE = (acted) => (acted ? 'opacity-50' : '')
+// the rows of a DataTable in the order shown (it reports it through onSorted), so Shift ranges follow the screen.
+// Same as taxinvoicing/ui.jsx useDisplayedRows: undefined until reported or if the row set changed meanwhile.
+function _useDisplayedRows(rows) {
+  const [shown, setShown] = useState(null)
+  const visible = useMemo(() => {
+    if (!shown || shown.length !== rows.length) return undefined
+    const set = new Set(rows)
+    return shown.every(r => set.has(r)) ? shown : undefined
+  }, [shown, rows])
+  // DataTable re-sorts on every render (its columns are rebuilt): keep the same array while the order is unchanged
+  const onSorted = useCallback(next => setShown(prev => (prev && prev.length === next.length && prev.every((r, i) => r === next[i]) ? prev : next)), [])
+  return [visible, onSorted]
+}
 const _failNote = (text) => (text ? <span className="block text-[10px] text-amber-700">{text}</span> : null)
 // the reasons of the run that just ended, shown under a row only while that row is still ticked
 const _failOf = (failedBy, key, ticked) => (ticked ? failedBy[key] : undefined)
@@ -1545,12 +1564,13 @@ function BillingGroupSuggestions({ claimId, onAssigned, version = 0 }) {
     () => (data?.rows || []).filter(r => r.status !== 'assigned' && (show === 'all' || r.status === show)),
     [data, show])
   // shared sortable header; the group column sorts by the chosen group's name (inline getValue: reads the live `pick`)
-  const { sorted: rows, headerProps } = useSortableRows(shown, {
+  const acted = useActedRows({ rows: shown, getKey: _sugKey, resetKey: `${claimId}|${show}` })
+  const { sorted: rows, headerProps } = useSortableRows(acted.rows, {
     defaultSort: { key: 'sequence', dir: 'asc', type: 'number' },
     getValue: (r, k) => (k === 'group' ? groupName(target(r)) : r[k]),
   })
   // table UX 2b: only a row with a target group can be ticked; the ticks follow the rows shown, and a tab change clears them
-  const hasTarget = useCallback(r => !!(pick[r.prescription_id] ?? r.suggested_group_id), [pick])
+  const hasTarget = useCallback(r => !acted.actedOf(r.prescription_id) && !!(pick[r.prescription_id] ?? r.suggested_group_id), [pick, acted.actedOf])
   const sel = useRowSelection({ rows, getKey: _sugKey, isSelectable: hasTarget, resetKey: `${claimId}|${show}` })
   const TH = 'text-right px-2 py-1.5 whitespace-nowrap'
   const co = useColumnOrder('insurance.claim.billing_suggest', [
@@ -1561,7 +1581,7 @@ function BillingGroupSuggestions({ claimId, onAssigned, version = 0 }) {
     { key: 'sequence', label: 'م', type: 'number', th: TH,
       cell: r => <td className="px-2 py-1 text-center font-mono text-gray-500">{r.sequence || '—'}</td> },
     { key: 'patient_name', label: 'المريض', th: TH, cell: r => (
-      <td className="px-2 py-1 text-gray-800">{r.patient_name}{_failNote(_failOf(failedBy, r.prescription_id, sel.isSelected(r.prescription_id)))}</td>) },
+      <td className="px-2 py-1 text-gray-800">{r.patient_name}{_chip(acted.actedOf(r.prescription_id))}{_failNote(_failOf(failedBy, r.prescription_id, sel.isSelected(r.prescription_id)))}</td>) },
     { key: 'docnumber', label: 'الإيصال', type: 'number', th: TH,
       cell: r => <td className="px-2 py-1 font-mono text-gray-500">#{r.docnumber}</td> },
     { key: 'group', label: 'فئة الفوترة', th: TH, cell: r => (
@@ -1609,7 +1629,8 @@ function BillingGroupSuggestions({ claimId, onAssigned, version = 0 }) {
         ids.forEach(i => failed.push({ id: i, detail: refused }))
       }
     }
-    setFailedBy(settleBulk({ done, failed }, { selection: sel }))
+    const byId = new Map(data.rows.map(r => [r.prescription_id, r]))
+    setFailedBy(settleBulk({ done, failed }, { selection: sel, acted, rowOf: id => byId.get(id), doneResult: 'assigned' }))
     if (refused) setMsg(done.length ? `خُصّصت ${done.length} روشتة قبل الخطأ — ${refused}` : refused)
     else setMsg(`خُصّصت ${chosen.length} روشتة على ${Object.keys(byGroup).length} فئة`)
     if (done.length) { load(); onAssigned && onAssigned() }
@@ -1633,7 +1654,7 @@ function BillingGroupSuggestions({ claimId, onAssigned, version = 0 }) {
           <thead className="bg-gray-50 text-gray-500 sticky top-0"><tr>{colHeads(co, headerProps)}</tr></thead>
           <tbody className="divide-y divide-gray-100">
             {rows.map(r => (
-              <tr key={r.prescription_id} className={sel.isSelected(r.prescription_id) ? 'bg-blue-50/50' : ''}>{colCells(co, r)}</tr>
+              <tr key={r.prescription_id} className={`${sel.isSelected(r.prescription_id) ? 'bg-blue-50/50' : ''} ${_FADE(acted.actedOf(r.prescription_id))}`}>{colCells(co, r)}</tr>
             ))}
             {!rows.length && <tr><td colSpan={co.ordered.length} className="px-2 py-6 text-center text-gray-400">لا روشتات فى هذا التصنيف.</td></tr>}
           </tbody>
@@ -1707,13 +1728,16 @@ function BillingGroupsTab({ claim, claimId, onRefresh }) {
     if (s) rows = rows.filter(r => wildcardMatch([r.patient_name, r.docnumber, r.relative_degree], s))
     return rows
   }, [board, view, q])
-  const { sorted: rows, headerProps } = useSortableRows(shown, {
+  const selKey = `${claimId}|${view}|${q}`
+  const acted = useActedRows({ rows: shown, getKey: _bgKey, resetKey: selKey })
+  const { sorted: rows, headerProps } = useSortableRows(acted.rows, {
     defaultSort: { key: 'sequence', dir: 'asc', type: 'number' },
     getValue: (r, k) => (k === 'group' ? (gName(r.group_id)?.code || '') : r[k]),
   })
   // table UX 2b: the ticks follow the rows shown; changing the card (view) or the search clears them, so a tick can
   // never be sent while hidden. A refused add (409) leaves them ticked under the conflict panel.
-  const sel = useRowSelection({ rows, getKey: _bgKey, isSelectable: _ALWAYS, resetKey: `${claimId}|${view}|${q}` })
+  const notActed = useCallback(r => !acted.actedOf(r.key), [acted.actedOf])
+  const sel = useRowSelection({ rows, getKey: _bgKey, isSelectable: notActed, resetKey: selKey })
   const kb = useGridKeyboard({ rows, getKey: _bgKey, ...sel.kbProps })
   // the rows that were acted on untick; any other tick (a row picked with the row's own فئة picker) stays as it was
   const untick = (keys) => { const gone = new Set(keys); sel.setOnly([...sel.selected].filter(k => !gone.has(k))) }
@@ -1721,18 +1745,21 @@ function BillingGroupsTab({ claim, claimId, onRefresh }) {
   const selNet = selRows.reduce((a, r) => a + Number(r.net_after || 0), 0)
 
   // ── actions ──
-  const assignTo = (group, keys, move = false) => run(async () => {
+  // `bulk`: the bar / conflict panel (the rows then stay in place, faded, even if the re-read drops them); false = the
+  // row's own فئة picker, which acts on that row alone and leaves it as a normal row
+  const markActed = (keys, result) => keys.forEach(k => acted.mark(k, result, (board?.rows || []).find(r => r.key === k)))
+  const assignTo = (group, keys, move = false, bulk = true) => run(async () => {
     const ids = _bgIds(keys)
     try {
       const { data } = await insuranceApi.assignRxToGroup(group.id, ids.p, ids.m, ids.s, move)
-      setConflict(null); untick(keys)
+      setConflict(null); untick(keys); if (bulk) markActed(keys, 'assigned')
       await changed(`أُضيف ${data.updated} إلى «${group.name}»`)
     } catch (e) {
       if (e?.response?.status === 409) { setConflict({ group, keys, list: e.response.data.conflicts || [] }); return }
       throw e
     }
   }, 'تعذّر التخصيص')
-  const unassignKeys = (keys) => run(async () => {
+  const unassignKeys = (keys, bulk = true) => run(async () => {
     const byGroup = {}
     for (const r of (board?.rows || []).filter(x => keys.includes(x.key) && x.group_id)) (byGroup[r.group_id] ||= []).push(r.key)
     let n = 0
@@ -1746,14 +1773,15 @@ function BillingGroupsTab({ claim, claimId, onRefresh }) {
       }
     } catch (e) {
       // a group that already went through is done: untick it and show the board as it is now; the rest stay ticked
-      if (freed.length) { untick(freed); await changed() }
+      if (freed.length) { untick(freed); if (bulk) markActed(freed, 'unassigned'); await changed() }
       throw e
     }
+    if (bulk) markActed(freed, 'unassigned')
     untick(keys)   // rows that were in no فئة had nothing to free and untick with the rest, as before
     await changed(`أُلغى تخصيص ${n} — عادت «غير مخصص»`)
   }, 'تعذّر إلغاء التخصيص')
   // the row's فئة picker: choosing another فئة IS the explicit move
-  const setRowGroup = (r, gid) => (gid ? assignTo(gName(gid), [r.key], true) : unassignKeys([r.key]))
+  const setRowGroup = (r, gid) => (gid ? assignTo(gName(gid), [r.key], true, false) : unassignKeys([r.key], false))
   const autoAssign = (g) => run(async () => {
     const { data } = await insuranceApi.autoAssignGroup(g.id)
     await changed(data.assigned ? `«${g.name}»: خُصّص تلقائياً ${data.assigned} من غير المخصص` : `«${g.name}»: لا يوجد غير مخصص يطابق قواعد الفئة`)
@@ -1798,7 +1826,7 @@ function BillingGroupsTab({ claim, claimId, onRefresh }) {
     { key: 'patient_name', label: 'المريض', th: BTH, cell: r => {
       const kind = _BG_KIND[r.kind]
       return <td className="px-2 py-1 text-gray-800">{r.patient_name || '—'}
-        {kind && <span className={`mr-1 text-[10px] rounded px-1 ${kind[1]}`}>{kind[0]}</span>}</td>
+        {kind && <span className={`mr-1 text-[10px] rounded px-1 ${kind[1]}`}>{kind[0]}</span>}{_chip(acted.actedOf(r.key))}</td>
     } },
     { key: 'relative_degree', label: 'القرابة', th: BTH, cell: r => <td className="px-2 py-1 text-gray-500">{r.relative_degree || ''}</td> },
     { key: 'group', label: 'الفئة', th: BTH, cell: r => {
@@ -1931,7 +1959,7 @@ function BillingGroupsTab({ claim, claimId, onRefresh }) {
             {rows.map(r => {
               const rp = kb.rowProps(r)
               return (
-                <tr key={r.key} {...rp} className={`${sel.isSelected(r.key) ? 'bg-blue-50/60' : 'hover:bg-gray-50'} ${rp.className}`}>{colCells(co, r)}</tr>
+                <tr key={r.key} {...rp} className={`${sel.isSelected(r.key) ? 'bg-blue-50/60' : 'hover:bg-gray-50'} ${_FADE(acted.actedOf(r.key))} ${rp.className}`}>{colCells(co, r)}</tr>
               )
             })}
             {!rows.length && <tr><td colSpan={co.ordered.length} className="px-2 py-8 text-center text-gray-400">
@@ -2862,12 +2890,14 @@ function RosterCheckView({ claimId, onRefresh }) {
   useEffect(() => { load() }, [claimId])   // eslint-disable-line
 
   const shown = useMemo(() => (data?.rows || []).filter(r => cats.has(r.category)), [data, cats])
-  const { sorted: rows, headerProps } = useSortableRows(shown, {
+  const selKey = `${claimId}|${loadVer}|${[...cats].sort().join(',')}`
+  const acted = useActedRows({ rows: shown, getKey: _rosterKey, resetKey: selKey })
+  const { sorted: rows, headerProps } = useSortableRows(acted.rows, {
     defaultSort: { key: 'category', dir: 'asc', type: 'number' }, getValue: _rosterSortVal,
   })
   // table UX 2b: ticks follow the rows shown; the category filter or a fresh load clears them
-  const sel = useRowSelection({ rows, getKey: _rosterKey, isSelectable: _ALWAYS,
-    resetKey: `${claimId}|${loadVer}|${[...cats].sort().join(',')}` })
+  const notActed = useCallback(r => !acted.actedOf(_rosterKey(r)), [acted.actedOf])
+  const sel = useRowSelection({ rows, getKey: _rosterKey, isSelectable: notActed, resetKey: selKey })
   const kb = useGridKeyboard({ rows, getKey: _rosterKey, ...sel.kbProps })
   const toggleCat = (c) => setCats(s => { const n = new Set(s); n.has(c) ? n.delete(c) : n.add(c); return n })
   const errText = (e, fb) => !e.response ? 'تعذّر الاتصال بالسيرفر'
@@ -2892,8 +2922,16 @@ function RosterCheckView({ claimId, onRefresh }) {
         if (bulk) setFailedBy(Object.fromEntries(keys.map(k => [k, why])))
         setMsg(why)
       } else {
-        if (bulk) setFailedBy(settleBulk({ done: keys, failed: [] }, { selection: sel }))
-        else { const gone = new Set(keys); sel.setOnly([...sel.selected].filter(k => !gone.has(k))) }
+        const byKey = new Map(rs.map(r => [_rosterKey(r), r]))
+        const result = verdict === 'member' ? 'follows' : verdict === 'not_member' ? 'not_follows' : null   // «clear» leaves the row as it is
+        if (bulk) {
+          setFailedBy(settleBulk({ done: keys, failed: [] }, result
+            ? { selection: sel, acted, rowOf: k => byKey.get(k), doneResult: result } : { selection: sel }))
+        } else {
+          const gone = new Set(keys)
+          sel.setOnly([...sel.selected].filter(k => !gone.has(k)))
+          if (result) keys.forEach(k => acted.mark(k, result, byKey.get(k)))
+        }
         setMsg(verdict === 'member' ? `سُجّل ${rs.length} اسم كتابع لهذه الجهة — لن يُعلَّم مجدداً`
           : verdict === 'clear' ? 'أُلغي القرار' : `سُجّل ${rs.length} اسم كغير تابع لهذه الجهة`)
       }
@@ -2935,7 +2973,8 @@ function RosterCheckView({ claimId, onRefresh }) {
       else if (isOut(r)) done.push(key)
       else failed.push({ id: key, detail: err || _NOT_EXCLUDED_WHY })
     }
-    setFailedBy(settleBulk({ done, failed }, { selection: sel }))
+    const byKey = new Map(rs.map(r => [_rosterKey(r), r]))
+    setFailedBy(settleBulk({ done, failed }, { selection: sel, acted, rowOf: k => byKey.get(k), doneResult: 'excluded' }))
     setMsg(err || (`تم استبعاد ${(excluded?.excluded || 0) + manualIds.length} روشتة`
       + (excluded ? ` · الصافى الآن ${fmt(excluded.claim_net_after)}` : '')
       + (failed.length ? ` · ${failed.length} لم تُستبعد` : '')))
@@ -2957,6 +2996,7 @@ function RosterCheckView({ claimId, onRefresh }) {
         {r.patient_name}
         {r.kind === 'manual' && <span className="mr-1 text-[10px] rounded px-1 bg-gray-100 text-gray-600">يدوية</span>}
         {r.deducted && <span className="mr-1 text-[10px] rounded px-1 bg-red-100 text-red-700" title="سُجّل خصم «المريض لا يتبع الجهة» على هذه الروشتة">خصمتها الشركة</span>}
+        {_chip(acted.actedOf(_rosterKey(r)))}
         {_failNote(_failOf(failedBy, _rosterKey(r), sel.isSelected(_rosterKey(r))))}
       </td>) },
     { key: 'category', label: 'الحالة', th: rth('center'), cell: r => {
@@ -3052,7 +3092,7 @@ function RosterCheckView({ claimId, onRefresh }) {
             {rows.map(r => {
               const rp = kb.rowProps(r)
               return (
-                <tr key={_rosterKey(r)} {...rp} className={`hover:bg-gray-50 align-top ${rp.className}`}>{colCells(co, r)}</tr>
+                <tr key={_rosterKey(r)} {...rp} className={`hover:bg-gray-50 align-top ${_FADE(acted.actedOf(_rosterKey(r)))} ${rp.className}`}>{colCells(co, r)}</tr>
               )
             })}
             {rows.length === 0 && (
@@ -3115,18 +3155,31 @@ function SeparationListsView({ claimId, onRefresh }) {
     return e.response.data?.error || e.response.data?.detail || `${fallback} (خطأ ${e.response.status})`
   }
 
-  const setReviewed = async (ids, reviewed) => {
+  // `bulk` = the bar's button on the ticked rows: they untick when marked (done) and stay ticked with the reason if the
+  // call fails or marks fewer than were sent. The row's own checkbox and «تعليم الكل» do not touch the ticks.
+  const setReviewed = async (ids, reviewed, { bulk = false } = {}) => {
     if (!ids.length) return
-    setMsg(null)
+    setMsg(null); setFailedBy({})
     try {
-      await insuranceApi.markReviewed(claimId, ids, reviewed)
+      const { data: res } = await insuranceApi.markReviewed(claimId, ids, reviewed)
+      if (bulk && !(Number(res?.updated) >= ids.length)) {
+        const why = `عُلّم ${res?.updated ?? 0} من ${ids.length} — راجع`
+        setFailedBy(settleBulk({ done: [], failed: ids.map(i => ({ id: i, detail: why })) }, { selection: sel }))
+        setMsg(why)
+        return
+      }
+      if (bulk) setFailedBy(settleBulk({ done: ids, failed: [] }, { selection: sel }))
       setData(d => ({
         ...d,
         matches: d.matches.map(m => ids.includes(m.prescription_id) ? { ...m, reviewed } : m),
         reviewed_count: d.matches.filter(m => ids.includes(m.prescription_id) ? reviewed : m.reviewed).length,
       }))
       setMsg(`تم تعليم ${ids.length} روشتة كمُراجَعة`)
-    } catch (e) { setMsg(errText(e, 'تعذّر تعليم المراجعة')) }
+    } catch (e) {
+      const why = errText(e, 'تعذّر تعليم المراجعة')
+      if (bulk) setFailedBy(settleBulk({ done: [], failed: ids.map(i => ({ id: i, detail: why })) }, { selection: sel }))
+      setMsg(why)
+    }
   }
 
   // bulk-exclude answers with counts only ({excluded, claim_net_after}), so the claim is read again afterwards: a ticked
@@ -3259,7 +3312,7 @@ function SeparationListsView({ claimId, onRefresh }) {
           className="px-3 py-1 bg-red-600 text-white text-sm rounded hover:bg-red-700 disabled:opacity-50">
           {busy ? 'جارٍ…' : `استبعاد المحدد (${sel.count})`}
         </button>
-        <button data-tour="insurance-claim-separation-mark-reviewed" onClick={() => setReviewed([...sel.selected], true)} disabled={sel.count === 0}
+        <button data-tour="insurance-claim-separation-mark-reviewed" onClick={() => setReviewed([...sel.selected], true, { bulk: true })} disabled={sel.count === 0}
           className="px-3 py-1 bg-green-600 text-white text-sm rounded hover:bg-green-700 disabled:opacity-50">
           تعليم المحدد كمُراجَع ({sel.count})
         </button>
@@ -5313,7 +5366,11 @@ function DiscrepancyTab({ claimId, claim, onRefresh }) {
   const [applyCategory, setApplyCategory] = useState(true)
   // table UX 2b: ticked drifted lines. Empty NEVER means all: «تطبيق على المحدد» needs ticks, and the whole claim goes
   // only through the explicit «تطبيق على كل البنود المتغيّرة» (all: true).
-  const sel = useRowSelection({ rows: data?.lines, getKey: _lineKey, isSelectable: _hasLine, resetKey: String(claimId) })
+  // lines the apply fixed leave the drift list on the re-read: they stay in place, faded, with a chip (not selectable)
+  const acted = useActedRows({ rows: data?.lines, getKey: _lineKey, resetKey: String(claimId) })
+  const [visibleLines, onSorted] = _useDisplayedRows(acted.rows)   // Shift ranges follow the order DataTable shows
+  const lineFree = useCallback(l => _hasLine(l) && !acted.actedOf(l.line_id), [acted.actedOf])
+  const sel = useRowSelection({ rows: acted.rows, visibleRows: visibleLines, getKey: _lineKey, isSelectable: lineFree, resetKey: String(claimId) })
   const [lineFailed, setLineFailed] = useState({})   // line id → why the last apply left it ticked
 
   const [history, setHistory] = useState([])
@@ -5439,6 +5496,8 @@ function DiscrepancyTab({ claimId, claim, onRefresh }) {
       const skipped = new Map((res.skipped || []).filter(x => x.line_id != null).map(x => [x.line_id, x.error || 'تعذّر']))
       let fresh = null
       try { fresh = (await insuranceApi.discrepancy(claimId)).data; setData(fresh) } catch { fresh = null }
+      if (!fresh) setApplyMsg(m => `${m} · تم التطبيق لكن تعذر تحديث القائمة — حدّث الصفحة`)
+      const before = new Map((data?.lines || []).map(l => [l.line_id, l]))
       if (ids) {
         const left = fresh ? new Set((fresh.lines || []).map(l => l.line_id)) : null
         const done = []
@@ -5449,9 +5508,14 @@ function DiscrepancyTab({ claimId, claim, onRefresh }) {
           else if (left.has(i)) failed.push({ id: i, detail: 'لم يُحدَّث' })
           else done.push(i)
         }
-        setLineFailed(settleBulk({ done, failed }, { selection: sel }))
+        setLineFailed(settleBulk({ done, failed }, { selection: sel, acted, rowOf: i => before.get(i), doneResult: 'applied' }))
       } else {
         setLineFailed(Object.fromEntries(skipped))   // «all» acts on no ticks: only skipped lines get a reason
+        // a line that was listed and is gone from the fresh list (and not skipped) was fixed: keep it in place, faded
+        if (fresh) {
+          const left = new Set((fresh.lines || []).map(l => l.line_id))
+          before.forEach((row, i) => { if (i != null && !left.has(i) && !skipped.has(i)) acted.mark(i, 'applied', row) })
+        }
       }
       await loadHistory()
       onRefresh && onRefresh()
@@ -5476,9 +5540,8 @@ function DiscrepancyTab({ claimId, claim, onRefresh }) {
       label: (
         <span onClick={e => e.stopPropagation()}><SelectAllBox selection={sel} label="تحديد كل البنود الظاهرة" /></span>
       ),
-      // plain toggle, no Shift range: DataTable sorts the rows itself, so the order shown is not ours to range over
       render: (_v, r) => (
-        <input type="checkbox" {...sel.boxProps(r)} onClick={() => sel.toggle(r.line_id)}
+        <input type="checkbox" {...sel.boxProps(r)}
           aria-label={`تحديد ${r.item_name || r.itemcode || ''}`} />
       ) },
     { key: 'sequence', label: 'م', type: 'number', width: 45, align: 'center',
@@ -5490,7 +5553,7 @@ function DiscrepancyTab({ claimId, claim, onRefresh }) {
     { key: 'itemcode', label: 'الكود', type: 'text', width: 70,
       render: (v) => <span className="font-mono text-xs text-gray-500">{v}</span> },
     { key: 'item_name', label: 'الصنف', type: 'text', width: 180,
-      render: (v, r) => <>{v}{_failNote(_failOf(lineFailed, r.line_id, sel.isSelected(r.line_id)))}</> },
+      render: (v, r) => <>{v}{_chip(acted.actedOf(r.line_id))}{_failNote(_failOf(lineFailed, r.line_id, sel.isSelected(r.line_id)))}</> },
     { key: 'quantity', label: 'كمية', type: 'number', width: 60, align: 'center' },
     { key: 'frozen_unit_price', label: 'سعر مجمّد', type: 'number', width: 95, align: 'left',
       render: v => fmt(v) },
@@ -5706,7 +5769,7 @@ function DiscrepancyTab({ claimId, claim, onRefresh }) {
         </div>
       )}
 
-      {!hasDrift ? (
+      {!hasDrift && acted.rows.length === 0 ? (
         <div className="bg-green-50 border border-green-200 rounded-xl px-4 py-6 text-center text-green-700 text-sm">
           ✓ لا توجد فروقات — تصنيف جميع الأصناف مطابق لبيانات الكتالوج الحالية.
         </div>
@@ -5737,8 +5800,10 @@ function DiscrepancyTab({ claimId, claim, onRefresh }) {
           <DataTable
             gridKey="insurance.claim.discrepancy"
             columns={columns}
-            rows={data.lines}
+            rows={acted.rows}
             rowKey={(r, i) => `${r.prescription_id}-${r.itemcode}-${i}`}
+            rowClassName={r => _FADE(acted.actedOf(r.line_id))}
+            onSorted={onSorted}
             emptyLabel="لا توجد فروقات"
             maxHeight="calc(100vh - 460px)"
           />

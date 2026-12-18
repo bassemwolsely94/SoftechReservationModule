@@ -163,6 +163,21 @@ describe('B — billing suggestions', () => {
     expect(boxOf('اقتراح 13').checked).toBe(true)
   })
 
+  it('done rows stay in place, faded with a chip, after the re-read drops them (and cannot be ticked again)', async () => {
+    insuranceApi.assignRxToGroup.mockResolvedValue({ data: { updated: 2 } })
+    insuranceApi.billingGroupSuggestions
+      .mockResolvedValueOnce({ data: SUG })
+      .mockResolvedValue({ data: { ...SUG, rows: SUG.rows.map(r => (r.prescription_id === 14 ? r : { ...r, status: 'assigned' })) } })
+    await open()
+    fireEvent.click(screen.getByLabelText('تحديد كل الاقتراحات الظاهرة'))
+    fireEvent.click(sugBar().querySelector('[data-tour="insurance-claim-billing-suggest-assign"]'))
+    await waitFor(() => expect(insuranceApi.billingGroupSuggestions).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(rowOf('اقتراح 11').className).toContain('opacity-50'))
+    expect(within(rowOf('اقتراح 11')).getByText(/خُصّصت/)).toBeTruthy()
+    expect(boxOf('اقتراح 11').disabled).toBe(true)
+    expect(boxOf('اقتراح 11').checked).toBe(false)
+  })
+
   it('a filter tab change clears the ticks', async () => {
     await open()
     fireEvent.click(screen.getByLabelText('تحديد كل الاقتراحات الظاهرة'))
@@ -200,6 +215,20 @@ describe('C — billing board', () => {
     expect(insuranceApi.assignRxToGroup).toHaveBeenCalledWith(5, [1, 2, 3], [], [], false)
     expect(boxOf('لوحة 2').checked).toBe(true)
     expect(screen.getByText(/انقلها أيضاً/)).toBeTruthy()
+  })
+
+  it('rows added to a group stay in place, faded with a chip, after the board re-read drops them from the view', async () => {
+    insuranceApi.assignRxToGroup.mockResolvedValue({ data: { updated: 3 } })
+    insuranceApi.billingBoard
+      .mockResolvedValueOnce({ data: BOARD })
+      .mockResolvedValue({ data: { ...BOARD, rows: BOARD.rows.map(r => ({ ...r, group_id: 5 })) } })
+    await open()
+    fireEvent.click(screen.getByLabelText('تحديد كل الروشتات الظاهرة'))
+    fireEvent.click(within(boardBar()).getByTitle('فئة أ'))
+    await waitFor(() => expect(insuranceApi.billingBoard).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(rowOf('لوحة 1').className).toContain('opacity-50'))
+    expect(within(rowOf('لوحة 1')).getByText(/خُصّصت/)).toBeTruthy()
+    expect(boxOf('لوحة 1').disabled).toBe(true)
   })
 
   it('the search box clears the ticks it hides', async () => {
@@ -241,6 +270,32 @@ describe('E — roster check', () => {
     expect(boxOf('اسم 1').checked).toBe(false)
     expect(boxOf('اسم 2').checked).toBe(true)
     expect(boxOf('اسم 3').checked).toBe(true)
+  })
+
+  it('excluded rows stay in place, faded with a chip, after the roster re-read drops them', async () => {
+    insuranceApi.bulkExclude.mockResolvedValue({ data: { excluded: 3, claim_net_after: 70 } })
+    insuranceApi.claimDetail
+      .mockResolvedValueOnce({ data: claimOf([rx(1), rx(2), rx(3)]) })
+      .mockResolvedValue({ data: claimOf([rx(1, { is_excluded: true }), rx(2, { is_excluded: true }), rx(3, { is_excluded: true })]) })
+    insuranceApi.rosterCheck.mockResolvedValueOnce({ data: ROSTER }).mockResolvedValue({ data: { ...ROSTER, rows: [] } })
+    await open()
+    fireEvent.click(screen.getByLabelText('تحديد كل الصفوف الظاهرة'))
+    fireEvent.click(bar().querySelector('[data-tour="insurance-claim-roster-exclude"]'))
+    fireEvent.click(await screen.findByText('تأكيد'))
+    await waitFor(() => expect(insuranceApi.rosterCheck).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(rowOf('اسم 1').className).toContain('opacity-50'))
+    expect(within(rowOf('اسم 1')).getByText(/استُبعدت/)).toBeTruthy()
+    expect(boxOf('اسم 1').disabled).toBe(true)
+  })
+
+  it('«يتبع هذه الجهة» rows stay in place with their chip when the re-read drops the known rows', async () => {
+    insuranceApi.rosterCheck.mockResolvedValueOnce({ data: ROSTER }).mockResolvedValue({ data: { ...ROSTER, rows: [] } })
+    await open()
+    fireEvent.click(boxOf('اسم 1'))
+    fireEvent.click(bar().querySelector('[data-tour="insurance-claim-roster-member"]'))
+    await waitFor(() => expect(insuranceApi.rosterCheck).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(rowOf('اسم 1').className).toContain('opacity-50'))
+    expect(within(rowOf('اسم 1')).getByText(/يتبع الجهة/)).toBeTruthy()
   })
 
   it('a decision call that fails keeps every sent row ticked with the error', async () => {
@@ -293,6 +348,21 @@ describe('F — separation lists', () => {
     expect(boxOf('فصل 1').checked).toBe(false)
   })
 
+  it('«تعليم المحدد كمُراجَع» unticks the rows on success and keeps them ticked with the reason on error', async () => {
+    insuranceApi.markReviewed.mockResolvedValueOnce({ data: { updated: 2, reviewed: true } })
+    await open()
+    fireEvent.click(boxOf('فصل 1')); fireEvent.click(boxOf('فصل 2'))
+    fireEvent.click(bar().querySelector('[data-tour="insurance-claim-separation-mark-reviewed"]'))
+    await waitFor(() => expect(insuranceApi.markReviewed).toHaveBeenCalledWith('7', [1, 2], true))
+    await waitFor(() => expect(boxOf('فصل 1').checked).toBe(false))
+    expect(boxOf('فصل 2').checked).toBe(false)
+    insuranceApi.markReviewed.mockRejectedValueOnce({ response: { status: 500, data: { error: 'تعذّر الحفظ' } } })
+    fireEvent.click(boxOf('فصل 3'))
+    fireEvent.click(bar().querySelector('[data-tour="insurance-claim-separation-mark-reviewed"]'))
+    await waitFor(() => expect(screen.getAllByText('تعذّر الحفظ').length).toBeGreaterThan(1))
+    expect(boxOf('فصل 3').checked).toBe(true)
+  })
+
   it('the list picker clears the ticks', async () => {
     await open()
     fireEvent.click(screen.getByLabelText('تحديد كل المطابقات الظاهرة'))
@@ -321,7 +391,7 @@ describe('I — discrepancy', () => {
   const open = async () => { renderPage(); await goTab('فحص الفروقات'); await screen.findByText('صنف 1') }
   const selectedBtn = () => document.querySelector('[data-tour="insurance-claim-discrepancy-apply-catalog"]')
   const allBtn = () => document.querySelector('[data-tour="insurance-claim-discrepancy-apply-all"]')
-  const rowBox = (n) => screen.getByText(`صنف ${n}`).closest('tr').querySelector('input[type=checkbox]')
+  const rowBox = (n) => screen.getByText(typeof n === "number" ? `صنف ${n}` : n).closest("tr").querySelector("input[type=checkbox]")
 
   it('with nothing ticked only the explicit all-button can act', async () => {
     insuranceApi.applyCurrentMaster.mockResolvedValue(applied())
@@ -347,7 +417,30 @@ describe('I — discrepancy', () => {
     await waitFor(() => expect(insuranceApi.applyCurrentMaster).toHaveBeenCalledWith('7', { apply_price: true, apply_category: true, line_ids: [1, 2, 3] }))
     await screen.findAllByText(/بيانات ناقصة/)
     expect(rowBox(2).checked).toBe(true)
-    expect(screen.queryByText('صنف 1')).toBeNull()
+    // the fixed lines left the drift list but stay in place, faded, with a chip
+    expect(screen.getByText('صنف 1').closest('tr').className).toContain('opacity-50')
+    expect(within(screen.getByText('صنف 1').closest('tr')).getByText(/طُبِّق/)).toBeTruthy()
+    expect(rowBox(1).disabled).toBe(true)
+  })
+
+  it('Shift+click ticks a range in the order shown after a header sort', async () => {
+    const named = { ...DATA, lines: [line(1, { item_name: 'جيم' }), line(2, { item_name: 'ألف' }), line(3, { item_name: 'باء' })] }
+    insuranceApi.discrepancy.mockResolvedValue({ data: named })
+    renderPage(); await goTab('فحص الفروقات'); await screen.findByText('جيم')
+    fireEvent.click(screen.getByText('الصنف'))                       // shown: ألف, باء, جيم
+    fireEvent.click(rowBox('ألف'))
+    fireEvent.click(rowBox('جيم'), { shiftKey: true })
+    expect(rowBox('باء').checked).toBe(true)                          // between them on screen, though not in data order
+    expect(selectedBtn().textContent).toBe('تطبيق على المحدد (3)')
+  })
+
+  it('all-button: if the list cannot be re-read afterwards a line says so', async () => {
+    insuranceApi.applyCurrentMaster.mockResolvedValue(applied())
+    insuranceApi.discrepancy.mockResolvedValueOnce({ data: DATA }).mockRejectedValue(new Error('down'))
+    await open()
+    fireEvent.click(allBtn())
+    fireEvent.click(await screen.findByText('تأكيد'))
+    await screen.findByText(/تم التطبيق لكن تعذر تحديث القائمة/)
   })
 
   it('a ticked line that is neither skipped nor fixed counts as failed, never done', async () => {

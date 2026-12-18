@@ -28,7 +28,7 @@
  *                 saved per user; «استعادة الترتيب» appears above the table once the order differs.
  *                 Widths are kept per column key, so a width follows its column.
  */
-import { useState, useRef, useMemo, useCallback } from 'react'
+import { useState, useRef, useMemo, useCallback, useEffect } from 'react'
 import useColumnOrder from '../hooks/useColumnOrder'
 import ColumnOrderReset from './ColumnOrderReset'
 
@@ -65,6 +65,7 @@ function DataTableCore({
   maxHeight,
   defaultSort,
   theadClass = 'bg-gray-50 text-xs text-gray-500',
+  onSorted,   // optional: the rows in the order shown, for a selection whose Shift ranges must follow the screen
 }) {
   const [sortKey, setSortKey] = useState(defaultSort?.key ?? null)
   const [sortDir, setSortDir] = useState(defaultSort?.dir ?? 'desc')
@@ -130,6 +131,8 @@ function DataTableCore({
       return sortDir === 'asc' ? cmp : -cmp
     })
   }, [rows, sortKey, sortDir, columns])
+
+  useEffect(() => { onSorted?.(sortedRows) }, [sortedRows, onSorted])
 
   const totalWidth = shown.reduce((a, c) => a + widthOf(c), 0)
 
