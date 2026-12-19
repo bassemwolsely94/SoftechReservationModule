@@ -161,13 +161,13 @@ function AuditLogsTab() {
     meta: { ownErrorState: true },
     pageSize: 100,
     getKey: rowId,
-    fetchPage: (page, pageSize) => auditApi.logs({
+    fetchPage: (page, pageSize, signal) => auditApi.logs({
       action: filters.action.length ? filters.action.join(',') : undefined,
       search: filters.search || undefined,
       ordering: ordering || undefined,
       page,
       page_size: pageSize,
-    }).then(r => r.data),
+    }, { signal }).then(r => r.data),
     refetchInterval: 60_000,
   })
   const logs = logsQ.rows
@@ -347,12 +347,12 @@ function AbuseFlagsTab() {
     queryKey: ['abuse-flags', filters],
     pageSize: 100,
     getKey: rowId,
-    fetchPage: (page, pageSize) => auditApi.flags({
+    fetchPage: (page, pageSize, signal) => auditApi.flags({
       status:   filters.status   || undefined,
       severity: filters.severity.length ? filters.severity.join(',') : undefined,
       page,
       page_size: pageSize,
-    }).then(r => r.data),
+    }, { signal }).then(r => r.data),
     refetchInterval: 60_000,
   })
 

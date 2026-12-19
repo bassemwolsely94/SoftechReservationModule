@@ -117,6 +117,17 @@ describe('InTransitTab selection', () => {
 
   it('the first request asks for page 1 at the screen size and the count says shown of total', async () => {
     await renderTab()
-    expect(transitsApi.list).toHaveBeenCalledWith(expect.objectContaining({ page: 1, page_size: 200 }))
+    expect(transitsApi.list).toHaveBeenCalledWith(expect.objectContaining({ page: 1, page_size: 200 }), expect.anything())
+  })
+
+  it('Fix 6: the header box is worded «تحديد المعروض» while more rows exist', async () => {
+    transitsApi.list.mockImplementation(async (params) => (params.page === 2
+      ? { data: { count: 4, next: null, results: [mk(4)] } }
+      : { data: { count: 4, next: '?page=2', results: ROWS } }))
+    await renderTab()
+    expect(screen.getByLabelText('تحديد المعروض')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'تحميل المزيد' }))
+    await screen.findByText('DOC4')
+    expect(screen.getByLabelText('تحديد الكل')).toBeTruthy()
   })
 })

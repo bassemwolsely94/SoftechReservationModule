@@ -21,6 +21,7 @@ vi.mock('../components/CanDo', () => ({ default: ({ children }) => children }))
 const { reservationsApi, branchesApi } = await import('../api/client')
 const { default: ReservationsKanban } = await import('./ReservationsKanban')
 const { pagedKey } = await import('../hooks/usePagedList')
+const { default: QueryErrorStrip } = await import('../components/QueryErrorStrip')
 
 const mk = (id, status = 'pending') => ({ id, status, priority: 'normal', item_name: `ITEM${id}`, branch_id: 1, created_at: '2026-12-01T10:00:00Z' })
 
@@ -43,7 +44,7 @@ describe('ReservationsKanban paging', () => {
   it('asks for page 1 at 500, says shown of total once, and loads more into the same board', async () => {
     renderBoard()
     await screen.findByText('ITEM1')
-    expect(reservationsApi.list).toHaveBeenCalledWith(expect.objectContaining({ page: 1, page_size: 500 }))
+    expect(reservationsApi.list).toHaveBeenCalledWith(expect.objectContaining({ page: 1, page_size: 500 }), expect.anything())
     expect(screen.getAllByRole('button', { name: 'تحميل المزيد' })).toHaveLength(1)   // one place, not per column
     expect(screen.getByText(/المعروض 2 من 3/)).toBeTruthy()
     // column badges are counts of the loaded cards, not totals
@@ -80,5 +81,20 @@ describe('ReservationsKanban paging', () => {
       expect(back.status).not.toBe(newStatus)
     })
     expect(Array.isArray(qc.getQueryData(key).pages)).toBe(true)
+  })
+
+  it('Fix 2: a failed load-more keeps the loaded cards; the error strip reports it; no error panel', async () => {
+    reservationsApi.list.mockImplementation(async (params) => {
+      if (params.page === 2) throw Object.assign(new Error('boom'), { isAxiosError: true, response: { status: 500, data: {} } })
+      return { data: { count: 3, next: '?page=2', results: [mk(1), mk(2)] } }
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    render(<QueryClientProvider client={qc}><MemoryRouter><QueryErrorStrip /><ReservationsKanban /></MemoryRouter></QueryClientProvider>)
+    await screen.findByText('ITEM1')
+    fireEvent.click(screen.getByRole('button', { name: 'تحميل المزيد' }))
+    await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy())   // the strip says the refresh failed
+    expect(screen.getByText('ITEM1')).toBeTruthy()
+    expect(screen.getByText('ITEM2')).toBeTruthy()
+    expect(screen.queryByText('حدث خطأ أثناء تحميل الحجوزات.')).toBeNull()
   })
 })

@@ -102,7 +102,7 @@ export const authApi = {
 // ── Reservations ──────────────────────────────────────────────────────────────
 
 export const reservationsApi = {
-  list:         (params) => api.get('/reservations/', { params }),
+  list:         (params, config) => api.get('/reservations/', { params, ...config }),
   get:          (id) => api.get(`/reservations/${id}/`),
   create:       (data) => api.post('/reservations/', data),
   update:       (id, data) => api.patch(`/reservations/${id}/`, data),
@@ -757,7 +757,7 @@ export const qaApi = {
 
 export const transfersApi = {
   // CRUD
-  list:    (params) => api.get('/transfers/', { params }),
+  list:    (params, config) => api.get('/transfers/', { params, ...config }),
   get:     (id)     => api.get(`/transfers/${id}/`),
   create:  (data)   => api.post('/transfers/', data),
   // save + submit in one server transaction: a refused submit saves nothing (full audit FE-11)
@@ -849,11 +849,11 @@ export const purchasingApi = {
 
   // Per-item × per-branch metrics
   // params: { branch, abc_class, needs_purchase, search, ordering, page, page_size }
-  metrics:     (params)  => api.get('/purchasing/metrics/', { params }),
+  metrics:     (params, config)  => api.get('/purchasing/metrics/', { params, ...config }),
 
   // Cross-branch aggregated (ABC dashboard)
   // params: { abc_class, search, ordering, page, page_size }
-  aggregated:  (params)  => api.get('/purchasing/aggregated/', { params }),
+  aggregated:  (params, config)  => api.get('/purchasing/aggregated/', { params, ...config }),
   seasonality:        ()  => api.get('/purchasing/seasonality/'),
   seasonalityRefresh: ()  => api.post('/purchasing/seasonality/refresh/'),
 
@@ -923,7 +923,7 @@ export const purchasingApi = {
   // Summary stats: counts, total value, by_abc, top_items
   transferRecSummary: ()       => api.get('/purchasing/transfer-recs/summary/'),
   // Filterable list: ?abc_class=A&status=pending&from_branch=&to_branch=&search=
-  transferRecs:       (params) => api.get('/purchasing/transfer-recs/', { params }),
+  transferRecs:       (params, config) => api.get('/purchasing/transfer-recs/', { params, ...config }),
   // Approve / reject a single recommendation
   transferRecStatus:  (id, data) => api.patch(`/purchasing/transfer-recs/${id}/status/`, data),
   // Undo an approve / reject within the server's window → the row back at «انتظار» (400/403 + {detail} if refused)
@@ -2077,12 +2077,12 @@ export const auditApi = {
   usage:      (params)    => api.get('/audit/usage/', { params }),
 
   // Audit logs (read-only)
-  logs:      (params)     => api.get('/audit/logs/', { params }),
+  logs:      (params, config)     => api.get('/audit/logs/', { params, ...config }),
   logForObject: (model, id) => api.get('/audit/logs/for-object/', { params: { model, id } }),
   logForUser:   (staffId) => api.get('/audit/logs/for-user/', { params: { staff_id: staffId } }),
 
   // Abuse flags
-  flags:      (params)    => api.get('/audit/flags/', { params }),
+  flags:      (params, config)    => api.get('/audit/flags/', { params, ...config }),
   flagSummary: ()         => api.get('/audit/flags/summary/'),
 
   // Review a flag — data: { status: 'reviewed'|'dismissed'|'escalated', note? }
@@ -2118,7 +2118,7 @@ export const followupsApi = {
   // status, task_type, sales_channel (csv), favoured_only, branch, assigned_to,
   // indication, effect_code, medicine_type, item_search, customer_search,
   // segment, churn_segment, due_after, due_before, overdue_only, by_priority, ordering
-  list:         (params)   => api.get('/followups/tasks/', { params }),
+  list:         (params, config)   => api.get('/followups/tasks/', { params, ...config }),
 
   // Single task detail (includes FBT + call_history)
   detail:       (id)       => api.get(`/followups/tasks/${id}/`),
@@ -3110,7 +3110,7 @@ export const forecastingApi = {
 // ── Transfers In Transit ──────────────────────────────────────────────────────
 
 export const transitsApi = {
-  list:         (params)  => api.get('/transits/', { params }),
+  list:         (params, config)  => api.get('/transits/', { params, ...config }),
   get:          (id)      => api.get(`/transits/${id}/`),
   exportPicking:      (id)  => api.get(`/transits/${id}/export-picking/`, { responseType: 'blob' }),
   exportPickingBulk:  (ids) => api.post('/transits/export-picking/', { ids }, { responseType: 'blob' }),

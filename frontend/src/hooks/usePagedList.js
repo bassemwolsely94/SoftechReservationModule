@@ -9,18 +9,23 @@
  *     refetchInterval, placeholderData, staleTime, enabled, retry, meta …   // passed to useInfiniteQuery
  *   })
  *
- *   fetchPage resolves to the DRF body { count, next, previous, results } (a plain array = one complete page).
+ *   fetchPage(page, pageSize, signal) — pass `signal` on to axios ({ signal }) so a replaced refetch stops asking for its
+ *   remaining pages. It resolves to the DRF body { count, next, previous, results } (a plain array = one complete page).
  *   The filters live in queryKey, so a changed filter is a new query and starts at page 1.
  *   A poll (refetchInterval) re-reads every loaded page: the list does not shrink back to page 1.
  *   rows are de-duplicated by getKey (a row that moved between two page loads shows once; first wins) and keep
  *   their identity while the data is unchanged — useRowSelection / useActedRows / useKeepPlace depend on that.
  *   total is the server `count` of the latest page, never the number of loaded rows.
+ *   hasMore / total / rows all describe the DISPLAYED data (also while a changed filter shows keepPreviousData
+ *   placeholder rows); then isLoadingMore is true and loadMore does nothing.
+ *   If the last page is in but rows < total (a row moved or was removed between page loads) the loaded pages are
+ *   re-read once per (key, page count) — never in a loop. A 404 on a later page re-reads the loaded pages too.
  *
  *   CACHE SHAPE: the cache holds { pages, pageParams }, under pagedKey(queryKey) — not under queryKey. Anything that
- *   setQueryData / getQueryData this list must use pagedKey and the paged shape (see pagedSetRows / pagedMapRows).
+ *   setQueryData / getQueryData this list must use pagedKey and the paged shape (see pagedMapRows).
  *   Prefix invalidation (invalidateQueries({ queryKey: ['transfers'] })) still matches.
  */
-import { useCallback, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 
 export const pagedKey = queryKey => [...queryKey, 'paged']
@@ -37,16 +42,18 @@ export function pagedMapRows(data, fn) {
   return { ...data, pages: data.pages.map(p => ({ ...p, results: (p.results || []).map(fn) })) }
 }
 
+const statusOf = e => e?.response?.status ?? e?.status
+
 export default function usePagedList({ queryKey, fetchPage, pageSize = 50, getKey, ...queryOptions }) {
   const query = useInfiniteQuery({
     ...queryOptions,
     queryKey: pagedKey(queryKey),
-    queryFn: ({ pageParam }) => Promise.resolve(fetchPage(pageParam, pageSize)).then(normalise),
+    queryFn: ({ pageParam, signal }) => Promise.resolve(fetchPage(pageParam, pageSize, signal)).then(normalise),
     initialPageParam: 1,
     getNextPageParam: (last, all) => (last.next ? all.length + 1 : undefined),
   })
 
-  const { data, hasNextPage, isFetchingNextPage, fetchNextPage } = query
+  const { data, isFetchingNextPage, isPlaceholderData, isFetching, fetchNextPage, refetch } = query
 
   const rows = useMemo(() => {
     const seen = new Set()
@@ -63,12 +70,31 @@ export default function usePagedList({ queryKey, fetchPage, pageSize = 50, getKe
   }, [data, getKey])
 
   const pages = data?.pages
-  const total = pages && pages.length ? pages[pages.length - 1].count : 0
-  const hasMore = !!hasNextPage
+  const lastPage = pages && pages.length ? pages[pages.length - 1] : null
+  const total = lastPage ? lastPage.count : 0
+  // from the displayed pages, not query-core's hasNextPage (that reads the NEW key's state during a placeholder)
+  const hasMore = !!lastPage?.next
+
+  // the last page is in but rows are missing (one moved or went between two page loads): re-read once
+  const refetched = useRef('')
+  const pageCount = pages ? pages.length : 0
+  const keySig = JSON.stringify(queryKey)
+  useEffect(() => {
+    if (queryOptions.enabled === false || isPlaceholderData || isFetching || !lastPage || hasMore) return
+    if (rows.length >= total) return
+    const sig = `${keySig}|${pageCount}`
+    if (refetched.current === sig) return
+    refetched.current = sig
+    refetch()
+  }, [queryOptions.enabled, isPlaceholderData, isFetching, lastPage, hasMore, rows.length, total, keySig, pageCount, refetch])
 
   const loadMore = useCallback(() => {
-    if (hasNextPage && !isFetchingNextPage) fetchNextPage()
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage])
+    if (!hasMore || isFetchingNextPage || isPlaceholderData) return
+    fetchNextPage().then(res => {
+      // the next page is gone (rows were removed): re-read the loaded pages rather than leave a dead button
+      if (res?.isError && statusOf(res.error) === 404) refetch()
+    })
+  }, [hasMore, isFetchingNextPage, isPlaceholderData, fetchNextPage, refetch])
 
-  return { ...query, rows, total, hasMore, loadMore, isLoadingMore: isFetchingNextPage }
+  return { ...query, rows, total, hasMore, loadMore, isLoadingMore: isFetchingNextPage || isPlaceholderData }
 }

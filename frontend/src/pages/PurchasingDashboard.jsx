@@ -558,14 +558,14 @@ export function AggregatedTab({ abcFilter, search, ordering, onSort, runId, item
     queryKey: ['purchasing-agg', runId, abcFilter, search, ordering, itemFilters],
     pageSize: 200,
     getKey: rowKey,
-    fetchPage: (page, pageSize) => purchasingApi.aggregated({
+    fetchPage: (page, pageSize, signal) => purchasingApi.aggregated({
       abc_class: abcFilter !== 'all' ? abcFilter : undefined,
       search:    search || undefined,
       ordering,
       page,
       page_size: pageSize,
       ...advParams,
-    }).then(r => r.data),
+    }, { signal }).then(r => r.data),
     staleTime: 5 * 60_000,
     placeholderData: keepPreviousData,
     enabled: !!runId,
@@ -722,7 +722,7 @@ function BranchTab({ abcFilter, search, ordering, onSort, branches: baseBranches
                selectedBranch, needsPurchase, itemFilters],
     pageSize: 200,
     getKey: rowKey,
-    fetchPage: (page, pageSize) => purchasingApi.metrics({
+    fetchPage: (page, pageSize, signal) => purchasingApi.metrics({
       abc_class:      abcFilter !== 'all' ? abcFilter : undefined,
       search:         search || undefined,
       ordering,
@@ -731,7 +731,7 @@ function BranchTab({ abcFilter, search, ordering, onSort, branches: baseBranches
       page,
       page_size:      pageSize,
       ...advParams,
-    }).then(r => r.data),
+    }, { signal }).then(r => r.data),
     staleTime: 5 * 60_000,
     placeholderData: keepPreviousData,
     enabled: !!runId,
@@ -872,7 +872,7 @@ export function TransferRecsTab({ canReview }) {   // purchasing approve: admin 
                fromBranchFilter, toBranchFilter, search, ordering, itemFilters],
     pageSize: 300,
     getKey: recKey,
-    fetchPage: (page, pageSize) => purchasingApi.transferRecs({
+    fetchPage: (page, pageSize, signal) => purchasingApi.transferRecs({
       status:      statusFilter.length     ? statusFilter.join(',')     : undefined,
       abc_class:   abcFilter.length        ? abcFilter.join(',')        : undefined,
       from_branch: fromBranchFilter.length ? fromBranchFilter.join(',') : undefined,
@@ -882,7 +882,7 @@ export function TransferRecsTab({ canReview }) {   // purchasing approve: admin 
       page,
       page_size:   pageSize,
       ...advParams,
-    }).then(r => r.data),
+    }, { signal }).then(r => r.data),
     staleTime: 2 * 60_000,
     placeholderData: keepPreviousData,
     retry: false,

@@ -1,9 +1,12 @@
 from . import T
 
 # list cap fix (2026-12-19): long lists load in pages and say how many rows exist
+_LIST_COUNT_TIP_PLAIN = T(
+    'القوائم الطويلة بتتحمّل على دفعات: السطر تحت القائمة بيقول «المعروض س من ص» وزر «تحميل المزيد» يجيب الدفعة اللي بعدها · أرقام الحالات المعلّمة «من المعروض» بتعدّ الصفوف المحمّلة بس، مش الإجمالي. لما كل الصفوف تتحمّل السطر بيعرض الإجمالي بس.',
+    'Long lists load in pages: the line under the list says "Shown n of N" and "Load more" brings the next batch · numbers marked "of the shown" count only the loaded rows, not the total. Once everything is loaded the line shows only the total.')
 _LIST_COUNT_TIP = T(
-    'القوائم الطويلة بتتحمّل على دفعات: السطر تحت القائمة بيقول «المعروض س من ص» وزر «تحميل المزيد» يجيب الدفعة اللي بعدها؛ التحديد والصفوف اللي اتنفذت بتفضل زي ما هي. أي رقم «من المعروض» معناه عدد الصفوف المحمّلة بس، مش الإجمالي.',
-    'Long lists load in pages: the line under the list says "Shown n of N" and "Load more" brings the next batch; your ticks and acted rows stay as they are. A number marked "of the shown rows" counts only the loaded rows, not the total.')
+    'القوائم الطويلة بتتحمّل على دفعات: السطر تحت القائمة بيقول «المعروض س من ص» وزر «تحميل المزيد» يجيب الدفعة اللي بعدها، والتحديد بيفضل زي ما هو و«تحديد المعروض» بيحدد الصفوف المحمّلة بس · أرقام الحالات المعلّمة «من المعروض» بتعدّ الصفوف المحمّلة بس، مش الإجمالي. لما كل الصفوف تتحمّل السطر بيعرض الإجمالي بس.',
+    'Long lists load in pages: the line under the list says "Shown n of N" and "Load more" brings the next batch; your ticks stay as they are and "Select shown" ticks the loaded rows only · numbers marked "of the shown" count only the loaded rows, not the total. Once everything is loaded the line shows only the total.')
 
 # grid wave 2 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
 _COLUMN_DRAG_TIP = T(
@@ -633,7 +636,7 @@ SCREENS = [
             T('«تم التجهيز» = الفرع المصدر جهّز الشحنة وتنتظر الإدخال في SOFTECH؛ وزر «🛣 مسارات التحويل» يفتح جدول مسار كل زوج فروع.',
               '"Packed" = the supplying branch has packed the shipment and it waits for entry in SOFTECH; the "🛣 Transfer routes" button opens the route table for each branch pair.'),
         ],
-        'tips': [_LIST_COUNT_TIP, _COLUMN_DRAG_TIP, T('الفرع بيشوف التحويل لو هو الطالب أو المورّد. المشرف ومدير الجودة بيشوفوا كل التحويلات، لكن الموافقة والإرسال والاستلام بتفضل لموظفي الفرعين والإدارة. تعديل أو حذف الطلب للفرع الطالب بس.', "A branch sees a transfer when it is the requesting or the supplying side. Supervisors and the quality manager see every transfer, but approving, sending and receiving stay with the two branches' staff and HQ. Only the requesting branch edits or deletes the request."),
+        'tips': [_LIST_COUNT_TIP_PLAIN, _COLUMN_DRAG_TIP, T('الفرع بيشوف التحويل لو هو الطالب أو المورّد. المشرف ومدير الجودة بيشوفوا كل التحويلات، لكن الموافقة والإرسال والاستلام بتفضل لموظفي الفرعين والإدارة. تعديل أو حذف الطلب للفرع الطالب بس.', "A branch sees a transfer when it is the requesting or the supplying side. Supervisors and the quality manager see every transfer, but approving, sending and receiving stay with the two branches' staff and HQ. Only the requesting branch edits or deletes the request."),
             T('الطلب لا يؤثر على المخزون حتى يُصدر فعلاً في SOFTECH.', 'A request does not affect stock until it is actually issued in SOFTECH.'),
         ],
         'related': ['transfers.new', 'transfers.detail', 'transfers.transits'],

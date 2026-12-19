@@ -33,3 +33,11 @@ describe('ListCount', () => {
     expect(container.firstChild).toBeNull()
   })
 })
+
+describe('ListCount gap', () => {
+  it('Fix 3: shown < total with nothing left to load still says so, without a button', () => {
+    render(<ListCount shown={38} total={40} hasMore={false} onMore={() => {}} />)
+    expect(screen.getByText(/المعروض 38 من 40/)).toBeTruthy()
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+})

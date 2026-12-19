@@ -209,7 +209,7 @@ export default function TransfersPage() {
     queryKey: ['transfers', filters, ordering],
     pageSize: 500,
     getKey: rowId,
-    fetchPage: (page, pageSize) => transfersApi.list({
+    fetchPage: (page, pageSize, signal) => transfersApi.list({
       status:             filters.status             || undefined,
       requesting_branch:  filters.requesting_branch  || undefined,
       supplying_branch:   filters.supplying_branch   || undefined,
@@ -219,7 +219,7 @@ export default function TransfersPage() {
       ordering:           ordering                   || undefined,
       page,
       page_size:          pageSize,
-    }).then(r => r.data),
+    }, { signal }).then(r => r.data),
     refetchInterval: 30_000,
     placeholderData: keepPreviousData,
   })
@@ -234,7 +234,7 @@ export default function TransfersPage() {
     }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // the list is cut at 500 by the server → the server sorts (the kanban just takes the same rows)
+  // the list is read 500 rows a page, so the server sorts the whole list (the kanban just takes the same rows)
   const { headerProps } = useServerSort(ordering, setOrdering, {
     allowed: ['request_number', 'requesting_sort', 'supplying_sort', 'items_count', 'status_rank', 'created_by_sort', 'notes', 'created_at'],
   })

@@ -2,7 +2,7 @@
 // a filter change starts at page 1.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, keepPreviousData } from '@tanstack/react-query'
 import usePagedList, { pagedKey } from './usePagedList'
 
 afterEach(cleanup)
@@ -37,7 +37,7 @@ describe('usePagedList', () => {
     await waitFor(() => expect(result.current.rows).toHaveLength(2))
     expect(result.current.total).toBe(5)
     expect(result.current.hasMore).toBe(true)
-    expect(fetchPage).toHaveBeenCalledWith(1, 2)
+    expect(fetchPage).toHaveBeenCalledWith(1, 2, expect.anything())
   })
 
   it('loadMore appends the next page until nothing is left', async () => {
@@ -89,7 +89,7 @@ describe('usePagedList', () => {
     cur = 'b'
     rerender({ filter: 'b' })
     await waitFor(() => expect(ids(result.current.rows)).toEqual([10, 11]))
-    expect(fetchPage).toHaveBeenLastCalledWith(1, 2)
+    expect(fetchPage).toHaveBeenLastCalledWith(1, 2, expect.anything())
     expect(result.current.hasMore).toBe(true)
   })
 
@@ -112,5 +112,83 @@ describe('usePagedList', () => {
     const { result, qc } = setup(server(() => [1].map(row), 2))
     await waitFor(() => expect(result.current.rows).toHaveLength(1))
     expect(qc.getQueryData(pagedKey(['t', 'a'])).pages).toHaveLength(1)
+  })
+
+  it('Fix 1: while a changed filter loads over placeholder data, hasMore/total describe the DISPLAYED rows and loadMore is busy', async () => {
+    let release
+    const fetchPage = vi.fn(() => {
+      if (fetchPage.mock.calls.length === 1) {
+        return Promise.resolve({ count: 5, next: '?page=2', results: [row(1), row(2)] })
+      }
+      return new Promise(res => { release = () => res({ count: 1, next: null, results: [row(9)] }) })
+    })
+    const { result, rerender } = setup(fetchPage, { placeholderData: keepPreviousData })
+    await waitFor(() => expect(result.current.rows).toHaveLength(2))
+    rerender({ filter: 'b' })
+    await waitFor(() => expect(result.current.isPlaceholderData).toBe(true))
+    expect(ids(result.current.rows)).toEqual([1, 2])        // still the previous filter's rows
+    expect(result.current.total).toBe(5)
+    expect(result.current.hasMore).toBe(true)                // from the displayed page, not the empty new key
+    expect(result.current.isLoadingMore).toBe(true)          // busy: the button must not fire
+    const calls = fetchPage.mock.calls.length
+    act(() => { result.current.loadMore() })
+    expect(fetchPage.mock.calls.length).toBe(calls)
+    await act(async () => { release() })
+    await waitFor(() => expect(ids(result.current.rows)).toEqual([9]))
+    expect(result.current.hasMore).toBe(false)
+    expect(result.current.isLoadingMore).toBe(false)
+  })
+
+  it('Fix 3: a missing row (rows < total on the last page) refetches the loaded pages once', async () => {
+    let calls = 0
+    const fetchPage = vi.fn(async () => {
+      calls += 1
+      // first round: page 1 says 3 rows exist but only 2 are returned and there is no next page
+      return calls === 1
+        ? { count: 3, next: null, results: [row(1), row(2)] }
+        : { count: 3, next: null, results: [row(1), row(2), row(3)] }
+    })
+    const { result } = setup(fetchPage)
+    await waitFor(() => expect(ids(result.current.rows)).toEqual([1, 2, 3]))
+    expect(fetchPage).toHaveBeenCalledTimes(2)
+  })
+
+  it('Fix 3: a mismatch that never resolves does not loop', async () => {
+    // a real (slow) request, so isFetching visibly toggles between rounds
+    const fetchPage = vi.fn(async () => { await new Promise(r => setTimeout(r, 15)); return { count: 9, next: null, results: [row(1), row(2)] } })
+    const { result } = setup(fetchPage)
+    await waitFor(() => expect(fetchPage.mock.calls.length).toBeGreaterThanOrEqual(2))
+    await new Promise(r => setTimeout(r, 300))
+    expect(fetchPage).toHaveBeenCalledTimes(2)              // initial + exactly one refetch
+    expect(result.current.hasMore).toBe(false)
+    expect(result.current.rows).toHaveLength(2)
+  })
+
+  it('Fix 4: fetchPage gets the abort signal as its third argument', async () => {
+    const fetchPage = vi.fn(async () => ({ count: 1, next: null, results: [row(1)] }))
+    setup(fetchPage)
+    await waitFor(() => expect(fetchPage).toHaveBeenCalled())
+    const sig = fetchPage.mock.calls[0][2]
+    expect(sig).toBeTruthy()
+    expect(typeof sig.aborted).toBe('boolean')
+  })
+
+  it('Fix 5: a 404 on page 2 (rows were removed) refetches the loaded pages instead of leaving a dead button', async () => {
+    let data = [1, 2, 3, 4, 5].map(row)
+    let gone = false
+    const fetchPage = vi.fn(async (page) => {
+      if (page === 2 && gone) throw Object.assign(new Error('nf'), { response: { status: 404 } })
+      const start = (page - 1) * 2
+      return { count: data.length, next: start + 2 < data.length ? 'n' : null, results: data.slice(start, start + 2) }
+    })
+    const { result } = setup(fetchPage)
+    await waitFor(() => expect(result.current.rows).toHaveLength(2))
+    gone = true
+    data = [1, 2].map(row)                                   // rows removed: page 2 no longer exists
+    await act(async () => { result.current.loadMore() })
+    await waitFor(() => expect(result.current.total).toBe(2))
+    expect(result.current.hasMore).toBe(false)
+    expect(result.current.isError).toBe(false)
+    expect(ids(result.current.rows)).toEqual([1, 2])
   })
 })

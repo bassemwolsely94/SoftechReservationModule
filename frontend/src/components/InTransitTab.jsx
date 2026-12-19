@@ -950,7 +950,7 @@ const TRANSIT_TD = {
 }
 
 function TransitGrid({ items, onRowClick, sel,
-                       sort, onSort }) {
+                       sort, onSort, hasMore = false }) {
   const co = useColumnOrder('transfers.transits', [{ key: 'check', pinned: true }, ...SORT_COLUMNS])
   if (!items.length) {
     return (
@@ -974,8 +974,8 @@ function TransitGrid({ items, onRowClick, sel,
               {co.ordered.map(col => (col.key === 'check'
                 ? (
               <th key="check" {...co.colProps('check')} className="px-3 py-3 w-8">
-                <span data-tour="transfers-transits-select" title="تحديد الكل (لتصدير ورقة تجميع موحدة)">
-                  <SelectAllBox selection={sel} className="accent-brand-600 cursor-pointer" />
+                <span data-tour="transfers-transits-select" title={`${hasMore ? 'تحديد المعروض' : 'تحديد الكل'} (لتصدير ورقة تجميع موحدة)`}>
+                  <SelectAllBox selection={sel} label={hasMore ? 'تحديد المعروض' : 'تحديد الكل'} className="accent-brand-600 cursor-pointer" />
                 </span>
               </th>
                 )
@@ -1149,12 +1149,12 @@ export default function InTransitTab({ openId = null, onOpenConsumed }) {
     queryKey: ['in-transit', filters, orderingParam],
     pageSize: 200,
     getKey: transitKey,
-    fetchPage: (page, pageSize) => transitsApi.list({
+    fetchPage: (page, pageSize, signal) => transitsApi.list({
       ...filterParams(filters),
       page,
       page_size: pageSize,
       ordering: orderingParam,
-    }).then(r => r.data),
+    }, { signal }).then(r => r.data),
     refetchInterval: 60_000,
   })
 
@@ -1280,6 +1280,7 @@ export default function InTransitTab({ openId = null, onOpenConsumed }) {
           sel={sel}
           sort={sort}
           onSort={handleSort}
+          hasMore={hasMore}
         />
       )}
 

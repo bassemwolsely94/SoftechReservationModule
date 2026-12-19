@@ -2194,7 +2194,7 @@ export default function FollowUpsPage() {
     queryKey: ['followup-tasks', apiParams],
     pageSize: 100,
     getKey: getTaskKey,
-    fetchPage: (page, pageSize) => followupsApi.list({ ...apiParams, page, page_size: pageSize }).then(r => r.data),
+    fetchPage: (page, pageSize, signal) => followupsApi.list({ ...apiParams, page, page_size: pageSize }, { signal }).then(r => r.data),
     refetchInterval: 60_000,
     enabled: viewMode === 'list',
   })
@@ -2497,8 +2497,8 @@ export default function FollowUpsPage() {
         {viewMode === 'list' && !isLoading && (
           <div className="flex items-center gap-3 px-1">
             <label className="flex items-center gap-1.5 text-xs text-gray-500 cursor-pointer">
-              <SelectAllBox selection={sel} className="w-3.5 h-3.5 accent-brand-600" />
-              تحديد الكل
+              <SelectAllBox selection={sel} label={tasksHasMore ? 'تحديد المعروض' : 'تحديد الكل'} className="w-3.5 h-3.5 accent-brand-600" />
+              {tasksHasMore ? 'تحديد المعروض' : 'تحديد الكل'}
             </label>
             <span className="text-xs text-gray-400">
               {tasksTotal.toLocaleString('en-US')} نتيجة

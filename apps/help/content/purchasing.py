@@ -2,8 +2,8 @@ from . import T
 
 # list cap fix (2026-12-19): long lists load in pages and say how many rows exist
 _LIST_COUNT_TIP = T(
-    'القوائم الطويلة بتتحمّل على دفعات: السطر تحت القائمة بيقول «المعروض س من ص» وزر «تحميل المزيد» يجيب الدفعة اللي بعدها؛ التحديد والصفوف اللي اتنفذت بتفضل زي ما هي. أي رقم «من المعروض» معناه عدد الصفوف المحمّلة بس، مش الإجمالي.',
-    'Long lists load in pages: the line under the list says "Shown n of N" and "Load more" brings the next batch; your ticks and acted rows stay as they are. A number marked "of the shown rows" counts only the loaded rows, not the total.')
+    'القوائم الطويلة بتتحمّل على دفعات: السطر تحت الجدول بيقول «المعروض س من ص» وزر «تحميل المزيد» يجيب الدفعة اللي بعدها، وفي «التحويلات المقترحة» الصفوف اللي اتنفذت بتفضل مكانها. لما كل الصفوف تتحمّل السطر بيعرض الإجمالي بس.',
+    'Long lists load in pages: the line under the table says "Shown n of N" and "Load more" brings the next batch; on "Suggested transfers" rows you acted on stay in place. Once everything is loaded the line shows only the total.')
 
 _HUB_NOTE = T(
     'شريط الفلاتر أعلى «ذكاء المشتريات» مشترك بين كل تبويباته: الفترة (اليوم، الأسبوع، الشهر، الربع، السنة، الكل، مخصص)، الفروع، فئات الموردين، وخصائص الأصناف — غيّره مرة فيتغير كل تبويب.',
@@ -517,7 +517,7 @@ SCREENS = [
              'open_hint': T('بيظهر لما يكون فيه فلتر متقدم شغال.', 'Shows when an advanced filter is on.')},
         ],
         'updated': '2026-12-19',
-        'change_note': T('القائمة بتقول دلوقتي كام صف موجود فعلاً («المعروض س من ص») وفيها «تحميل المزيد» بدل ما تخفي الصفوف بعد أول دفعة. (الشبكة وبالفرع والتحويلات المقترحة).', 'The list now says how many rows really exist ("Shown n of N") and has "Load more" instead of silently hiding rows after the first batch. (Network, By branch and Suggested transfers).'),
+        'change_note': T('القائمة بتقول دلوقتي كام صف موجود فعلاً («المعروض س من ص») وفيها «تحميل المزيد» بدل ما تخفي الصفوف بعد أول دفعة (الشبكة وبالفرع والتحويلات المقترحة).', 'The list now says how many rows really exist ("Shown n of N") and has "Load more" instead of silently hiding rows after the first batch (Network, By branch and Suggested transfers).'),
     },
     {
         'key': 'purchasing.cash',

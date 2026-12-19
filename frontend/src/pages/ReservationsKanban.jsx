@@ -371,7 +371,7 @@ export default function ReservationsKanban() {
     queryKey: boardKey,
     pageSize: 500,
     getKey: reservationId,
-    fetchPage: (page, pageSize) => reservationsApi.list({
+    fetchPage: (page, pageSize, signal) => reservationsApi.list({
       branch:    filterBranch.length   ? filterBranch.join(',')   : undefined,
       priority:  filterPriority.length ? filterPriority.join(',') : undefined,
       // «ملغي / منتهي» is one column for both statuses, so ticking it asks for both
@@ -382,7 +382,7 @@ export default function ReservationsKanban() {
       date_to:   dateTo          || undefined,
       page,
       page_size: pageSize,
-    }).then(r => r.data),
+    }, { signal }).then(r => r.data),
     staleTime:        30_000,  // don't refetch if data is fresh from a tab switch
     refetchInterval:  60_000,  // background refresh every 60s (was 30s — halves the load)
   })
@@ -391,7 +391,9 @@ export default function ReservationsKanban() {
   const { total, hasMore, loadMore, isLoadingMore } = reservationsQuery
   const hasData = reservationsList.length > 0
   const isLoading = reservationsQuery.isLoading
-  const reservationsError = reservationsQuery.error
+  // the error panel only when there is nothing to show: a failed load-more or poll keeps the loaded cards
+  // (the page-level QueryErrorStrip reports the failed refresh)
+  const reservationsError = hasData ? null : reservationsQuery.error
 
   // Status change mutation with optimistic update so the card moves immediately
   const changeMutation = useMutation({

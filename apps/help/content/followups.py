@@ -2,8 +2,8 @@ from . import T
 
 # list cap fix (2026-12-19): long lists load in pages and say how many rows exist
 _LIST_COUNT_TIP = T(
-    'القوائم الطويلة بتتحمّل على دفعات: السطر تحت القائمة بيقول «المعروض س من ص» وزر «تحميل المزيد» يجيب الدفعة اللي بعدها؛ التحديد والصفوف اللي اتنفذت بتفضل زي ما هي. أي رقم «من المعروض» معناه عدد الصفوف المحمّلة بس، مش الإجمالي.',
-    'Long lists load in pages: the line under the list says "Shown n of N" and "Load more" brings the next batch; your ticks and acted rows stay as they are. A number marked "of the shown rows" counts only the loaded rows, not the total.')
+    'القوائم الطويلة بتتحمّل على دفعات: السطر تحت القائمة بيقول «المعروض س من ص» وزر «تحميل المزيد» يجيب الدفعة اللي بعدها، والتحديد بيفضل زي ما هو و«تحديد المعروض» بيحدد الصفوف المحمّلة بس. لما كل الصفوف تتحمّل السطر بيعرض الإجمالي بس.',
+    'Long lists load in pages: the line under the list says "Shown n of N" and "Load more" brings the next batch; your ticks stay as they are and "Select shown" ticks the loaded rows only. Once everything is loaded the line shows only the total.')
 
 # grid wave 4 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
 _COLUMN_DRAG_TIP = T(
