@@ -216,7 +216,7 @@ must not start with `.`).
    Flags (from the command's parser): positional `action` (`begin` or `end`) and `name`; `--spec`
    (path to a capture spec JSON; default is the bundled `capture_specs/generic.json`); `--branch`
    (a SOFTECH branch id, to capture on a branch node instead of HQ); `--param k=v` (repeatable, fills
-   spec parameters). You should see: `before snapshot saved: <capture-dir>/<case>-native.before.json`.
+   spec parameters; the same name given twice becomes a list, for several items). You should see: `before snapshot saved: <capture-dir>/<case>-native.before.json`.
    If you see the refusal about the test server, stop: the name or the address in Part D is wrong.
 4. **Key the case in SOFTECH.** The agreed staff member keys the case in the SOFTECH client from
    Part C, against the scratch copy, nothing else at the same time. Write down the document numbers
@@ -263,20 +263,8 @@ must not start with `.`).
     `docs/softech-rulebook/`, and promote the rule's confidence to **T** only when the golden check
     passes. Keep `<case>-native.json` as the evidence.
 
-Worked example (a purchase, using placeholders):
-```
-python manage.py softech_capture begin buy01-native --spec <capture-specs>/purchase.json --param docno=<doc-no>
-# ... staff keys the purchase in SOFTECH on the scratch copy ...
-python manage.py softech_capture end buy01-native
-# restore scratch, then:
-python manage.py softech_capture begin buy01-ours --spec <capture-specs>/purchase.json --param docno=<doc-no>
-# ... run our writer (test .env, SOFTECH_READ_ONLY=False) ...
-python manage.py softech_capture end buy01-ours
-python manage.py softech_golden_check <capture-dir>/buy01-native.json <capture-dir>/buy01-ours.json \
-    --renumber stktransm.docno --renumber stktrans.docno
-```
-(The `--param` names and the `--renumber` columns depend on the spec for that case; the table and
-column names above are illustrative.)
+Worked example and full case list for purchases and purchase returns, with ready capture files:
+[capture-cases-purchase.md](../softech-rulebook/capture-cases-purchase.md).
 
 ## Part F. Routine upkeep
 

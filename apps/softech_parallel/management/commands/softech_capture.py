@@ -44,6 +44,9 @@ class Command(BaseCommand):
             k, sep, v = kv.partition('=')
             if not sep:
                 raise CommandError('--param must be k=v')
+            if k in params:              # --param item=1 --param item=2 → a list, for `in (:item)`
+                old = params[k]
+                v = (old if isinstance(old, list) else [old]) + [v]
             params[k] = v
         if action == 'begin':
             spec = spec or os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
