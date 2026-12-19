@@ -158,7 +158,11 @@ class TransferRequestListSerializer(PhoneAlertStatusMixin, serializers.ModelSeri
         return obj.reviewed_by.full_name if obj.reviewed_by_id else None
 
     def get_total_items(self, obj):
-        # Use prefetch cache to avoid N+1 on list view
+        # the list queryset annotates items_count (Count('items', distinct=True)): no item rows are read for it
+        annotated = getattr(obj, 'items_count', None)
+        if annotated is not None:
+            return annotated
+        # callers without the annotation: the prefetch cache, else one count query
         cache = getattr(obj, '_prefetched_objects_cache', {})
         if 'items' in cache:
             return len(cache['items'])

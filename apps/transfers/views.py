@@ -196,11 +196,10 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
             'requesting_branch', 'supplying_branch',
             'created_by__user', 'reviewed_by__user',
         )
-        if self.action == 'list':
-            # the list row only counts its lines (TransferRequestListSerializer.total_items reads len(items));
-            # lots, item names and chatter are the detail's — at 500 rows they are 3 wasted queries of big sets
-            qs = qs.prefetch_related('items')
-        else:
+        # the list row only counts its lines, and items_count (annotated below) is that count
+        # (TransferRequestListSerializer.total_items): the list prefetches nothing. Items, lots and chatter are the
+        # detail's — at 500 rows they would be wasted queries of big sets.
+        if self.action != 'list':
             qs = qs.prefetch_related(
                 'items__item',
                 'items__lots',
