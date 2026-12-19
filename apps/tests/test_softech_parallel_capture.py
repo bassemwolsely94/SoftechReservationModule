@@ -220,3 +220,16 @@ class CaptureCliSuccessTests(SimpleTestCase):
             state["rows"] = [("1", Decimal("5")), ("1", Decimal("6"))]
             with self.assertRaises(CommandError):
                 call_command("softech_capture", "end", "c")
+
+    def test_repeated_param_becomes_a_list(self):
+        import json
+        import os
+        conn, state = self._conn([("1", Decimal("5"))])
+        state["count"] = 1
+        with tempfile.TemporaryDirectory() as d, override_settings(SOFTECH_CAPTURE_DIR=d), \
+                mock.patch("apps.softech_parallel.management.commands.softech_capture._open", return_value=conn), \
+                mock.patch("config.sybase.test_server_error", return_value=None):
+            call_command("softech_capture", "begin", "p", "--param", "item=1", "--param", "item=2",
+                         "--param", "item=3", "--param", "store=9")
+            with open(os.path.join(d, "p.before.json"), encoding="utf-8") as f:
+                self.assertEqual(json.load(f)["params"], {"item": ["1", "2", "3"], "store": "9"})
