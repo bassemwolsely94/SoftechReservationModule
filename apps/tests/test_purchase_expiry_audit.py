@@ -695,9 +695,21 @@ class NodeConnectionTests(TestCase):
     def test_hq_without_host_uses_central(self):
         from apps.batches.stock_expiry import _node_conn
         from apps.branches.models import Branch
-        b = Branch.objects.create(softech_branch_id='B78', name='HQ', name_ar='الرئيسي', db_host='')
+        b = Branch.objects.create(softech_branch_id='B78', name='HQ', name_ar='الرئيسي', db_host='', kind=Branch.KIND_HQ)
         with patch('config.sybase.get_sybase_connection') as central, \
              patch('config.sybase.get_branch_connection') as gbc:
             _node_conn(b)
         central.assert_called_once_with()
+        gbc.assert_not_called()
+
+    def test_branch_without_host_never_reads_hq(self):
+        # B01 (2026-11): a branch with no address was read from the HQ server and its stock counted twice.
+        from apps.batches.stock_expiry import _node_conn
+        from apps.branches.models import Branch
+        b = Branch.objects.create(softech_branch_id='B79', name='New', name_ar='جديد', db_host=' ')
+        with patch('config.sybase.get_sybase_connection') as central, \
+             patch('config.sybase.get_branch_connection') as gbc:
+            with self.assertRaises(ValueError):
+                _node_conn(b)
+        central.assert_not_called()
         gbc.assert_not_called()

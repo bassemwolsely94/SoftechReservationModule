@@ -107,6 +107,56 @@ class SyncTagsRolesTests(TestCase):
         self.assertEqual(got, {'I1': 'closed', 'I2': 'return_candidate', 'I3': 'live'})
 
 
+class ClosedBranchRowsTests(TestCase):
+    """Rows synced while a branch was live keep their old store role after it closes; no screen may count them."""
+
+    def setUp(self):
+        from apps.catalog.models import Item
+        from apps.tests.factories import make_branch
+        Item.objects.create(softech_id='S1', name='S1', cost_price=Decimal(10))
+        self.retired = make_branch('فرع', '195')
+        row('S1', '130', '101', exp=-10, qty='2')
+        row('S1', '195', '101', exp=-10, qty='5')
+        row('S1', '195', '102', exp=-10, qty='7')
+        row('S1', '130', '101', exp=20, qty='3')
+        row('S1', '195', '101', exp=20, qty='4')
+
+    def _retire(self, kind):
+        self.retired.kind = kind
+        self.retired.save(update_fields=['kind'])
+
+    def test_live_branch_is_counted(self):
+        self.assertEqual(stock_expiry_summary()['expired']['qty'], 7)
+
+    def test_rows_of_a_retired_branch_leave_every_number(self):
+        from apps.batches.stock_expiry import at_risk_by_branch
+        for kind in ('closed', 'pending'):
+            with self.subTest(kind=kind):
+                self._retire(kind)
+                s = stock_expiry_summary(include_quarantine=True)
+                self.assertEqual((s['expired']['qty'], s['lt_30']['qty']), (2, 3))
+                rep = stock_expiry_report(mode='expired', include_quarantine=True)
+                self.assertEqual([(r['total_qty'], r['branches']) for r in rep], [(2.0, ['130'])])
+                self.assertEqual({r['branch_code'] for r in stock_expiry_stores()}, {'130'})
+                self.assertNotIn('195', at_risk_by_branch())
+                self.assertEqual(stock_expiry_report(mode='expired', branch_codes=['195'],
+                                                     include_quarantine=True), [])
+
+    def test_rows_are_kept_and_return_when_the_branch_reopens(self):
+        self._retire('closed')
+        self.assertEqual(StockExpiryBalance.all_rows.filter(branch_code='195').count(), 3)
+        self._retire('retail')
+        self.assertEqual(stock_expiry_summary()['expired']['qty'], 7)
+
+    def test_sync_fails_a_branch_with_no_address_and_keeps_going(self):
+        from apps.batches.stock_expiry import sync_stock_expiry_all
+        with mock.patch('config.sybase.get_sybase_connection') as central:
+            out = sync_stock_expiry_all(only_branch='195')
+        central.assert_not_called()
+        self.assertEqual((out['ok'], out['failed']), (0, 1))
+        self.assertEqual(StockExpiryBalance.all_rows.filter(branch_code='195').count(), 3)
+
+
 class SummaryAndReportTests(TestCase):
 
     def setUp(self):
