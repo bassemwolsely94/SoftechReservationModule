@@ -45,15 +45,20 @@ def normalise_value(v):
 
 
 def translate_where(where, params):
-    """':name' -> '?' in order; returns (sql, [values]). Unknown names are refused."""
+    """':name' -> '?' in order; returns (sql, [values]). A list value gives one '?' per item, for
+    `in (:name)`. Unknown names and empty lists are refused."""
     args = []
 
     def sub(m):
         name = m.group(1)
         if name not in params:
             raise CommandError(f'where parameter :{name} was not given with --param')
-        args.append(params[name])
-        return '?'
+        v = params[name]
+        values = v if isinstance(v, list) else [v]
+        if not values:
+            raise CommandError(f'where parameter :{name} is empty')
+        args.extend(values)
+        return ','.join('?' * len(values))
     return _PLACEHOLDER.sub(sub, where), args
 
 
@@ -150,11 +155,16 @@ def _diff_table(before, after, key, table='?'):
 
 
 def diff_snapshots(before, after, spec):
+    """Row changes of the listed tables + '_unlisted_count_changes' {table: [before, after]}: row counts
+    of every other table, and for a listed table with a `where`, of its rows OUTSIDE that filter (a row
+    SOFTECH adds under another date, store or item would otherwise go unseen)."""
     out = {}
-    listed = set()
+    listed, filtered = set(), set()
     for t in spec.get('tables', []):
         name = t['name'].lower()
         listed.add(name)
+        if t.get('where'):
+            filtered.add(name)
         out[name] = _diff_table(before['tables'].get(name, []), after['tables'].get(name, []),
                                 t.get('key'), name)
     bc, ac = before.get('counts', {}), after.get('counts', {})
@@ -162,4 +172,9 @@ def diff_snapshots(before, after, spec):
         n: [bc.get(n), ac.get(n)]
         for n in sorted(set(bc) | set(ac))
         if n not in listed and bc.get(n) != ac.get(n)}
+    for n in sorted(filtered):
+        if n in bc and n in ac:
+            b, a = (c[n] - len(s['tables'].get(n, [])) for c, s in ((bc, before), (ac, after)))
+            if a != b:
+                out['_unlisted_count_changes'][n] = [b, a]
     return out

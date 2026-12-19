@@ -1,9 +1,10 @@
 """
-apps/sync/delta.py — SOFTECH delta sync, SHADOW mode (doc 40 §3, §4.1, §6.1).
+apps/sync/delta.py — SOFTECH delta sync for stock and customers: SHADOW and ON (doc 40 §3, §4, §6.1).
 
 Read-only against SOFTECH. In `shadow` the full read (sync_stock) still writes exactly as today; this module
 then runs a small "rows stamped since the watermark" read and records which real changes it would have
-missed. It never writes a row it reads. `off` (the default) does nothing here.
+missed, without writing a row it reads. In `on` the delta read writes, with one full read a day as the safety
+net. `off` (the default) does nothing here.
 
 Watermark rules (§3.1): a SOFTECH-side stamp taken from the rows' own column, never our clock; reads use it
 minus a 10-minute overlap with `>=`; it only moves forward. A SOFTECH maximum below the stored watermark
@@ -145,6 +146,13 @@ def shadow_stock(conn, *, changed_keys, new_keys, item_map, branch_map, full_max
 
 # ── ON mode (doc 40 §3.2–§3.4, §4.1) ─────────────────────────────────────────────────────────────────────────
 
+def _full_boundary():
+    """The most recent 04:00 Cairo: in `on` mode a stream needs one full read since then."""
+    now = timezone.localtime(timezone.now(), timezone.get_default_timezone())
+    boundary = now.replace(hour=FULL_HOUR, minute=0, second=0, microsecond=0)
+    return boundary if now >= boundary else boundary - datetime.timedelta(days=1)
+
+
 def stock_full_due():
     """Why this `on` run must be a full read, or None for a delta run: 'first' (no usable watermark or the last
     full failed) or 'nightly' (no full read since the most recent 04:00 Cairo — a PC that slept through 04:00
@@ -153,11 +161,7 @@ def stock_full_due():
     wm = SyncWatermark.objects.filter(stream=STOCK_STREAM).first()
     if wm is None or wm.value_ts is None or not wm.last_full_ok or wm.last_full_at is None:
         return 'first'
-    now = timezone.localtime(timezone.now(), timezone.get_default_timezone())
-    boundary = now.replace(hour=FULL_HOUR, minute=0, second=0, microsecond=0)
-    if now < boundary:
-        boundary -= datetime.timedelta(days=1)
-    return 'nightly' if wm.last_full_at < boundary else None
+    return 'nightly' if wm.last_full_at < _full_boundary() else None
 
 
 def delta_write_stock(conn, sync_run):
@@ -248,7 +252,7 @@ def record_full_on(*, reason, changed_keys, zeroed_keys, branch_map, full_max, r
         per_branch=per_branch, ok=not changed_keys and not zeroed_keys, full_ms=int(full_ms), note=note)
 
 
-# ── Customers, SHADOW only (doc 40 §4.2, §6.1) ───────────────────────────────────────────────────────────────
+# ── Customers (doc 40 §4.2, §6.1): SHADOW comparison, also run after each full read in ON ─────────────────────
 #
 # The hourly full customer read still writes, exactly as today. In `shadow` three small reads run after it and
 # are only compared: localcustomers rows by table_dumped (indexed) and by trans_time (not indexed), and the PICs
@@ -266,11 +270,10 @@ PERSONSDATA_FIELDS = ('softech_ptcode', 'softech_ptclassifcode', 'softech_global
 
 
 def customers_mode():
-    """off | shadow (doc 40 §4.2). `on` is not built yet; a server set to `on` runs SHADOW."""
+    """off | shadow | on (doc 40 §4.2). `on` is switched only with the owner's sign-off (S2), in the server's
+    .env."""
     mode = str(getattr(settings, 'SYNC_DELTA_CUSTOMERS', 'off') or 'off').strip().lower()
-    if mode == 'on':
-        return 'shadow'
-    return mode if mode in ('off', 'shadow') else 'off'
+    return mode if mode in _MODES else 'off'
 
 
 def customer_key(pic, softech_id):
@@ -313,8 +316,33 @@ def _delta_read(conn, sql, since):
     return rows, ms, reads, ''
 
 
-def shadow_customers(conn, *, changed_keys, new_keys, personsdata_only, full_max, rows_full, full_ms):
+def _stamp_limit():
+    """Stamps later than this are ignored for a watermark: a row with a future date (a wrong PC clock) would
+    otherwise push the watermark ahead and hide every real edit until that date. Too low is always safe."""
+    return _naive(timezone.now()) + OVERLAP
+
+
+def sane_max(rows, index):
+    limit = _stamp_limit()
+    stamps = [s for s in (_stamp(r[index]) for r in rows if len(r) > index) if s is not None and s <= limit]
+    return max(stamps) if stamps else None
+
+
+def phones_max(conn):
+    """Newest personphones stamp, blocked rows included. Errors go to the caller (a full read in `on`)."""
+    from apps.sync.sybase_queries import QUERY_PHONES_MAX_STAMP
+    cur = conn.cursor()
+    cur.execute(QUERY_PHONES_MAX_STAMP, [_stamp_limit().strftime('%Y%m%d %H:%M:%S')])
+    rows = cur.fetchall()
+    return _stamp(rows[0][0]) if rows else None
+
+
+def shadow_customers(conn, *, changed_keys, new_keys, personsdata_only, full_max, rows_full, full_ms,
+                     mode='shadow', reason=''):
     """Compare one full customer run's real changes with what the delta reads return. Never raises.
+
+    In `on` the same comparison follows each full read (reason: first / nightly / full_lane / fallback): missed =
+    customers the delta runs had left different from SOFTECH, which this full read has just corrected.
 
     changed_keys / new_keys: customer keys (customer_key) whose localcustomers or phone fields changed this run /
     that are new. personsdata_only: how many changed only in personsdata fields (not a miss, see above).
@@ -327,7 +355,7 @@ def shadow_customers(conn, *, changed_keys, new_keys, personsdata_only, full_max
         marks = {}
         for short, stream in CUSTOMER_STAMPS:
             wm, _ = SyncWatermark.objects.get_or_create(stream=stream)
-            wm.mode, wm.last_full_at, wm.last_full_ok = 'shadow', now, True
+            wm.mode, wm.last_full_at, wm.last_full_ok = mode, now, True
             marks[short] = wm
         shadow = DeltaShadowRun(stream=CUSTOMER_STREAM, rows_full=rows_full,
                                 rows_changed=len(changed_keys) + len(new_keys), full_ms=int(full_ms),
@@ -350,7 +378,8 @@ def shadow_customers(conn, *, changed_keys, new_keys, personsdata_only, full_max
             logger.error('customer watermark(s) %s moved backwards — re-seeded (doc 40 S6)', reset)
             for k in reset:
                 marks[k].value_ts = _aware(full_max[k])
-                marks[k].save()
+            for wm in marks.values():
+                wm.save()
             shadow.note = f'S6: {",".join(reset)} moved backwards; re-seeded'[:200]
             shadow.save()
             return shadow
@@ -381,13 +410,15 @@ def shadow_customers(conn, *, changed_keys, new_keys, personsdata_only, full_max
 
         def part(name, rows, ms, io, err):
             return f'{name} {len(rows)}r/{ms}ms/{"?" if io is None else io}io' + (f' ERR {err}' if err else '')
-        shadow.note = ('; '.join([part('dumped', d_rows, d_ms, d_io, d_err), part('trans', t_rows, t_ms, t_io, t_err),
-                                  part('phones', p_rows, p_ms, p_io, p_err)])
+        shadow.note = ((f'full read: {reason}; ' if mode == 'on' else '')
+                       + '; '.join([part('dumped', d_rows, d_ms, d_io, d_err), part('trans', t_rows, t_ms, t_io, t_err),
+                                    part('phones', p_rows, p_ms, p_io, p_err)])
                        + f'; only d/t/p {only["dumped"]}/{only["trans"]}/{only["phones"]}; pd {personsdata_only}')[:200]
 
-        delta_max = {'dumped': max_stamp(d_rows, 21), 'trans': max_stamp(t_rows, 20)}
+        # Only what the FULL read saw may move a watermark: the small reads run minutes later, so a customer they
+        # return may not be in our copy yet (seen live 2026-12-18: added 19:34, between the two reads).
         for k, wm in marks.items():
-            vals = [s for s in (stored[k], full_max.get(k), delta_max.get(k)) if s is not None]
+            vals = [s for s in (stored[k], full_max.get(k)) if s is not None]
             if vals:
                 wm.value_ts = _aware(max(vals))
                 wm.last_delta_at = now
@@ -400,8 +431,8 @@ def shadow_customers(conn, *, changed_keys, new_keys, personsdata_only, full_max
         shadow.watermark_to = marks['trans'].value_ts
         shadow.save()
         if missed or missed_new:
-            logger.warning('customer delta SHADOW missed %d changed + %d new customers (e.g. %s) — doc 40 S9',
-                           len(missed), len(missed_new), shadow.missed_sample[:3])
+            logger.warning('customer delta %s missed %d changed + %d new customers (e.g. %s) — doc 40 S9',
+                           mode.upper(), len(missed), len(missed_new), shadow.missed_sample[:3])
         return shadow
     except Exception as exc:
         logger.warning('customer delta shadow failed: %s', exc)
@@ -434,3 +465,120 @@ def customer_changes(with_pic, without_pic, fields):
         else:
             changed.add(key)
     return changed, new, pd_only
+
+
+# ── Customers ON (doc 40 §3.2–§3.4, §4.2) ────────────────────────────────────────────────────────────────────
+
+CUSTOMER_DELTA_MAX = 3000    # more touched customers than this (a mass update): a full read is simpler and safer
+PIC_CHUNK = 200
+
+
+def customers_full_due():
+    """Why this `on` run must be a full read, or None for a delta run: 'first' (a watermark is missing, or the
+    last full read was not made in `on`) or 'nightly' (no full read since the most recent 04:00 Cairo)."""
+    from apps.sync.models import SyncWatermark
+    marks = {w.stream: w for w in SyncWatermark.objects.filter(stream__in=[s for _, s in CUSTOMER_STAMPS])}
+    if len(marks) < len(CUSTOMER_STAMPS) or any(
+            w.mode != 'on' or not w.last_full_ok or w.last_full_at is None for w in marks.values()):
+        return 'first'
+    if any(marks[s].value_ts is None for _, s in CUSTOMER_STAMPS):
+        return 'first'                              # every one of the three reads is needed (gate G2)
+    boundary = _full_boundary()
+    return 'nightly' if any(w.last_full_at < boundary for w in marks.values()) else None
+
+
+def _personsdata_changes(rows):
+    """PICs of our customers whose personsdata fields (channel, person type, global code) differ from SOFTECH,
+    including customers no longer in personsdata. Nothing is stamped for these, hence the full small read."""
+    from apps.customers.models import Customer
+
+    softech = {}
+    for r in rows:
+        code = str(r[0] or '').strip()
+        if code:
+            softech.setdefault(code, set()).add(tuple(str(v or '').strip() for v in r[1:4]))
+    real = Customer.objects.filter(is_guest=False, is_account_placeholder=False).exclude(softech_pic=None)
+    fields = ('softech_pic',) + PERSONSDATA_FIELDS
+    out = {v[0] for v in real.filter(softech_pic__in=list(softech)).values_list(*fields)
+           if tuple(v[1:]) not in softech[v[0]]}
+    for pic in real.exclude(softech_ptcode='', softech_ptclassifcode='', softech_global_code='') \
+            .values_list('softech_pic', flat=True):
+        if pic not in softech:
+            out.add(pic)
+    return out
+
+
+def delta_write_customers(conn, sync_run):
+    """One `on` customers run: find the customers stamped since the watermarks (either localcustomers stamp, a
+    phone row, or different personsdata fields), read those customers and all their phones again by PIC, and write
+    the ones that differ, with the watermarks, in one transaction. Returns customers read, or None when the caller
+    must fall back to a full read (read error, a row without a PIC, or a mass update)."""
+    from django.db import transaction
+    from apps.branches.models import Branch
+    from apps.customers.models import Customer
+    from apps.sync import sybase_queries as q
+    from apps.sync import tasks
+    from apps.sync.models import SyncLog, SyncWatermark
+
+    marks = {short: SyncWatermark.objects.get(stream=stream) for short, stream in CUSTOMER_STAMPS}
+
+    def fetch(sql, params=()):
+        cur = conn.cursor()
+        cur.execute(sql, list(params)) if params else cur.execute(sql)
+        return cur.fetchall()
+
+    def since(short):
+        return [(_naive(marks[short].value_ts) - OVERLAP).strftime('%Y%m%d %H:%M:%S')]
+
+    try:
+        labels = tasks._customer_labels(conn)
+        if not labels[3]:
+            return None
+        dumped = fetch(q.QUERY_CUSTOMERS_DELTA_DUMPED, since('dumped'))
+        trans = fetch(q.QUERY_CUSTOMERS_DELTA_TRANS, since('trans'))
+        phone_pics = fetch(q.QUERY_PHONE_PICS_DELTA, since('phones'))
+        touched = {str(r[10] or '').strip() for r in list(dumped) + list(trans)}
+        if '' in touched:
+            logger.warning('customer delta: a customer without a PIC — full read instead')
+            return None
+        touched |= {str(r[0] or '').strip() for r in phone_pics} - {''}
+        touched |= _personsdata_changes(fetch(q.QUERY_PERSONSDATA_FIELDS))
+        if len(touched) > CUSTOMER_DELTA_MAX:
+            logger.warning('customer delta: %d customers touched at once — full read instead', len(touched))
+            return None
+        rows, phone_map = [], {}
+        pics = sorted(touched)
+        for i in range(0, len(pics), PIC_CHUNK):
+            chunk = pics[i:i + PIC_CHUNK]
+            rows += fetch(q.customers_by_pic_sql(len(chunk)), chunk)
+            for r in fetch(q.phones_by_pic_sql(len(chunk)), chunk):
+                pic, number = str(r[0] or '').strip(), str(r[1] or '').strip()
+                if pic and number:
+                    phone_map.setdefault(pic, []).append(number)
+    except Exception as exc:
+        logger.warning('customer delta read failed, falling back to a full read: %s', exc)
+        return None
+
+    branch_map = {b.softech_branch_id: b.id for b in Branch.objects.only('id', 'softech_branch_id')}
+    customers, no_pic, _ = tasks._build_customers(rows, phone_map, labels, branch_map)
+    if no_pic:
+        return None
+    fields = tasks._customer_update_fields()
+    current = {v[0]: v[1:] for v in Customer.objects.filter(softech_pic__in=[c.softech_pic for c in customers])
+               .values_list('softech_pic', *fields)}
+    changed = [c for c in customers if current.get(c.softech_pic) != tuple(getattr(c, f) for f in fields)]
+
+    new_max = {'dumped': sane_max(dumped, 21), 'trans': sane_max(trans, 20), 'phones': sane_max(phone_pics, 1)}
+    read = {'dumped': len(dumped), 'trans': len(trans), 'phones': len(phone_pics)}
+    now = timezone.now()
+    with transaction.atomic():               # the watermarks move with the rows they cover (§3.1)
+        tasks._write_customers(changed, [], fields)
+        for short, wm in marks.items():
+            if new_max[short] is not None and new_max[short] > _naive(wm.value_ts):
+                wm.value_ts = _aware(new_max[short])
+            wm.mode, wm.last_delta_at, wm.rows_last_delta = 'on', now, read[short]
+            wm.save()
+    tasks._merge_guests(None)
+    SyncLog.objects.create(sync_run=sync_run, table_name='localcustomers', records_processed=len(changed))
+    logger.info('Customers delta: %d read, %d changed', len(customers), len(changed))
+    return len(customers)

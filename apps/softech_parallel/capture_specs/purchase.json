@@ -1,0 +1,20 @@
+{
+ "tables": [
+  {"name": "stktransm", "key": ["branchcode", "doccode", "docnumber", "docdate"], "where": "branchcode = :branch and docdate >= convert(datetime, :since, 112)"},
+  {"name": "stktrans", "key": ["branchcode", "doccode", "docnumber", "docdate", "storecode", "itemcode", "dblitemflag"], "where": "branchcode = :branch and docdate >= convert(datetime, :since, 112)"},
+  {"name": "r3stktransm", "key": ["branchcode", "doccode", "docnumber", "docdate"], "where": "branchcode = :branch and docdate >= convert(datetime, :since, 112)"},
+  {"name": "r3stktrans", "key": ["branchcode", "doccode", "docnumber", "docdate", "storecode", "itemcode", "dblitemflag"], "where": "branchcode = :branch and docdate >= convert(datetime, :since, 112)"},
+  {"name": "temp_r_stk", "key": ["branchcode", "doccode", "docnumber", "docdate"], "where": "branchcode = :branch and docdate >= convert(datetime, :since, 112)"},
+  {"name": "stkbal", "key": ["storecode", "itemcode"], "where": "storecode = :store and itemcode in (:item)"},
+  {"name": "stkbalexpiry", "key": ["storecode", "itemcode", "itemexpirydate"], "where": "storecode = :store and itemcode in (:item)"},
+  {"name": "items", "key": ["itemcode"], "where": "itemcode in (:item)"},
+  {"name": "itemssuppliers", "key": ["itemcode", "suppcode"], "where": "itemcode in (:item)"},
+  {"name": "personsdata", "key": ["personcode"], "where": "personcode = :supplier"},
+  {"name": "lastdocnumbers", "key": ["branchcode"]},
+  {"name": "accdocnumbers", "key": ["acckey"]},
+  {"name": "acctrans", "key": ["ver_branch_l1", "accsno", "acclineno", "accitemcode"], "where": "acctransdate >= convert(datetime, :since, 112)"},
+  {"name": "sacctrans", "key": ["branchcode", "accsno", "acclineno", "bybranchcode"], "where": "acctransdate >= convert(datetime, :since, 112)"},
+  {"name": "costcenterstrans", "key": ["ver_branchcode", "ccsno"], "where": "docdate >= convert(datetime, :since, 112)"}
+ ],
+ "count_all_tables": true
+}
