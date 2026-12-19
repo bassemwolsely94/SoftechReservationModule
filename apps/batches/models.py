@@ -358,10 +358,13 @@ class PurchaseExpiryAuditRun(models.Model):
 
 class _TrackedExpiryManager(models.Manager):
     """Default manager: hides RD-5 placeholder rows (SOFTECH doccode '50' balance-with-no-expiry-detail,
-    whose date is a placeholder, not a real expiry). Use `StockExpiryBalance.all_rows` to see them."""
+    whose date is a placeholder, not a real expiry) and rows of a closed / pending branch — the sync stops
+    refreshing a branch once it closes, so what it left behind is stale (test branch B01: an old HQ copy
+    counted on top of HQ). Use `StockExpiryBalance.all_rows` to see them."""
 
     def get_queryset(self):
-        return super().get_queryset().filter(is_untracked=False)
+        from .store_roles import closed_nodes
+        return super().get_queryset().filter(is_untracked=False).exclude(branch_code__in=closed_nodes())
 
 
 class StockExpiryBalance(models.Model):
@@ -396,8 +399,8 @@ class StockExpiryBalance(models.Model):
 
     synced_at   = models.DateTimeField(auto_now_add=True, db_index=True)
 
-    objects  = _TrackedExpiryManager()      # real expiry rows only (every report reads this)
-    all_rows = models.Manager()             # incl. untracked placeholders
+    objects  = _TrackedExpiryManager()      # real expiry rows only on live branches (every report reads this)
+    all_rows = models.Manager()             # incl. untracked placeholders and closed branches
 
     def save(self, *args, **kwargs):
         if not self.store_role:

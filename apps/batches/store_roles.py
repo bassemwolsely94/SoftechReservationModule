@@ -88,17 +88,18 @@ def _role_map():
     return roles
 
 
-def _closed_nodes():
-    """Nodes whose every store is CLOSED: branches of kind closed or pending (a pending branch
-    is not live until classified — same rule as catalog.models.exclude_unsellable)."""
+def closed_nodes():
+    """Codes whose every store is CLOSED: branches of kind closed or pending (a pending branch
+    is not live until classified — same rule as catalog.models.exclude_unsellable). A lazy
+    queryset, so it can be a sub-select in a filter (no extra query)."""
     from apps.branches.models import Branch
-    return set(Branch.objects.filter(kind__in=(Branch.KIND_CLOSED, Branch.KIND_PENDING))
-               .values_list('softech_branch_id', flat=True))
+    return (Branch.objects.filter(kind__in=(Branch.KIND_CLOSED, Branch.KIND_PENDING))
+            .values_list('softech_branch_id', flat=True))
 
 
 def resolver():
     """A store_role(node, store) function with the map and closed branches loaded once — for loops."""
-    roles, closed = _role_map(), _closed_nodes()
+    roles, closed = _role_map(), set(closed_nodes())
 
     def role(node, store):
         node, store = str(node or '').strip(), str(store or '').strip()

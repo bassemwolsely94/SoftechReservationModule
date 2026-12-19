@@ -110,10 +110,13 @@ def _to_dec(v):
 
 
 def _node_conn(branch):
-    """Open the Sybase connection for a branch's node (HQ falls back to central)."""
+    """Open the Sybase connection for a branch's node. Only HQ may fall back to central: any other
+    branch with no address would be mirrored as a second copy of HQ's stock (test branch B01)."""
     from config.sybase import get_sybase_connection, get_branch_connection
     host = (branch.db_host or '').strip()
-    if not host:                       # HQ / central
+    if not host:
+        if not branch.is_hq:
+            raise ValueError(f'branch {branch.softech_branch_id} has no server address (db_host)')
         return get_sybase_connection()
     return get_branch_connection(host, branch.effective_db_port,
                                  branch.db_name or 'SOFTECHDB9')
