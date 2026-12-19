@@ -20,6 +20,7 @@ import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-quer
 import useHelpTab from '../help/useHelpTab'
 import MultiSelectFilter from '../components/MultiSelectFilter'
 import { notify } from '../components/ui'
+import useDebounce from '../hooks/useDebounce'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -91,15 +92,6 @@ function MarginBadge({ pct }) {
       {pct}%
     </span>
   )
-}
-
-function useDebounce(value, delay = 350) {
-  const [debounced, setDebounced] = useState(value)
-  useEffect(() => {
-    const t = setTimeout(() => setDebounced(value), delay)
-    return () => clearTimeout(t)
-  }, [value, delay])
-  return debounced
 }
 
 // ── ProductCard ────────────────────────────────────────────────────────────────

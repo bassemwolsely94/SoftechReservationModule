@@ -62,7 +62,7 @@ export default function NetworkBadge({ variant = 'desktop' }) {
     )
   }
   return (
-    <span data-tour="shell-network-badge" title={title}
+    <span data-tour="shell-network-badge" title={title} role="img" aria-label={title}
           className={`hidden md:inline-flex items-center gap-1 text-xs border rounded-full px-2.5 py-1 whitespace-nowrap ${TONE[p.tone]}`}>
       <span>{p.icon}</span>
       <span className="hidden 2xl:inline-block max-w-[9rem] truncate">

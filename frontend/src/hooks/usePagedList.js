@@ -75,18 +75,23 @@ export default function usePagedList({ queryKey, fetchPage, pageSize = 50, getKe
   // from the displayed pages, not query-core's hasNextPage (that reads the NEW key's state during a placeholder)
   const hasMore = !!lastPage?.next
 
-  // the last page is in but rows are missing (one moved or went between two page loads): re-read once
+  // The loaded pages are not one consistent list when (a) their counts disagree — the list changed between two page
+  // loads, or «load more» cancelled a running refetch and appended page N of the NEW list after page N-1 of the old
+  // one, which silently skips rows — or (b) the last page is in but rows < total. Either way re-read the loaded
+  // pages, once per (key, page count): a server that keeps changing cannot make this loop.
+  // (Chosen over «loadMore waits for the refetch»: that cannot see a change between two page loads.)
   const refetched = useRef('')
   const pageCount = pages ? pages.length : 0
   const keySig = JSON.stringify(queryKey)
+  const countsDisagree = !!lastPage && pages.some(p => p.count !== lastPage.count)
   useEffect(() => {
-    if (queryOptions.enabled === false || isPlaceholderData || isFetching || !lastPage || hasMore) return
-    if (rows.length >= total) return
+    if (queryOptions.enabled === false || isPlaceholderData || isFetching || !lastPage) return
+    if (!countsDisagree && (hasMore || rows.length >= total)) return
     const sig = `${keySig}|${pageCount}`
     if (refetched.current === sig) return
     refetched.current = sig
     refetch()
-  }, [queryOptions.enabled, isPlaceholderData, isFetching, lastPage, hasMore, rows.length, total, keySig, pageCount, refetch])
+  }, [queryOptions.enabled, isPlaceholderData, isFetching, lastPage, hasMore, countsDisagree, rows.length, total, keySig, pageCount, refetch])
 
   const loadMore = useCallback(() => {
     if (!hasMore || isFetchingNextPage || isPlaceholderData) return

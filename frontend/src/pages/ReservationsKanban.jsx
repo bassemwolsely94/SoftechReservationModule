@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import usePagedList, { pagedKey, pagedMapRows } from '../hooks/usePagedList'
+import { useDebouncedInput } from '../hooks/useDebounce'
 import ListCount from '../components/ListCount'
 import { reservationsApi, branchesApi } from '../api/client'
 import useAuthStore from '../store/authStore'
@@ -352,6 +353,8 @@ export default function ReservationsKanban() {
   const [filterPriority, setFilterPriority] = useState([])
   const [filterStatus, setFilterStatus] = useState([])
   const [search, setSearch] = useState('')
+  // the box shows typing at once; the board asks the server 350 ms after the last key
+  const [searchText, setSearchText] = useDebouncedInput(search, setSearch)
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
 
@@ -507,8 +510,8 @@ export default function ReservationsKanban() {
             placeholder="بحث..."
             aria-label="بحث في الحجوزات"
             data-tour="reservations-board-search"
-            value={search}
-            onChange={e => setSearch(e.target.value)}
+            value={searchText}
+            onChange={e => setSearchText(e.target.value)}
           />
 
           {/* Branch filter (CC/admin only) */}

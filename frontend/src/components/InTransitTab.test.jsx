@@ -99,25 +99,30 @@ describe('InTransitTab selection', () => {
     expect(bar().querySelector('[data-tour="transfers-transits-bulk-sheets"]')).toBeNull()
   })
 
-  it('Review 4: loading more rows keeps the ticks; the header box covers loaded rows only', async () => {
+  it('Review 4: the header box ticks the loaded rows only; loading more keeps those ticks and ticks nothing new', async () => {
     transitsApi.list.mockImplementation(async (params) => (params.page === 2
       ? { data: { count: 4, next: null, results: [mk(4)] } }
       : { data: { count: 4, next: '?page=2', results: ROWS } }))
     await renderTab()
     expect(screen.getByText(/المعروض 3 من 4/)).toBeTruthy()
-    fireEvent.click(box(1))
+    fireEvent.click(screen.getByLabelText('تحديد المعروض'))   // while hasMore is true
+    expect([1, 2, 3].map(n => box(n).checked)).toEqual([true, true, true])
+    expect(bar().textContent).toContain('3 محدد من 4 معروض')   // never «3 محدد من 3»
     fireEvent.click(screen.getByRole('button', { name: 'تحميل المزيد' }))
     await screen.findByText('DOC4')
-    expect(box(1).checked).toBe(true)                 // not cleared by the extra page
-    expect(bar().textContent).toContain('1 محدد من 4')
+    expect([1, 2, 3].map(n => box(n).checked)).toEqual([true, true, true])   // ticks unchanged
+    expect(box(4).checked).toBe(false)                 // the new row is not ticked
+    expect(bar().textContent).toContain('3 محدد من 4')
+    expect(bar().textContent).not.toContain('معروض')
     expect(screen.queryByRole('button', { name: 'تحميل المزيد' })).toBeNull()
     fireEvent.click(header())
     expect(bar().textContent).toContain('4 محدد من 4')
   })
 
-  it('the first request asks for page 1 at the screen size and the count says shown of total', async () => {
+  it('the first request asks for page 1 at the screen size and the count line shows the total', async () => {
     await renderTab()
     expect(transitsApi.list).toHaveBeenCalledWith(expect.objectContaining({ page: 1, page_size: 200 }), expect.anything())
+    expect(screen.getByTestId('list-count').textContent).toContain('الإجمالي 3')
   })
 
   it('Fix 6: the header box is worded «تحديد المعروض» while more rows exist', async () => {
@@ -129,5 +134,21 @@ describe('InTransitTab selection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'تحميل المزيد' }))
     await screen.findByText('DOC4')
     expect(screen.getByLabelText('تحديد الكل')).toBeTruthy()
+  })
+
+  it('Item 6: over 30 ticked orders both sheet buttons are disabled and say «الحد الأقصى 30 إذن»', async () => {
+    const many = Array.from({ length: 31 }, (_, i) => mk(i + 1))
+    transitsApi.list.mockResolvedValue({ data: { count: 31, next: null, results: many } })
+    await renderTab()
+    fireEvent.click(header())                                   // 31 ticked
+    const pick = bar().querySelector('[data-tour="transfers-transits-bulk-sheets"]')
+    const stock = bar().querySelector('[data-tour="transfers-transits-bulk-stocking"]')
+    expect(pick.disabled).toBe(true)
+    expect(stock.disabled).toBe(true)
+    expect(bar().textContent).toContain('الحد الأقصى 30 إذن')
+    fireEvent.click(box(31))                                    // back to 30
+    expect(pick.disabled).toBe(false)
+    expect(stock.disabled).toBe(false)
+    expect(bar().textContent).not.toContain('الحد الأقصى 30 إذن')
   })
 })

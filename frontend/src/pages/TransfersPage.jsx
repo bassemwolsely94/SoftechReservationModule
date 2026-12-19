@@ -1,7 +1,8 @@
-import { Fragment, useState, useEffect } from 'react'
+import { Fragment, useState, useEffect, useCallback } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import usePagedList from '../hooks/usePagedList'
+import { useDebouncedInput } from '../hooks/useDebounce'
 import ListCount from '../components/ListCount'
 import { transfersApi, branchesApi } from '../api/client'
 import useAuthStore from '../store/authStore'
@@ -197,6 +198,9 @@ export default function TransfersPage() {
     search: '', date_from: '', date_to: '',
   })
   const [ordering, setOrdering] = useState('')
+  // the search box shows typing at once and asks the server 350 ms after the last key
+  const commitSearch = useCallback(v => setFilters(f => ({ ...f, search: v })), [])
+  const [searchText, setSearchText, resetSearchText] = useDebouncedInput(filters.search, commitSearch)
 
   const userBranchId = user?.branch_id
 
@@ -329,8 +333,8 @@ export default function TransfersPage() {
         {/* Row 3: search + branch + date filters */}
         <div className="flex gap-2 mt-2 flex-wrap items-center" data-tour="transfers-list-filters">
           <input className="input-field w-48 text-xs" placeholder="🔍 بحث برقم الطلب..." data-tour="transfers-list-search"
-            value={filters.search}
-            onChange={e => setFilters(f => ({ ...f, search: e.target.value }))} />
+            value={searchText}
+            onChange={e => setSearchText(e.target.value)} />
 
           <BranchSelect
             size="sm"
@@ -363,7 +367,7 @@ export default function TransfersPage() {
 
           {activeFiltersCount > 0 && (
             <button className="btn-secondary text-xs px-3"
-              onClick={() => setFilters(f => ({ ...f, search: '', requesting_branch: '', supplying_branch: '', date_from: '', date_to: '' }))}>
+              onClick={() => { resetSearchText(); setFilters(f => ({ ...f, search: '', requesting_branch: '', supplying_branch: '', date_from: '', date_to: '' })) }}>
               مسح الفلاتر ({activeFiltersCount})
             </button>
           )}

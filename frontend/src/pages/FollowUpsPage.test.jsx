@@ -154,15 +154,21 @@ describe('FollowUpsPage list paging', () => {
     expect(screen.queryByRole('button', { name: 'تحميل المزيد' })).toBeNull()
   })
 
-  it('Fix 6: while more rows exist the select-all box is worded «تحديد المعروض» and ticks loaded rows only', async () => {
+  it('Fix 6: while more rows exist the select-all box is worded «تحديد المعروض», ticks loaded rows only, and loading more keeps them', async () => {
     followupsApi.list.mockImplementation(async (params) => (params.page === 2
       ? { data: { count: 4, next: null, results: [mk(4)] } }
       : { data: { count: 4, next: '?page=2', results: ROWS } }))
     await openList()
-    expect(screen.getByLabelText('تحديد المعروض')).toBeTruthy()
     expect(screen.queryByLabelText('تحديد الكل')).toBeNull()
+    fireEvent.click(screen.getByLabelText('تحديد المعروض'))
+    expect([1, 2, 3].map(n => box(n).checked)).toEqual([true, true, true])
+    expect(bar().textContent).toContain('3 محدد من 4 معروض')
     fireEvent.click(screen.getByRole('button', { name: 'تحميل المزيد' }))
     await screen.findByText('عميل 4')
+    expect([1, 2, 3].map(n => box(n).checked)).toEqual([true, true, true])
+    expect(box(4).checked).toBe(false)
+    expect(bar().textContent).toContain('3 محدد من 4')
+    expect(bar().textContent).not.toContain('معروض')
     expect(screen.getByLabelText('تحديد الكل')).toBeTruthy()
   })
 })

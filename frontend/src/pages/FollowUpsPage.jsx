@@ -2589,7 +2589,8 @@ export default function FollowUpsPage() {
 
       {/* ── Feature 10: batch action bar (wave 2a: the shared SelectionBar, only once rows are ticked) ── */}
       {viewMode === 'list' && (
-        <SelectionBar selection={sel} testId="followups-bulk-bar">
+        <SelectionBar selection={tasksHasMore ? { ...sel, label: `${sel.count} محدد من ${tasksTotal.toLocaleString('en-US')} معروض` } : sel}
+          shownOnly={tasksHasMore} testId="followups-bulk-bar">
           <div className="flex w-full flex-wrap items-center gap-2" data-tour="followups-tasks-bulk" dir="rtl">
 
             {/* Inline preset picker — shown when apply_preset is active */}

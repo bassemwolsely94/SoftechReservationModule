@@ -191,4 +191,63 @@ describe('usePagedList', () => {
     expect(result.current.isError).toBe(false)
     expect(ids(result.current.rows)).toEqual([1, 2])
   })
+
+  // item 1 of the whole-branch review: pages read from two versions of the list leave a silent gap
+  const delay = ms => new Promise(r => setTimeout(r, ms))
+  const liveServer = (all, size) => vi.fn(async (page) => {
+    await delay(15)
+    const start = (page - 1) * size
+    const list = all()
+    return { count: list.length, next: start + size < list.length ? 'n' : null, results: list.slice(start, start + size) }
+  })
+
+  it('Branch-1: rows leave the list, then «load more» is pressed during the refetch — no row is skipped', async () => {
+    let data = [1, 2, 3, 4, 5, 6].map(row)
+    const fetchPage = liveServer(() => data, 2)
+    const { result, qc } = setup(fetchPage)
+    await waitFor(() => expect(result.current.rows).toHaveLength(2))
+    data = [3, 4, 5, 6].map(row)                      // rows 1 and 2 left the filter (a bulk action)
+    act(() => { qc.invalidateQueries({ queryKey: ['t'] }) })      // the refetch starts…
+    act(() => { result.current.loadMore() })                       // …and «load more» cancels it
+    await waitFor(() => expect(ids(result.current.rows)).toEqual([3, 4, 5, 6]), { timeout: 3000 })
+    expect(result.current.total).toBe(4)
+  })
+
+  it('Branch-1: the list changes between two page loads (no refetch) — the counts disagree, so it heals', async () => {
+    let data = [1, 2, 3, 4, 5, 6].map(row)
+    const fetchPage = liveServer(() => data, 2)
+    const { result } = setup(fetchPage)
+    await waitFor(() => expect(result.current.rows).toHaveLength(2))
+    data = [3, 4, 5, 6].map(row)
+    await act(async () => { result.current.loadMore() })
+    await waitFor(() => expect(ids(result.current.rows)).toEqual([3, 4, 5, 6]), { timeout: 3000 })
+  })
+
+  it('Branch-1: counts that change on every read cause a bounded number of requests', async () => {
+    let n = 10
+    const fetchPage = vi.fn(async (page) => {
+      await delay(10)
+      n += 1
+      return { count: n, next: page < 3 ? 'n' : null, results: [row(page * 100 + n)] }
+    })
+    const { result } = setup(fetchPage)
+    await waitFor(() => expect(result.current.rows).toHaveLength(1))
+    await act(async () => { result.current.loadMore() })
+    await waitFor(() => expect(result.current.rows.length).toBeGreaterThan(1))
+    await delay(400)
+    const settled = fetchPage.mock.calls.length
+    await delay(400)
+    expect(fetchPage.mock.calls.length).toBe(settled)       // nothing keeps requesting
+    expect(settled).toBeLessThanOrEqual(8)
+  })
+
+  it('Branch-1: a normal load-more (counts agree) makes no extra requests', async () => {
+    const fetchPage = liveServer(() => [1, 2, 3, 4].map(row), 2)
+    const { result } = setup(fetchPage)
+    await waitFor(() => expect(result.current.rows).toHaveLength(2))
+    await act(async () => { result.current.loadMore() })
+    await waitFor(() => expect(result.current.rows).toHaveLength(4))
+    await delay(200)
+    expect(fetchPage).toHaveBeenCalledTimes(2)
+  })
 })

@@ -391,6 +391,7 @@ export default function Layout() {
               data-tour="general-dashboard-search"
               onClick={() => window.dispatchEvent(new Event('palette:open'))}
               title="بحث شامل (Ctrl+K)"
+              aria-label="بحث شامل (Ctrl+K)"
               className="hidden sm:flex items-center gap-2 text-xs text-faint bg-surface-2 hover:bg-surface-3 border border-line rounded-lg px-2.5 py-1.5 transition-colors"
             >
               <span>🔎</span>

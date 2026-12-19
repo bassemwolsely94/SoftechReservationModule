@@ -346,8 +346,8 @@ SCREENS = [
                  '• «⬛ كانبان»: الأعمدة حسب الحالة — أسرع للمتابعة اليومية.\n• «☰ قائمة»: بتفتح شاشة الجدول، وفيها تحديد حجوزات كتير وتغيير حالتها مرة واحدة والتصدير لـ Excel.',
                  '• "⬛ Kanban": columns by status — quickest for daily follow-up.\n• "☰ List": opens the table screen, where you can select many reservations, change their status at once and export to Excel.')},
             {'target': 'reservations-board-search', 'label': T('بحث...', 'Search...'),
-             'text': T('ابحث برقم الحجز أو اسم العميل أو رقم الهاتف أو اسم الصنف.',
-                       'Search by reservation number, customer name, phone number or item name.'),
+             'text': T('ابحث برقم الحجز أو العميل أو الهاتف أو الصنف؛ بيشتغل بعد ما توقف كتابة لحظة.',
+                       'Search by reservation number, customer, phone or item; it runs a moment after you stop typing.'),
              'when': T('أسرع طريقة لما العميل يتصل يسأل على حجزه.', 'The fastest way when a customer calls to ask about their reservation.'),
              'more': T(
                  'بيدوّر في اسم وهاتف التواصل، اسم وهاتف العميل، واسم الصنف أو كوده. جنبه فلاتر الفرع (للكول سنتر والمدير) والأولوية والتاريخ من/إلى.',
