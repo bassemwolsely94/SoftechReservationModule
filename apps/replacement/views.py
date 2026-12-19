@@ -23,8 +23,9 @@ from .serializers import (CaseDetailSerializer, CaseListSerializer, ExceptionSer
                           RuleSerializer, RunSerializer)
 from apps.catalog.wildcard import wq
 from core.multi_filter import filter_in, multi_values
-from core.sort_ordering import explicit_order_by
+from core.sort_ordering import explicit_order_by, staff_name_key
 from core.sort_rank import branch_label, choice_rank
+from core.stable_ordering import StableOrderingMixin
 
 
 def _staff(request):
@@ -546,11 +547,12 @@ class ReplacementRuleViewSet(viewsets.ReadOnlyModelViewSet):
         return Response(RuleSerializer(new).data, status=status.HTTP_201_CREATED)
 
 
-class ReplacementGrantViewSet(viewsets.ModelViewSet):
+class ReplacementGrantViewSet(StableOrderingMixin, viewsets.ModelViewSet):
     """Per-employee grants (admin only to change; supervisors may read)."""
     permission_classes = [CanUseReplacement]
     serializer_class = GrantSerializer
-    queryset = ReplacementGrant.objects.select_related('staff__user')
+    # by the name the row shows; two people can share one, so the mixin adds pk
+    queryset = ReplacementGrant.objects.select_related('staff__user').order_by(staff_name_key('staff'))
 
     def _admin(self):
         s = _staff(self.request)

@@ -8,6 +8,8 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from core.stable_ordering import StableOrderingMixin
+
 from apps.catalog.wildcard import wq
 from apps.catalog.models import Item
 from apps.users.models import StaffProfile
@@ -189,12 +191,12 @@ class FollowUpProtocolViewSet(viewsets.ModelViewSet):
 # ItemIngredientMap
 # ─────────────────────────────────────────────────────────────────────────────
 
-class ItemIngredientMapViewSet(viewsets.ModelViewSet):
+class ItemIngredientMapViewSet(StableOrderingMixin, viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated, CHRONIC, RouteModuleDeletePermission]
     serializer_class   = ItemIngredientMapSerializer
     queryset = ItemIngredientMap.objects.select_related(
         'item', 'active_ingredient', 'mapped_by__user'
-    ).all()
+    ).order_by('item_id', '-is_primary')   # an item's rows together, main ingredient first; the mixin adds pk
 
     def get_queryset(self):
         qs = super().get_queryset()

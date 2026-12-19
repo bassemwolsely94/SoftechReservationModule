@@ -13,6 +13,7 @@ from rest_framework.views import APIView
 from apps.catalog.wildcard import wq
 from apps.pbx.models import AgentExtension, PBXQueue, CallSession, PBXEvent, PBXBridgeStatus
 from core.errors import public_error
+from core.stable_ordering import StableOrderingMixin
 from apps.pbx.serializers import (
     AgentExtensionSerializer, PBXQueueSerializer,
     CallSessionSerializer, PBXEventSerializer,
@@ -101,10 +102,10 @@ class AgentExtensionDetailView(generics.RetrieveUpdateAPIView):
         _audit_extension('pbx_extension_updated', self.request, ext, before)
 
 
-class QueueListView(generics.ListAPIView):
+class QueueListView(StableOrderingMixin, generics.ListAPIView):
     serializer_class   = PBXQueueSerializer
     permission_classes = [IsAuthenticated, PBX]
-    queryset           = PBXQueue.objects.filter(is_active=True)
+    queryset           = PBXQueue.objects.filter(is_active=True).order_by('name')
 
 
 class CallSessionListView(generics.ListAPIView):

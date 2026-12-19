@@ -19,6 +19,7 @@ from core.multi_filter import filter_in, multi_ids, multi_values
 from core.permissions import matrix_permission
 from core.sort_ordering import explicit_order_by, staff_name_key
 from core.sort_rank import branch_label, choice_rank, label_sort
+from core.stable_ordering import StableOrderingMixin
 
 from .models import (
     OperationalTask, TaskAssignment, TaskItem,
@@ -735,7 +736,9 @@ def _schedules(request, writing=False):
     return qs.filter(q)
 
 
-class TaskScheduleListCreateView(generics.ListCreateAPIView):
+class TaskScheduleListCreateView(StableOrderingMixin, generics.ListCreateAPIView):
+    # The mixin also restores the model's order by name: Django drops Meta.ordering from a GROUP BY query
+    # (the Count below), so the list came back in no order at all.
     permission_classes = [IsAuthenticated, TASKS]
     serializer_class = TaskScheduleSerializer
     filter_backends = []   # ordering is applied in get_queryset (the default OrderingFilter would re-sort by raw column)

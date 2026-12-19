@@ -25,6 +25,7 @@ from rest_framework.response import Response
 
 from core.sort_ordering import NullsLastOrderingFilter, staff_name_key
 from core.sort_rank import choice_rank, label_sort, text_or
+from core.stable_ordering import StableOrderingMixin
 from .models import (
     LeaveType, LeaveBalance, LeaveRequest,
     ShiftTemplate, ShiftAssignment,
@@ -111,7 +112,7 @@ class LeaveTypeViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
 
 # ── Leave balances ─────────────────────────────────────────────────────────────
 
-class LeaveBalanceViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
+class LeaveBalanceViewSet(StableOrderingMixin, mixins.ListModelMixin, viewsets.GenericViewSet):
     """
     GET /api/hr/leave-balances/          — my balances
     GET /api/hr/leave-balances/?staff=X  — admin/supervisor: another employee
@@ -122,9 +123,11 @@ class LeaveBalanceViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
     def get_queryset(self):
         profile    = _profile(self.request)
         target_id  = self.request.query_params.get('staff')
+        # newest year first, so a long history never pushes this year's balance off page one
+        qs = LeaveBalance.objects.select_related('leave_type').order_by('-year', 'leave_type_id')
         if target_id and _is_manager(profile):
-            return LeaveBalance.objects.filter(staff_id=target_id).select_related('leave_type')
-        return LeaveBalance.objects.filter(staff=profile).select_related('leave_type')
+            return qs.filter(staff_id=target_id)
+        return qs.filter(staff=profile)
 
 
 # ── Leave requests ─────────────────────────────────────────────────────────────
@@ -429,7 +432,8 @@ class PermitViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
 
 # ── Shift templates (admin/supervisor) ─────────────────────────────────────────
 
-class ShiftTemplateViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
+class ShiftTemplateViewSet(StableOrderingMixin,
+                            mixins.ListModelMixin, mixins.RetrieveModelMixin,
                             mixins.CreateModelMixin, mixins.UpdateModelMixin,
                             viewsets.GenericViewSet):
     """GET/POST/PATCH /api/hr/shifts/"""
@@ -437,7 +441,7 @@ class ShiftTemplateViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
     serializer_class   = ShiftTemplateSerializer
 
     def get_queryset(self):
-        qs = ShiftTemplate.objects.select_related('branch')
+        qs = ShiftTemplate.objects.select_related('branch').order_by('start_time', 'name')
         if self.request.query_params.get('branch'):
             qs = qs.filter(branch_id=self.request.query_params['branch'])
         return qs.filter(is_active=True)
