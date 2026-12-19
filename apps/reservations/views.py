@@ -17,6 +17,7 @@ from apps.customers import access as _ca   # UAT W4: the phone rule for export /
 from core import branch_scope
 from core.export_safety import neutralise_formulas
 from core.multi_filter import filter_in, multi_ids, multi_values
+from core.pagination import ListPagination
 from core.sort_ordering import NullsLastOrderingFilter
 from core.sort_rank import choice_rank, text_or
 
@@ -116,6 +117,7 @@ class ReservationsPermission(BasePermission):
 
 class ReservationViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated, ReservationsPermission]
+    pagination_class = ListPagination   # the board asks for 500 rows (?page_size=, max 500); branch scope unchanged
     filter_backends = [DjangoFilterBackend, WildcardSearchFilter, NullsLastOrderingFilter]
     filterset_class = ReservationFilter
     search_fields = [

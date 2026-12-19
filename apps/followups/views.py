@@ -37,6 +37,7 @@ from . import services
 from apps.catalog.wildcard import wq
 from core import branch_scope
 from core.multi_filter import filter_in, multi_ids, multi_values
+from core.pagination import ListPagination
 from apps.customers import access as _ca   # Batch 5b
 from core.errors import public_error
 
@@ -81,6 +82,7 @@ class ChronicMedicationProfileViewSet(viewsets.ModelViewSet):
 
 class FollowUpTaskViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated, FOLLOWUPS]
+    pagination_class   = ListPagination   # the screen asks for 100 rows (?page_size=, max 500); every ordering below ends in 'pk'
     # No view default: get_queryset sorts every case itself (?ordering=, by_score, by_priority,
     # default). A view `ordering` would make the global OrderingFilter re-sort and undo it.
     ordering           = None
@@ -109,6 +111,7 @@ class FollowUpTaskViewSet(viewsets.ModelViewSet):
             'item', 'branch',
             'assigned_to__user', 'created_by__user', 'pinned_by__user',
             'chronic_profile', 'call_list',
+            'demand_record',   # the list card shows demand_number: one join, not one query per row at 500 rows
         ).prefetch_related('assignments__staff__user')
         # Batch 5: the one branch helper — all-branch roles (incl. supervisor / quality manager,
         # B-3) see every branch; branch staff home + allowed − restricted; fail-closed.

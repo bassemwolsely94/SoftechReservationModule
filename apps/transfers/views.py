@@ -18,6 +18,7 @@ from apps.branches.models import HQNotConfigured
 from .models import TransferRequest, TransferRequestItem, TransferRequestMessage
 from apps.notifications.phone_alerts import hooks as phone_alert_hooks
 from core import branch_scope
+from core.pagination import ListPagination
 from core.sort_ordering import NullsLastOrderingFilter, explicit_order_by, staff_name_key
 from core.sort_rank import branch_label, choice_rank
 from core.errors import public_error
@@ -178,6 +179,7 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
     """
 
     permission_classes  = [IsAuthenticated, TRANSFERS, RouteModuleDeletePermission]
+    pagination_class    = ListPagination   # the screen asks for 500 rows (?page_size=, max 500); NullsLastOrderingFilter ends in pk
     filter_backends     = [DjangoFilterBackend, WildcardSearchFilter, NullsLastOrderingFilter]
     filterset_fields    = ['status', 'requesting_branch', 'supplying_branch']
     search_fields       = [
@@ -193,11 +195,17 @@ class TransferRequestViewSet(viewsets.ModelViewSet):
         qs = TransferRequest.objects.select_related(
             'requesting_branch', 'supplying_branch',
             'created_by__user', 'reviewed_by__user',
-        ).prefetch_related(
-            'items__item',
-            'items__lots',
-            'messages__created_by__user',
         )
+        if self.action == 'list':
+            # the list row only counts its lines (TransferRequestListSerializer.total_items reads len(items));
+            # lots, item names and chatter are the detail's — at 500 rows they are 3 wasted queries of big sets
+            qs = qs.prefetch_related('items')
+        else:
+            qs = qs.prefetch_related(
+                'items__item',
+                'items__lots',
+                'messages__created_by__user',
+            )
 
         qs = _visible_transfers(qs, self.request.user).annotate(
             requesting_sort=branch_label('requesting_branch'),
