@@ -107,7 +107,7 @@ describe('InTransitTab selection', () => {
     expect(screen.getByText(/المعروض 3 من 4/)).toBeTruthy()
     fireEvent.click(screen.getByLabelText('تحديد المعروض'))   // while hasMore is true
     expect([1, 2, 3].map(n => box(n).checked)).toEqual([true, true, true])
-    expect(bar().textContent).toContain('3 محدد من 4 معروض')   // never «3 محدد من 3»
+    expect(bar().textContent).toContain('3 محدد من 3 معروض (الإجمالي 4)')   // the loaded count, then the real total
     fireEvent.click(screen.getByRole('button', { name: 'تحميل المزيد' }))
     await screen.findByText('DOC4')
     expect([1, 2, 3].map(n => box(n).checked)).toEqual([true, true, true])   // ticks unchanged

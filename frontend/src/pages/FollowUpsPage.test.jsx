@@ -162,7 +162,7 @@ describe('FollowUpsPage list paging', () => {
     expect(screen.queryByLabelText('تحديد الكل')).toBeNull()
     fireEvent.click(screen.getByLabelText('تحديد المعروض'))
     expect([1, 2, 3].map(n => box(n).checked)).toEqual([true, true, true])
-    expect(bar().textContent).toContain('3 محدد من 4 معروض')
+    expect(bar().textContent).toContain('3 محدد من 3 معروض (الإجمالي 4)')
     fireEvent.click(screen.getByRole('button', { name: 'تحميل المزيد' }))
     await screen.findByText('عميل 4')
     expect([1, 2, 3].map(n => box(n).checked)).toEqual([true, true, true])

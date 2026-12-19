@@ -78,7 +78,9 @@ export default function usePagedList({ queryKey, fetchPage, pageSize = 50, getKe
   // The loaded pages are not one consistent list when (a) their counts disagree — the list changed between two page
   // loads, or «load more» cancelled a running refetch and appended page N of the NEW list after page N-1 of the old
   // one, which silently skips rows — or (b) the last page is in but rows < total. Either way re-read the loaded
-  // pages, once per (key, page count): a server that keeps changing cannot make this loop.
+  // pages, once per (key, page count) until they agree again: a list that never becomes consistent gets one heal per page
+  // count, so a server that keeps changing cannot make this loop. A heal that failed on the network is tried again at
+  // the next load-more (the page count changes).
   // (Chosen over «loadMore waits for the refetch»: that cannot see a change between two page loads.)
   const refetched = useRef('')
   const pageCount = pages ? pages.length : 0
@@ -86,7 +88,10 @@ export default function usePagedList({ queryKey, fetchPage, pageSize = 50, getKe
   const countsDisagree = !!lastPage && pages.some(p => p.count !== lastPage.count)
   useEffect(() => {
     if (queryOptions.enabled === false || isPlaceholderData || isFetching || !lastPage) return
-    if (!countsDisagree && (hasMore || rows.length >= total)) return
+    if (!countsDisagree && (hasMore || rows.length >= total)) {
+      refetched.current = ''   // consistent (and settled): a later disagreement may be healed again
+      return
+    }
     const sig = `${keySig}|${pageCount}`
     if (refetched.current === sig) return
     refetched.current = sig

@@ -1294,7 +1294,7 @@ export default function InTransitTab({ openId = null, onOpenConsumed }) {
       )}
 
       {/* Selection bar (wave 2a): the two sheet exports, only once rows are ticked */}
-      <SelectionBar selection={hasMore ? { ...sel, label: `${sel.count} محدد من ${total.toLocaleString('en-US')} معروض` } : sel}
+      <SelectionBar selection={hasMore ? { ...sel, label: `${sel.count} محدد من ${sel.total.toLocaleString('en-US')} معروض (الإجمالي ${total.toLocaleString('en-US')})` } : sel}
         shownOnly={hasMore} testId="transits-bulk-bar">
         <button
           data-tour="transfers-transits-bulk-sheets"

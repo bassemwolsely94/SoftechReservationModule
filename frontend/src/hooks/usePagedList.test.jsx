@@ -250,4 +250,31 @@ describe('usePagedList', () => {
     await delay(200)
     expect(fetchPage).toHaveBeenCalledTimes(2)
   })
+
+  it('Branch-2: a second disagreement at the same page count heals again (the guard clears once the pages agree)', async () => {
+    // scripted reads: [count, ids] per call, in order
+    const script = [
+      [6, [1, 2]],                 // page 1
+      [4, [5, 6]],                 // load more: page 2 of a NEW list   → counts 6 vs 4 → heal #1
+      [4, [3, 4]], [4, [5, 6]],    // heal #1: consistent
+      [5, [3, 4]], [4, [5, 6]],    // poll: the list changed between the two reads  → counts 5 vs 4 → heal #2
+      [4, [3, 4]], [4, [5, 6]],    // heal #2: consistent
+    ]
+    let i = 0
+    const fetchPage = vi.fn(async (page) => {
+      await delay(10)
+      const [count, results] = script[Math.min(i++, script.length - 1)]
+      return { count, next: page === 1 ? 'n' : null, results: results.map(row) }
+    })
+    const { result, qc } = setup(fetchPage)
+    await waitFor(() => expect(result.current.rows).toHaveLength(2))
+    await act(async () => { result.current.loadMore() })
+    await waitFor(() => expect(fetchPage.mock.calls.length).toBe(4), { timeout: 3000 })   // healed once
+    await delay(100)
+    await act(async () => { await qc.invalidateQueries({ queryKey: ['t'] }) })
+    await waitFor(() => expect(fetchPage.mock.calls.length).toBe(8), { timeout: 3000 })   // healed a second time
+    await delay(100)
+    expect(ids(result.current.rows)).toEqual([3, 4, 5, 6])
+    expect(fetchPage.mock.calls.length).toBe(8)
+  })
 })
