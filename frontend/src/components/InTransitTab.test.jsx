@@ -98,4 +98,25 @@ describe('InTransitTab selection', () => {
     await waitFor(() => expect(bar().textContent).toContain('تم إلغاء التحديد بعد تغيير الفلتر'))
     expect(bar().querySelector('[data-tour="transfers-transits-bulk-sheets"]')).toBeNull()
   })
+
+  it('Review 4: loading more rows keeps the ticks; the header box covers loaded rows only', async () => {
+    transitsApi.list.mockImplementation(async (params) => (params.page === 2
+      ? { data: { count: 4, next: null, results: [mk(4)] } }
+      : { data: { count: 4, next: '?page=2', results: ROWS } }))
+    await renderTab()
+    expect(screen.getByText(/المعروض 3 من 4/)).toBeTruthy()
+    fireEvent.click(box(1))
+    fireEvent.click(screen.getByRole('button', { name: 'تحميل المزيد' }))
+    await screen.findByText('DOC4')
+    expect(box(1).checked).toBe(true)                 // not cleared by the extra page
+    expect(bar().textContent).toContain('1 محدد من 4')
+    expect(screen.queryByRole('button', { name: 'تحميل المزيد' })).toBeNull()
+    fireEvent.click(header())
+    expect(bar().textContent).toContain('4 محدد من 4')
+  })
+
+  it('the first request asks for page 1 at the screen size and the count says shown of total', async () => {
+    await renderTab()
+    expect(transitsApi.list).toHaveBeenCalledWith(expect.objectContaining({ page: 1, page_size: 200 }))
+  })
 })

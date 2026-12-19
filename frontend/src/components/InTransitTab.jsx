@@ -32,6 +32,8 @@ import BranchMultiSelect from './BranchMultiSelect'
 import SavedViewsMenu from './SavedViewsMenu'
 import useSavedViews from '../hooks/useSavedViews'
 import useRowSelection from '../hooks/useRowSelection'
+import usePagedList from '../hooks/usePagedList'
+import ListCount from './ListCount'
 import SelectAllBox from './SelectAllBox'
 import SelectionBar from './SelectionBar'
 
@@ -1143,13 +1145,16 @@ export default function InTransitTab({ openId = null, onOpenConsumed }) {
   })
 
   // Main grid data
-  const { data: items = [], isLoading, isFetching } = useQuery({
+  const { rows: items, total, hasMore, loadMore, isLoadingMore, isLoading, isFetching } = usePagedList({
     queryKey: ['in-transit', filters, orderingParam],
-    queryFn: () => transitsApi.list({
+    pageSize: 200,
+    getKey: transitKey,
+    fetchPage: (page, pageSize) => transitsApi.list({
       ...filterParams(filters),
-      page_size: 200,
+      page,
+      page_size: pageSize,
       ordering: orderingParam,
-    }).then(r => r.data.results || r.data),
+    }).then(r => r.data),
     refetchInterval: 60_000,
   })
 
@@ -1218,9 +1223,9 @@ export default function InTransitTab({ openId = null, onOpenConsumed }) {
       {/* Sub-header: counts + sync button */}
       <div className="bg-white border-b border-gray-100 px-6 py-2.5 flex items-center gap-3">
         <div className="text-sm text-gray-600">
-          <span className="font-bold text-gray-900">{inTransitCount}</span> قيد النقل
+          <span className="font-bold text-gray-900">{inTransitCount}</span> قيد النقل{hasMore ? ' من المعروض' : ''}
           {criticalCount > 0 && (
-            <span className="text-red-600 font-bold mr-3">· {criticalCount} حرج 🚨</span>
+            <span className="text-red-600 font-bold mr-3">· {criticalCount} حرج 🚨{hasMore ? ' من المعروض' : ''}</span>
           )}
           {isFetching && <span className="text-gray-400 text-xs mr-2">(يتم التحديث...)</span>}
         </div>
@@ -1276,6 +1281,12 @@ export default function InTransitTab({ openId = null, onOpenConsumed }) {
           sort={sort}
           onSort={handleSort}
         />
+      )}
+
+      {!isLoading && items.length > 0 && (
+        <div className="px-6 py-2">
+          <ListCount shown={items.length} total={total} hasMore={hasMore} onMore={loadMore} busy={isLoadingMore} />
+        </div>
       )}
 
       {/* Selection bar (wave 2a): the two sheet exports, only once rows are ticked */}

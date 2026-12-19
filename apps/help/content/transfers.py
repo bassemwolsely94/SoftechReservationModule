@@ -1,5 +1,10 @@
 from . import T
 
+# list cap fix (2026-12-19): long lists load in pages and say how many rows exist
+_LIST_COUNT_TIP = T(
+    'القوائم الطويلة بتتحمّل على دفعات: السطر تحت القائمة بيقول «المعروض س من ص» وزر «تحميل المزيد» يجيب الدفعة اللي بعدها؛ التحديد والصفوف اللي اتنفذت بتفضل زي ما هي. أي رقم «من المعروض» معناه عدد الصفوف المحمّلة بس، مش الإجمالي.',
+    'Long lists load in pages: the line under the list says "Shown n of N" and "Load more" brings the next batch; your ticks and acted rows stay as they are. A number marked "of the shown rows" counts only the loaded rows, not the total.')
+
 # grid wave 2 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
 _COLUMN_DRAG_TIP = T(
     'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
@@ -628,7 +633,7 @@ SCREENS = [
             T('«تم التجهيز» = الفرع المصدر جهّز الشحنة وتنتظر الإدخال في SOFTECH؛ وزر «🛣 مسارات التحويل» يفتح جدول مسار كل زوج فروع.',
               '"Packed" = the supplying branch has packed the shipment and it waits for entry in SOFTECH; the "🛣 Transfer routes" button opens the route table for each branch pair.'),
         ],
-        'tips': [_COLUMN_DRAG_TIP, T('الفرع بيشوف التحويل لو هو الطالب أو المورّد. المشرف ومدير الجودة بيشوفوا كل التحويلات، لكن الموافقة والإرسال والاستلام بتفضل لموظفي الفرعين والإدارة. تعديل أو حذف الطلب للفرع الطالب بس.', "A branch sees a transfer when it is the requesting or the supplying side. Supervisors and the quality manager see every transfer, but approving, sending and receiving stay with the two branches' staff and HQ. Only the requesting branch edits or deletes the request."),
+        'tips': [_LIST_COUNT_TIP, _COLUMN_DRAG_TIP, T('الفرع بيشوف التحويل لو هو الطالب أو المورّد. المشرف ومدير الجودة بيشوفوا كل التحويلات، لكن الموافقة والإرسال والاستلام بتفضل لموظفي الفرعين والإدارة. تعديل أو حذف الطلب للفرع الطالب بس.', "A branch sees a transfer when it is the requesting or the supplying side. Supervisors and the quality manager see every transfer, but approving, sending and receiving stay with the two branches' staff and HQ. Only the requesting branch edits or deletes the request."),
             T('الطلب لا يؤثر على المخزون حتى يُصدر فعلاً في SOFTECH.', 'A request does not affect stock until it is actually issued in SOFTECH.'),
         ],
         'related': ['transfers.new', 'transfers.detail', 'transfers.transits'],
@@ -694,8 +699,8 @@ SCREENS = [
              'when': T('لما الشريط يقول إن البيانات قديمة وإنت محتاج أرقام دلوقتي.', 'When the bar says the data is old and you need current figures.'),
              'open_hint': T('للمدير ومسؤول النظام بس.', 'Admins and system staff only.')},
         ],
-        'updated': '2026-12-17',
-        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
+        'updated': '2026-12-19',
+        'change_note': T('القائمة بتقول دلوقتي كام صف موجود فعلاً («المعروض س من ص») وفيها «تحميل المزيد» بدل ما تخفي الصفوف بعد أول دفعة. أرقام الحالات في العنوان وأعمدة الكانبان بتتعلّم «من المعروض» لحد ما تحمّل الباقي.', 'The list now says how many rows really exist ("Shown n of N") and has "Load more" instead of silently hiding rows after the first batch. The per-status numbers in the header and Kanban columns read "of the shown rows" until everything is loaded.'),
     },
     {
         'key': 'transfers.new',
@@ -1080,7 +1085,7 @@ SCREENS = [
             T('«تسجيل الاستلام» عند الاستلام، أو «إغلاق قسري» بسبب مكتوب (10 أحرف على الأقل) للحالات الاستثنائية.',
               '"Record receipt" on arrival, or "Force close" with a written reason (at least 10 characters) for exceptional cases.'),
         ],
-        'tips': [
+        'tips': [_LIST_COUNT_TIP, 
             _COLUMN_DRAG_TIP,
             T('الفرع بيشوف التحويلات اللي بيبعتها أو بيستلمها بس؛ المشرف ومدير الجودة بيشوفوا الكل.', 'A branch sees the transits it sends or receives only; supervisors and the quality manager see all.'),
             T('الشحنة تُربط بطلب التحويل فقط لو رقم المستند والفرع المرسل والفرع المستلم متطابقين (وتاريخ مطابقة SOFTECH في حدود 3 أيام لو موجود). أرقام مستندات SOFTECH تتكرر بين الفروع، فلو فيه أكثر من طلب بنفس الرقم لا يُربط ويظهر «❔ أكثر من طلب بنفس الرقم» في السجل.', 'A shipment links to a transfer request only when the document number, the sending branch and the receiving branch all match (and the SOFTECH match date is within 3 days when known). SOFTECH document numbers repeat across branches, so when several requests share the number nothing is linked and the log shows "❔ several requests with the same number".'),
@@ -1184,8 +1189,8 @@ SCREENS = [
              'when': T('لتسجيل سبب تأخير أو فرق أو تنسيق مع المخزن.', 'To record a delay reason, a difference or coordination with the store.'),
              'open_hint': T('افتح إذن، ثم تبويب الملاحظات.', 'Open a transfer, then the notes tab.')},
         ],
-        'updated': '2026-12-18',
-        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
+        'updated': '2026-12-19',
+        'change_note': T('القائمة بتقول دلوقتي كام صف موجود فعلاً («المعروض س من ص») وفيها «تحميل المزيد» بدل ما تخفي الصفوف بعد أول دفعة.', 'The list now says how many rows really exist ("Shown n of N") and has "Load more" instead of silently hiding rows after the first batch.'),
     },
     {
         'key': 'transfers.pick_zones',

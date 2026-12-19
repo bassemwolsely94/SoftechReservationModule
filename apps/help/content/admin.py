@@ -1,5 +1,10 @@
 from . import T
 
+# list cap fix (2026-12-19): long lists load in pages and say how many rows exist
+_LIST_COUNT_TIP = T(
+    'القوائم الطويلة بتتحمّل على دفعات: السطر تحت القائمة بيقول «المعروض س من ص» وزر «تحميل المزيد» يجيب الدفعة اللي بعدها؛ التحديد والصفوف اللي اتنفذت بتفضل زي ما هي. أي رقم «من المعروض» معناه عدد الصفوف المحمّلة بس، مش الإجمالي.',
+    'Long lists load in pages: the line under the list says "Shown n of N" and "Load more" brings the next batch; your ticks and acted rows stay as they are. A number marked "of the shown rows" counts only the loaded rows, not the total.')
+
 # grid wave 3 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
 _COLUMN_DRAG_TIP = T(
     'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
@@ -838,7 +843,7 @@ SCREENS = [
     },
     {
         'key': 'admin.audit',
-        'tips': [_COLUMN_DRAG_TIP],
+        'tips': [_LIST_COUNT_TIP, _COLUMN_DRAG_TIP],
         'routes': ['/audit'],
         'title': T('سجلات المراجعة والمراقبة', 'Audit & monitoring'),
         'summary': T('تتبع كل إجراء مهم وكشف الأنماط المشبوهة لحماية العمليات.', 'Track every important action and detect suspicious patterns to protect operations.'),
@@ -931,8 +936,8 @@ SCREENS = [
              'warn': T('القرار بيتسجّل باسمك — «تجاهل» بس لو اتأكدت إن الحركة سليمة.', 'The decision is logged under your name — "Ignore" only once you are sure the activity is fine.'),
              'open_hint': T('اضغط «مراجعة» على إشارة مفتوحة.', 'Press "Review" on an open flag.')},
         ],
-        'updated': '2026-12-17',
-        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
+        'updated': '2026-12-19',
+        'change_note': T('القائمة بتقول دلوقتي كام صف موجود فعلاً («المعروض س من ص») وفيها «تحميل المزيد» بدل ما تخفي الصفوف بعد أول دفعة.', 'The list now says how many rows really exist ("Shown n of N") and has "Load more" instead of silently hiding rows after the first batch.'),
     },
     {
         'key': 'admin.networks',

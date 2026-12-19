@@ -193,3 +193,33 @@ describe('TransferRecsTab acted rows', () => {
     expect(purchasingApi.transferRecStatus).not.toHaveBeenCalled()
   })
 })
+
+describe('TransferRecsTab paging', () => {
+  it('shows shown-of-total, loads the next page, keeps an acted row, and asks page 1 at 300', async () => {
+    purchasingApi.transferRecs.mockImplementation(async (params = {}) => (params.page === 2
+      ? { data: { count: 4, next: null, results: [{ ...rec(4) }] } }
+      : { data: { count: 4, next: '?page=2', results: server.filter(r => r.id <= 3).map(r => ({ ...r })) } }))
+    renderTab()
+    await screen.findByText('Item 1')
+    expect(purchasingApi.transferRecs).toHaveBeenCalledWith(expect.objectContaining({ page: 1, page_size: 300 }))
+    expect(screen.getByText(/المعروض 3 من 4/)).toBeTruthy()
+    fireEvent.click(within(rowOf(1)).getByText('✓ موافق'))
+    await waitFor(() => expect(within(rowOf(1)).getByText('✓ تمت الموافقة')).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'تحميل المزيد' }))
+    await screen.findByText('Item 4')
+    expect(bodyRows().map(r => r.getAttribute('data-row-key'))).toEqual(['1', '2', '3', '4'])
+    expect(rowOf(1).className).toContain('opacity-50')          // the acted row survives loading more
+    expect(screen.queryByRole('button', { name: 'تحميل المزيد' })).toBeNull()
+  })
+
+  it('shows no «لا توجد توصيات» message before the first page has loaded', async () => {
+    let release
+    purchasingApi.transferRecs.mockImplementation(() => new Promise(res => { release = () => res({ data: { count: 1, next: null, results: [rec(1)] } }) }))
+    renderTab()
+    await act(async () => {})
+    expect(screen.queryByText(/لا توجد توصيات/)).toBeNull()
+    await act(async () => { release() })
+    await screen.findByText('Item 1')
+  })
+})
+

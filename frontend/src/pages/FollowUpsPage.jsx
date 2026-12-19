@@ -41,6 +41,8 @@ import BranchMultiSelect from '../components/BranchMultiSelect'
 import useRoles, { roleOptions } from '../hooks/useRoles'
 import { useToast } from '../components/ui'
 import { useConfirm } from '../components/InlineConfirm'
+import usePagedList from '../hooks/usePagedList'
+import ListCount from '../components/ListCount'
 import useRowSelection from '../hooks/useRowSelection'
 import useActedRows from '../hooks/useActedRows'
 import SelectAllBox from '../components/SelectAllBox'
@@ -2187,9 +2189,12 @@ export default function FollowUpsPage() {
     staleTime: 5 * 60_000,
   })
 
-  const { data: tasks = [], isLoading } = useQuery({
+  const { rows: tasks, total: tasksTotal, hasMore: tasksHasMore, loadMore: loadMoreTasks,
+          isLoadingMore: loadingMoreTasks, isLoading } = usePagedList({
     queryKey: ['followup-tasks', apiParams],
-    queryFn:  () => followupsApi.list(apiParams).then(r => r.data.results || r.data),
+    pageSize: 100,
+    getKey: getTaskKey,
+    fetchPage: (page, pageSize) => followupsApi.list({ ...apiParams, page, page_size: pageSize }).then(r => r.data),
     refetchInterval: 60_000,
     enabled: viewMode === 'list',
   })
@@ -2496,7 +2501,7 @@ export default function FollowUpsPage() {
               تحديد الكل
             </label>
             <span className="text-xs text-gray-400">
-              {tasks.length} نتيجة
+              {tasksTotal.toLocaleString('en-US')} نتيجة
               {sel.count > 0 && ` · ${sel.count} محدد`}
               {filters.favoured_only && ' · المفضّلة'}
               {filters.overdue_only  && ' · المتأخرة'}
@@ -2539,6 +2544,8 @@ export default function FollowUpsPage() {
                 failure={failures[task.id]}
               />
             ))}
+            <ListCount shown={tasks.length} total={tasksTotal} hasMore={tasksHasMore}
+                       onMore={loadMoreTasks} busy={loadingMoreTasks} />
           </div>
         ))}
 
