@@ -27,6 +27,7 @@ import api from '../api/client'
 import Highlight from './Highlight'
 import SearchTierChip from './SearchTierChip'
 import { withItemId, useTicked } from './itemSearchPick'
+import keepRowVisible from '../utils/keepRowVisible'
 
 const TYPING = new Set(['INPUT', 'TEXTAREA', 'SELECT'])
 // a text field / select has the focus (a checkbox or button still counts as "in the grid")
@@ -228,9 +229,7 @@ export default function AdvancedItemSearchModal({ onSelect, onClose, multi = fal
   // ── Scroll highlighted row into view ───────────────────────────────────────
   useEffect(() => {
     if (highlighted >= 0 && resultsBodyRef.current) {
-      resultsBodyRef.current
-        .querySelector(`[data-row="${highlighted}"]`)
-        ?.scrollIntoView?.({ block: 'nearest' })
+      keepRowVisible(resultsBodyRef.current.querySelector(`[data-row="${highlighted}"]`))
     }
   }, [highlighted])
 

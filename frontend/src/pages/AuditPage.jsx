@@ -15,10 +15,13 @@ import useColumnOrder from '../hooks/useColumnOrder'
 import ColumnOrderReset from '../components/ColumnOrderReset'
 import MultiSelectFilter from '../components/MultiSelectFilter'
 import QueryState from '../components/QueryState'
+import usePagedList from '../hooks/usePagedList'
+import ListCount from '../components/ListCount'
 import { notify } from '../components/ui'
 
 const LOG_SORT_KEYS = ['action', 'user_name', 'model_name', 'created_at']
 
+const rowId = r => r.id
 const toLatinDigits = s => s ? s.replace(/[٠-٩]/g, d => String.fromCharCode(d.charCodeAt(0) - 0x660)) : s
 
 // ── Design tokens ─────────────────────────────────────────────────────────────
@@ -149,22 +152,25 @@ const LOG_COLUMNS = [
 function AuditLogsTab() {
   const [filters, setFilters]   = useState({ action: [], search: '' })   // action: multi-select (none = all)
   const [expanded, setExpanded] = useState(null)
-  const [ordering, setOrdering] = useState('')      // server-side: the list is a paged top-100
+  const [ordering, setOrdering] = useState('')      // server-side: the list is read in pages of 100
   const { headerProps } = useServerSort(ordering, setOrdering, { allowed: LOG_SORT_KEYS })
   const co = useColumnOrder('admin.audit.logs', LOG_COLUMNS)
 
-  const logsQ = useQuery({
+  const logsQ = usePagedList({
     queryKey: ['audit-logs', filters, ordering],
     meta: { ownErrorState: true },
-    queryFn:  () => auditApi.logs({
+    pageSize: 100,
+    getKey: rowId,
+    fetchPage: (page, pageSize, signal) => auditApi.logs({
       action: filters.action.length ? filters.action.join(',') : undefined,
       search: filters.search || undefined,
       ordering: ordering || undefined,
-      page_size: 100,
-    }).then(r => r.data.results || r.data),
+      page,
+      page_size: pageSize,
+    }, { signal }).then(r => r.data),
     refetchInterval: 60_000,
   })
-  const logs = logsQ.data ?? []
+  const logs = logsQ.rows
   const isLoading = logsQ.isLoading
 
   const ACTION_FILTERS = [
@@ -228,6 +234,8 @@ function AuditLogsTab() {
             </tbody>
           </table>
         </div>
+        <ListCount className="mt-3" shown={logs.length} total={logsQ.total} hasMore={logsQ.hasMore}
+                   onMore={logsQ.loadMore} busy={logsQ.isLoadingMore} />
         </QueryState>
       )}
     </div>
@@ -334,13 +342,17 @@ function AbuseFlagsTab() {
     refetchInterval: 60_000,
   })
 
-  const { data: flags = [], isLoading } = useQuery({
+  const { rows: flags, total: flagsTotal, hasMore: flagsHasMore, loadMore: loadMoreFlags,
+          isLoadingMore: loadingMoreFlags, isLoading } = usePagedList({
     queryKey: ['abuse-flags', filters],
-    queryFn:  () => auditApi.flags({
+    pageSize: 100,
+    getKey: rowId,
+    fetchPage: (page, pageSize, signal) => auditApi.flags({
       status:   filters.status   || undefined,
       severity: filters.severity.length ? filters.severity.join(',') : undefined,
-      page_size: 100,
-    }).then(r => r.data.results || r.data),
+      page,
+      page_size: pageSize,
+    }, { signal }).then(r => r.data),
     refetchInterval: 60_000,
   })
 
@@ -481,6 +493,8 @@ function AbuseFlagsTab() {
               </div>
             )
           })}
+          <ListCount shown={flags.length} total={flagsTotal} hasMore={flagsHasMore}
+                     onMore={loadMoreFlags} busy={loadingMoreFlags} />
         </div>
       )}
 
@@ -504,7 +518,7 @@ export default function AuditPage() {
   return (
     <div className="min-h-full bg-gray-50" dir="rtl">
       {/* Header */}
-      <div className="bg-white border-b border-gray-200 px-6 py-4 sticky top-0 z-20">
+      <div className="bg-white border-b border-gray-200 px-6 py-4 sticky-page-header">
         <div className="max-w-6xl mx-auto">
           <div className="flex items-center gap-4">
             <div>

@@ -50,6 +50,13 @@ BUDGETS: dict[str, Budget] = {
     'softech_parallel_gates': Budget('list', 6, 'Task 7, 2026-12-16: measured 4 (gates + live branches + auth) flat; ceiling = measured + 2'),
     'softech_parallel_parity': Budget('list', 5, 'Task 7, 2026-12-16: measured 3 flat; ceiling = measured + 2'),
     'purchasing/metrics': Budget('list', 7, 'measured 5 on 2026-11-19'),
+    # list-cap fix, 2026-12-19: these lists honour ?page_size= up to 500 (core/pagination.py); ceilings = measured + 2
+    'transfers': Budget('list', 8, 'measured 6 flat at page_size=500 (line counts come from the items_count annotation)'),
+    'transits': Budget('list', 7, 'measured 5 flat at page_size=500'),
+    'audit/logs': Budget('list', 6, 'measured 4 flat at page_size=500'),
+    'audit/flags': Budget('list', 6, 'measured 4 flat at page_size=500 (after joining staff__branch: was +1 query per row)'),
+    'followups/tasks': Budget('list', 10, 'measured 8 flat at page_size=500, every relation the card reads set per row (customer, item, call list, demand record, pinner, assignee, assignment)'),
+    'purchasing/transfer-recs': Budget('list', 10, 'measured 8 flat at page_size=500'),
     'forecasting/kpi-board': Budget('report', 18, 'KPI board snapshot, 2026-12-14: fixed reads (sync time, '
                                                   'rollups, branches, targets, order, call-center crew) '
                                                   '+ auth; not measured locally — CI first run'),

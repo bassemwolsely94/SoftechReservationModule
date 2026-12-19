@@ -37,6 +37,8 @@ import ColumnOrderReset from '../components/ColumnOrderReset'
 import useColumnOrder from '../hooks/useColumnOrder'
 import useActedRows from '../hooks/useActedRows'
 import useKeepPlace from '../hooks/useKeepPlace'
+import usePagedList from '../hooks/usePagedList'
+import ListCount from '../components/ListCount'
 import useFillHeight from '../hooks/useFillHeight'
 import useGridKeyboard from '../hooks/useGridKeyboard'
 import useSavedViews, { pickKnown } from '../hooks/useSavedViews'
@@ -546,31 +548,36 @@ function aggColumns(monthName) {
 }
 
 const rowKey = r => String(r.id)
+// vertical room (px) under a scroll box for the ListCount line, passed to useFillHeight as its `gap`
+const LIST_COUNT_GAP = 56
 
 export function AggregatedTab({ abcFilter, search, ordering, onSort, runId, itemFilters = {} }) {
   const advParams = buildAdvParams(itemFilters)
 
-  const { data, isLoading, isFetching } = useQuery({
+  const { rows, total, hasMore, loadMore, isLoadingMore, isLoading, isFetching } = usePagedList({
     queryKey: ['purchasing-agg', runId, abcFilter, search, ordering, itemFilters],
-    queryFn: () => purchasingApi.aggregated({
+    pageSize: 200,
+    getKey: rowKey,
+    fetchPage: (page, pageSize, signal) => purchasingApi.aggregated({
       abc_class: abcFilter !== 'all' ? abcFilter : undefined,
       search:    search || undefined,
       ordering,
-      page_size: 200,
+      page,
+      page_size: pageSize,
       ...advParams,
-    }).then(r => r.data.results || r.data),
+    }, { signal }).then(r => r.data),
     staleTime: 5 * 60_000,
     placeholderData: keepPreviousData,
     enabled: !!runId,
   })
 
-  const rows = data || []
   const monthName = rows[0]?.season_month || ''
   const columns = aggColumns(monthName)
   const co = useColumnOrder('purchasing.network', columns)
   const [colW, onResizeStart] = useColWidths(columns)
   const boxRef = useRef(null)
-  const { height } = useFillHeight(boxRef, { deps: [isLoading, co.isCustom] })
+  // `gap` leaves room for the count line under the box, so the box never grows a second scrollbar
+  const { height } = useFillHeight(boxRef, { gap: LIST_COUNT_GAP, deps: [isLoading, co.isCustom] })
   const resetKey = JSON.stringify([abcFilter, search, ordering, itemFilters])   // no runId: a re-run keeps your place
   const { resetNote } = useKeepPlace({ containerRef: boxRef, rows, getKey: rowKey, resetKey,
                                        persistKey: 'purchasing.network' })
@@ -613,6 +620,8 @@ export function AggregatedTab({ abcFilter, search, ordering, onSort, runId, item
         </tbody>
       </table>
     </div>
+    <ListCount className="px-4 py-2" shown={rows.length} total={total} hasMore={hasMore}
+               onMore={loadMore} busy={isLoadingMore} />
     </>
   )
 }
@@ -708,30 +717,32 @@ function BranchTab({ abcFilter, search, ordering, onSort, branches: baseBranches
 
   const advParams = buildAdvParams(itemFilters)
 
-  const { data, isLoading, isFetching } = useQuery({
+  const { rows, total, hasMore, loadMore, isLoadingMore, isLoading, isFetching } = usePagedList({
     queryKey: ['purchasing-metrics', runId, abcFilter, search, ordering,
                selectedBranch, needsPurchase, itemFilters],
-    queryFn: () => purchasingApi.metrics({
+    pageSize: 200,
+    getKey: rowKey,
+    fetchPage: (page, pageSize, signal) => purchasingApi.metrics({
       abc_class:      abcFilter !== 'all' ? abcFilter : undefined,
       search:         search || undefined,
       ordering,
       branch:         selectedBranch.length ? selectedBranch.join(',') : undefined,
       needs_purchase: needsPurchase ? '1' : undefined,
-      page_size:      200,
+      page,
+      page_size:      pageSize,
       ...advParams,
-    }).then(r => r.data.results || r.data),
+    }, { signal }).then(r => r.data),
     staleTime: 5 * 60_000,
     placeholderData: keepPreviousData,
     enabled: !!runId,
   })
 
-  const rows = data || []
   const monthName = rows[0]?.season_month || ''
   const columns = branchColumns(monthName)
   const co = useColumnOrder('purchasing.branch', columns)
   const [colW, onResizeStart] = useColWidths(columns)
   const boxRef = useRef(null)
-  const { height } = useFillHeight(boxRef, { deps: [isLoading] })
+  const { height } = useFillHeight(boxRef, { gap: LIST_COUNT_GAP, deps: [isLoading] })
   const resetKey = JSON.stringify([abcFilter, search, ordering, selectedBranch, needsPurchase, itemFilters])
   const { resetNote } = useKeepPlace({ containerRef: boxRef, rows, getKey: rowKey, resetKey,
                                        persistKey: 'purchasing.branch' })
@@ -756,12 +767,13 @@ function BranchTab({ abcFilter, search, ordering, onSort, branches: baseBranches
         </label>
 
         {isFetching && <span className="text-xs text-gray-400 animate-pulse">جارٍ التحديث...</span>}
-        <span className="text-xs text-gray-400 mr-auto">{rows.length} صنف</span>
+        <span className="text-xs text-gray-400 mr-auto">{total.toLocaleString('en-US')} صنف</span>
         {resetNote && <span className="text-xs text-indigo-500">{resetNote}</span>}
         <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       </div>
 
       {isLoading ? <TableSkeleton /> : (
+        <>
         <div ref={boxRef} className="overflow-x-auto overflow-y-auto" style={{ height }}>
           <table style={{ tableLayout: 'fixed', width: co.ordered.reduce((a, c) => a + colW[c.key], 0), borderCollapse:'collapse' }} className="text-sm">
             <thead>
@@ -786,6 +798,9 @@ function BranchTab({ abcFilter, search, ordering, onSort, branches: baseBranches
             </tbody>
           </table>
         </div>
+        <ListCount className="px-4 py-2" shown={rows.length} total={total} hasMore={hasMore}
+                   onMore={loadMore} busy={isLoadingMore} />
+        </>
       )}
     </div>
   )
@@ -852,25 +867,26 @@ export function TransferRecsTab({ canReview }) {   // purchasing approve: admin 
   const advParams = buildAdvParams(itemFilters)
 
   // Recommendations list
-  const { data, isLoading, isFetching, refetch } = useQuery({
+  const { rows, total, hasMore, loadMore, isLoadingMore, isLoading, isFetching, refetch } = usePagedList({
     queryKey: ['purchasing-transfer-recs', statusFilter, abcFilter,
                fromBranchFilter, toBranchFilter, search, ordering, itemFilters],
-    queryFn: () => purchasingApi.transferRecs({
+    pageSize: 300,
+    getKey: recKey,
+    fetchPage: (page, pageSize, signal) => purchasingApi.transferRecs({
       status:      statusFilter.length     ? statusFilter.join(',')     : undefined,
       abc_class:   abcFilter.length        ? abcFilter.join(',')        : undefined,
       from_branch: fromBranchFilter.length ? fromBranchFilter.join(',') : undefined,
       to_branch:   toBranchFilter.length   ? toBranchFilter.join(',')   : undefined,
       search:      search           || undefined,
       ordering,
-      page_size:   300,
+      page,
+      page_size:   pageSize,
       ...advParams,
-    }).then(r => r.data.results || r.data),
+    }, { signal }).then(r => r.data),
     staleTime: 2 * 60_000,
     placeholderData: keepPreviousData,
     retry: false,
   })
-
-  const rows = data
 
   // A row acted on stays in place (faded, with its result and «تراجع») until a filter change, «تحديث»
   // or leaving the tab; the next pending row becomes the active one.
@@ -933,7 +949,7 @@ export function TransferRecsTab({ canReview }) {   // purchasing approve: admin 
   }, [canReview, reviewBusy, handleReview, actedOf])
   const kb = useGridKeyboard({ rows: acted.rows, getKey: recKey, keyActions })
   const boxRef = kb.containerProps.ref   // the one container ref: keyboard, fill-height and keep-place
-  const { height } = useFillHeight(boxRef, { deps: [isLoading, showAdvanced, !!summary] })
+  const { height } = useFillHeight(boxRef, { gap: LIST_COUNT_GAP, deps: [isLoading, showAdvanced, !!summary] })
   const { resetNote } = useKeepPlace({ containerRef: boxRef, rows: acted.rows, getKey: recKey, resetKey,
                                        persistKey: 'purchasing.transfers' })
 
@@ -1117,7 +1133,7 @@ export function TransferRecsTab({ canReview }) {   // purchasing approve: admin 
           تحديث
         </button>
         {isFetching && <span className="text-xs text-gray-400 animate-pulse">جارٍ التحديث...</span>}
-        <span className="text-xs text-gray-400 mr-auto">{acted.rows.length} توصية</span>
+        <span className="text-xs text-gray-400 mr-auto">{total.toLocaleString('en-US')} توصية</span>
         {resetNote && <span className="text-xs text-indigo-500">{resetNote}</span>}
         <ColumnOrderReset isCustom={co.isCustom} reset={co.reset} />
       </div>
@@ -1133,6 +1149,7 @@ export function TransferRecsTab({ canReview }) {   // purchasing approve: admin 
 
       {/* Table */}
       {isLoading ? <TableSkeleton /> : (
+        <>
         <div {...kb.containerProps} className={`overflow-x-auto overflow-y-auto ${kb.containerProps.className}`}
              style={{ height }}>
           {/* ROW 1 height ≈ 28px (py-1.5 × 2 = 12px + ~10px text ≈ 26-28px) → row 2 uses top: 28 */}
@@ -1176,6 +1193,9 @@ export function TransferRecsTab({ canReview }) {   // purchasing approve: admin 
             </tbody>
           </table>
         </div>
+        <ListCount className="px-4 py-2" shown={rows.length} total={total} hasMore={hasMore}
+                   onMore={loadMore} busy={isLoadingMore} />
+        </>
       )}
     </div>
   )
@@ -2488,7 +2508,7 @@ export default function PurchasingDashboard() {
       )}
 
       {/* Page Header */}
-      <div className="bg-white border-b border-gray-200 px-6 py-4 sticky top-0 z-10">
+      <div className="bg-white border-b border-gray-200 px-6 py-4">
         <div className="flex items-center justify-between gap-4 flex-wrap">
           <div>
             <h1 className="text-lg font-black text-gray-900">لوحة المشتريات الأمثل</h1>

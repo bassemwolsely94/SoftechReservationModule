@@ -1,6 +1,9 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import usePagedList, { pagedKey, pagedMapRows } from '../hooks/usePagedList'
+import { useDebouncedInput } from '../hooks/useDebounce'
+import ListCount from '../components/ListCount'
 import { reservationsApi, branchesApi } from '../api/client'
 import useAuthStore from '../store/authStore'
 import { canPickAnyBranch } from '../utils/branchAccess'
@@ -15,6 +18,7 @@ import SortTh from '../components/SortTh'
 import useSortableRows from '../hooks/useSortableRows'
 import { notify } from '../components/ui'
 
+const reservationId = r => r.id
 const toLatinDigits = s => s ? s.replace(/[٠-٩]/g, d => String.fromCharCode(d.charCodeAt(0) - 0x660)) : s
 
 // ── Status config ─────────────────────────────────────────────────────────────
@@ -173,7 +177,7 @@ function ReservationCard({ reservation, onStatusChange, onOpen, isCCOrAdmin, pen
 }
 
 // ── Column component ──────────────────────────────────────────────────────────
-function KanbanColumn({ col, cards, onStatusChange, onOpen, isCCOrAdmin, pendingIds }) {
+function KanbanColumn({ col, cards, onStatusChange, onOpen, isCCOrAdmin, pendingIds, hasMore }) {
   return (
     <div className="flex flex-col" style={{ minWidth: 280, maxWidth: 320, flex: '0 0 290px' }}>
       {/* Column header */}
@@ -189,7 +193,7 @@ function KanbanColumn({ col, cards, onStatusChange, onOpen, isCCOrAdmin, pending
           className="text-xs font-bold px-2 py-0.5 rounded-full"
           style={{ background: col.dot + '22', color: col.color }}
         >
-          {cards.length}
+          {cards.length}{hasMore ? ' من المعروض' : ''}
         </span>
       </div>
 
@@ -227,7 +231,7 @@ const listValue = (r, k) => (
   : k === 'priority' ? PRIORITY_ORDER.indexOf(r.priority) : r[k])
 
 function ReservationListView({ reservations, onOpen, isCCOrAdmin }) {
-  // the shared sortable-grid engine (loaded rows: the newest 500); default = newest first, as before
+  // the shared sortable-grid engine (the rows loaded so far); default = newest first, as before
   const { sorted, headerProps } = useSortableRows(reservations, {
     defaultSort: { key: 'created_at', dir: 'desc', type: 'date' },
     getValue: listValue,
@@ -349,6 +353,8 @@ export default function ReservationsKanban() {
   const [filterPriority, setFilterPriority] = useState([])
   const [filterStatus, setFilterStatus] = useState([])
   const [search, setSearch] = useState('')
+  // the box shows typing at once; the board asks the server 350 ms after the last key
+  const [searchText, setSearchText] = useDebouncedInput(search, setSearch)
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
 
@@ -361,9 +367,14 @@ export default function ReservationsKanban() {
     }),
   })
 
-  const reservationsQuery = useQuery({
-    queryKey: ['reservations-kanban', filterBranch, filterPriority, filterStatus, search, dateFrom, dateTo],
-    queryFn: () => reservationsApi.list({
+  // the board's cache key: the optimistic update below reads and writes the same paged entry
+  const boardKey = ['reservations-kanban', filterBranch, filterPriority, filterStatus, search, dateFrom, dateTo]
+
+  const reservationsQuery = usePagedList({
+    queryKey: boardKey,
+    pageSize: 500,
+    getKey: reservationId,
+    fetchPage: (page, pageSize, signal) => reservationsApi.list({
       branch:    filterBranch.length   ? filterBranch.join(',')   : undefined,
       priority:  filterPriority.length ? filterPriority.join(',') : undefined,
       // «ملغي / منتهي» is one column for both statuses, so ticking it asks for both
@@ -372,17 +383,20 @@ export default function ReservationsKanban() {
       search:    search          || undefined,
       date_from: dateFrom        || undefined,
       date_to:   dateTo          || undefined,
-      page_size: 500,
-    }).then(r => r.data.results || r.data),
+      page,
+      page_size: pageSize,
+    }, { signal }).then(r => r.data),
     staleTime:        30_000,  // don't refetch if data is fresh from a tab switch
     refetchInterval:  60_000,  // background refresh every 60s (was 30s — halves the load)
   })
- 
-  const rawList = reservationsQuery.data
-  const reservationsList = Array.isArray(rawList) ? rawList : []
+
+  const reservationsList = reservationsQuery.rows
+  const { total, hasMore, loadMore, isLoadingMore } = reservationsQuery
   const hasData = reservationsList.length > 0
   const isLoading = reservationsQuery.isLoading
-  const reservationsError = reservationsQuery.error
+  // the error panel only when there is nothing to show: a failed load-more or poll keeps the loaded cards
+  // (the page-level QueryErrorStrip reports the failed refresh)
+  const reservationsError = hasData ? null : reservationsQuery.error
 
   // Status change mutation with optimistic update so the card moves immediately
   const changeMutation = useMutation({
@@ -390,23 +404,18 @@ export default function ReservationsKanban() {
     onMutate: async ({ id, status: newStatus }) => {
       // Cancel any in-flight refetches so they don't overwrite our optimistic data
       await qc.cancelQueries({ queryKey: ['reservations-kanban'] })
-      const previous = qc.getQueryData(['reservations-kanban',
-        filterBranch, filterPriority, filterStatus, search, dateFrom, dateTo])
+      // the cache holds {pages, pageParams} (usePagedList): read and write that shape
+      const previous = qc.getQueryData(pagedKey(boardKey))
       // Optimistically move the card to the new column
-      qc.setQueryData(['reservations-kanban',
-        filterBranch, filterPriority, filterStatus, search, dateFrom, dateTo],
-        (old) => Array.isArray(old)
-          ? old.map(r => r.id === id ? { ...r, status: newStatus } : r)
-          : old
+      qc.setQueryData(pagedKey(boardKey),
+        (old) => pagedMapRows(old, r => (r.id === id ? { ...r, status: newStatus } : r))
       )
       return { previous }
     },
     onError: (err, _vars, context) => {
       // Roll back on error
       if (context?.previous !== undefined) {
-        qc.setQueryData(['reservations-kanban',
-          filterBranch, filterPriority, filterStatus, search, dateFrom, dateTo],
-          context.previous)
+        qc.setQueryData(pagedKey(boardKey), context.previous)
       }
       notify.error(err?.response?.data?.detail || 'تعذّر تغيير الحالة')
     },
@@ -459,7 +468,7 @@ export default function ReservationsKanban() {
         <div className="flex items-center gap-3 px-5 py-2.5 flex-wrap">
           <div>
             <h1 className="text-lg font-bold text-gray-900">لوحة الحجوزات</h1>
-            <p className="text-xs text-gray-400">{totalActive} حجز نشط · {reservationsList.length} إجمالي</p>
+            <p className="text-xs text-gray-400">{totalActive} حجز نشط{hasMore ? ' من المعروض' : ''} · {total.toLocaleString('en-US')} إجمالي</p>
           </div>
 
           <div className="flex-1" />
@@ -501,8 +510,8 @@ export default function ReservationsKanban() {
             placeholder="بحث..."
             aria-label="بحث في الحجوزات"
             data-tour="reservations-board-search"
-            value={search}
-            onChange={e => setSearch(e.target.value)}
+            value={searchText}
+            onChange={e => setSearchText(e.target.value)}
           />
 
           {/* Branch filter (CC/admin only) */}
@@ -564,6 +573,13 @@ export default function ReservationsKanban() {
         </div>
       </div>
 
+      {/* How many exist, and «load more» — one place for the whole board (columns are only a view of the loaded rows) */}
+      {hasData && (
+        <div className="bg-white border-b px-5 py-1.5">
+          <ListCount shown={reservationsList.length} total={total} hasMore={hasMore} onMore={loadMore} busy={isLoadingMore} />
+        </div>
+      )}
+
       {/* Content area */}
       {isLoading ? (
         <div className="flex-1 flex items-center justify-center text-gray-500 text-sm" role="status" aria-live="polite">
@@ -600,6 +616,7 @@ export default function ReservationsKanban() {
                   onOpen={openDetail}
                   isCCOrAdmin={isCCOrAdmin}
                   pendingIds={pendingIds}
+                  hasMore={hasMore}
                 />
               ))
             )}

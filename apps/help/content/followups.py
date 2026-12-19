@@ -1,5 +1,10 @@
 from . import T
 
+# list cap fix (2026-12-19): long lists load in pages and say how many rows exist
+_LIST_COUNT_TIP = T(
+    'القوائم الطويلة بتتحمّل على دفعات: السطر تحت القائمة بيقول «المعروض س من ص» وزر «تحميل المزيد» يجيب الدفعة اللي بعدها، والتحديد بيفضل زي ما هو و«تحديد المعروض» بيحدد الصفوف المحمّلة بس. لما كل الصفوف تتحمّل السطر بيعرض الإجمالي بس.',
+    'Long lists load in pages: the line under the list says "Shown n of N" and "Load more" brings the next batch; your ticks stay as they are and "Select shown" ticks the loaded rows only. Once everything is loaded the line shows only the total.')
+
 # grid wave 4 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
 _COLUMN_DRAG_TIP = T(
     'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
@@ -242,7 +247,7 @@ SCREENS = [
                        'Supervisors: select tasks then "Assign to" an employee, role or branch, with a preview of who will get them.'),
              'roles': ['admin', 'supervisor']},
         ],
-        'tips': [_COLUMN_DRAG_TIP, T('لو عرض الأرقام مقفول عندك، زرار واتساب بيختفي كمان (الرابط فيه الرقم).', 'If phone numbers are turned off for you, the WhatsApp button is hidden too (its link contains the number).'),
+        'tips': [_LIST_COUNT_TIP, _COLUMN_DRAG_TIP, T('لو عرض الأرقام مقفول عندك، زرار واتساب بيختفي كمان (الرابط فيه الرقم).', 'If phone numbers are turned off for you, the WhatsApp button is hidden too (its link contains the number).'),
                  T('موظف الفرع بيشوف متابعات فرعه بس، والأرقام في اللوحة لفرعه. المشرف ومدير الجودة بيشوفوا كل الفروع.', "Branch staff see their branch's follow-ups only, and the dashboard figures are for their branch. Supervisors and the quality manager see every branch."),
                  
             T('الهاتف يظهر محجوباً (●●●) لو دورك لا يسمح برؤيته؛ في هذه الحالة زر واتساب لا يظهر.',
@@ -477,8 +482,8 @@ SCREENS = [
              'when': T('بعد ما تراجعها — بعدها مش هتظهر كجديدة.', 'After you have gone through them — they will no longer show as new.'),
              'open_hint': T('جوه قائمة جرس الإشعارات، لما يكون فيه غير مقروء.', 'Inside the bell list, when there are unread ones.')},
         ],
-        'updated': '2026-12-18',
-        'change_note': T('الأعمدة بقت تتحرك: اسحب عنوان العمود لمكان تاني (أو Alt+←/→) والترتيب بيتحفظ ليك؛ «استعادة الترتيب» يرجّعه للأصل.', 'Columns can now be moved: drag a header to a new place (or Alt+←/→); the order is saved for you, and «استعادة الترتيب» restores it.'),
+        'updated': '2026-12-19',
+        'change_note': T('القائمة بتقول دلوقتي كام صف موجود فعلاً («المعروض س من ص») وفيها «تحميل المزيد» بدل ما تخفي الصفوف بعد أول دفعة.', 'The list now says how many rows really exist ("Shown n of N") and has "Load more" instead of silently hiding rows after the first batch.'),
     },
     {
         'key': 'followups.reminders',

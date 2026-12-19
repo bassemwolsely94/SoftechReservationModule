@@ -1,5 +1,10 @@
 from . import T
 
+# list cap fix (2026-12-19): long lists load in pages and say how many rows exist
+_LIST_COUNT_TIP = T(
+    'القوائم الطويلة بتتحمّل على دفعات: السطر تحت الجدول بيقول «المعروض س من ص» وزر «تحميل المزيد» يجيب الدفعة اللي بعدها، وفي «التحويلات المقترحة» الصفوف اللي اتنفذت بتفضل مكانها. لما كل الصفوف تتحمّل السطر بيعرض الإجمالي بس.',
+    'Long lists load in pages: the line under the table says "Shown n of N" and "Load more" brings the next batch; on "Suggested transfers" rows you acted on stay in place. Once everything is loaded the line shows only the total.')
+
 _HUB_NOTE = T(
     'شريط الفلاتر أعلى «ذكاء المشتريات» مشترك بين كل تبويباته: الفترة (اليوم، الأسبوع، الشهر، الربع، السنة، الكل، مخصص)، الفروع، فئات الموردين، وخصائص الأصناف — غيّره مرة فيتغير كل تبويب.',
     'The filter bar at the top of "Procurement intelligence" is shared by all its tabs: period (today, week, month, quarter, year, all, custom), branches, supplier categories and item attributes — change it once and every tab follows.')
@@ -341,7 +346,7 @@ SCREENS = [
             T('تأكد أن «المبيعات حتى» حديثة؛ لو متأخرة اضغط «تعويض المبيعات المتأخرة» أو «مزامنة كاملة 365 يوم» ثم «تشغيل».', 'Make sure "sales up to" is recent; if behind press "Catch up late sales" or "Full 365-day sync", then "Run".'),
             T('ابدأ بالتحويلات المقترحة (أرخص من الشراء)، ثم الفجوة المتبقية في فئة A.', 'Start with suggested transfers (cheaper than buying), then the remaining gap in class A.'),
         ],
-        'tips': [T('كل تنزيل لملف «Pivot» يُحفظ كما هو («شيت احتياج مُرسَل»): الأصناف التي «Total.الفرق-مطلوب/راكد» فيها موجب، والأصناف عالية التغطية، مع من نزّله ومتى. «التوريد» ← «شراء رغم تغطية عالية» يراجع المشتريات على هذه الشيتات. فتح الشيت نفسه أكثر من مرة في نفس اليوم يُحفظ مرة واحدة.', 'Every «Pivot» download is kept as sent (a "sent need sheet"): the items whose «Total.الفرق-مطلوب/راكد» is positive and the items already well covered, with who downloaded it and when. «التوريد» → «شراء رغم تغطية عالية» reviews purchases against these sheets. The same sheet opened several times the same day is kept once.'),
+        'tips': [_LIST_COUNT_TIP, T('كل تنزيل لملف «Pivot» يُحفظ كما هو («شيت احتياج مُرسَل»): الأصناف التي «Total.الفرق-مطلوب/راكد» فيها موجب، والأصناف عالية التغطية، مع من نزّله ومتى. «التوريد» ← «شراء رغم تغطية عالية» يراجع المشتريات على هذه الشيتات. فتح الشيت نفسه أكثر من مرة في نفس اليوم يُحفظ مرة واحدة.', 'Every «Pivot» download is kept as sent (a "sent need sheet"): the items whose «Total.الفرق-مطلوب/راكد» is positive and the items already well covered, with who downloaded it and when. «التوريد» → «شراء رغم تغطية عالية» reviews purchases against these sheets. The same sheet opened several times the same day is kept once.'),
                  T('عمودا «موسمية الشهر» و«ملاحظات الموسمية» (الشبكة وبالفرع): مؤشر الصنف للشهر الحالي من مبيعات SOFTECH لآخر 48 شهراً كاملة، بعد استبعاد فواتير البيع الكبيرة (فاتورة ≥ 10 عبوات و≥ 5 أضعاف الفاتورة المعتادة للصنف). ×1.00 = شهر عادي، ×1.25 = أعلى من المتوسط 25%؛ يُقارن كل شهر باتجاه الاثني عشر شهراً حوله (فلا يُحسب النمو موسمية) ويُؤخذ الوسيط عبر السنوات. يلزم سنتان على الأقل ومبيعات لا تقل عن 4 عبوات شهرياً وإلا «—». ⚠ = السنوات غير متسقة؛ والترتيب حسب الموسمية يعتمد المؤشرات المستقرة فقط. الملاحظات تذكر السنوات والمبيعات الكبيرة المستبعدة والشهر التالي. للعرض فقط — لا يغيّر المعدلات المرفوعة لـ SOFTECH. «⟳ تحديث الموسمية» يسحب الشهور الناقصة ويعيد الحساب، ويتم تلقائياً بعد نهاية كل شهر.', 'The «موسمية» and «ملاحظات الموسمية» columns (network and by branch): the item\'s index for the current month from the last 48 complete months of SOFTECH sales, bulk invoices excluded (an invoice of ≥ 10 packs and ≥ 5 × the item\'s usual invoice). ×1.00 = a normal month, ×1.25 = 25% above average; each month is compared with the 12-month trend around it (growth is not counted as season) and the median across the years is taken. It needs at least two years and 4 packs a month, otherwise «—». ⚠ = the years disagree; sorting by seasonality trusts stable indexes only. The notes list the years, the bulk sales left out and next month. Display only — it does not change the rates pushed to SOFTECH. «⟳ تحديث الموسمية» pulls the missing months and recomputes; it also runs by itself after each month closes.'),
                  T('المعادلة الحالية مكتوبة أسفل الصفحة: موزون = معدل30×% + معدل90×% + معدل365×%.', 'The current formula is shown at the bottom: weighted = rate30×% + rate90×% + rate365×%.'),
                  T('في شيت النواقص (زر «🗂 Pivot Excel (أولويات النواقص)» في قائمة التصدير) عمودان للتنبيه فقط بعد «ذروة طلب غير مؤكدة» — لا يغيّران المطلوب ولا يكتبان في SOFTECH: '
@@ -511,9 +516,8 @@ SCREENS = [
              'text': T('يمسح كل فلاتر الأصناف المتقدمة مرة واحدة.', 'Clears every advanced item filter at once.'),
              'open_hint': T('بيظهر لما يكون فيه فلتر متقدم شغال.', 'Shows when an advanced filter is on.')},
         ],
-        'updated': '2026-12-17',
-        'change_note': T('الصف بعد ✓/✕ يفضل مكانه مع «تراجع» 10 دقايق، ومفاتيح A/R، والقوائم بتحفظ مكانك؛ وأعمدة الجدول بتتحرك بالسحب.',
-                         'A row stays in place after ✓/✕ with «تراجع» for 10 minutes, A/R keys, and the lists keep your place; table columns move by drag.'),
+        'updated': '2026-12-19',
+        'change_note': T('القائمة بتقول دلوقتي كام صف موجود فعلاً («المعروض س من ص») وفيها «تحميل المزيد» بدل ما تخفي الصفوف بعد أول دفعة (الشبكة وبالفرع والتحويلات المقترحة).', 'The list now says how many rows really exist ("Shown n of N") and has "Load more" instead of silently hiding rows after the first batch (Network, By branch and Suggested transfers).'),
     },
     {
         'key': 'purchasing.cash',

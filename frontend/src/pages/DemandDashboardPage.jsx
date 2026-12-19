@@ -236,7 +236,7 @@ export default function DemandDashboardPage() {
     <div className="min-h-full bg-gray-50" dir="rtl">
 
       {/* Header */}
-      <div className="bg-white border-b border-gray-200 px-6 py-4 sticky top-0 z-20">
+      <div className="bg-white border-b border-gray-200 px-6 py-4 sticky-page-header">
         <div className="max-w-7xl mx-auto flex items-center gap-4 flex-wrap">
           <button onClick={() => navigate('/demand')}
             className="text-gray-400 hover:text-gray-700 p-1 rounded-lg hover:bg-gray-100 shrink-0">

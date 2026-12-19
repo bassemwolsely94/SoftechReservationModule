@@ -20,6 +20,7 @@ import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-quer
 import useHelpTab from '../help/useHelpTab'
 import MultiSelectFilter from '../components/MultiSelectFilter'
 import { notify } from '../components/ui'
+import useDebounce from '../hooks/useDebounce'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -91,15 +92,6 @@ function MarginBadge({ pct }) {
       {pct}%
     </span>
   )
-}
-
-function useDebounce(value, delay = 350) {
-  const [debounced, setDebounced] = useState(value)
-  useEffect(() => {
-    const t = setTimeout(() => setDebounced(value), delay)
-    return () => clearTimeout(t)
-  }, [value, delay])
-  return debounced
 }
 
 // ── ProductCard ────────────────────────────────────────────────────────────────
@@ -284,7 +276,10 @@ function ProductRow({ product, onClick, onCompareToggle, isCompared, pickZone })
 
 function FilterPanel({ filters, onChange, options }) {
   return (
-    <div className="bg-white rounded-xl border border-gray-100 p-4 space-y-4 sticky top-20">
+    // sticks below the page header where that sticks (the same condition as .sticky-page-header), and scrolls inside
+    // itself when the window is shorter than the filters
+    <div className="bg-white rounded-xl border border-gray-100 p-4 space-y-4 sticky top-4 max-h-[calc(100dvh-2rem)] overflow-y-auto
+                    [@media(min-width:1024px)_and_(min-height:600px)]:top-32 [@media(min-width:1024px)_and_(min-height:600px)]:max-h-[calc(100dvh-9rem)]">
       <h3 className="text-sm font-bold text-gray-700">تصفية النتائج</h3>
 
       {/* Availability */}
@@ -309,7 +304,7 @@ function FilterPanel({ filters, onChange, options }) {
       {options?.effects?.length > 0 && (
         <div>
           <p className="text-xs font-medium text-gray-500 mb-1.5">التصنيف العلاجي</p>
-          <MultiSelectFilter className="w-full" showCode={false} allLabel="الكل" menuClassName="min-w-[280px]"
+          <MultiSelectFilter className="w-full" showCode={false} allLabel="الكل"
             options={options.effects} selected={filters.effect_code || []}
             onChange={v => onChange({ ...filters, effect_code: v })} />
         </div>
@@ -319,7 +314,7 @@ function FilterPanel({ filters, onChange, options }) {
       {options?.shapes?.length > 0 && (
         <div>
           <p className="text-xs font-medium text-gray-500 mb-1.5">الشكل الصيدلي</p>
-          <MultiSelectFilter className="w-full" showCode={false} allLabel="الكل" menuClassName="min-w-[280px]"
+          <MultiSelectFilter className="w-full" showCode={false} allLabel="الكل"
             options={options.shapes} selected={filters.shape_code || []}
             onChange={v => onChange({ ...filters, shape_code: v })} />
         </div>
@@ -733,7 +728,7 @@ export default function ProductCatalogPage() {
     <div className="min-h-screen bg-gray-50 font-cairo" dir="rtl">
 
       {/* Header */}
-      <div className="bg-white border-b border-gray-100 px-6 py-4 sticky top-0 z-20 shadow-sm">
+      <div className="bg-white border-b border-gray-100 px-6 py-4 sticky-page-header shadow-sm">
         <div className="max-w-7xl mx-auto space-y-3">
 
           {/* Title + search + actions */}

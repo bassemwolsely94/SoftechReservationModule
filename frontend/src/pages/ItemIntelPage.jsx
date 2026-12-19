@@ -815,7 +815,7 @@ export default function ItemIntelPage() {
     <div className="min-h-screen bg-gray-50 font-cairo" dir="rtl">
 
       {/* Breadcrumb */}
-      <div className="bg-white border-b border-gray-100 px-6 py-3 sticky top-0 z-30 shadow-sm">
+      <div className="bg-white border-b border-gray-100 px-6 py-3 sticky-page-header shadow-sm">
         <div data-tour="catalog-intel-breadcrumb" className="max-w-7xl mx-auto flex items-center gap-2 text-sm text-gray-400">
           <button onClick={() => navigate('/products')} className="hover:text-brand-600">الكتالوج</button>
           <span>›</span>
@@ -829,7 +829,7 @@ export default function ItemIntelPage() {
         <div className="flex gap-6">
 
           {/* Sidebar nav */}
-          <aside className="w-52 shrink-0 space-y-1 sticky top-20 self-start">
+          <aside className="w-52 shrink-0 space-y-1 sticky top-20 self-start max-h-[calc(100dvh-6rem)] overflow-y-auto">
             <div className="bg-white rounded-2xl border border-gray-100 p-3 space-y-1" data-tour="catalog-intel-sections">
               {SECTIONS.map(s => (
                 <button

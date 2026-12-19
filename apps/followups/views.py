@@ -37,6 +37,8 @@ from . import services
 from apps.catalog.wildcard import wq
 from core import branch_scope
 from core.multi_filter import filter_in, multi_ids, multi_values
+from core.pagination import ListPagination
+from core.stable_ordering import StableOrderingMixin
 from apps.customers import access as _ca   # Batch 5b
 from core.errors import public_error
 
@@ -79,10 +81,13 @@ class ChronicMedicationProfileViewSet(viewsets.ModelViewSet):
         return Response({'profiles_created_or_updated': count})
 
 
-class FollowUpTaskViewSet(viewsets.ModelViewSet):
+class FollowUpTaskViewSet(StableOrderingMixin, viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated, FOLLOWUPS]
-    # No view default: get_queryset sorts every case itself (?ordering=, by_score, by_priority,
-    # default). A view `ordering` would make the global OrderingFilter re-sort and undo it.
+    # the screen asks for 100 rows (?page_size=, max 500)
+    pagination_class   = ListPagination
+    # No view default: with no ?ordering= get_queryset's own sort (by_score, by_priority, default — each
+    # ending in 'pk') stands. A chosen ?ordering= (the screen sends -priority_score) is re-applied by DRF's
+    # OrderingFilter, which replaces that sort and drops its 'pk'; StableOrderingMixin puts the pk back.
     ordering           = None
 
     # ── Queryset with full select/prefetch + advanced filtering ───────────────
@@ -109,6 +114,7 @@ class FollowUpTaskViewSet(viewsets.ModelViewSet):
             'item', 'branch',
             'assigned_to__user', 'created_by__user', 'pinned_by__user',
             'chronic_profile', 'call_list',
+            'demand_record',   # the list card shows demand_number: one join, not one query per row at 500 rows
         ).prefetch_related('assignments__staff__user')
         # Batch 5: the one branch helper — all-branch roles (incl. supervisor / quality manager,
         # B-3) see every branch; branch staff home + allowed − restricted; fail-closed.

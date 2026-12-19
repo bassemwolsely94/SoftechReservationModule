@@ -41,6 +41,8 @@ import BranchMultiSelect from '../components/BranchMultiSelect'
 import useRoles, { roleOptions } from '../hooks/useRoles'
 import { useToast } from '../components/ui'
 import { useConfirm } from '../components/InlineConfirm'
+import usePagedList from '../hooks/usePagedList'
+import ListCount from '../components/ListCount'
 import useRowSelection from '../hooks/useRowSelection'
 import useActedRows from '../hooks/useActedRows'
 import SelectAllBox from '../components/SelectAllBox'
@@ -2187,9 +2189,12 @@ export default function FollowUpsPage() {
     staleTime: 5 * 60_000,
   })
 
-  const { data: tasks = [], isLoading } = useQuery({
+  const { rows: tasks, total: tasksTotal, hasMore: tasksHasMore, loadMore: loadMoreTasks,
+          isLoadingMore: loadingMoreTasks, isLoading } = usePagedList({
     queryKey: ['followup-tasks', apiParams],
-    queryFn:  () => followupsApi.list(apiParams).then(r => r.data.results || r.data),
+    pageSize: 100,
+    getKey: getTaskKey,
+    fetchPage: (page, pageSize, signal) => followupsApi.list({ ...apiParams, page, page_size: pageSize }, { signal }).then(r => r.data),
     refetchInterval: 60_000,
     enabled: viewMode === 'list',
   })
@@ -2267,7 +2272,7 @@ export default function FollowUpsPage() {
     <div className="min-h-full bg-gray-50" dir="rtl">
       {confirmUi}
       {/* ── Sticky header ── */}
-      <div className="bg-white border-b border-gray-200 px-6 py-4 sticky top-0 z-20 shadow-sm">
+      <div className="bg-white border-b border-gray-200 px-6 py-4 shadow-sm">
         <div className="max-w-7xl mx-auto space-y-3">
 
           {/* Title row */}
@@ -2492,11 +2497,11 @@ export default function FollowUpsPage() {
         {viewMode === 'list' && !isLoading && (
           <div className="flex items-center gap-3 px-1">
             <label className="flex items-center gap-1.5 text-xs text-gray-500 cursor-pointer">
-              <SelectAllBox selection={sel} className="w-3.5 h-3.5 accent-brand-600" />
-              تحديد الكل
+              <SelectAllBox selection={sel} label={tasksHasMore ? 'تحديد المعروض' : 'تحديد الكل'} className="w-3.5 h-3.5 accent-brand-600" />
+              {tasksHasMore ? 'تحديد المعروض' : 'تحديد الكل'}
             </label>
             <span className="text-xs text-gray-400">
-              {tasks.length} نتيجة
+              {tasksTotal.toLocaleString('en-US')} نتيجة
               {sel.count > 0 && ` · ${sel.count} محدد`}
               {filters.favoured_only && ' · المفضّلة'}
               {filters.overdue_only  && ' · المتأخرة'}
@@ -2539,6 +2544,8 @@ export default function FollowUpsPage() {
                 failure={failures[task.id]}
               />
             ))}
+            <ListCount shown={tasks.length} total={tasksTotal} hasMore={tasksHasMore}
+                       onMore={loadMoreTasks} busy={loadingMoreTasks} />
           </div>
         ))}
 
@@ -2582,7 +2589,8 @@ export default function FollowUpsPage() {
 
       {/* ── Feature 10: batch action bar (wave 2a: the shared SelectionBar, only once rows are ticked) ── */}
       {viewMode === 'list' && (
-        <SelectionBar selection={sel} testId="followups-bulk-bar">
+        <SelectionBar selection={tasksHasMore ? { ...sel, label: `${sel.count} محدد من ${sel.total.toLocaleString('en-US')} معروض (الإجمالي ${tasksTotal.toLocaleString('en-US')})` } : sel}
+          shownOnly={tasksHasMore} testId="followups-bulk-bar">
           <div className="flex w-full flex-wrap items-center gap-2" data-tour="followups-tasks-bulk" dir="rtl">
 
             {/* Inline preset picker — shown when apply_preset is active */}

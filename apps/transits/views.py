@@ -37,6 +37,8 @@ from apps.catalog.wildcard import wq
 from core import branch_scope
 from core.errors import public_error
 from core.multi_filter import filter_in, multi_ids, multi_values
+from core.pagination import ListPagination
+from core.stable_ordering import StableOrderingMixin
 from core.permissions import RouteModulePermission, matrix_permission
 from .serializers import (
     ForceCloseSerializer,
@@ -105,7 +107,7 @@ def _notify_transit(transfer, title, body, notif_type, *, branch=None, include_a
         logger.warning('_notify_transit failed (non-fatal): %s', exc)
 
 
-class InTransitTransferViewSet(viewsets.ReadOnlyModelViewSet):
+class InTransitTransferViewSet(StableOrderingMixin, viewsets.ReadOnlyModelViewSet):
     """
     Transfers In Transit — read-only viewset + custom write actions.
     Uses ReadOnlyModelViewSet to prevent any accidental PATCH/DELETE on the
@@ -116,6 +118,7 @@ class InTransitTransferViewSet(viewsets.ReadOnlyModelViewSet):
     # holder (quality manager) could add notes and mark a transfer received; the middleware asks create.
     # Owner decision 2026-11-12 ("No, block them"): the quality manager does not note or receive transfers.
     permission_classes = [IsAuthenticated, TRANSFERS, RouteModulePermission]
+    pagination_class   = ListPagination   # the screen asks for 200 rows (?page_size=, max 500); pk is the last sort key
     filter_backends    = [
         DjangoFilterBackend,
         WildcardSearchFilter,
@@ -154,8 +157,6 @@ class InTransitTransferViewSet(viewsets.ReadOnlyModelViewSet):
             'receiving_branch',
             'linked_request',
             'manually_received_by',
-        ).prefetch_related(
-            'notes__created_by',
         ).annotate(
             # numeric doc number (SOFTECH docnumbers are numeric strings)
             # numeric only when it is digits: one odd value must not break the whole list (500)
@@ -184,6 +185,10 @@ class InTransitTransferViewSet(viewsets.ReadOnlyModelViewSet):
                 'erp_receiving_branch_code',
             ),
         )
+
+        if self.action != 'list':
+            # notes are the detail's; the list row (InTransitTransferListSerializer) has no note field
+            qs = qs.prefetch_related('notes__created_by')
 
         qs = _visible(qs, self.request.user)
 

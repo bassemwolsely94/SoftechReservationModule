@@ -1,5 +1,10 @@
 from . import T
 
+# list cap fix (2026-12-19): long lists load in pages and say how many rows exist
+_LIST_COUNT_TIP = T(
+    'القوائم الطويلة بتتحمّل على دفعات: السطر فوق الأعمدة بيقول «المعروض س من ص» وزر «تحميل المزيد» يجيب الدفعة اللي بعدها · عدّادات الأعمدة المعلّمة «من المعروض» بتعدّ الصفوف المحمّلة بس، مش الإجمالي. لما كل الصفوف تتحمّل السطر بيعرض الإجمالي بس.',
+    'Long lists load in pages: the line above the columns says "Shown n of N" and "Load more" brings the next batch · column counts marked "of the shown" count only the loaded rows, not the total. Once everything is loaded the line shows only the total.')
+
 # grid wave 2 (2026-12-17): movable columns — same wording as purchasing._COLUMN_DRAG_TIP
 _COLUMN_DRAG_TIP = T(
     'اسحب عنوان أي عمود في الجدول لمكان تاني (أو Alt+← / Alt+→ من الكيبورد) — الترتيب بيتحفظ ليك انت بس، و«استعادة الترتيب» يرجّعه للأصل. ملفات Excel بتفضل بترتيبها الثابت.',
@@ -318,7 +323,7 @@ SCREENS = [
             T('«حجز جديد» لتسجيل طلب جديد، و«قائمة» للتحويل لعرض الجدول مع الإجراءات الجماعية.',
               '"New reservation" to record a new request; "List" to switch to the table view with bulk actions.'),
         ],
-        'tips': [
+        'tips': [_LIST_COUNT_TIP, 
             T('البطاقة الحمراء (عاجل) والبنفسجي (مزمن) لها أولوية في المتابعة.', 'Red (urgent) and purple (chronic) cards come first.'),
             T('علامة «يحتوي صورة» تعني وجود روشتة أو صورة مرفقة.', 'The "has image" mark means a prescription or photo is attached.'),
         ],
@@ -341,8 +346,8 @@ SCREENS = [
                  '• «⬛ كانبان»: الأعمدة حسب الحالة — أسرع للمتابعة اليومية.\n• «☰ قائمة»: بتفتح شاشة الجدول، وفيها تحديد حجوزات كتير وتغيير حالتها مرة واحدة والتصدير لـ Excel.',
                  '• "⬛ Kanban": columns by status — quickest for daily follow-up.\n• "☰ List": opens the table screen, where you can select many reservations, change their status at once and export to Excel.')},
             {'target': 'reservations-board-search', 'label': T('بحث...', 'Search...'),
-             'text': T('ابحث برقم الحجز أو اسم العميل أو رقم الهاتف أو اسم الصنف.',
-                       'Search by reservation number, customer name, phone number or item name.'),
+             'text': T('ابحث برقم الحجز أو العميل أو الهاتف أو الصنف؛ بيشتغل بعد ما توقف كتابة لحظة.',
+                       'Search by reservation number, customer, phone or item; it runs a moment after you stop typing.'),
              'when': T('أسرع طريقة لما العميل يتصل يسأل على حجزه.', 'The fastest way when a customer calls to ask about their reservation.'),
              'more': T(
                  'بيدوّر في اسم وهاتف التواصل، اسم وهاتف العميل، واسم الصنف أو كوده. جنبه فلاتر الفرع (للكول سنتر والمدير) والأولوية والتاريخ من/إلى.',
@@ -405,8 +410,8 @@ SCREENS = [
              'warn': T('الإلغاء نهائي — الحجز مايرجعش.', 'A cancel is final — the reservation cannot come back.'),
              'open_hint': T('بعد زر «ملغي» على الكارت.', 'After the "Cancelled" button on a card.')},
         ],
-        'updated': '2026-11-17',
-        'change_note': T('اللي مقفول عنده رقم العميل مبيشوفهوش كمان في تصدير Excel والإيصال ومشاركة واتساب', 'Staff whose customer numbers are hidden no longer see them in the Excel export, the receipt or the WhatsApp share either'),
+        'updated': '2026-12-19',
+        'change_note': T('القائمة بتقول دلوقتي كام صف موجود فعلاً («المعروض س من ص») وفيها «تحميل المزيد» بدل ما تخفي الصفوف بعد أول دفعة. عدّاد كل عمود في اللوحة بيتعلّم «من المعروض» لحد ما تحمّل الباقي، وزر «تحميل المزيد» واحد للوحة كلها.', 'The list now says how many rows really exist ("Shown n of N") and has "Load more" instead of silently hiding rows after the first batch. Each board column count reads "of the shown rows" until everything is loaded, with one "Load more" for the whole board.'),
     },
     {
         'key': 'reservations.list',

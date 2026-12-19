@@ -253,7 +253,7 @@ export default function ReplicationAuditPanel() {
 
       {/* Gaps of selected scan */}
       {activeScan && (
-        <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+        <div className="bg-white rounded-xl border border-gray-200 overflow-clip">
           <div className="p-3 border-b border-gray-100 flex items-center gap-2 flex-wrap">
             <h3 className="text-sm font-bold text-gray-800">فجوات الفحص #{activeScan}</h3>
             <MultiSelectFilter className="w-[170px]" showCode={false} allLabel="كل المصادر" menuClassName="min-w-[200px]"

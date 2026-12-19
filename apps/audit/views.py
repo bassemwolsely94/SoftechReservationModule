@@ -5,6 +5,7 @@ from rest_framework.permissions import IsAuthenticated
 
 from core.permissions import MatrixPermission
 from core.multi_filter import filter_in, multi_values
+from core.pagination import ListPagination
 from core.stable_ordering import StableOrderingMixin
 from rest_framework.response import Response
 from django_filters.rest_framework import DjangoFilterBackend
@@ -34,6 +35,7 @@ def _can_review_staff(request):
 class AuditLogViewSet(StableOrderingMixin, viewsets.ReadOnlyModelViewSet):
     """Read-only audit log API — admin only."""
     serializer_class   = AuditLogSerializer
+    pagination_class   = ListPagination        # the audit screen asks for 100 rows (?page_size=, max 500)
     permission_classes = [IsAuthenticated, MatrixPermission]
     rbac_module        = 'audit'               # any object's trail = audit view (Batch 4, Z-4)
     rbac_actions       = {None: ()}            # a method the route lacks: DRF answers 405
@@ -92,8 +94,9 @@ class AuditLogViewSet(StableOrderingMixin, viewsets.ReadOnlyModelViewSet):
         return Response(AuditLogSerializer(qs, many=True).data)
 
 
-class AbuseFlagViewSet(viewsets.ReadOnlyModelViewSet):
+class AbuseFlagViewSet(StableOrderingMixin, viewsets.ReadOnlyModelViewSet):
     """Abuse flags — admin only."""
+    pagination_class   = ListPagination        # the flags tab asks for 100 rows (?page_size=, max 500)
     permission_classes = [IsAuthenticated, MatrixPermission]
     rbac_module        = 'audit'               # Z-4
     rbac_actions       = {'review': ('approve', 'edit'), 'run_detection': ('create', 'edit'),
@@ -106,7 +109,7 @@ class AbuseFlagViewSet(viewsets.ReadOnlyModelViewSet):
     def get_queryset(self):
         if not _is_admin(self.request):
             return AbuseFlag.objects.none()
-        return AbuseFlag.objects.select_related('staff__user', 'reviewed_by__user')
+        return AbuseFlag.objects.select_related('staff__user', 'staff__branch', 'reviewed_by__user')  # staff_branch reads staff.branch
 
     def filter_queryset(self, queryset):
         # severity takes one value or several (?severity=critical,warning); none = every severity

@@ -32,10 +32,14 @@ import BranchMultiSelect from './BranchMultiSelect'
 import SavedViewsMenu from './SavedViewsMenu'
 import useSavedViews from '../hooks/useSavedViews'
 import useRowSelection from '../hooks/useRowSelection'
+import usePagedList from '../hooks/usePagedList'
+import ListCount from './ListCount'
 import SelectAllBox from './SelectAllBox'
 import SelectionBar from './SelectionBar'
 
 const transitKey = tr => tr.id
+// the server refuses a sheet for more than this many orders (apps/transits/views.py MAX_PICKING_EXPORT; picking AND stocking)
+const MAX_SHEET_ORDERS = 30
 
 const TR_SV_KEYS = ['priority', 'transit_status', 'awaiting_erp', 'supplying_branch', 'receiving_branch', 'min_days']
 import { notify } from './ui'
@@ -948,7 +952,7 @@ const TRANSIT_TD = {
 }
 
 function TransitGrid({ items, onRowClick, sel,
-                       sort, onSort }) {
+                       sort, onSort, hasMore = false }) {
   const co = useColumnOrder('transfers.transits', [{ key: 'check', pinned: true }, ...SORT_COLUMNS])
   if (!items.length) {
     return (
@@ -972,8 +976,8 @@ function TransitGrid({ items, onRowClick, sel,
               {co.ordered.map(col => (col.key === 'check'
                 ? (
               <th key="check" {...co.colProps('check')} className="px-3 py-3 w-8">
-                <span data-tour="transfers-transits-select" title="تحديد الكل (لتصدير ورقة تجميع موحدة)">
-                  <SelectAllBox selection={sel} className="accent-brand-600 cursor-pointer" />
+                <span data-tour="transfers-transits-select" title={`${hasMore ? 'تحديد المعروض' : 'تحديد الكل'} (لتصدير ورقة تجميع موحدة)`}>
+                  <SelectAllBox selection={sel} label={hasMore ? 'تحديد المعروض' : 'تحديد الكل'} className="accent-brand-600 cursor-pointer" />
                 </span>
               </th>
                 )
@@ -1143,13 +1147,16 @@ export default function InTransitTab({ openId = null, onOpenConsumed }) {
   })
 
   // Main grid data
-  const { data: items = [], isLoading, isFetching } = useQuery({
+  const { rows: items, total, hasMore, loadMore, isLoadingMore, isLoading, isFetching } = usePagedList({
     queryKey: ['in-transit', filters, orderingParam],
-    queryFn: () => transitsApi.list({
+    pageSize: 200,
+    getKey: transitKey,
+    fetchPage: (page, pageSize, signal) => transitsApi.list({
       ...filterParams(filters),
-      page_size: 200,
+      page,
+      page_size: pageSize,
       ordering: orderingParam,
-    }).then(r => r.data.results || r.data),
+    }, { signal }).then(r => r.data),
     refetchInterval: 60_000,
   })
 
@@ -1197,6 +1204,7 @@ export default function InTransitTab({ openId = null, onOpenConsumed }) {
     }
   }
 
+  const overSheetLimit = sel.count > MAX_SHEET_ORDERS
   const inTransitCount  = items.filter(i => i.transit_status === 'in_transit').length
   const criticalCount   = items.filter(i => i.priority === 'critical').length
   // role review decision 2: force-close / correction of an in-transit transfer is a stock-moving action the server limits to the transfer managers
@@ -1218,9 +1226,9 @@ export default function InTransitTab({ openId = null, onOpenConsumed }) {
       {/* Sub-header: counts + sync button */}
       <div className="bg-white border-b border-gray-100 px-6 py-2.5 flex items-center gap-3">
         <div className="text-sm text-gray-600">
-          <span className="font-bold text-gray-900">{inTransitCount}</span> قيد النقل
+          <span className="font-bold text-gray-900">{inTransitCount}</span> قيد النقل{hasMore ? ' من المعروض' : ''}
           {criticalCount > 0 && (
-            <span className="text-red-600 font-bold mr-3">· {criticalCount} حرج 🚨</span>
+            <span className="text-red-600 font-bold mr-3">· {criticalCount} حرج 🚨{hasMore ? ' من المعروض' : ''}</span>
           )}
           {isFetching && <span className="text-gray-400 text-xs mr-2">(يتم التحديث...)</span>}
         </div>
@@ -1275,15 +1283,23 @@ export default function InTransitTab({ openId = null, onOpenConsumed }) {
           sel={sel}
           sort={sort}
           onSort={handleSort}
+          hasMore={hasMore}
         />
       )}
 
+      {!isLoading && items.length > 0 && (
+        <div className="px-6 py-2">
+          <ListCount shown={items.length} total={total} hasMore={hasMore} onMore={loadMore} busy={isLoadingMore} />
+        </div>
+      )}
+
       {/* Selection bar (wave 2a): the two sheet exports, only once rows are ticked */}
-      <SelectionBar selection={sel} testId="transits-bulk-bar">
+      <SelectionBar selection={hasMore ? { ...sel, label: `${sel.count} محدد من ${sel.total.toLocaleString('en-US')} معروض (الإجمالي ${total.toLocaleString('en-US')})` } : sel}
+        shownOnly={hasMore} testId="transits-bulk-bar">
         <button
           data-tour="transfers-transits-bulk-sheets"
           onClick={() => exportSheetBulk('picking')}
-          disabled={!!exporting}
+          disabled={!!exporting || overSheetLimit}
           title="بمسار مخزن المصدر"
           className="text-xs px-3 py-1.5 flex items-center gap-1.5 rounded-lg font-bold text-white bg-brand-600 hover:bg-brand-700 transition-colors disabled:opacity-50"
         >
@@ -1294,7 +1310,7 @@ export default function InTransitTab({ openId = null, onOpenConsumed }) {
         </button>
         <button data-tour="transfers-transits-bulk-stocking"
           onClick={() => exportSheetBulk('stocking')}
-          disabled={!!exporting}
+          disabled={!!exporting || overSheetLimit}
           title="بترتيب أرفف الفرع المستلم"
           className="text-xs px-3 py-1.5 flex items-center gap-1.5 rounded-lg font-bold text-white bg-teal-600 hover:bg-teal-700 transition-colors disabled:opacity-50"
         >
@@ -1303,6 +1319,7 @@ export default function InTransitTab({ openId = null, onOpenConsumed }) {
             ? 'جارٍ التصدير...'
             : `ورقة الترصيص (${toLatinDigits(String(sel.count))})`}
         </button>
+        {overSheetLimit && <span className="text-xs font-semibold text-red-600">الحد الأقصى {MAX_SHEET_ORDERS} إذن</span>}
       </SelectionBar>
 
       {/* Detail panel */}

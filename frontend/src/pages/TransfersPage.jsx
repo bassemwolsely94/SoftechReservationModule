@@ -1,6 +1,9 @@
-import { Fragment, useState, useEffect } from 'react'
+import { Fragment, useState, useEffect, useCallback } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import usePagedList from '../hooks/usePagedList'
+import { useDebouncedInput } from '../hooks/useDebounce'
+import ListCount from '../components/ListCount'
 import { transfersApi, branchesApi } from '../api/client'
 import useAuthStore from '../store/authStore'
 import BranchSelect from '../components/BranchSelect'
@@ -15,6 +18,7 @@ import useServerSort from '../hooks/useServerSort'
 import useColumnOrder from '../hooks/useColumnOrder'
 import ColumnOrderReset from '../components/ColumnOrderReset'
 
+const rowId = r => r.id
 const toLatinDigits = s => s ? s.replace(/[٠-٩]/g, d => String.fromCharCode(d.charCodeAt(0) - 0x660)) : s
 
 // ── Status config ─────────────────────────────────────────────────────────────
@@ -82,7 +86,7 @@ function KanbanCard({ r, onClick }) {
 
 // ── Kanban View ───────────────────────────────────────────────────────────────
 
-function KanbanView({ requests, navigate }) {
+function KanbanView({ requests, navigate, hasMore }) {
   return (
     <div className="flex gap-4 overflow-x-auto pb-4 px-6 pt-2 min-h-[60vh]" style={{ scrollbarWidth: 'thin' }} data-tour="transfers-list-kanban">
       {KANBAN_COLS.map(statusKey => {
@@ -95,7 +99,7 @@ function KanbanView({ requests, navigate }) {
               <span>{s.icon}</span>
               <span className="font-bold text-sm text-gray-700">{s.label}</span>
               <span className="mr-auto bg-gray-200 text-gray-600 text-[10px] font-bold px-1.5 py-0.5 rounded-full">
-                {cards.length}
+                {cards.length}{hasMore ? ' من المعروض' : ''}
               </span>
             </div>
             {/* Cards */}
@@ -194,6 +198,9 @@ export default function TransfersPage() {
     search: '', date_from: '', date_to: '',
   })
   const [ordering, setOrdering] = useState('')
+  // the search box shows typing at once and asks the server 350 ms after the last key
+  const commitSearch = useCallback(v => setFilters(f => ({ ...f, search: v })), [])
+  const [searchText, setSearchText, resetSearchText] = useDebouncedInput(filters.search, commitSearch)
 
   const userBranchId = user?.branch_id
 
@@ -202,9 +209,11 @@ export default function TransfersPage() {
     queryFn: () => branchesApi.list().then(r => r.data.results || r.data),
   })
 
-  const { data: requests = [], isLoading } = useQuery({
+  const { rows: requests, total, hasMore, loadMore, isLoadingMore, isLoading } = usePagedList({
     queryKey: ['transfers', filters, ordering],
-    queryFn: () => transfersApi.list({
+    pageSize: 500,
+    getKey: rowId,
+    fetchPage: (page, pageSize, signal) => transfersApi.list({
       status:             filters.status             || undefined,
       requesting_branch:  filters.requesting_branch  || undefined,
       supplying_branch:   filters.supplying_branch   || undefined,
@@ -212,8 +221,9 @@ export default function TransfersPage() {
       date_from:          filters.date_from          || undefined,
       date_to:            filters.date_to            || undefined,
       ordering:           ordering                   || undefined,
-      page_size:          500,
-    }).then(r => r.data.results || r.data),
+      page,
+      page_size:          pageSize,
+    }, { signal }).then(r => r.data),
     refetchInterval: 30_000,
     placeholderData: keepPreviousData,
   })
@@ -228,7 +238,7 @@ export default function TransfersPage() {
     }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // the list is cut at 500 by the server → the server sorts (the kanban just takes the same rows)
+  // the list is read 500 rows a page, so the server sorts the whole list (the kanban just takes the same rows)
   const { headerProps } = useServerSort(ordering, setOrdering, {
     allowed: ['request_number', 'requesting_sort', 'supplying_sort', 'items_count', 'status_rank', 'created_by_sort', 'notes', 'created_at'],
   })
@@ -253,7 +263,7 @@ export default function TransfersPage() {
       )}
 
       {/* Header */}
-      <div className="bg-white border-b border-gray-200 sticky top-0 z-10">
+      <div className="bg-white border-b border-gray-200">
 
         {/* Module switcher (requests ⇄ in-transit, separate pages) */}
         <div data-tour="transfers-list-module-tabs"><TransferModuleTabs active="requests" /></div>
@@ -264,10 +274,10 @@ export default function TransfersPage() {
           <div>
             <h1 className="text-lg font-black text-gray-900">طلبات التحويل</h1>
             <p className="text-xs text-gray-400">
-              {requests.length} طلب
-              {draftCount    > 0 && <span className="text-gray-500 mr-2">· {draftCount} مسودة</span>}
-              {pendingCount  > 0 && <span className="text-orange-600 mr-2">· {pendingCount} بانتظار الموافقة</span>}
-              {approvedCount > 0 && <span className="text-blue-600 mr-2">· {approvedCount} معتمد</span>}
+              {total.toLocaleString('en-US')} طلب
+              {draftCount    > 0 && <span className="text-gray-500 mr-2">· {draftCount} مسودة{hasMore ? ' من المعروض' : ''}</span>}
+              {pendingCount  > 0 && <span className="text-orange-600 mr-2">· {pendingCount} بانتظار الموافقة{hasMore ? ' من المعروض' : ''}</span>}
+              {approvedCount > 0 && <span className="text-blue-600 mr-2">· {approvedCount} معتمد{hasMore ? ' من المعروض' : ''}</span>}
             </p>
           </div>
           <div className="flex-1" />
@@ -323,8 +333,8 @@ export default function TransfersPage() {
         {/* Row 3: search + branch + date filters */}
         <div className="flex gap-2 mt-2 flex-wrap items-center" data-tour="transfers-list-filters">
           <input className="input-field w-48 text-xs" placeholder="🔍 بحث برقم الطلب..." data-tour="transfers-list-search"
-            value={filters.search}
-            onChange={e => setFilters(f => ({ ...f, search: e.target.value }))} />
+            value={searchText}
+            onChange={e => setSearchText(e.target.value)} />
 
           <BranchSelect
             size="sm"
@@ -357,7 +367,7 @@ export default function TransfersPage() {
 
           {activeFiltersCount > 0 && (
             <button className="btn-secondary text-xs px-3"
-              onClick={() => setFilters(f => ({ ...f, search: '', requesting_branch: '', supplying_branch: '', date_from: '', date_to: '' }))}>
+              onClick={() => { resetSearchText(); setFilters(f => ({ ...f, search: '', requesting_branch: '', supplying_branch: '', date_from: '', date_to: '' })) }}>
               مسح الفلاتر ({activeFiltersCount})
             </button>
           )}
@@ -394,9 +404,15 @@ export default function TransfersPage() {
           </div>
         </div>
       ) : viewMode === 'kanban' ? (
-        <KanbanView requests={requests} navigate={navigate} />
+        <KanbanView requests={requests} navigate={navigate} hasMore={hasMore} />
       ) : (
         <ListView requests={requests} navigate={navigate} headerProps={headerProps} />
+      )}
+
+      {!isLoading && requests.length > 0 && (
+        <div className="px-6 py-3">
+          <ListCount shown={requests.length} total={total} hasMore={hasMore} onMore={loadMore} busy={isLoadingMore} />
+        </div>
       )}
 
     </div>

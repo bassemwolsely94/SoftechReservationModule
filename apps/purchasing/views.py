@@ -31,6 +31,7 @@ from .models import DemandCalculationRun, ItemDemandMetrics, ItemDemandAggregate
 from .serializers import RunSerializer, MetricsSerializer, AggregatedSerializer
 from apps.catalog.wildcard import wq
 from apps.finance.recon_labels import branch_label as BL      # '170' → '170 · name'
+from core.pagination import ListPagination
 from core.stable_ordering import StableOrderingMixin
 from core.multi_filter import filter_in, multi_ids, multi_values
 from core.errors import public_error
@@ -369,6 +370,7 @@ class MetricsListView(StableOrderingMixin, generics.ListAPIView):
       ?search=<text>        — item name / softech_id
       ?ordering=priority|-priority|monthly_avg|gap|coverage_months|...
     """
+    pagination_class   = ListPagination   # the screen asks for 200–300 rows (?page_size=, max 500)
     serializer_class   = MetricsSerializer
     permission_classes = [permissions.IsAuthenticated, PURCHASING]
     filter_backends    = [DjangoFilterBackend, WildcardSearchFilter, filters.OrderingFilter]
@@ -419,6 +421,7 @@ class AggregatedListView(StableOrderingMixin, generics.ListAPIView):
       ?needs_purchase=1   — only items where total_gap > 0
       ?ordering=total_monthly_value|-total_monthly_value|...
     """
+    pagination_class   = ListPagination   # the screen asks for 200–300 rows (?page_size=, max 500)
     serializer_class   = AggregatedSerializer
     permission_classes = [permissions.IsAuthenticated, PURCHASING]
     filter_backends    = [DjangoFilterBackend, WildcardSearchFilter, filters.OrderingFilter]
@@ -2247,6 +2250,7 @@ class TransferRecommendationListView(StableOrderingMixin, generics.ListAPIView):
       ?search=<item name or code>
       ?ordering=priority_score|-priority_score|estimated_value|-estimated_value|quantity|-quantity
     """
+    pagination_class   = ListPagination   # the screen asks for 200–300 rows (?page_size=, max 500)
     serializer_class   = TransferRecommendationSerializer
     permission_classes = [permissions.IsAuthenticated, PURCHASING]
     filter_backends    = [DjangoFilterBackend, WildcardSearchFilter, filters.OrderingFilter]
