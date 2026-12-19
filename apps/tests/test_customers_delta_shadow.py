@@ -102,8 +102,8 @@ class ModeTests(TestCase):
         self.assertEqual(delta.customers_mode(), 'shadow')
 
     @override_settings(SYNC_DELTA_CUSTOMERS='on')
-    def test_on_is_not_built_yet_so_it_runs_shadow(self):
-        self.assertEqual(delta.customers_mode(), 'shadow')
+    def test_on(self):
+        self.assertEqual(delta.customers_mode(), 'on')
 
     @override_settings(SYNC_DELTA_CUSTOMERS='maybe')
     def test_junk_is_off(self):
@@ -204,6 +204,12 @@ class ShadowTests(TestCase):
         run(_Conn([cust(1, 'P1', trans=back5, dumped=back5), cust(2, 'P2'), cust(3, 'P3')], self.phones))
         tw.refresh_from_db()
         self.assertEqual(delta._naive(tw.value_ts), T1)
+
+    def test_a_customer_only_the_later_small_read_saw_does_not_move_the_watermark(self):
+        late = cust(9, 'P9', trans=T1, dumped=T1)              # added after the full read, before the small reads
+        run(_Conn(self.base, self.phones, delta={'trans': [late], 'dumped': [late]}))
+        for stream in ('localcustomers.trans_time', 'localcustomers.table_dumped'):
+            self.assertEqual(delta._naive(SyncWatermark.objects.get(stream=stream).value_ts), T0)
 
     def test_a_maximum_further_back_than_the_overlap_re_seeds_s6(self):
         later = [cust(1, 'P1', trans=T1, dumped=T1), cust(2, 'P2'), cust(3, 'P3')]

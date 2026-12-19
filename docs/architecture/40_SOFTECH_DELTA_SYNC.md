@@ -205,7 +205,27 @@ changes only one read caught (G2), and each read's rows / ms / HQ disk reads (no
 First live check (21:03): `table_dumped` read 92 ms / 3 disk reads; `trans_time` 68 ms / 0; phones 36 ms / 0.
 `localcustomers` (37 k pages) was fully cached, so a plain scan of it is **not** what loads the disk. Which step of
 the slow lane does it (the server-side sorts of phones and barcodes, the join, or another session) is being measured
-per session (`sysprocesses.physical_io`) at the next slow run. `on` mode is built after SHADOW proves 0 misses.
+per session (`sysprocesses.physical_io`) at the next slow run.
+
+**Status 2026-12-18: SHADOW clean, ON built, switch still `shadow`.** 19 comparisons since 2026-12-16, 123 changed
+customers, 0 missed. **G2 is answered: both stamps are needed** (30 edits showed only in `trans_time`, 2 only in
+`personphones`). As built for `on` (`delta.delta_write_customers`):
+- The three small reads, plus `personsdata` in full (1.8 k rows, compared with our copy), only **find** customers.
+  Those customers and all their phones are then read again by PIC, through the same row-building code as the full
+  read, and the ones that differ are written together with the watermarks in one transaction.
+- Full read instead of a delta: the first run in `on`, the first slow run after 04:00 Cairo, the full lane, a read
+  error, a row without a PIC, or more than 3,000 customers touched at once.
+- The daily full read runs the SHADOW comparison. "Missed" there = customers the delta runs left different, just
+  corrected (stored in `DeltaShadowRun`, so no migration). A deleted phone row shows up here, as accepted above.
+- In `on`, a failed phones or person-type read fails the run. Today's fallback to `mobileno` is repaired an hour
+  later; with one full read a day it would stay for a day.
+- A watermark moves only to a stamp its own writing read has seen, and never past the current time.
+- Cadence is unchanged (60 min, 180 in peak hours). 15 min stays the owner's choice (S5).
+
+**Cost, measured live 2026-12-18 22:4x:** SHADOW's 0.1 s per read is the *warm* figure, because its reads run right
+after the full read has loaded the table into HQ's memory. Cold, the first small read took **44 s** (95 ms when
+repeated). `trans_time` has no index, so each run still scans `localcustomers` on the server. ON therefore saves the
+rows sent and the phone sort, but not the cold scan; an index would be a SOFTECH change (S3, not proposed).
 
 ### 4.3 Items — `items` + lookups (10 %) — rollout 3rd
 
