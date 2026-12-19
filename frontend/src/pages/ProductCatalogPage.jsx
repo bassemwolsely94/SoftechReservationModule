@@ -284,7 +284,7 @@ function ProductRow({ product, onClick, onCompareToggle, isCompared, pickZone })
 
 function FilterPanel({ filters, onChange, options }) {
   return (
-    <div className="bg-white rounded-xl border border-gray-100 p-4 space-y-4 sticky top-20">
+    <div className="bg-white rounded-xl border border-gray-100 p-4 space-y-4 sticky top-32">
       <h3 className="text-sm font-bold text-gray-700">تصفية النتائج</h3>
 
       {/* Availability */}
@@ -733,7 +733,7 @@ export default function ProductCatalogPage() {
     <div className="min-h-screen bg-gray-50 font-cairo" dir="rtl">
 
       {/* Header */}
-      <div className="bg-white border-b border-gray-100 px-6 py-4 sticky top-0 z-20 shadow-sm">
+      <div className="bg-white border-b border-gray-100 px-6 py-4 sticky top-0 z-30 shadow-sm">
         <div className="max-w-7xl mx-auto space-y-3">
 
           {/* Title + search + actions */}

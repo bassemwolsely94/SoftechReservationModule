@@ -2272,7 +2272,7 @@ export default function FollowUpsPage() {
     <div className="min-h-full bg-gray-50" dir="rtl">
       {confirmUi}
       {/* ── Sticky header ── */}
-      <div className="bg-white border-b border-gray-200 px-6 py-4 sticky top-0 z-20 shadow-sm">
+      <div className="bg-white border-b border-gray-200 px-6 py-4 sticky top-0 z-30 shadow-sm">
         <div className="max-w-7xl mx-auto space-y-3">
 
           {/* Title row */}

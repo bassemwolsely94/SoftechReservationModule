@@ -520,7 +520,7 @@ export default function TaskDetailPage() {
   return (
     <div className="min-h-full bg-gray-50" dir="rtl">
       {/* ── Header ── */}
-      <div className="bg-white border-b px-6 py-4 sticky top-0 z-10" data-tour="tasks-detail-header">
+      <div className="bg-white border-b px-6 py-4 sticky top-0 z-30" data-tour="tasks-detail-header">
         <div className="flex items-center gap-3 flex-wrap">
           <button
             onClick={() => navigate('/tasks')}

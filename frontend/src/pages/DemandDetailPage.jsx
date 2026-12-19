@@ -1054,7 +1054,7 @@ await map[action]()
     <div className="min-h-full bg-gray-50" dir="rtl">
 
       {/* Header */}
-      <div className="bg-white border-b border-gray-200 px-6 py-4 sticky top-0 z-20">
+      <div className="bg-white border-b border-gray-200 px-6 py-4 sticky top-0 z-30">
         <div className="max-w-5xl mx-auto">
           <div className="flex items-center gap-3 flex-wrap">
             <button onClick={() => navigate('/demand')}

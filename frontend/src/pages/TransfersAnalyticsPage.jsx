@@ -295,7 +295,7 @@ export default function TransfersAnalyticsPage() {
   return (
     <div className="min-h-full bg-gray-50" dir="rtl">
       {/* Header */}
-      <div className="bg-white border-b border-gray-200 px-6 py-4 sticky top-0 z-10">
+      <div className="bg-white border-b border-gray-200 px-6 py-4 sticky top-0 z-30">
         <div className="flex items-center gap-4 flex-wrap">
           <div>
             <h1 className="text-lg font-black text-gray-900">تحليلات طلبات التحويل</h1>

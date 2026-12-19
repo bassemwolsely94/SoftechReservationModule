@@ -250,9 +250,10 @@
     @apply rounded-full bg-surface-3 animate-pulse flex-shrink-0;
   }
 
-  /* ── Page header — sticky top bar shared across all pages ───────────────── */
+  /* ── Page header — sticky top bar shared across all pages. Above a sticky
+        thead (20), below the phone shell's own bar (30) ─────────────────────── */
   .page-header {
-    @apply bg-surface border-b border-line px-4 sm:px-6 py-4 sticky top-0 z-20;
+    @apply bg-surface border-b border-line px-4 sm:px-6 py-4 sticky top-0 z-[25];
   }
 
   .page-body {
@@ -490,6 +491,8 @@ thead th {
   .card { box-shadow: none; border: 1px solid #e5e7eb; }
   /* Never clip/scroll tables when printing */
   thead, thead th { position: static; }
+  /* On paper a sticky bar or page header stays at its own place, not on top of a row in mid-list */
+  .sticky, .page-header { position: static; }
   .overflow-x-auto:has(> table),
   .overflow-auto:has(> table),
   .overflow-y-auto:has(> table) { max-height: none; }

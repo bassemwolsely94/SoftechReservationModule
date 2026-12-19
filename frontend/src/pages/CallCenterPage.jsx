@@ -1606,7 +1606,7 @@ export default function CallCenterPage() {
   return (
     <div className="min-h-full bg-gray-50" dir="rtl">
       {/* Header */}
-      <div className="bg-white border-b border-gray-200 px-6 py-4 sticky top-0 z-20">
+      <div className="bg-white border-b border-gray-200 px-6 py-4 sticky top-0 z-30">
         <div className="max-w-6xl mx-auto flex items-center justify-between">
           <div>
             <h1 className="text-lg font-black text-gray-900">📞 مركز الاتصال</h1>

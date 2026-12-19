@@ -2301,7 +2301,7 @@ export default function InsuranceClaimDetailPage() {
               </button>
             </div>
           )}
-          <div className="bg-white rounded-xl border border-gray-200 overflow-hidden" data-tour="insurance-claim-rx-table">
+          <div className="bg-white rounded-xl border border-gray-200 overflow-clip" data-tour="insurance-claim-rx-table">
             <div className="overflow-y-auto overflow-x-auto" style={{ maxHeight: 'calc(100vh - 300px)' }}>
               <table className="w-full text-sm">
                 <thead className="bg-gray-50 border-b border-gray-200 sticky top-0 z-10">

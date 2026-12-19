@@ -367,7 +367,7 @@ export function LiveCheckGapsPanel({ branchIds }) {
   ])
   if (error || !data) return null                   // 403 for non-supervisors → nothing to show
   return (
-    <section className="border rounded-lg overflow-hidden" data-tour="pos-exceptions-unchecked">
+    <section className="border rounded-lg overflow-clip" data-tour="pos-exceptions-unchecked">
       <header className="flex items-center justify-between px-3 py-2 bg-gray-50 border-b">
         <div className="flex items-center gap-2">
           <Badge tone="warn" icon="alert" label="مبيعات بدون فحص مباشر" />

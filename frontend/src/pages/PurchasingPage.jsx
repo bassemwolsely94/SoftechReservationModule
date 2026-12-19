@@ -627,7 +627,7 @@ export default function PurchasingPage() {
     <div className="min-h-full bg-gray-50 pb-10" dir="rtl">
 
       {/* ── Page header ─────────────────────────────────────────── */}
-      <div className="bg-white border-b border-gray-200 px-6 py-4 sticky top-0 z-20">
+      <div className="bg-white border-b border-gray-200 px-6 py-4 sticky top-0 z-30">
         <div className="max-w-7xl mx-auto flex items-center gap-4 flex-wrap">
           <div>
             <h1 className="text-xl font-black text-gray-900 flex items-center gap-2">

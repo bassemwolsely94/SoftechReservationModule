@@ -3155,7 +3155,7 @@ export default function IncentivesPage() {
       </div>
 
       {/* Tab content */}
-      <div data-tour="incentives-programs-content" className="flex-1 overflow-auto p-6">
+      <div data-tour="incentives-programs-content" className="flex-1 p-6">
         {/* Incentives are computed from actual SOFTECH sales */}
         <DataFreshnessBar domains={['sales']} canEdit={user?.is_staff || user?.role === 'admin'} />
         {activeTab === 'programs'    && <ProgramsTab    selectedProgram={selectedProgram} onSelect={handleSelectProgram} />}

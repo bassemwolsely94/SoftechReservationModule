@@ -41,7 +41,7 @@ export default function AnalyticsHubPage() {
       </div>
 
       {/* ── Active tab content ────────────────────────────────────────────── */}
-      <div className="flex-1 overflow-auto">
+      <div className="flex-1">
         <Outlet />
       </div>
 

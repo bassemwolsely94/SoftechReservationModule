@@ -2508,7 +2508,7 @@ export default function PurchasingDashboard() {
       )}
 
       {/* Page Header */}
-      <div className="bg-white border-b border-gray-200 px-6 py-4 sticky top-0 z-10">
+      <div className="bg-white border-b border-gray-200 px-6 py-4 sticky top-0 z-30">
         <div className="flex items-center justify-between gap-4 flex-wrap">
           <div>
             <h1 className="text-lg font-black text-gray-900">لوحة المشتريات الأمثل</h1>
