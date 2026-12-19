@@ -24,7 +24,7 @@ from apps.purchasing.models import (
 )
 from apps.reservations.models import Reservation
 from apps.transfers.models import TransferRequest, TransferRequestItem
-from apps.transits.models import InTransitTransfer
+from apps.transits.models import InTransitNote, InTransitTransfer
 from core.pagination import ListPagination
 
 from .factories import make_admin, make_branch, make_branch2, make_item, make_pharmacist, make_user
@@ -160,6 +160,19 @@ class TransitsPageSize(PageSizeChecks, TestCase):
 
     def tie_sort_keys(self):
         InTransitTransfer.objects.update(days_in_transit=3, issue_date=timezone.localdate())
+
+    def test_the_list_never_reads_notes_and_the_detail_still_shows_them(self):
+        """The list row has no notes, but the view used to load them all: on office data (157,753 notes) that
+        made 200 rows take 1.7 s instead of 0.3 s. The query budget alone does not catch it."""
+        row = InTransitTransfer.objects.first()
+        note = InTransitNote.objects.create(transfer=row, note_type='note', body='ملاحظة اختبار')
+        table = InTransitNote._meta.db_table
+        with CaptureQueriesContext(connection) as ctx:
+            self.assertEqual(self._get(page_size=500).status_code, 200)
+        self.assertEqual([q['sql'] for q in ctx.captured_queries if table in q['sql']], [])
+        detail = self.client_.get(f'{self.url}{row.pk}/')
+        self.assertEqual(detail.status_code, 200)
+        self.assertIn(note.pk, [n['id'] for n in detail.data['notes']])
 
 
 # ── Reservations (branch-scoped) ───────────────────────────────────────────────
