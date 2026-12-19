@@ -259,7 +259,7 @@ export default function TransfersPage() {
       )}
 
       {/* Header */}
-      <div className="bg-white border-b border-gray-200 sticky top-0 z-30">
+      <div className="bg-white border-b border-gray-200">
 
         {/* Module switcher (requests ⇄ in-transit, separate pages) */}
         <div data-tour="transfers-list-module-tabs"><TransferModuleTabs active="requests" /></div>

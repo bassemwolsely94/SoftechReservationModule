@@ -23,6 +23,7 @@
  *   <div {...kb.containerProps}> … <tr {...kb.rowProps(r)}> …
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
+import keepRowVisible from '../utils/keepRowVisible'
 
 const TYPING = new Set(['INPUT', 'TEXTAREA', 'SELECT'])
 
@@ -39,11 +40,17 @@ export default function useGridKeyboard({
   const rowRefs = useRef(new Map())
   const idx = rows.findIndex(r => getKey(r) === active)
 
-  // keep the active row visible while moving
+  // keep the active row visible while moving, clear of sticky headers and bars. A click only gets the browser's own
+  // gentle scroll: the row must not jump away between the press and the release.
+  const byMouse = useRef(false)
   useEffect(() => {
     const el = active != null ? rowRefs.current.get(active) : null
-    if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' })
+    if (!byMouse.current) keepRowVisible(el)
+    else if (typeof el?.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' })
+    byMouse.current = false
   }, [active])
+  // the first tick opens the selection bar, which may land on the row
+  const recheck = useCallback(() => requestAnimationFrame(() => keepRowVisible(rowRefs.current.get(active))), [active])
 
   // the active row disappeared (filter / search changed) → fall back to the nearest one
   useEffect(() => {
@@ -86,8 +93,8 @@ export default function useGridKeyboard({
     else if (code === 'ArrowUp' || (code === 'KeyK' && !e.ctrlKey && !e.metaKey)) step(-1, code === 'ArrowUp')
     else if (code === 'Home') { handled(); move(0) }
     else if (code === 'End') { handled(); move(rows.length - 1) }
-    else if (code === 'KeyA' && (e.ctrlKey || e.metaKey) && onSelectAll) { handled(); onSelectAll() }
-    else if (code === 'Space' && row && onToggle) { handled(); onToggle(row) }
+    else if (code === 'KeyA' && (e.ctrlKey || e.metaKey) && onSelectAll) { handled(); onSelectAll(); recheck() }
+    else if (code === 'Space' && row && onToggle) { handled(); onToggle(row); recheck() }
     else if ((code === 'Enter' || code === 'NumpadEnter') && row && onConfirm) {
       handled()
       onConfirm(row)
@@ -101,7 +108,7 @@ export default function useGridKeyboard({
              && Object.prototype.hasOwnProperty.call(keyActions, code)) {
       handled(); keyActions[code](row)
     }
-  }, [enabled, idx, rows, getKey, move, onToggle, onConfirm, onOpen, onClose, onSelectAll, keyActions, advanceOnConfirm, onExtend])
+  }, [enabled, idx, rows, getKey, move, onToggle, onConfirm, onOpen, onClose, onSelectAll, keyActions, advanceOnConfirm, onExtend, recheck])
 
   const rowProps = useCallback((r, { block = false } = {}) => {
     const key = getKey(r)
@@ -110,7 +117,7 @@ export default function useGridKeyboard({
       ref: (el) => { if (el) rowRefs.current.set(key, el); else rowRefs.current.delete(key) },
       'data-kb-active': on ? 'true' : undefined,
       'aria-selected': on || undefined,
-      onMouseDown: () => setActive(key),
+      onMouseDown: () => { byMouse.current = key !== active; setActive(key) },
       // a frame drawn on the cells (outline on <tr> isn't reliable), so it stacks with the
       // row's own state colour instead of replacing it
       className: on ? (block ? ACTIVE_BLOCK : ACTIVE_ROW) : '',

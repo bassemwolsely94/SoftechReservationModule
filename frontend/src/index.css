@@ -250,10 +250,21 @@
     @apply rounded-full bg-surface-3 animate-pulse flex-shrink-0;
   }
 
-  /* ── Page header — sticky top bar shared across all pages. Above a sticky
-        thead (20), below the phone shell's own bar (30) ─────────────────────── */
+  /* ── Page header — shared across all pages ─────────────────────────────── */
   .page-header {
-    @apply bg-surface border-b border-line px-4 sm:px-6 py-4 sticky top-0 z-[25];
+    @apply bg-surface border-b border-line px-4 sm:px-6 py-4;
+  }
+
+  /* A page header sticks only where it leaves room for the rows. Use .sticky-page-header for a header that can
+     never be taller than 160px in a 1280x700 window; a taller one scrolls away with the page (no class).
+     Above the sticky thead (20) and the selection bar (22), below the phone shell's own bar (30). */
+  @media (min-width: 1024px) and (min-height: 600px) {
+    .page-header,
+    .sticky-page-header {
+      position: sticky;
+      top: 0;
+      z-index: 25;
+    }
   }
 
   .page-body {
@@ -492,7 +503,7 @@ thead th {
   /* Never clip/scroll tables when printing */
   thead, thead th { position: static; }
   /* On paper a sticky bar or page header stays at its own place, not on top of a row in mid-list */
-  .sticky, .page-header { position: static; }
+  .sticky, .page-header, .sticky-page-header { position: static; }
   .overflow-x-auto:has(> table),
   .overflow-auto:has(> table),
   .overflow-y-auto:has(> table) { max-height: none; }

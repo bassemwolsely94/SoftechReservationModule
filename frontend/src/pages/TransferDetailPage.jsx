@@ -1304,7 +1304,7 @@ export default function TransferDetailPage() {
       )}
 
       {/* ── Sticky header ── */}
-      <div className="bg-white border-b border-gray-200 px-6 py-4 sticky top-0 z-30 flex-shrink-0">
+      <div className="bg-white border-b border-gray-200 px-6 py-4 flex-shrink-0">
         <div className="flex items-center gap-3 flex-wrap">
           <button onClick={() => navigate('/transfers')}
             className="text-gray-400 hover:text-gray-700 p-1 rounded-lg hover:bg-gray-100 transition-colors">

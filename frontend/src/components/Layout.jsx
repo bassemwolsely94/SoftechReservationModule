@@ -379,13 +379,14 @@ export default function Layout() {
 
         {/* Top header bar */}
         <header className="shrink-0 bg-surface border-b border-line px-6 py-2.5 flex sm:flex-wrap items-center justify-between">
-          <div className="sm:flex-1 min-w-0 truncate text-sm text-muted">
+          {/* one line high and wrapping: a part that does not fit drops out of sight whole instead of being cut */}
+          <div className="sm:flex-1 min-w-0 h-5 overflow-hidden flex flex-wrap text-sm leading-5 text-muted whitespace-nowrap">
+            <span className="w-px h-5" />
             <span className="font-semibold text-content">صيدليات الرزيقي</span>
-            <span className="text-faint mx-2">·</span>
-            <span>منصة العمليات</span>
+            <span><span className="text-faint mx-2">·</span>منصة العمليات</span>
           </div>
 
-          <div className="flex sm:flex-wrap items-center gap-3">
+          <div className="flex sm:flex-wrap items-center gap-1.5 xl:gap-2 2xl:gap-3 [&_.btn-secondary]:px-2.5 2xl:[&_.btn-secondary]:px-4">
             <button
               data-tour="general-dashboard-search"
               onClick={() => window.dispatchEvent(new Event('palette:open'))}
@@ -393,8 +394,8 @@ export default function Layout() {
               className="hidden sm:flex items-center gap-2 text-xs text-faint bg-surface-2 hover:bg-surface-3 border border-line rounded-lg px-2.5 py-1.5 transition-colors"
             >
               <span>🔎</span>
-              <span>بحث…</span>
-              <kbd className="text-[10px] border border-line rounded px-1 py-0.5">Ctrl K</kbd>
+              <span className="hidden xl:inline">بحث…</span>
+              <kbd className="hidden xl:inline text-[10px] border border-line rounded px-1 py-0.5">Ctrl K</kbd>
             </button>
             <NetworkBadge />
             <HelpButton />
@@ -422,9 +423,10 @@ export default function Layout() {
                   {(user?.full_name || user?.username || '?')[0]}
                 </span>
               </div>
-              <div className="text-sm leading-tight hidden sm:block">
-                <div className="font-semibold text-content">{user?.full_name || user?.username}</div>
-                <div className="text-xs text-faint">{user?.branch_name || user?.role}</div>
+              <div className="text-sm leading-tight hidden sm:block max-w-[5rem] xl:max-w-[8rem]"
+                   title={[user?.full_name || user?.username, user?.branch_name || user?.role].filter(Boolean).join(' — ')}>
+                <div className="truncate font-semibold text-content">{user?.full_name || user?.username}</div>
+                <div className="truncate text-xs text-faint">{user?.branch_name || user?.role}</div>
               </div>
             </div>
             <button data-tour="shell-logout"

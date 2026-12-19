@@ -519,7 +519,7 @@ export default function NewReservationPage() {
       )}
 
       {/* Page header */}
-      <div className="bg-white border-b border-gray-200 px-6 py-4 sticky top-0 z-30">
+      <div className="bg-white border-b border-gray-200 px-6 py-4 sticky-page-header">
         <div className="flex items-center gap-3 max-w-2xl mx-auto">
           <button
             onClick={() => navigate('/reservations')}

@@ -13,6 +13,7 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import useGridKeyboard, { GRID_KEYS_HINT } from '../../hooks/useGridKeyboard'
 import { invoicesApi } from '../../api/client'
 import ItemSearchWidget from '../../components/ItemSearchWidget'
+import keepRowVisible from '../../utils/keepRowVisible'
 
 const n = (v, d = 3) => (v === null || v === undefined || v === '' ? '' : Number(v).toFixed(d))
 
@@ -20,6 +21,11 @@ const n = (v, d = 3) => (v === null || v === undefined || v === '' ? '' : Number
 const fmtExpiry = v => {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || '')
   return m ? `${m[3]}/${m[2]}/${m[1]}` : (v || '')
+}
+
+function focusCell(input) {
+  input.focus()
+  keepRowVisible(input.closest('tr[data-line]'))     // focus alone leaves it behind the column titles
 }
 
 // SofTech-style cell movement inside the grid: ↑/↓ stay in the same column,
@@ -33,7 +39,7 @@ function navKeyDown(e) {
   if (e.key === 'Tab') {
     const all = Array.from(table.querySelectorAll('input[data-nav]'))
     const next = all[all.indexOf(t) + (e.shiftKey ? -1 : 1)]
-    if (next) { e.preventDefault(); next.focus() }
+    if (next) { e.preventDefault(); focusCell(next) }
     return
   }
   if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
@@ -46,7 +52,7 @@ function navKeyDown(e) {
   const target = lines[lines.indexOf(tr) + (e.key === 'ArrowDown' ? 1 : -1)]
   const inp = target?.children[col]?.querySelector('input[data-nav]')
   e.preventDefault()
-  inp?.focus()
+  if (inp) focusCell(inp)
 }
 
 const selectOnFocus = e => e.target.select?.()
