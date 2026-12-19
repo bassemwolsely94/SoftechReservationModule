@@ -8,7 +8,9 @@ from django.utils import timezone
 
 from apps.audit.models import AbuseFlag, AuditLog
 from apps.branches.models import Branch
-from apps.followups.models import FollowUpTask
+from apps.customers.models import Customer
+from apps.demand.models import DemandRecord
+from apps.followups.models import CallList, FollowUpTask, FollowUpTaskAssignment
 from apps.purchasing.models import DemandCalculationRun, TransferRecommendation, TransferRecommendationRun
 from apps.transfers.models import TransferRequest, TransferRequestItem
 from apps.transits.models import InTransitTransfer
@@ -49,9 +51,12 @@ class ListCapBudgets(TestCase):
 
     def _transits(self, n=25):
         for _ in range(n):
+            # a linked transfer request per row: the list reads linked_request.request_number (select_related)
+            linked = TransferRequest.objects.create(requesting_branch=self.b, supplying_branch=self.a,
+                                                    created_by=self.admin, status='draft')
             InTransitTransfer.objects.create(erp_doc_number=str(7000 + self._next()), erp_supplying_branch_code='130',
                                              erp_receiving_branch_code='100', issue_date=timezone.localdate(),
-                                             supplying_branch=self.a, receiving_branch=self.b,
+                                             supplying_branch=self.a, receiving_branch=self.b, linked_request=linked,
                                              transit_status='in_transit', items_snapshot=[])
 
     def test_transits(self):
@@ -61,7 +66,8 @@ class ListCapBudgets(TestCase):
 
     def _audit_logs(self, n=25):
         for _ in range(n):
-            AuditLog.objects.create(action='user_login', user=self.admin, user_name='probe',
+            # user_name blank: the row then shows the staff member's own name (select_related user__user)
+            AuditLog.objects.create(action='user_login', user=self.admin, user_name='',
                                     model_name='PageSizeProbe', object_id=str(self._next()))
 
     def test_audit_logs(self):
@@ -71,7 +77,10 @@ class ListCapBudgets(TestCase):
 
     def _flags(self, n=25):
         for _ in range(n):
-            AbuseFlag.objects.create(staff=self.admin, flag_type='frequent_edits', description=f'probe {self._next()}')
+            i = self._next()
+            # a distinct staff member (own user + branch) per flag: the row reads staff.full_name / branch_name
+            _, staff, _ = make_user(f'perf_cap_flag{i}', role='pharmacist', branch=self.a)
+            AbuseFlag.objects.create(staff=staff, flag_type='frequent_edits', description=f'probe {i}')
 
     def test_abuse_flags(self):
         self._flags(2)
@@ -79,10 +88,19 @@ class ListCapBudgets(TestCase):
                       rows_of=_count, data=BIG)
 
     def _followups(self, n=25):
-        item = make_item()
+        # every relation the list card reads is set, with its own object per row: customer, item, branch,
+        # assignee, pinner, call list, demand record, and an assignment (prefetched)
         for _ in range(n):
-            FollowUpTask.objects.create(item=item, branch=self.a, task_type='refill', status='pending',
-                                        due_date=timezone.localdate(), assigned_to=self.admin)
+            i = self._next()
+            customer = Customer.objects.create(name=f'عميل متابعة {i}', phone=f'0120000{i:04d}')
+            demand = DemandRecord.objects.create(demand_number=f'PERF-CAP-{i:05d}', phone=f'0130000{i:04d}',
+                                                 customer_name=f'طلب {i}', branch=self.a)
+            task = FollowUpTask.objects.create(
+                item=make_item(f'صنف متابعة {i}', f'F{i:05d}'), customer=customer, branch=self.a,
+                task_type='refill', status='pending', due_date=timezone.localdate(), assigned_to=self.admin,
+                is_pinned=True, pinned_by=self.admin, demand_record=demand,
+                call_list=CallList.objects.create(name=f'قائمة {i}'))
+            FollowUpTaskAssignment.objects.create(task=task, staff=self.admin)
 
     def test_followups(self):
         self._followups(2)
@@ -104,8 +122,11 @@ class TransferRecsCapBudget(TestCase):
             self.n += 1
             # every other row is decided: the undo deadline reads the prefetched transfer_requests, not a query
             decided = {'status': 'approved', 'reviewed_at': timezone.now()} if self.n % 2 else {}
-            TransferRecommendation.objects.create(run=self.rec_run, item=make_item(f'دواء {self.n}', f'R{self.n:05d}'),
+            rec = TransferRecommendation.objects.create(run=self.rec_run, item=make_item(f'دواء {self.n}', f'R{self.n:05d}'),
                                                   from_branch=self.b1, to_branch=self.b2, quantity=1, **decided)
+            if self.n % 4 == 1:   # some are actioned: the prefetched transfer_requests hold a row to read
+                TransferRequest.objects.create(requesting_branch=self.b2, supplying_branch=self.b1,
+                                               source_recommendation=rec, status='draft')
 
     def test_transfer_recs(self):
         self._recs(2)

@@ -8,7 +8,6 @@ needed), keep the page-size on the `next` link, and page stably when every row t
 repeated or lost between pages; the ORDER BY of the paged query ends in the primary key).
 """
 import datetime
-import re
 from unittest import mock
 
 from django.db import connection
@@ -31,8 +30,8 @@ from core.pagination import ListPagination
 from .factories import make_admin, make_branch, make_branch2, make_item, make_pharmacist, make_user
 
 ROWS = 60
-# the paged query's last sort key is the primary key: ... ORDER BY ... "<table>"."id" [DESC] LIMIT n
-_ORDER_ENDS_IN_PK = re.compile(r'ORDER BY .*\."id"(?: ASC| DESC)?\s+LIMIT', re.S)
+# the ORDER BY text of the paged query ends with the primary key: ... "<table>"."id" [ASC|DESC] LIMIT n
+_ENDS_IN_PK = r'\."id"(?: ASC| DESC)?\s+LIMIT'
 
 
 def _ids(resp):
@@ -42,6 +41,8 @@ def _ids(resp):
 class PageSizeChecks:
     """Mixin: a subclass sets `url` and `client_`, and builds ROWS rows in `make_rows()` (called in setUp)."""
     url = ''
+    model = None            # the list's own model (its table is the one the paged query reads)
+    ordering_param = ''     # a real, low-variety sort field of the view, as the screen would send it
     base_params: dict = {}   # always sent (a test client ignores a query string in the path when data is given)
 
     def _get(self, **params):
@@ -83,14 +84,40 @@ class PageSizeChecks:
         self.assertEqual(len(seen), ROWS)
         self.assertEqual(len(set(seen)), ROWS, 'a row repeated between pages')
 
+    def _paged_order_by(self, **params):
+        """The ORDER BY text of the one row-fetching, LIMITed query on the list's own table."""
+        table = self.model._meta.db_table
+        with CaptureQueriesContext(connection) as ctx:
+            r = self._get(page_size=25, **params)
+        self.assertEqual(r.status_code, 200)
+        rows = [q['sql'] for q in ctx.captured_queries
+                if q['sql'].startswith('SELECT') and ' LIMIT ' in q['sql'] and not q['sql'].startswith('SELECT COUNT(')
+                and f'FROM "{table}"' in q['sql']]
+        self.assertEqual(len(rows), 1, f'expected one paged query on {table}, got {len(rows)}')
+        self.assertIn('ORDER BY', rows[0])
+        return rows[0].rsplit('ORDER BY', 1)[1]
+
     def test_paged_query_orders_by_primary_key_last(self):
         self.tie_sort_keys()
-        with CaptureQueriesContext(connection) as ctx:
-            self._get(page_size=25)
-        paged = [q['sql'] for q in ctx.captured_queries if ' LIMIT ' in q['sql'] and 'ORDER BY' in q['sql']]
-        self.assertTrue(paged, 'no paged, ordered query was captured')
-        self.assertTrue(any(_ORDER_ENDS_IN_PK.search(s) for s in paged),
-                        'the paged query does not end its ORDER BY in the primary key:\n' + '\n'.join(paged))
+        order = self._paged_order_by()
+        self.assertRegex(order, _ENDS_IN_PK, 'the default order does not end in the primary key: ' + order)
+
+    def test_chosen_order_is_applied_and_ends_in_primary_key(self):
+        """A user-chosen ?ordering= must still end in the pk (the OrderingFilter replaces the view's own sort)."""
+        order = self._paged_order_by(ordering=self.ordering_param)
+        self.assertIn(f'"{self.ordering_param.lstrip("-")}"', order,
+                      f'ordering={self.ordering_param} was ignored or rejected: ' + order)
+        self.assertRegex(order, _ENDS_IN_PK, 'the chosen order does not end in the primary key: ' + order)
+
+    def test_tied_rows_under_chosen_order_page_without_repeats_or_gaps(self):
+        self.tie_sort_keys()
+        seen = []
+        for page in (1, 2, 3):
+            r = self._get(page_size=25, page=page, ordering=self.ordering_param)
+            self.assertEqual(r.status_code, 200)
+            seen += _ids(r)
+        self.assertEqual(len(seen), ROWS)
+        self.assertEqual(len(set(seen)), ROWS, 'a row repeated between pages under the chosen order')
 
     def tie_sort_keys(self):
         """Hook: make every row equal on the list's default sort key (default: already tied)."""
@@ -100,6 +127,8 @@ class PageSizeChecks:
 
 class TransfersPageSize(PageSizeChecks, TestCase):
     url = '/api/transfers/'
+    model = TransferRequest
+    ordering_param = '-status'
 
     def setUp(self):
         _, self.admin, self.client_ = make_admin('ps_tr_admin')
@@ -118,6 +147,8 @@ class TransfersPageSize(PageSizeChecks, TestCase):
 
 class TransitsPageSize(PageSizeChecks, TestCase):
     url = '/api/transits/'
+    model = InTransitTransfer
+    ordering_param = '-transit_status'
 
     def setUp(self):
         _, _, self.client_ = make_admin('ps_tx_admin')
@@ -135,6 +166,8 @@ class TransitsPageSize(PageSizeChecks, TestCase):
 
 class ReservationsPageSize(PageSizeChecks, TestCase):
     url = '/api/reservations/'
+    model = Reservation
+    ordering_param = '-priority'
 
     def setUp(self):
         self.branch = make_branch()
@@ -170,6 +203,8 @@ class ReservationsPageSize(PageSizeChecks, TestCase):
 class AuditLogPageSize(PageSizeChecks, TestCase):
     # the model_name filter isolates this test's rows from any audit row the setUp itself writes
     url = '/api/audit/logs/'
+    model = AuditLog
+    ordering_param = '-action'
     base_params = {'model_name': 'PageSizeProbe'}
 
     def setUp(self):
@@ -184,6 +219,8 @@ class AuditLogPageSize(PageSizeChecks, TestCase):
 
 class AbuseFlagPageSize(PageSizeChecks, TestCase):
     url = '/api/audit/flags/'
+    model = AbuseFlag
+    ordering_param = '-severity'
 
     def setUp(self):
         _, self.admin, self.client_ = make_admin('ps_af_admin')
@@ -198,6 +235,8 @@ class AbuseFlagPageSize(PageSizeChecks, TestCase):
 
 class FollowUpsPageSize(PageSizeChecks, TestCase):
     url = '/api/followups/tasks/'
+    model = FollowUpTask
+    ordering_param = '-priority_score'   # what the follow-ups screen sends
 
     def setUp(self):
         _, _, self.client_ = make_admin('ps_fu_admin')
@@ -226,6 +265,8 @@ class _PurchasingBase(PageSizeChecks):
 
 class AggregatedPageSize(_PurchasingBase, TestCase):
     url = '/api/purchasing/aggregated/'
+    model = ItemDemandAggregated
+    ordering_param = '-abc_class'
 
     def setUp(self):
         self._base()
@@ -236,6 +277,8 @@ class AggregatedPageSize(_PurchasingBase, TestCase):
 
 class MetricsPageSize(_PurchasingBase, TestCase):
     url = '/api/purchasing/metrics/'
+    model = ItemDemandMetrics
+    ordering_param = '-abc_class'
 
     def setUp(self):
         self._base()
@@ -246,6 +289,8 @@ class MetricsPageSize(_PurchasingBase, TestCase):
 
 class TransferRecsPageSize(_PurchasingBase, TestCase):
     url = '/api/purchasing/transfer-recs/'
+    model = TransferRecommendation
+    ordering_param = '-abc_class'
 
     def setUp(self):
         self._base()

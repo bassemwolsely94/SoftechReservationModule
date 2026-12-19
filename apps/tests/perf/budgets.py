@@ -55,7 +55,7 @@ BUDGETS: dict[str, Budget] = {
     'transits': Budget('list', 7, 'measured 5 flat at page_size=500'),
     'audit/logs': Budget('list', 6, 'measured 4 flat at page_size=500'),
     'audit/flags': Budget('list', 6, 'measured 4 flat at page_size=500 (after joining staff__branch: was +1 query per row)'),
-    'followups/tasks': Budget('list', 8, 'measured 6 flat at page_size=500'),
+    'followups/tasks': Budget('list', 10, 'measured 8 flat at page_size=500, every relation the card reads set per row (customer, item, call list, demand record, pinner, assignee, assignment)'),
     'purchasing/transfer-recs': Budget('list', 10, 'measured 8 flat at page_size=500'),
     'forecasting/kpi-board': Budget('report', 18, 'KPI board snapshot, 2026-12-14: fixed reads (sync time, '
                                                   'rollups, branches, targets, order, call-center crew) '
